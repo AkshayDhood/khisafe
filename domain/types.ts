@@ -1,0 +1,152 @@
+export const ACCOUNT_TYPES = ['cash', 'bank', 'savings', 'credit_card'] as const;
+export type AccountType = (typeof ACCOUNT_TYPES)[number];
+
+export const PAYMENT_METHODS = [
+  'cash',
+  'upi',
+  'debit_card',
+  'credit_card',
+  'bank_transfer',
+  'other',
+] as const;
+export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+
+export const TRANSACTION_TYPES = [
+  'income',
+  'expense',
+  'transfer',
+  'loan_given',
+  'loan_received',
+  'loan_repayment',
+  'credit_card_payment',
+  'refund',
+] as const;
+export type TransactionType = (typeof TRANSACTION_TYPES)[number];
+
+export const CATEGORY_KINDS = ['income', 'expense'] as const;
+export type CategoryKind = (typeof CATEGORY_KINDS)[number];
+
+export const LOAN_DIRECTIONS = ['lent', 'borrowed'] as const;
+export type LoanDirection = (typeof LOAN_DIRECTIONS)[number];
+
+export const RECURRING_FREQUENCIES = ['daily', 'weekly', 'monthly', 'yearly'] as const;
+export type RecurringFrequency = (typeof RECURRING_FREQUENCIES)[number];
+
+export const THEME_MODES = ['system', 'light', 'dark'] as const;
+export type ThemeMode = (typeof THEME_MODES)[number];
+
+export type Account = {
+  id: string;
+  name: string;
+  type: AccountType;
+  openingBalancePaise: number;
+  creditLimitPaise: number | null;
+  isArchived: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type Category = {
+  id: string;
+  name: string;
+  kind: CategoryKind;
+  icon: string;
+  color: string;
+  isArchived: boolean;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type LedgerTransaction = {
+  id: string;
+  type: TransactionType;
+  amountPaise: number;
+  categoryId: string | null;
+  accountId: string | null;
+  counterpartyAccountId: string | null;
+  paymentMethod: PaymentMethod | null;
+  localDate: string;
+  localTime?: string | null;
+  note: string | null;
+  merchant: string | null;
+  loanId: string | null;
+  linkedTransactionId: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type Loan = {
+  id: string;
+  direction: LoanDirection;
+  personName: string;
+  principalPaise: number;
+  localDate: string;
+  dueDate: string | null;
+  accountId: string;
+  notes: string | null;
+  isSettled: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type LoanRepayment = {
+  id: string;
+  loanId: string;
+  amountPaise: number;
+  localDate: string;
+  accountId: string;
+  note: string | null;
+  transactionId: string;
+  createdAt: string;
+};
+
+export type MonthlyBudget = {
+  id: string;
+  categoryId: string;
+  yearMonth: string;
+  amountPaise: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type RecurringTransaction = {
+  id: string;
+  type: 'income' | 'expense';
+  amountPaise: number;
+  categoryId: string;
+  accountId: string;
+  paymentMethod: PaymentMethod | null;
+  frequency: RecurringFrequency;
+  nextDueDate: string;
+  notes: string | null;
+  isActive: boolean;
+  lastNotifiedDate: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type AppSettings = {
+  hideAmounts: boolean;
+  biometricLock: boolean;
+  themeMode: ThemeMode;
+  defaultExpenseAccountId: string | null;
+  defaultIncomeAccountId: string | null;
+  smsDetectionEnabled: boolean;
+  smsLastReceivedAt?: string | null;
+  smsLastProcessingStatus?: string | null;
+  smsLastFailureReason?: string | null;
+  loanDueNotificationsEnabled: boolean;
+  loanDueReminderTime: string;
+};
+
+export type DateRange = {
+  start: string;
+  end: string;
+};
+
+export type IncomeExpenseTotals = {
+  incomePaise: number;
+  expensePaise: number;
+  netPaise: number;
+};

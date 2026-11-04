@@ -1,0 +1,142 @@
+const DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+export function toLocalDateString(date: Date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export function parseLocalDate(value: string): Date {
+  const match = DATE_PATTERN.exec(value);
+  if (!match) {
+    throw new Error(`Invalid local date: ${value}`);
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(year, month - 1, day);
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) {
+    throw new Error(`Invalid local date: ${value}`);
+  }
+  return date;
+}
+
+export function isLocalDateString(value: string): boolean {
+  try {
+    parseLocalDate(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function compareLocalDates(left: string, right: string): number {
+  if (left === right) {
+    return 0;
+  }
+  return left < right ? -1 : 1;
+}
+
+export function isDateInRange(localDate: string, start: string, end: string): boolean {
+  return compareLocalDates(localDate, start) >= 0 && compareLocalDates(localDate, end) <= 0;
+}
+
+export function startOfMonth(localDate: string): string {
+  const date = parseLocalDate(localDate);
+  return toLocalDateString(new Date(date.getFullYear(), date.getMonth(), 1));
+}
+
+export function endOfMonth(localDate: string): string {
+  const date = parseLocalDate(localDate);
+  return toLocalDateString(new Date(date.getFullYear(), date.getMonth() + 1, 0));
+}
+
+export function yearMonthOf(localDate: string): string {
+  return localDate.slice(0, 7);
+}
+
+export function monthRangeFromYearMonth(yearMonth: string): { start: string; end: string } {
+  const [year, month] = yearMonth.split('-').map((part) => Number(part));
+  const start = toLocalDateString(new Date(year, month - 1, 1));
+  return { start, end: endOfMonth(start) };
+}
+
+export function startOfIsoWeek(localDate: string): string {
+  const date = parseLocalDate(localDate);
+  const day = date.getDay();
+  const offset = day === 0 ? 6 : day - 1;
+  date.setDate(date.getDate() - offset);
+  return toLocalDateString(date);
+}
+
+export function endOfIsoWeek(localDate: string): string {
+  const start = parseLocalDate(startOfIsoWeek(localDate));
+  start.setDate(start.getDate() + 6);
+  return toLocalDateString(start);
+}
+
+export function startOfYear(localDate: string): string {
+  const date = parseLocalDate(localDate);
+  return toLocalDateString(new Date(date.getFullYear(), 0, 1));
+}
+
+export function endOfYear(localDate: string): string {
+  const date = parseLocalDate(localDate);
+  return toLocalDateString(new Date(date.getFullYear(), 11, 31));
+}
+
+export function addDays(localDate: string, days: number): string {
+  const date = parseLocalDate(localDate);
+  date.setDate(date.getDate() + days);
+  return toLocalDateString(date);
+}
+
+export function addMonths(localDate: string, months: number): string {
+  const date = parseLocalDate(localDate);
+  const day = date.getDate();
+  date.setMonth(date.getMonth() + months);
+  if (date.getDate() !== day) {
+    date.setDate(0);
+  }
+  return toLocalDateString(date);
+}
+
+export function addYears(localDate: string, years: number): string {
+  const date = parseLocalDate(localDate);
+  date.setFullYear(date.getFullYear() + years);
+  return toLocalDateString(date);
+}
+
+export function formatDisplayDate(localDate: string): string {
+  const date = parseLocalDate(localDate);
+  return new Intl.DateTimeFormat('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  }).format(date);
+}
+
+export function parseDateInput(value: string): string {
+  const trimmed = value.trim();
+  if (DATE_PATTERN.test(trimmed)) {
+    parseLocalDate(trimmed);
+    return trimmed;
+  }
+  const match = /^(\d{1,2})\s+([A-Za-z]{3})\s+(\d{4})$/.exec(trimmed);
+  if (!match) {
+    throw new Error('Enter a date as DD MMM YYYY, for example 02 Nov 2026');
+  }
+  const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  const month = months.indexOf(match[2].toLowerCase());
+  if (month < 0) {
+    throw new Error('Enter a valid month abbreviation');
+  }
+  const localDate = `${match[3]}-${String(month + 1).padStart(2, '0')}-${match[1].padStart(2, '0')}`;
+  parseLocalDate(localDate);
+  return localDate;
+}
+
+export function nowIso(): string {
+  return new Date().toISOString();
+}

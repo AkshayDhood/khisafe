@@ -1,0 +1,49 @@
+import { nowIso } from '../domain/dates';
+import type { DbClient } from './adapter';
+import { MIGRATION_001 } from './migrations/001_initial';
+import { MIGRATION_002 } from './migrations/002_indexes';
+import { MIGRATION_003 } from './migrations/003_default_category_names';
+import { MIGRATION_004 } from './migrations/004_sms_review';
+import { MIGRATION_005 } from './migrations/005_loan_settlement';
+import { MIGRATION_006 } from './migrations/006_auto_settle_repaid_loans';
+import { MIGRATION_007 } from './migrations/007_sms_review_details';
+
+const MIGRATIONS: { version: number; sql: string }[] = [
+  { version: 1, sql: MIGRATION_001 },
+  { version: 2, sql: MIGRATION_002 },
+  { version: 3, sql: MIGRATION_003 },
+  { version: 4, sql: MIGRATION_004 },
+  { version: 5, sql: MIGRATION_005 },
+  { version: 6, sql: MIGRATION_006 },
+  { version: 7, sql: MIGRATION_007 },
+];
+
+export async function migrate(db: DbClient): Promise<void> {
+  await db.exec('PRAGMA foreign_keys = ON;');
+  await db.exec('PRAGMA busy_timeout = 5000;');
+  await db.exec('PRAGMA journal_mode = WAL;');
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      version INTEGER PRIMARY KEY NOT NULL,
+      applied_at TEXT NOT NULL
+    );
+  `);
+
+  const applied = await db.all<{ version: number }>('SELECT version FROM schema_migrations');
+  const appliedSet = new Set(applied.map((row) => row.version));
+
+  for (const migration of MIGRATIONS) {
+    if (appliedSet.has(migration.version)) {
+      continue;
+    }
+    await db.withTransaction(async () => {
+      await db.exec(migration.sql);
+      await db.run('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)', [
+        migration.version,
+        nowIso(),
+      ]);
+    });
+  }
+}
+
+export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;
