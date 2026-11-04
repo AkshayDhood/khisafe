@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from '@jest/globals';
 import { incomeExpenseTotals } from '../domain/accounting';
 import { parseRupeeInput } from '../domain/money';
+import { formatDisplayDate, parseDateInput } from '../domain/dates';
 import { createSqlJsClient } from '../database/sqljs';
 import type { DbClient } from '../database/adapter';
 import { migrate } from '../database/migrate';
@@ -189,6 +190,10 @@ describe('local SMS transaction review', () => {
     expect(confirmations.filter((result) => result.status === 'rejected')).toHaveLength(1);
     expect(await listPendingSmsTransactions(db)).toHaveLength(0);
     expect(await listTransactions(db)).toHaveLength(1);
+    expect(await db.get<{ status: string; transaction_id: string | null }>(
+      'SELECT status, transaction_id FROM pending_sms_transactions WHERE id = ?',
+      [pending.id],
+    )).toMatchObject({ status: 'confirmed', transaction_id: expect.any(String) });
 
     for (const [index, type] of ['loan_given', 'loan_received', 'loan_repayment'].entries()) {
       await expect(
@@ -200,6 +205,71 @@ describe('local SMS transaction review', () => {
         ),
       ).rejects.toThrow();
     }
+  });
+
+  it('serializes concurrent acceptance of different pending items without losing either', async () => {
+    await setSmsDetectionEnabled(db, true);
+    const accounts = await listAccounts(db);
+    const categories = await listCategories(db);
+    const account = accounts.find((item) => item.type === 'bank')!;
+    const category = categories.find((item) => item.kind === 'expense')!;
+    await storeParsedSmsTransaction(db, candidate({ fingerprint: 'contention-first' }));
+    await storeParsedSmsTransaction(db, candidate({ fingerprint: 'contention-second' }));
+    const pending = await listPendingSmsTransactions(db);
+    const accept = (item: (typeof pending)[number]) =>
+      confirmPendingSmsTransaction(db, item.id, {
+        type: 'expense',
+        amountPaise: item.amountPaise,
+        localDate: item.localDate,
+        localTime: item.localTime,
+        merchant: item.merchant,
+        paymentMethod: 'upi',
+        categoryId: category.id,
+        accountId: account.id,
+        counterpartyAccountId: null,
+        linkedTransactionId: null,
+      });
+
+    await expect(Promise.all(pending.map(accept))).resolves.toHaveLength(2);
+    expect(await listPendingSmsTransactions(db)).toHaveLength(0);
+    expect(await listTransactions(db)).toHaveLength(2);
+  });
+
+  it('retries a transient SQLite lock around the whole atomic acceptance only once', async () => {
+    await setSmsDetectionEnabled(db, true);
+    const account = (await listAccounts(db)).find((item) => item.type === 'bank')!;
+    const category = (await listCategories(db)).find((item) => item.kind === 'expense')!;
+    await storeParsedSmsTransaction(db, candidate({ fingerprint: 'transient-lock' }));
+    const [pending] = await listPendingSmsTransactions(db);
+    const withExclusiveTransaction = db.withExclusiveTransaction.bind(db);
+    let attempts = 0;
+    db.withExclusiveTransaction = async (operation) => {
+      attempts += 1;
+      if (attempts === 1) throw Object.assign(new Error('database is locked'), { code: 'ERR_SQLITE_ERROR' });
+      return withExclusiveTransaction(operation);
+    };
+
+    await confirmPendingSmsTransaction(db, pending.id, {
+      type: 'expense',
+      amountPaise: pending.amountPaise,
+      localDate: pending.localDate,
+      localTime: pending.localTime,
+      merchant: pending.merchant,
+      paymentMethod: 'upi',
+      categoryId: category.id,
+      accountId: account.id,
+      counterpartyAccountId: null,
+      linkedTransactionId: null,
+    });
+
+    db.withExclusiveTransaction = withExclusiveTransaction;
+    expect(attempts).toBe(2);
+    expect(await listTransactions(db)).toHaveLength(1);
+    expect(await listPendingSmsTransactions(db)).toHaveLength(0);
+    expect(await db.get<{ transaction_id: string | null }>(
+      'SELECT transaction_id FROM pending_sms_transactions WHERE id = ?',
+      [pending.id],
+    )).toMatchObject({ transaction_id: expect.any(String) });
   });
 
   it('confirms credit-card purchases as one expense in the existing ledger', async () => {
@@ -292,6 +362,107 @@ describe('local SMS transaction review', () => {
     await deletePendingSmsTransaction(db, pending.id);
     expect(await listPendingSmsTransactions(db)).toHaveLength(0);
     expect(await listTransactions(db)).toHaveLength(0);
+  });
+
+  it('accepts an unchanged display date and preserves SMS date and time', async () => {
+      await setSmsDetectionEnabled(db, true);
+      await storeParsedSmsTransaction(db, candidate({ localDate: '2026-09-29', localTime: '09:17:42' }));
+      const [pending] = await listPendingSmsTransactions(db);
+      const unchangedDate = parseDateInput(formatDisplayDate(pending.localDate));
+      await updatePendingSmsTransaction(db, pending.id, {
+        type: pending.type,
+        amountPaise: pending.amountPaise,
+        localDate: unchangedDate,
+        localTime: pending.localTime,
+        merchant: pending.merchant,
+        paymentMethod: pending.paymentMethod,
+        categoryId: null,
+        accountId: null,
+        counterpartyAccountId: null,
+        linkedTransactionId: null,
+      });
+
+      const [edited] = await listPendingSmsTransactions(db);
+      expect(edited).toMatchObject({ localDate: '2026-09-29', localTime: '09:17:42' });
+    });
+
+  it('keeps stale review actions from changing pending rows', async () => {
+      await expect(updatePendingSmsTransaction(db, 'missing-review-id', {
+        type: 'expense',
+        amountPaise: 100,
+        localDate: '2026-10-12',
+        localTime: null,
+        merchant: null,
+        paymentMethod: 'cash',
+        categoryId: null,
+        accountId: null,
+        counterpartyAccountId: null,
+        linkedTransactionId: null,
+      })).rejects.toThrow('no longer pending');
+      await expect(deletePendingSmsTransaction(db, 'missing-review-id')).rejects.toThrow('no longer pending');
+    });
+
+  it('rolls back acceptance and retains the review item when a database write fails', async () => {
+      await setSmsDetectionEnabled(db, true);
+      const accounts = await listAccounts(db);
+      const categories = await listCategories(db);
+      const account = accounts.find((item) => item.type === 'bank')!;
+      const category = categories.find((item) => item.kind === 'expense')!;
+      await storeParsedSmsTransaction(db, candidate());
+      const [pending] = await listPendingSmsTransactions(db);
+      const input = {
+        type: 'expense' as const,
+        amountPaise: pending.amountPaise,
+        localDate: pending.localDate,
+        localTime: pending.localTime,
+        merchant: pending.merchant,
+        paymentMethod: 'upi' as const,
+        categoryId: category.id,
+        accountId: account.id,
+        counterpartyAccountId: null,
+        linkedTransactionId: null,
+      };
+      const run = db.run.bind(db);
+      db.run = async (sql, params = []) => {
+        if (sql.includes('SET suggested_type = ?') && sql.includes('transaction_id = ?')) {
+          throw new Error('injected final review update failure');
+        }
+        await run(sql, params);
+      };
+      await expect(confirmPendingSmsTransaction(db, pending.id, input)).rejects.toThrow('injected final review update failure');
+      db.run = run;
+      expect(await listPendingSmsTransactions(db)).toHaveLength(1);
+      expect(await listTransactions(db)).toHaveLength(0);
+      expect(await db.get<{ integrity_check: string }>('PRAGMA integrity_check')).toEqual({ integrity_check: 'ok' });
+    });
+
+  it('rejects future income or expense acceptance without losing the review item', async () => {
+      await setSmsDetectionEnabled(db, true);
+      const accounts = await listAccounts(db);
+      const categories = await listCategories(db);
+      const account = accounts.find((item) => item.type === 'bank')!;
+      const category = categories.find((item) => item.kind === 'income')!;
+      await storeParsedSmsTransaction(db, candidate({
+        fingerprint: 'future-sms',
+        type: 'income',
+        localDate: '2099-01-01',
+        paymentMethod: 'bank_transfer',
+      }));
+      const [pending] = await listPendingSmsTransactions(db);
+      await expect(confirmPendingSmsTransaction(db, pending.id, {
+        type: 'income',
+        amountPaise: pending.amountPaise,
+        localDate: pending.localDate,
+        localTime: pending.localTime,
+        merchant: pending.merchant,
+        paymentMethod: 'bank_transfer',
+        categoryId: category.id,
+        accountId: account.id,
+        counterpartyAccountId: null,
+        linkedTransactionId: null,
+      })).rejects.toThrow('cannot be dated in the future');
+      expect(await listPendingSmsTransactions(db)).toHaveLength(1);
+      expect(await listTransactions(db)).toHaveLength(0);
   });
 
   it('keeps detection opt-in local to the device and clears pending metadata on backup restore', async () => {

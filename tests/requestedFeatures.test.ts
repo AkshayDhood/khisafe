@@ -25,8 +25,11 @@ import {
   updateTransaction,
 } from '../database/repositories';
 import { parseRupeeInput } from '../domain/money';
-import { monthlyBudgetFormValues, shouldShowOverallBudget } from '../domain/budgetPresentation';
+import { monthlyBudgetFormValues, monthlyBudgetPreview, shouldShowOverallBudget } from '../domain/budgetPresentation';
+import { isSqliteBusyError, withSqliteBusyRetry } from '../database/sqliteBusy';
 import { shouldShowLoadingFeedback } from '../domain/loadingState';
+import { pendingSmsReviewCount, pendingSmsReviewsChanged, resolvePendingSmsReviewTarget, shouldBlockForLoading } from '../domain/smsReviewNavigation';
+import { createResettableInitializer } from '../database/resettableInitializer';
 import { buildLoanDueSchedules, parseReminderTime, shouldScheduleLoanDueReminder } from '../domain/loanDueReminders';
 import { getTransactionDefaults } from '../domain/transactionDefaults';
 import { addDays, toLocalDateString, yearMonthOf } from '../domain/dates';
@@ -51,10 +54,63 @@ describe('requested app improvements', () => {
     expect(monthlyBudgetFormValues(budgets, 500000)).toEqual({
       overall: '5000.00', 'budget:food': '1234.50', 'budget:travel': '2000.00',
     });
+
     expect(monthlyBudgetFormValues(budgets, null)['budget:travel']).toBe('2000.00');
     expect(shouldShowOverallBudget(null)).toBe(false);
     expect(shouldShowOverallBudget(0)).toBe(false);
     expect(shouldShowOverallBudget(1)).toBe(true);
+  });
+
+  it('previews the overall budget first, then two category budgets, or three without an overall cap', () => {
+    const budgets = Array.from({ length: 5 }, (_, index) => ({
+      id: `budget-${index + 1}`,
+      categoryId: `category-${index + 1}`,
+      yearMonth: '2026-02',
+      amountPaise: (index + 1) * 100,
+      createdAt: '',
+      updatedAt: '',
+    }));
+    expect(monthlyBudgetPreview(budgets, 1000, false)).toMatchObject({
+      hasOverallBudget: true,
+      visibleBudgets: budgets.slice(0, 2),
+      hasMoreBudgets: true,
+    });
+    expect(monthlyBudgetPreview(budgets, null, false)).toMatchObject({
+      hasOverallBudget: false,
+      visibleBudgets: budgets.slice(0, 3),
+      hasMoreBudgets: true,
+    });
+    expect(monthlyBudgetPreview(budgets, 1000, true)).toMatchObject({
+      visibleBudgets: budgets,
+      hasMoreBudgets: false,
+    });
+    expect(monthlyBudgetPreview(budgets.slice(0, 2), 1000, false).hasMoreBudgets).toBe(false);
+  });
+
+  it('retries only SQLite busy errors once and preserves persistent failures', async () => {
+    let attempts = 0;
+    await expect(withSqliteBusyRetry(async () => {
+      attempts += 1;
+      if (attempts === 1) throw Object.assign(new Error('database is locked'), { code: 'ERR_SQLITE_ERROR' });
+      return 'committed';
+    })).resolves.toBe('committed');
+    expect(attempts).toBe(2);
+    expect(isSqliteBusyError(Object.assign(new Error('database is locked'), { code: 'ERR_SQLITE_ERROR' }))).toBe(true);
+    expect(isSqliteBusyError(Object.assign(new Error('write conflict'), { code: 'ERR_SQLITE_BUSY' }))).toBe(true);
+
+    attempts = 0;
+    await expect(withSqliteBusyRetry(async () => {
+      attempts += 1;
+      throw Object.assign(new Error('database is locked'), { code: 'ERR_SQLITE_ERROR' });
+    })).rejects.toThrow('database is locked');
+    expect(attempts).toBe(2);
+
+    attempts = 0;
+    await expect(withSqliteBusyRetry(async () => {
+      attempts += 1;
+      throw new Error('constraint failed');
+    })).rejects.toThrow('constraint failed');
+    expect(attempts).toBe(1);
   });
 
   it('saves overall and category budgets together and removes blanked limits', async () => {
@@ -252,6 +308,34 @@ describe('requested app improvements', () => {
     expect(shouldShowLoadingFeedback(true, 1000, 1399)).toBe(false);
     expect(shouldShowLoadingFeedback(true, 1000, 1400)).toBe(true);
     expect(shouldShowLoadingFeedback(false, 1000, 2000)).toBe(false);
+  });
+
+  it('reuses successful database initialization and retries a failed initialization', async () => {
+    let calls = 0;
+    const initialize = createResettableInitializer(async () => {
+      calls += 1;
+      if (calls === 1) throw new Error('initialization failed');
+      return { id: calls };
+    });
+    const first = initialize.get();
+    expect(initialize.get()).toBe(first);
+    await expect(first).rejects.toThrow('initialization failed');
+    const retry = initialize.get();
+    expect(retry).not.toBe(first);
+    await expect(retry).resolves.toEqual({ id: 2 });
+    expect(initialize.get()).toBe(retry);
+    expect(calls).toBe(2);
+  });
+
+  it('keeps cached screens visible during refresh and resolves exact SMS review targets', () => {
+    expect(shouldBlockForLoading(true, true)).toBe(false);
+    expect(shouldBlockForLoading(true, false)).toBe(true);
+    const pending = [{ id: 'pending-a' }, { id: 'pending-b' }];
+    expect(pendingSmsReviewCount(pending)).toBe(2);
+    expect(resolvePendingSmsReviewTarget(pending, 'pending-b')).toBe(pending[1]);
+    expect(resolvePendingSmsReviewTarget(pending, 'already-reviewed')).toBeNull();
+    expect(pendingSmsReviewsChanged([{ id: 'pending-a', updatedAt: 'same' }], [{ id: 'pending-a', updatedAt: 'same' }])).toBe(false);
+    expect(pendingSmsReviewsChanged([{ id: 'pending-a', updatedAt: 'old' }], [{ id: 'pending-a', updatedAt: 'new' }])).toBe(true);
   });
 
   it('parses the Kotak credit SMS and inserts exactly one pending review item', async () => {

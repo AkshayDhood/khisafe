@@ -1,7 +1,11 @@
 import * as SQLite from 'expo-sqlite';
+import { Platform } from 'react-native';
 import type { DbClient, SqlValue } from './adapter';
 import { migrate } from './migrate';
 import { seedIfEmpty } from './seed';
+import { createResettableInitializer } from './resettableInitializer';
+
+const SQLITE_BUSY_TIMEOUT_MS = 5000;
 
 class ExpoSqliteClient implements DbClient {
   constructor(private readonly db: SQLite.SQLiteDatabase) {}
@@ -30,25 +34,50 @@ class ExpoSqliteClient implements DbClient {
     });
     return result as T;
   }
-}
 
-let clientPromise: Promise<DbClient> | null = null;
+  async withExclusiveTransaction<T>(fn: (transactionDb: DbClient) => Promise<T>): Promise<T> {
+    let result: T | undefined;
+    if (Platform.OS === 'web') {
+      await this.db.withTransactionAsync(async () => {
+        result = await fn(this);
+      });
+    } else {
+      await this.db.withExclusiveTransactionAsync(async (transaction) => {
+        const transactionClient = new ExpoSqliteClient(transaction);
+        await transactionClient.exec(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS};`);
+        result = await fn(transactionClient);
+      });
+    }
+    return result as T;
+  }
+}
 
 export const DATABASE_NAME = 'paisa.db';
 
-export async function getDatabase(): Promise<DbClient> {
-  if (!clientPromise) {
-    clientPromise = (async () => {
-      const sqlite = await SQLite.openDatabaseAsync(DATABASE_NAME);
-      const client = new ExpoSqliteClient(sqlite);
-      await migrate(client);
-      await seedIfEmpty(client);
-      return client;
-    })();
+const database = createResettableInitializer(async (): Promise<DbClient> => {
+  const sqlite = await SQLite.openDatabaseAsync(DATABASE_NAME);
+  const client = new ExpoSqliteClient(sqlite);
+  await client.exec(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS};`);
+  await migrate(client);
+  await seedIfEmpty(client);
+  return client;
+});
+
+export function getDatabase(): Promise<DbClient> {
+  return database.get();
+}
+
+export async function withFreshDatabase<T>(operation: (db: DbClient) => Promise<T>): Promise<T> {
+  const sqlite = await SQLite.openDatabaseAsync(DATABASE_NAME, { useNewConnection: true });
+  try {
+    const client = new ExpoSqliteClient(sqlite);
+    await client.exec(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS};`);
+    return await operation(client);
+  } finally {
+    await sqlite.closeAsync();
   }
-  return clientPromise;
 }
 
 export async function resetDatabaseCache(): Promise<void> {
-  clientPromise = null;
+  database.reset();
 }

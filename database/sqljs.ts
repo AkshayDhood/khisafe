@@ -65,6 +65,10 @@ export class SqlJsClient implements DbClient {
       throw error;
     }
   }
+
+  async withExclusiveTransaction<T>(fn: (transactionDb: DbClient) => Promise<T>): Promise<T> {
+    return this.withTransaction(() => fn(this));
+  }
 }
 
 export async function createSqlJsClient(): Promise<SqlJsClient> {

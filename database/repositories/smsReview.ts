@@ -1,10 +1,11 @@
-import { nowIso } from '../../domain/dates';
+import { nowIso, safeLocalDate } from '../../domain/dates';
 import { createId } from '../../domain/ids';
 import type { PaymentMethod, TransactionType } from '../../domain/types';
 import { ValidationError, requireLocalDate, requirePositivePaise } from '../../domain/validation';
 import type { DbClient } from '../adapter';
 import { notifyDataChanged } from '../notify';
 import { insertTransaction } from './transactions';
+import { withSqliteBusyRetry } from '../sqliteBusy';
 
 export type SmsTransactionType = Exclude<TransactionType, 'loan_given' | 'loan_received' | 'loan_repayment'>;
 
@@ -81,7 +82,7 @@ function mapPendingSms(row: PendingSmsRow): PendingSmsTransaction {
     maskedAccount: row.masked_account,
     type: row.suggested_type,
     amountPaise: row.amount_paise,
-    localDate: row.local_date,
+    localDate: safeLocalDate(row.local_date),
     localTime: row.local_time,
     merchant: row.merchant,
     paymentMethod: row.payment_method,
@@ -159,50 +160,42 @@ export async function updatePendingSmsTransaction(
   requirePositivePaise(input.amountPaise);
   requireLocalDate(input.localDate);
   requireSmsTime(input.localTime);
-  const result = await db.get<{ id: string }>(
-    `SELECT id FROM pending_sms_transactions WHERE id = ? AND status = 'pending'`,
-    [id],
-  );
-  if (!result) {
-    throw new ValidationError('This SMS review item is no longer pending');
-  }
-  await db.run(
-    `UPDATE pending_sms_transactions SET
-      suggested_type = ?, amount_paise = ?, local_date = ?, merchant = ?,
-      local_time = ?,       payment_method = ?, category_id = ?, account_id = ?, counterparty_account_id = ?,
-      linked_transaction_id = ?, updated_at = ?
-     WHERE id = ? AND status = 'pending'`,
-    [
-      input.type,
-      input.amountPaise,
-      input.localDate,
-      input.merchant,
-      input.localTime,
-      input.paymentMethod,
-      input.categoryId,
-      input.accountId,
-      input.counterpartyAccountId,
-      input.linkedTransactionId,
-      nowIso(),
-      id,
-    ],
-  );
+  await withSqliteBusyRetry(() => db.withExclusiveTransaction(async (transactionDb) => {
+    await transactionDb.run(
+      `UPDATE pending_sms_transactions SET
+        suggested_type = ?, amount_paise = ?, local_date = ?, merchant = ?,
+        local_time = ?, payment_method = ?, category_id = ?, account_id = ?, counterparty_account_id = ?,
+        linked_transaction_id = ?, updated_at = ?
+       WHERE id = ? AND status = 'pending'`,
+      [
+        input.type,
+        input.amountPaise,
+        input.localDate,
+        input.merchant,
+        input.localTime,
+        input.paymentMethod,
+        input.categoryId,
+        input.accountId,
+        input.counterpartyAccountId,
+        input.linkedTransactionId,
+        nowIso(),
+        id,
+      ],
+    );
+    await requirePendingRowChange(transactionDb);
+  }));
   await notifyDataChanged();
 }
 
 export async function deletePendingSmsTransaction(db: DbClient, id: string): Promise<void> {
-  const result = await db.get<{ id: string }>(
-    `SELECT id FROM pending_sms_transactions WHERE id = ? AND status = 'pending'`,
-    [id],
-  );
-  if (!result) {
-    throw new ValidationError('This SMS review item is no longer pending');
-  }
-  await db.run(
-    `UPDATE pending_sms_transactions SET status = 'dismissed', updated_at = ?
-     WHERE id = ? AND status = 'pending'`,
-    [nowIso(), id],
-  );
+  await withSqliteBusyRetry(() => db.withExclusiveTransaction(async (transactionDb) => {
+    await transactionDb.run(
+      `UPDATE pending_sms_transactions SET status = 'dismissed', updated_at = ?
+       WHERE id = ? AND status = 'pending'`,
+      [nowIso(), id],
+    );
+    await requirePendingRowChange(transactionDb);
+  }));
   await notifyDataChanged();
 }
 
@@ -215,21 +208,15 @@ export async function confirmPendingSmsTransaction(
     requirePositivePaise(input.amountPaise);
     requireLocalDate(input.localDate);
     requireSmsTime(input.localTime);
-    await db.withTransaction(async () => {
-      await db.run(
+    await withSqliteBusyRetry(() => db.withExclusiveTransaction(async (transactionDb) => {
+      await transactionDb.run(
         `UPDATE pending_sms_transactions SET status = 'confirmed', updated_at = ?
          WHERE id = ? AND status = 'pending'`,
         [nowIso(), id],
       );
-      const claim = await db.get<{ status: string; transaction_id: string | null }>(
-        'SELECT status, transaction_id FROM pending_sms_transactions WHERE id = ?',
-        [id],
-      );
-      if (!claim || claim.status !== 'confirmed' || claim.transaction_id) {
-        throw new ValidationError('This SMS review item is no longer pending');
-      }
+      await requirePendingRowChange(transactionDb);
 
-      const transaction = await insertTransaction(db, {
+      const transaction = await insertTransaction(transactionDb, {
         type: input.type,
         amountPaise: input.amountPaise,
         categoryId: input.categoryId,
@@ -243,7 +230,7 @@ export async function confirmPendingSmsTransaction(
         loanId: null,
         linkedTransactionId: input.linkedTransactionId,
       });
-      await db.run(
+      await transactionDb.run(
         `UPDATE pending_sms_transactions
          SET suggested_type = ?, amount_paise = ?, local_date = ?, local_time = ?, merchant = ?,
              payment_method = ?, category_id = ?, account_id = ?, counterparty_account_id = ?, linked_transaction_id = ?,
@@ -265,11 +252,19 @@ export async function confirmPendingSmsTransaction(
           id,
         ],
       );
-    });
+      await requirePendingRowChange(transactionDb);
+    }));
     await notifyDataChanged();
   });
   confirmationQueue = operation.then(() => undefined, () => undefined);
   await operation;
+}
+
+async function requirePendingRowChange(db: DbClient): Promise<void> {
+  const result = await db.get<{ count: number }>('SELECT changes() AS count');
+  if (result?.count !== 1) {
+    throw new ValidationError('This SMS review item is no longer pending');
+  }
 }
 
 function requireSmsTime(value: string | null): void {

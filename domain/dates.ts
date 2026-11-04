@@ -15,7 +15,9 @@ export function parseLocalDate(value: string): Date {
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
-  const date = new Date(year, month - 1, day);
+  const date = new Date(0);
+  date.setFullYear(year, month - 1, day);
+  date.setHours(0, 0, 0, 0);
   if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) {
     throw new Error(`Invalid local date: ${value}`);
   }
@@ -117,22 +119,46 @@ export function formatDisplayDate(localDate: string): string {
   }).format(date);
 }
 
+export function safeLocalDate(value: string | null | undefined, fallback = toLocalDateString()): string {
+  try {
+    parseLocalDate(value ?? '');
+    return value!;
+  } catch {
+    parseLocalDate(fallback);
+    return fallback;
+  }
+}
+
 export function parseDateInput(value: string): string {
   const trimmed = value.trim();
   if (DATE_PATTERN.test(trimmed)) {
     parseLocalDate(trimmed);
     return trimmed;
   }
-  const match = /^(\d{1,2})\s+([A-Za-z]{3})\s+(\d{4})$/.exec(trimmed);
-  if (!match) {
-    throw new Error('Enter a date as DD MMM YYYY, for example 02 Nov 2026');
-  }
+  const match = /^(\d{1,2})[-/ ]([A-Za-z]{3,9})[-/ ](\d{2}|\d{4})$/.exec(trimmed);
   const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-  const month = months.indexOf(match[2].toLowerCase());
-  if (month < 0) {
-    throw new Error('Enter a valid month abbreviation');
+  const fullMonths = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+  if (match) {
+    const monthName = match[2].toLowerCase();
+    const month = months.findIndex((abbreviation, index) =>
+      monthName === abbreviation || monthName === `${abbreviation}t` || monthName === fullMonths[index],
+    );
+    if (month < 0) {
+      throw new Error('Enter a valid month abbreviation');
+    }
+    const year = match[3].length === 2 ? `20${match[3]}` : match[3];
+    const localDate = `${year}-${String(month + 1).padStart(2, '0')}-${match[1].padStart(2, '0')}`;
+    parseLocalDate(localDate);
+    return localDate;
   }
-  const localDate = `${match[3]}-${String(month + 1).padStart(2, '0')}-${match[1].padStart(2, '0')}`;
+
+  const numeric = /^(\d{1,2})[./ -](\d{1,2})[./ -](\d{2}|\d{4})$/.exec(trimmed);
+  if (!numeric) {
+    throw new Error('Enter a date as DD MMM YYYY or DD MM YYYY, for example 02 Nov 2026');
+  }
+  const yearValue = Number(numeric[3]);
+  const year = numeric[3].length === 2 ? 2000 + yearValue : yearValue;
+  const localDate = `${String(year).padStart(4, '0')}-${numeric[2].padStart(2, '0')}-${numeric[1].padStart(2, '0')}`;
   parseLocalDate(localDate);
   return localDate;
 }

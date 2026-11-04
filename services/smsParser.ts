@@ -1,4 +1,4 @@
-import { parseLocalDate } from '../domain/dates';
+import { parseDateInput, parseLocalDate } from '../domain/dates';
 import { parseRupeeInput } from '../domain/money';
 import type { ParsedSmsTransaction, SmsTransactionType } from '../database/repositories/smsReview';
 
@@ -9,22 +9,11 @@ const datePattern = /\b(?:on|dated|date)?\s*(\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2
 const timePattern = /\b(?:at\s+)?([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?\b/i;
 
 function parseDate(value: string): string | null {
-  const formats = [
-    /^(\d{4})-(\d{2})-(\d{2})$/,
-    /^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})$/,
-  ];
-  const iso = formats[0].exec(value);
-  if (iso) {
-    const date = `${iso[1]}-${iso[2]}-${iso[3]}`;
-    try { parseLocalDate(date); return date; } catch { return null; }
+  try {
+    return parseDateInput(value);
+  } catch {
+    return null;
   }
-  const numeric = formats[1].exec(value);
-  if (numeric) {
-    const year = Number(numeric[3]) < 100 ? 2000 + Number(numeric[3]) : Number(numeric[3]);
-    const date = `${year}-${String(Number(numeric[2])).padStart(2, '0')}-${String(Number(numeric[1])).padStart(2, '0')}`;
-    try { parseLocalDate(date); return date; } catch { return null; }
-  }
-  return null;
 }
 
 function validAmountGrouping(value: string): boolean {

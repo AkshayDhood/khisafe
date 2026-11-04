@@ -2,9 +2,9 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { File, Paths } from 'expo-file-system';
 import * as DocumentPicker from 'expo-document-picker';
 import * as Sharing from 'expo-sharing';
-import { usePathname, useRouter } from 'expo-router';
+import { useLocalSearchParams, usePathname, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -67,7 +67,7 @@ import {
   updateTransaction,
 } from './database/repositories';
 import type { DbClient } from './database/adapter';
-import { getDatabase as openDatabase } from './database/expoClient';
+import { getDatabase as openDatabase, withFreshDatabase } from './database/expoClient';
 import { onDataChanged as subscribeToData } from './database/notify';
 import {
   budgetProgress,
@@ -88,6 +88,7 @@ import {
   formatDisplayDate,
   parseDateInput,
   parseLocalDate,
+  safeLocalDate,
   addMonths,
   startOfIsoWeek,
   startOfMonth,
@@ -99,8 +100,9 @@ import { formatPaise, formatPaiseCompact } from './domain/format';
 import { filterTransactions, transactionDisplaySign, type TransactionKindFilter } from './domain/transactionFilters';
 import { ICON_IDS } from './domain/icons';
 import { parseRupeeInput, paiseToRupeeInput } from './domain/money';
-import { monthlyBudgetFormValues, shouldShowOverallBudget } from './domain/budgetPresentation';
+import { monthlyBudgetFormValues, monthlyBudgetPreview, shouldShowOverallBudget } from './domain/budgetPresentation';
 import { shouldShowLoadingFeedback } from './domain/loadingState';
+import { pendingSmsReviewCount, pendingSmsReviewsChanged, resolvePendingSmsReviewTarget, shouldBlockForLoading } from './domain/smsReviewNavigation';
 import { getTransactionDefaults } from './domain/transactionDefaults';
 import type {
   Account,
@@ -157,6 +159,9 @@ type Snapshot = {
   loanDueReminderTime: string;
   pendingSmsTransactions: PendingSmsTransaction[];
 };
+let cachedSnapshot: Snapshot | null = null;
+let sharedBiometricEnabled = false;
+let sharedUnlocked = false;
 
 type Choice = { label: string; value: string; type?: string };
 type FormField = {
@@ -220,7 +225,8 @@ export default function App() {
   const systemScheme = useColorScheme();
   const pathname = usePathname();
   const router = useRouter();
-  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const { id: pendingSmsId } = useLocalSearchParams<{ id?: string | string[] }>();
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(cachedSnapshot);
   const [form, setForm] = useState<FormRequest | null>(null);
   const [search, setSearch] = useState('');
   const [transactionTypeFilter, setTransactionTypeFilter] = useState<TransactionKindFilter>('all');
@@ -236,12 +242,14 @@ export default function App() {
   const [reportPeriod, setReportPeriod] = useState<'day' | 'week' | 'month' | 'year' | 'custom'>('month');
   const [customStart, setCustomStart] = useState(formatDisplayDate(startOfMonth(toLocalDateString())));
   const [customEnd, setCustomEnd] = useState(formatDisplayDate(toLocalDateString()));
-  const [busy, setBusy] = useState(true);
+  const [busy, setBusy] = useState(!cachedSnapshot);
   const [showSlowLoading, setShowSlowLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [locked, setLocked] = useState(false);
-  const [biometricEnabled, setBiometricEnabled] = useState(false);
+  const [locked, setLocked] = useState(() => sharedBiometricEnabled && !sharedUnlocked);
+  const [biometricEnabled, setBiometricEnabled] = useState(sharedBiometricEnabled);
   const [smsPermissionGranted, setSmsPermissionGranted] = useState(false);
+  const [processingSmsIds, setProcessingSmsIds] = useState<ReadonlySet<string>>(() => new Set());
+  const processingSmsIdsRef = useRef(new Set<string>());
   const showTransactions = pathname === '/transactions';
   const showSmsReview = pathname === '/sms-review';
   const isWidgetAddRoute = pathname === '/add';
@@ -268,7 +276,7 @@ export default function App() {
         Platform.OS === 'android' &&
         (await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECEIVE_SMS));
       setSmsPermissionGranted(permissionGranted);
-      setSnapshot({
+      const nextSnapshot: Snapshot = {
         accounts,
         categories,
         transactions,
@@ -288,7 +296,9 @@ export default function App() {
         loanDueNotificationsEnabled: settings.loanDueNotificationsEnabled,
         loanDueReminderTime: settings.loanDueReminderTime,
         pendingSmsTransactions,
-      });
+      };
+      cachedSnapshot = nextSnapshot;
+      setSnapshot(nextSnapshot);
       setError(null);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not load your expense data');
@@ -318,21 +328,35 @@ export default function App() {
       if (updating) return;
       updating = true;
       try {
-        const db = await openDatabase();
-        const [settings, pending] = await Promise.all([
+        const [settings, pending] = await withFreshDatabase((db) => Promise.all([
           getAppSettings(db),
-          showSmsReview ? listPendingSmsTransactions(db) : Promise.resolve(null),
-        ]);
+          showSmsReview || pathname === '/settings'
+            ? listPendingSmsTransactions(db)
+            : Promise.resolve(null),
+        ]));
         if (active) {
           setSmsPermissionGranted(await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECEIVE_SMS));
-          setSnapshot((current) => current ? {
-            ...current,
-            smsDetectionEnabled: settings.smsDetectionEnabled,
-            smsLastReceivedAt: settings.smsLastReceivedAt ?? null,
-            smsLastProcessingStatus: settings.smsLastProcessingStatus ?? null,
-            smsLastFailureReason: settings.smsLastFailureReason ?? null,
-            ...(pending ? { pendingSmsTransactions: pending } : {}),
-          } : current);
+          setSnapshot((current) => {
+            if (!current) return current;
+            const pendingChanged = pending !== null &&
+              pendingSmsReviewsChanged(current.pendingSmsTransactions, pending);
+            const settingsChanged =
+              current.smsDetectionEnabled !== settings.smsDetectionEnabled ||
+              current.smsLastReceivedAt !== (settings.smsLastReceivedAt ?? null) ||
+              current.smsLastProcessingStatus !== (settings.smsLastProcessingStatus ?? null) ||
+              current.smsLastFailureReason !== (settings.smsLastFailureReason ?? null);
+            if (!pendingChanged && !settingsChanged) return current;
+            const next: Snapshot = {
+              ...current,
+              smsDetectionEnabled: settings.smsDetectionEnabled,
+              smsLastReceivedAt: settings.smsLastReceivedAt ?? null,
+              smsLastProcessingStatus: settings.smsLastProcessingStatus ?? null,
+              smsLastFailureReason: settings.smsLastFailureReason ?? null,
+              ...(pending ? { pendingSmsTransactions: pending } : {}),
+            };
+            cachedSnapshot = next;
+            return next;
+          });
         }
       } catch (cause) {
         if (active) setError(cause instanceof Error ? cause.message : 'Could not refresh bank transaction reviews');
@@ -393,10 +417,15 @@ export default function App() {
       .then(async (status) => {
         if (!active) return;
         setBiometricEnabled(status.enabled);
+        sharedBiometricEnabled = status.enabled;
         if (status.enabled) {
+          sharedUnlocked = false;
           setLocked(true);
           const unlocked = await authenticateUnlock();
-          if (active && unlocked) setLocked(false);
+          if (active && unlocked) {
+            sharedUnlocked = true;
+            setLocked(false);
+          }
         }
       })
       .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Biometric status unavailable'));
@@ -413,9 +442,13 @@ export default function App() {
         wasBackgrounded = true;
       } else if (wasBackgrounded) {
         wasBackgrounded = false;
+        sharedUnlocked = false;
         setLocked(true);
         void authenticateUnlock()
-          .then((unlocked) => setLocked(!unlocked))
+          .then((unlocked) => {
+            sharedUnlocked = unlocked;
+            setLocked(!unlocked);
+          })
           .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Could not unlock app'));
       }
     });
@@ -1084,6 +1117,16 @@ export default function App() {
     return true;
   };
 
+  const runPendingSmsAction = (id: string, action: (db: DbClient) => Promise<void>) => {
+    if (processingSmsIdsRef.current.has(id)) return;
+    processingSmsIdsRef.current.add(id);
+    setProcessingSmsIds(new Set(processingSmsIdsRef.current));
+    void dbAction(action).finally(() => {
+      processingSmsIdsRef.current.delete(id);
+      setProcessingSmsIds(new Set(processingSmsIdsRef.current));
+    });
+  };
+
   const confirmSmsReviewItem = (item: PendingSmsTransaction) => {
     let input: ConfirmPendingSmsInput;
     try {
@@ -1103,7 +1146,7 @@ export default function App() {
         transaction.localDate === input.localDate &&
         (!input.accountId || transaction.accountId === input.accountId),
     );
-    const save = () => void dbAction((db) => confirmPendingSmsTransaction(db, item.id, input));
+    const save = () => runPendingSmsAction(item.id, (db) => confirmPendingSmsTransaction(db, item.id, input));
     if (duplicate) {
       Alert.alert(
         'Possible duplicate',
@@ -1120,6 +1163,11 @@ export default function App() {
 
   const renderSmsReview = () => {
     if (!snapshot) return null;
+    const target = resolvePendingSmsReviewTarget(snapshot.pendingSmsTransactions, pendingSmsId);
+    const pendingItems = pendingSmsId
+      ? (target ? [target] : [])
+      : snapshot.pendingSmsTransactions;
+    const targetWasRemoved = Boolean(pendingSmsId && !target);
     return (
       <View style={styles.flex}>
       <View style={styles.transactionHeader}>
@@ -1132,10 +1180,16 @@ export default function App() {
         <Text style={styles.bodyText}>
           Confirm each parsed alert before it enters your ledger. Message text and OTPs are not stored.
         </Text>
-        {snapshot.pendingSmsTransactions.length === 0 ? (
-          <EmptyState title="No transactions to review" body="New parsed bank alerts will appear here while detection is enabled." />
+        {targetWasRemoved ? (
+          <Text style={styles.smallMuted}>This SMS item has already been reviewed or removed.</Text>
+        ) : null}
+        {pendingItems.length === 0 ? (
+          <EmptyState
+            title={targetWasRemoved ? 'Review item unavailable' : 'No transactions to review'}
+            body={targetWasRemoved ? 'It is no longer in the pending review queue.' : 'New parsed bank alerts will appear here while detection is enabled.'}
+          />
         ) : (
-          snapshot.pendingSmsTransactions.map((item) => {
+          pendingItems.map((item) => {
             const input = smsConfirmationInput(item);
             const duplicate = snapshot.transactions.some(
               (transaction) =>
@@ -1148,6 +1202,7 @@ export default function App() {
             const category = input.categoryId
               ? snapshot.categories.find((candidate) => candidate.id === input.categoryId)
               : undefined;
+            const isProcessing = processingSmsIds.has(item.id);
             return (
               <Card key={item.id} styles={styles}>
                 <View style={styles.rowBetween}>
@@ -1171,12 +1226,13 @@ export default function App() {
                   <Text style={styles.smallMuted}>Low confidence — verify the details before confirming.</Text>
                 ) : null}
                 <View style={styles.loanActions}>
-                  <Button label="Accept" onPress={() => confirmSmsReviewItem(item)} styles={styles} colors={colors} />
-                  <Button label="Edit" secondary onPress={() => editSmsReviewItem(item)} styles={styles} colors={colors} />
+                  <Button label="Accept" onPress={() => confirmSmsReviewItem(item)} disabled={isProcessing} styles={styles} colors={colors} />
+                  <Button label="Edit" secondary onPress={() => editSmsReviewItem(item)} disabled={isProcessing} styles={styles} colors={colors} />
                   <Button
                     label="Delete"
                     secondary
-                    onPress={() => void dbAction((db) => deletePendingSmsTransaction(db, item.id))}
+                    onPress={() => runPendingSmsAction(item.id, (db) => deletePendingSmsTransaction(db, item.id))}
+                    disabled={isProcessing}
                     styles={styles}
                     colors={colors}
                   />
@@ -1185,6 +1241,9 @@ export default function App() {
             );
           })
         )}
+        {targetWasRemoved ? (
+          <Button label="View all pending reviews" secondary onPress={() => router.replace('/sms-review')} styles={styles} colors={colors} />
+        ) : null}
       </ScrollView>
       </View>
     );
@@ -1312,7 +1371,7 @@ export default function App() {
     ]);
   };
 
-  if (busy) {
+  if (shouldBlockForLoading(busy, snapshot !== null)) {
     return (
       <SafeAreaView style={styles.centered}>
         {showSlowLoading ? (
@@ -1331,7 +1390,10 @@ export default function App() {
         <MaterialCommunityIcons name="lock-outline" size={48} color={colors.accent} />
         <Text style={styles.title}>Paisa is locked</Text>
         <Text style={styles.muted}>Authenticate to see your financial information.</Text>
-        <Button label="Unlock" onPress={() => void authenticateUnlock().then((unlocked) => setLocked(!unlocked))} styles={styles} colors={colors} />
+        <Button label="Unlock" onPress={() => void authenticateUnlock().then((unlocked) => {
+          sharedUnlocked = unlocked;
+          setLocked(!unlocked);
+        })} styles={styles} colors={colors} />
       </SafeAreaView>
     );
   }
@@ -1461,8 +1523,13 @@ export default function App() {
       .filter(([, amount]) => amount > 0)
       .sort((left, right) => right[1] - left[1]);
     const shownCategories = showAllCategories ? topCategories : topCategories.slice(0, 3);
-    const shownBudgets = showAllBudgets ? snapshot.budgets : snapshot.budgets.slice(0, 3);
+    const budgetPreview = monthlyBudgetPreview(
+      snapshot.budgets,
+      snapshot.overallMonthlyBudgetPaise,
+      showAllBudgets,
+    );
     const dueReminders = snapshot.recurring.filter((item) => item.isActive && item.nextDueDate <= currentDate);
+    const pendingSmsCount = pendingSmsReviewCount(snapshot.pendingSmsTransactions);
     return (
       <View style={styles.flex}>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
@@ -1497,6 +1564,22 @@ export default function App() {
           <MetricCard title="Money borrowed" amountPaise={lentAndBorrowed.borrowedPaise} hideAmounts={snapshot.hideAmounts} icon="arrow-down-left" styles={styles} />
         </View>
 
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Bank SMS Pending Review, ${pendingSmsCount} pending`}
+          onPress={() => router.push('/sms-review')}
+        >
+          <View style={[styles.card, styles.smsReviewHomeCard]}>
+            <View style={styles.transactionDescription}>
+              <Text style={styles.rowTitle}>Bank SMS Pending Review</Text>
+              <Text style={styles.smallMuted}>
+                {pendingSmsCount} {pendingSmsCount === 1 ? 'transaction' : 'transactions'} to review
+              </Text>
+            </View>
+            <MaterialCommunityIcons name="chevron-right" size={22} color={colors.accent} />
+          </View>
+        </Pressable>
+
         {dueReminders.length > 0 && (
           <Card styles={styles}>
             <SectionHeading title="Due reminders" actionLabel="Manage" onAction={() => router.replace('/settings')} styles={styles} />
@@ -1524,8 +1607,8 @@ export default function App() {
               colors={colors}
             />
           )}
-          {snapshot.budgets.length > 0 ? (
-            shownBudgets.map((budget) => {
+          {budgetPreview.visibleBudgets.length > 0 ? (
+            budgetPreview.visibleBudgets.map((budget) => {
               const progress = budgetProgress(budget, snapshot.transactions);
               const category = categoryMap.get(budget.categoryId);
               const ratio = Math.min(1, Math.max(0, progress.percentUsed / 100));
@@ -1552,7 +1635,7 @@ export default function App() {
               );
             })
           ) : null}
-          {snapshot.budgets.length > 3 && (
+          {budgetPreview.hasMoreBudgets && (
             <Pressable onPress={() => setShowAllBudgets((shown) => !shown)} accessibilityRole="button">
               <Text style={styles.sectionAction}>{showAllBudgets ? 'Show less' : 'See all budgets'}</Text>
             </Pressable>
@@ -2430,11 +2513,12 @@ function CalendarDateField({
   styles: ReturnType<typeof makeStyles>;
 }) {
   const [visible, setVisible] = useState(false);
+  const today = toLocalDateString();
   const selectedDate = (() => {
     try {
-      return parseDateInput(value);
+      return safeLocalDate(parseDateInput(value), today);
     } catch {
-      return toLocalDateString();
+      return today;
     }
   })();
   const [month, setMonth] = useState(selectedDate.slice(0, 7));
@@ -2478,7 +2562,13 @@ function CalendarDateField({
                 <MaterialCommunityIcons name="chevron-left" size={24} color={colors.text} />
               </Pressable>
               <Text style={styles.rowTitle}>{new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numeric' }).format(monthStart)}</Text>
-              <Pressable style={styles.iconButton} accessibilityLabel="Next month" onPress={() => setMonth(toLocalDateString(new Date(year, monthIndex + 1, 1)).slice(0, 7))}>
+              <Pressable
+                style={[styles.iconButton, month >= today.slice(0, 7) && styles.calendarDisabledControl]}
+                accessibilityLabel="Next month"
+                accessibilityState={{ disabled: month >= today.slice(0, 7) }}
+                disabled={month >= today.slice(0, 7)}
+                onPress={() => setMonth(toLocalDateString(new Date(year, monthIndex + 1, 1)).slice(0, 7))}
+              >
                 <MaterialCommunityIcons name="chevron-right" size={24} color={colors.text} />
               </Pressable>
             </View>
@@ -2490,19 +2580,21 @@ function CalendarDateField({
                 if (day === null) return <View key={`empty-${index}`} style={styles.calendarDayCell} />;
                 const date = toLocalDateString(new Date(year, monthIndex, day));
                 const selected = date === selectedDate;
+                const future = date > today;
                 return (
                   <Pressable
                     key={date}
                     accessibilityRole="button"
                     accessibilityLabel={formatDisplayDate(date)}
-                    accessibilityState={{ selected }}
-                    style={[styles.calendarDayCell, selected && styles.calendarSelectedDay]}
+                    accessibilityState={{ selected, disabled: future }}
+                    disabled={future}
+                    style={[styles.calendarDayCell, selected && styles.calendarSelectedDay, future && styles.calendarDisabledDay]}
                     onPress={() => {
                       onChange(formatDisplayDate(date));
                       setVisible(false);
                     }}
                   >
-                    <Text style={[styles.calendarDayText, selected && styles.calendarSelectedDayText]}>{day}</Text>
+                    <Text style={[styles.calendarDayText, selected && styles.calendarSelectedDayText, future && styles.calendarDisabledDayText]}>{day}</Text>
                   </Pressable>
                 );
               })}
@@ -2631,6 +2723,7 @@ function makeStyles(c: Palette) {
     metricTitle: { fontSize: 11, color: c.muted, fontWeight: '600' },
     metricAmount: { fontSize: 16, color: c.text, fontWeight: '800', marginTop: 3 },
     card: { backgroundColor: c.surface, borderRadius: 20, padding: 16, borderWidth: 1, borderColor: c.border },
+    smsReviewHomeCard: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 68 },
     sectionHeading: { minHeight: 28, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 9 },
     sectionTitle: { fontSize: 16, fontWeight: '800', color: c.text },
     sectionAction: { color: c.accent, fontSize: 13, fontWeight: '700' },
@@ -2692,6 +2785,9 @@ function makeStyles(c: Palette) {
     calendarWeekday: { width: '14.2857%', height: 34, color: c.muted, fontSize: 12, fontWeight: '700', textAlign: 'center', textAlignVertical: 'center' },
     calendarDayCell: { width: '14.2857%', height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 12 },
     calendarDayText: { color: c.text, fontSize: 13 },
+    calendarDisabledDay: { opacity: 0.35 },
+    calendarDisabledDayText: { color: c.muted },
+    calendarDisabledControl: { opacity: 0.35 },
     calendarSelectedDay: { backgroundColor: c.accent },
     calendarSelectedDayText: { color: '#FFFFFF', fontWeight: '800' },
     loanCard: { gap: 12, borderTopWidth: StyleSheet.hairlineWidth, borderColor: c.border, paddingTop: 13, paddingBottom: 5 },
