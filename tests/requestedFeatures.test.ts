@@ -10,6 +10,7 @@ import {
   createCategory,
   createLoan,
   createTransaction,
+  deleteLoan,
   listAccounts,
   listCategories,
   listLoans,
@@ -23,6 +24,9 @@ import {
   upsertBudget,
   upsertOverallMonthlyBudget,
   updateTransaction,
+  setLoanSettled,
+  listRepayments,
+  loanStatus,
 } from '../database/repositories';
 import { parseRupeeInput } from '../domain/money';
 import { monthlyBudgetFormValues, monthlyBudgetPreview, shouldShowOverallBudget } from '../domain/budgetPresentation';
@@ -42,6 +46,7 @@ import {
   validateRepaymentForm,
   validateTransactionForm,
 } from '../domain/formValidation';
+import { smsFailureMessage, smsStatusMessage } from '../src/shared/presentation';
 
 describe('requested app improvements', () => {
   let db: DbClient;
@@ -50,6 +55,14 @@ describe('requested app improvements', () => {
     db = await createSqlJsClient();
     await migrate(db);
     await seedIfEmpty(db);
+  });
+
+  it('maps SMS processing stages to concise user-facing statuses', () => {
+    expect(smsStatusMessage('pending_entry_saved:success')).toBe('Waiting for your review');
+    expect(smsStatusMessage('duplicate:success')).toBe('Already recorded');
+    expect(smsStatusMessage('parse:failure')).toBe('Transaction could not be processed');
+    expect(smsFailureMessage('unsupported_or_non_transaction')).toBe('Transaction not recognised');
+    expect(smsFailureMessage('parser_failed')).toBe('Could not identify transaction type.');
   });
 
   it('prefills saved category budgets and hides an unset overall cap', () => {
@@ -298,6 +311,45 @@ describe('requested app improvements', () => {
     expect(shouldScheduleLoanDueReminder('09:30', null, null)).toBe(true);
     expect(buildLoanDueSchedules({ loans, repayments: [], time: '9:30', today, now: new Date() })).toEqual([]);
     await expect(setLoanDueReminderTime(db, '9:30')).rejects.toThrow('HH:mm');
+  });
+
+  it('reopens persisted settled loans without duplicating or deleting repayment history', async () => {
+    const today = toLocalDateString();
+    const account = (await listAccounts(db)).find((item) => item.type === 'cash')!;
+    const loan = await createLoan(db, {
+      direction: 'lent',
+      personName: 'Settled borrower',
+      principalPaise: 25000,
+      localDate: today,
+      dueDate: null,
+      accountId: account.id,
+      notes: null,
+    });
+    await addRepayment(db, {
+      loanId: loan.id,
+      amountPaise: 25000,
+      localDate: today,
+      accountId: account.id,
+      note: null,
+    });
+    await setLoanSettled(db, loan.id, true);
+    let loans = await listLoans(db);
+    expect(loans.find((item) => item.id === loan.id)?.isSettled).toBe(true);
+    expect(await listRepayments(db, loan.id)).toHaveLength(1);
+
+    await setLoanSettled(db, loan.id, false);
+    loans = await listLoans(db);
+    expect(loans.find((item) => item.id === loan.id)).toMatchObject({
+      id: loan.id,
+      direction: 'lent',
+      isSettled: false,
+    });
+    expect(await listRepayments(db, loan.id)).toHaveLength(1);
+
+    await expect(deleteLoan(db, loan.id)).rejects.toThrow(
+      'Delete all repayments first before deleting this loan.',
+    );
+    expect((await listLoans(db)).some((item) => item.id === loan.id)).toBe(true);
   });
 
   it('clears financial rows atomically, recreates defaults, and preserves app preferences', async () => {

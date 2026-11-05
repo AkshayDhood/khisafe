@@ -1,0 +1,24 @@
+import type { AppTab } from '../core/appTypes';
+
+export type AppRouteState = {
+  showTransactions: boolean;
+  showSmsReview: boolean;
+  isWidgetAddRoute: boolean;
+  tab: AppTab;
+};
+
+export function getAppRouteState(pathname: string): AppRouteState {
+  const showTransactions = pathname === '/transactions';
+  const showSmsReview = pathname === '/sms-review';
+  const isWidgetAddRoute = pathname === '/add';
+  const tab: AppTab =
+    pathname === '/reports'
+      ? 'reports'
+      : pathname === '/loans'
+        ? 'loans'
+        : pathname === '/settings' || showSmsReview
+          ? 'settings'
+          : 'home';
+
+  return { showTransactions, showSmsReview, isWidgetAddRoute, tab };
+}

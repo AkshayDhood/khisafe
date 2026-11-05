@@ -1,5 +1,6 @@
 import type { DbClient } from './adapter';
 import { serializeSqliteWrite, withSqliteBusyRetry } from './sqliteBusy';
+import { ValidationError } from '../domain/validation';
 
 type ScopedSqliteConnection = {
   db: DbClient;
@@ -58,7 +59,9 @@ export function withSerializedSqliteTransaction<T>(
       return result;
     } catch (error) {
       failure = error;
-      logFailure(stage, error);
+      if (!(error instanceof ValidationError)) {
+        logFailure(stage, error);
+      }
       if (transactionStarted) {
         try {
           await connection.db.exec('ROLLBACK');

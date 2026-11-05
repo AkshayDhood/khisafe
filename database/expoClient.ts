@@ -6,6 +6,7 @@ import { seedIfEmpty } from './seed';
 import { createResettableInitializer } from './resettableInitializer';
 import { sqliteOperationName } from './sqliteTransaction';
 import { serializeSqliteWrite, withSqliteBusyRetry } from './sqliteBusy';
+import { ValidationError } from '../domain/validation';
 
 const SQLITE_BUSY_TIMEOUT_MS = 5000;
 
@@ -71,7 +72,9 @@ class ExpoSqliteClient implements DbClient {
         transactionStarted = false;
         return result;
       } catch (error) {
-        console.error(`[paisa-sqlite] stage=${stage} result=failure`);
+        if (!(error instanceof ValidationError)) {
+          console.error(`[paisa-sqlite] stage=${stage} result=failure`);
+        }
         if (transactionStarted) {
           try {
             await this.db.execAsync('ROLLBACK');

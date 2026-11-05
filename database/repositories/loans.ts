@@ -12,6 +12,13 @@ import { insertTransaction } from './transactions';
 
 export { getLoan, listLoans, listRepayments } from './loansRead';
 
+export class LoanDeletionValidationError extends ValidationError {
+  constructor() {
+    super('Delete all repayments first before deleting this loan.');
+    this.name = 'LoanDeletionValidationError';
+  }
+}
+
 export async function createLoan(
   db: DbClient,
   input: {
@@ -220,7 +227,7 @@ export async function deleteLoan(db: DbClient, id: string): Promise<void> {
   await db.withExclusiveTransaction(async (transactionDb) => {
     const repayments = await listRepayments(transactionDb, id);
     if (repayments.length > 0) {
-      throw new ValidationError('Delete repayments before deleting this loan');
+      throw new LoanDeletionValidationError();
     }
     await transactionDb.run('DELETE FROM transactions WHERE loan_id = ?', [id]);
     await transactionDb.run('DELETE FROM loans WHERE id = ?', [id]);
@@ -252,7 +259,7 @@ export function loanStatus(
   if (loan.isSettled) return 'settled';
   const outstanding = loanOutstanding(loan, repayments);
   if (outstanding <= 0) {
-    return 'settled';
+    return 'active';
   }
   if (loan.dueDate && loan.dueDate < today) {
     return 'overdue';
