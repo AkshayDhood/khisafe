@@ -128,8 +128,8 @@ object BankSmsParser {
       ?.trim()
       ?.takeIf { it.isNotEmpty() }
     val paymentMethod = when {
-      Regex("""\bupi\b""", RegexOption.IGNORE_CASE).containsMatchIn(body) -> "upi"
       Regex("""\bcredit\s+card\b""", RegexOption.IGNORE_CASE).containsMatchIn(body) -> "credit_card"
+      Regex("""\bupi\b""", RegexOption.IGNORE_CASE).containsMatchIn(body) -> "upi"
       Regex("""\bdebit\s+card\b""", RegexOption.IGNORE_CASE).containsMatchIn(body) -> "debit_card"
       Regex("""\b(?:NEFT|IMPS|RTGS|bank\s+transfer)\b""", RegexOption.IGNORE_CASE).containsMatchIn(body) ->
         "bank_transfer"

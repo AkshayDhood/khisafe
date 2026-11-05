@@ -47,24 +47,39 @@ export class SqlJsClient implements DbClient {
   }
 
   async withTransaction<T>(fn: () => Promise<T>): Promise<T> {
-    if (this.depth === 0) {
+    const outermost = this.depth === 0;
+    if (outermost) {
       this.db.run('BEGIN IMMEDIATE');
     }
     this.depth += 1;
+    let result: T;
     try {
-      const result = await fn();
-      this.depth -= 1;
-      if (this.depth === 0) {
-        this.db.run('COMMIT');
-      }
-      return result;
+      result = await fn();
     } catch (error) {
       this.depth -= 1;
-      if (this.depth === 0) {
-        this.db.run('ROLLBACK');
+      if (outermost) {
+        try {
+          this.db.run('ROLLBACK');
+        } catch {
+          // Preserve the original transaction error if SQLite already rolled it back.
+        }
       }
       throw error;
     }
+    this.depth -= 1;
+    if (outermost) {
+      try {
+        this.db.run('COMMIT');
+      } catch (error) {
+        try {
+          this.db.run('ROLLBACK');
+        } catch {
+          // Preserve the commit error if SQLite already rolled it back.
+        }
+        throw error;
+      }
+    }
+    return result;
   }
 
   async withExclusiveTransaction<T>(fn: (transactionDb: DbClient) => Promise<T>): Promise<T> {

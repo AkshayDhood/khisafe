@@ -18,10 +18,16 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   { version: 7, sql: MIGRATION_007 },
 ];
 
-export async function migrate(db: DbClient): Promise<void> {
+export async function migrate(db: DbClient, requireWal = false): Promise<void> {
   await db.exec('PRAGMA foreign_keys = ON;');
   await db.exec('PRAGMA busy_timeout = 5000;');
-  await db.exec('PRAGMA journal_mode = WAL;');
+  const currentJournalMode = await db.get<{ journal_mode: string }>('PRAGMA journal_mode');
+  if (currentJournalMode?.journal_mode.toLowerCase() !== 'wal') {
+    const configuredJournalMode = await db.get<{ journal_mode: string }>('PRAGMA journal_mode = WAL');
+    if (requireWal && configuredJournalMode?.journal_mode.toLowerCase() !== 'wal') {
+      throw new Error(`SQLite requires WAL journal mode; found ${configuredJournalMode?.journal_mode ?? 'unknown'}`);
+    }
+  }
   await db.exec(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
       version INTEGER PRIMARY KEY NOT NULL,

@@ -24,12 +24,12 @@ export function requireLocalDate(value: string): string {
 }
 
 export function requireNotFutureTransactionDate(
-  type: TransactionType,
+  _type: TransactionType,
   localDate: string,
   today = toLocalDateString(),
 ): void {
-  if ((type === 'income' || type === 'expense') && localDate > today) {
-    throw new ValidationError('Income and expense transactions cannot be dated in the future');
+  if (localDate > today) {
+    throw new ValidationError('Transactions cannot be dated in the future');
   }
 }
 

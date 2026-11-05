@@ -255,6 +255,40 @@ describe('financial accounting', () => {
       expect(loanOutstanding(loan, await listRepayments(db, loan.id))).toBe(parseRupeeInput('150'));
   });
 
+  it('rolls back the ledger row when repayment history insertion fails', async () => {
+    const cash = (await listAccounts(db)).find((item) => item.type === 'cash')!;
+    const loan = await createLoan(db, {
+      direction: 'lent',
+      personName: 'Atomic repayment',
+      principalPaise: parseRupeeInput('100'),
+      localDate: '2026-02-02',
+      dueDate: null,
+      accountId: cash.id,
+      notes: null,
+    });
+    const transactionsBefore = await listTransactions(db);
+    await db.exec(`
+      CREATE TRIGGER reject_test_repayment
+      BEFORE INSERT ON loan_repayments
+      BEGIN
+        SELECT RAISE(ABORT, 'injected repayment history failure');
+      END;
+    `);
+
+    await expect(addRepayment(db, {
+      loanId: loan.id,
+      amountPaise: parseRupeeInput('25'),
+      localDate: '2026-02-03',
+      accountId: cash.id,
+      note: null,
+    })).rejects.toThrow('injected repayment history failure');
+
+    expect(await listRepayments(db, loan.id)).toHaveLength(0);
+    expect(await listTransactions(db)).toEqual(transactionsBefore);
+    expect((await listLoans(db)).find((item) => item.id === loan.id)?.isSettled).toBe(false);
+    await db.exec('DROP TRIGGER reject_test_repayment');
+  });
+
   it('auto-settles legacy loans whose recorded repayments already cover principal', async () => {
     const cash = (await listAccounts(db)).find((item) => item.type === 'cash')!;
     const loan = await createLoan(db, {

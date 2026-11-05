@@ -197,11 +197,27 @@ class BankSmsReceiver : BroadcastReceiver() {
         } finally {
           writeDb.close()
         }
-        if (shouldNotifyForSmsInsert(insertedRowId)) {
+        var verificationFailure: String? = null
+        val committedPendingRow = if (shouldNotifyForSmsInsert(insertedRowId)) {
+          try {
+            hasCommittedPendingEntry(dbFile, pendingSmsId, parsed.fingerprint)
+          } catch (error: SQLiteException) {
+            verificationFailure = sqliteFailureCode(error)
+            stage("pending_verification", false, verificationFailure)
+            false
+          }
+        } else {
+          false
+        }
+        if (shouldNotifyForSmsInsert(insertedRowId) && committedPendingRow) {
           stage("pending_entry_saved", true)
           notifyTransactionReady(context, insertedRowId.toInt(), pendingSmsId)
         } else if (duplicate) {
           stage("duplicate", true)
+        } else if (shouldNotifyForSmsInsert(insertedRowId)) {
+          if (verificationFailure == null) {
+            stage("pending_verification", false, "pending_row_not_found")
+          }
         } else {
           stage("pending_entry_saved", false, "database_conflict")
         }
@@ -228,7 +244,7 @@ class BankSmsReceiver : BroadcastReceiver() {
     paymentMethod: String?,
     maskedAccount: String?,
   ): String? {
-    if (type == "expense" && paymentMethod == "credit_card") {
+    if ((type == "expense" || type == "refund") && paymentMethod == "credit_card") {
       return suggestCreditCardAccountId(db, maskedAccount)
     }
     val settingKey = if (type == "income") "default_income_account_id" else "default_expense_account_id"
@@ -301,6 +317,15 @@ class BankSmsReceiver : BroadcastReceiver() {
       return matches.singleOrNull()?.first
     }
     return cards.singleOrNull()?.first
+  }
+
+  private fun hasCommittedPendingEntry(dbFile: File, pendingId: String, fingerprint: String): Boolean {
+    SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+      return db.rawQuery(
+        "SELECT 1 FROM $PENDING_TABLE WHERE id = ? AND fingerprint = ? AND status = 'pending'",
+        arrayOf(pendingId, fingerprint),
+      ).use { cursor -> cursor.moveToFirst() }
+    }
   }
 
   private fun saveStatus(context: Context, receivedAt: Long, status: String, failureReason: String) {

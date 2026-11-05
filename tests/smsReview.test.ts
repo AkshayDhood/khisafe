@@ -23,8 +23,11 @@ import { createBackup, restoreBackup } from '../services/backup';
 import { MIGRATION_001 } from '../database/migrations/001_initial';
 import { MIGRATION_004 } from '../database/migrations/004_sms_review';
 import { MIGRATION_007 } from '../database/migrations/007_sms_review_details';
-import { suggestCreditCardAccountId } from '../domain/smsAccountSuggestion';
+import { detectSmsPaymentMethod, suggestSmsAccountId } from '../domain/smsAccountSuggestion';
 import { serializeSqliteWrite } from '../database/sqliteBusy';
+import { withSerializedSqliteTransaction } from '../database/sqliteTransaction';
+import { parseBankSms } from '../services/smsParser';
+import { onDataChanged } from '../database/notify';
 
 describe('local SMS transaction review', () => {
   let db: DbClient;
@@ -49,6 +52,54 @@ describe('local SMS transaction review', () => {
     expect(maximumConcurrentWriters).toBe(1);
   });
 
+  it('opens and closes scoped connections and rolls back failed transaction bodies', async () => {
+    const scopedDb = await createSqlJsClient();
+    await scopedDb.exec('CREATE TABLE lifecycle_test (value TEXT NOT NULL)');
+    let openCount = 0;
+    let closeCount = 0;
+    const openConnection = async () => {
+      openCount += 1;
+      return { db: scopedDb, close: async () => { closeCount += 1; } };
+    };
+
+    await withSerializedSqliteTransaction(openConnection, async (transactionDb) => {
+      await transactionDb.run('INSERT INTO lifecycle_test(value) VALUES (?)', ['committed']);
+    }, 5000);
+    await expect(withSerializedSqliteTransaction(openConnection, async (transactionDb) => {
+      await transactionDb.run('INSERT INTO lifecycle_test(value) VALUES (?)', ['rolled back']);
+      throw new Error('injected operation failure');
+    }, 5000)).rejects.toThrow('injected operation failure');
+
+    expect(await scopedDb.all<{ value: string }>('SELECT value FROM lifecycle_test')).toEqual([
+      { value: 'committed' },
+    ]);
+    expect({ openCount, closeCount }).toEqual({ openCount: 2, closeCount: 2 });
+  });
+
+  it('rolls back and closes the connection when COMMIT fails', async () => {
+    const scopedDb = await createSqlJsClient();
+    await scopedDb.exec('CREATE TABLE commit_failure_test (value TEXT NOT NULL)');
+    const exec = scopedDb.exec.bind(scopedDb);
+    const stages: string[] = [];
+    scopedDb.exec = async (sql) => {
+      stages.push(sql);
+      if (sql === 'COMMIT') throw new Error('injected commit failure');
+      await exec(sql);
+    };
+    let closed = false;
+    await expect(withSerializedSqliteTransaction(async () => ({
+      db: scopedDb,
+      close: async () => { closed = true; },
+    }), async (transactionDb) => {
+      await transactionDb.run('INSERT INTO commit_failure_test(value) VALUES (?)', ['not committed']);
+    }, 5000)).rejects.toThrow('injected commit failure');
+
+    expect(stages).toContain('ROLLBACK');
+    expect(closed).toBe(true);
+    expect(await scopedDb.all('SELECT value FROM commit_failure_test')).toEqual([]);
+    scopedDb.exec = exec;
+  });
+
   it('is opt-in and stores only parsed metadata for review', async () => {
     expect((await getAppSettings(db)).smsDetectionEnabled).toBe(false);
     await expect(storeParsedSmsTransaction(db, candidate())).rejects.toBeInstanceOf(ValidationError);
@@ -68,10 +119,29 @@ describe('local SMS transaction review', () => {
       status: 'pending',
       type: 'expense',
     });
+
     const columns = await db.all<{ name: string }>('PRAGMA table_info(pending_sms_transactions)');
     expect(columns.map((column) => column.name)).not.toContain('body');
     expect(columns.map((column) => column.name)).not.toContain('sender');
     expect(columns.map((column) => column.name)).not.toContain('otp');
+  });
+
+  it('notifies listeners only after the SMS pending row is committed and queryable', async () => {
+    await setSmsDetectionEnabled(db, true);
+    let rowsObservedByListener: Awaited<ReturnType<typeof listPendingSmsTransactions>> = [];
+    const unsubscribe = onDataChanged(async () => {
+      rowsObservedByListener = await listPendingSmsTransactions(db);
+    });
+    try {
+      await storeParsedSmsTransaction(db, candidate({ fingerprint: 'notify-after-insert' }));
+    } finally {
+      unsubscribe();
+    }
+    expect(rowsObservedByListener).toHaveLength(1);
+    expect(rowsObservedByListener[0]).toMatchObject({
+      fingerprint: 'notify-after-insert',
+      status: 'pending',
+    });
   });
 
   it('deduplicates repeated delivery by durable SMS fingerprint', async () => {
@@ -283,18 +353,80 @@ describe('local SMS transaction review', () => {
     });
   });
 
+  it('detects payment methods and maps them to existing active account IDs', async () => {
+    expect(detectSmsPaymentMethod('Paid by CREDIT CARD')).toBe('credit_card');
+    expect(detectSmsPaymentMethod('Paid using Debit Card')).toBe('debit_card');
+    expect(detectSmsPaymentMethod('Paid with UPI')).toBe('upi');
+    expect(detectSmsPaymentMethod('Paid via NEFT')).toBe('bank_transfer');
+    expect(detectSmsPaymentMethod('Paid through IMPS')).toBe('bank_transfer');
+    expect(detectSmsPaymentMethod('Paid through RTGS')).toBe('bank_transfer');
+    expect(detectSmsPaymentMethod('Paid by bank transfer')).toBe('bank_transfer');
+    expect(detectSmsPaymentMethod('Paid in cash')).toBe('other');
+
+    const accounts = await listAccounts(db);
+    const bank = accounts.find((account) => account.type === 'bank' && !account.isArchived)!;
+    const card = accounts.find((account) => account.type === 'credit_card' && !account.isArchived)!;
+    const defaults = {
+      type: 'expense' as const,
+      maskedAccount: null,
+      defaultIncomeAccountId: null,
+      defaultExpenseAccountId: bank.id,
+    };
+    for (const paymentMethod of ['debit_card', 'upi', 'bank_transfer', 'other'] as const) {
+      expect(suggestSmsAccountId(accounts, { ...defaults, paymentMethod })).toBe(bank.id);
+    }
+    expect(suggestSmsAccountId(accounts, { ...defaults, paymentMethod: 'credit_card' })).toBe(card.id);
+  });
+
+  it('persists and reloads the suggested account ID for a pending SMS item', async () => {
+    await setSmsDetectionEnabled(db, true);
+    const account = (await listAccounts(db)).find((candidate) => candidate.type === 'bank' && !candidate.isArchived)!;
+    const parsed = parseBankSms(
+      'VM-BANK',
+      'Paid Rs.500.00 by NEFT on 04-11-26 Ref:ABC123456',
+      '2026-11-04',
+      '09:30:12',
+    )!;
+    const suggestedAccountId = suggestSmsAccountId(await listAccounts(db), {
+      type: parsed.type,
+      paymentMethod: parsed.paymentMethod,
+      maskedAccount: parsed.maskedAccount,
+      defaultIncomeAccountId: null,
+      defaultExpenseAccountId: account.id,
+    });
+    await storeParsedSmsTransaction(db, { ...parsed, accountId: suggestedAccountId });
+    const [pending] = await listPendingSmsTransactions(db);
+    expect(pending.accountId).toBe(account.id);
+    expect(await db.get<{ account_id: string }>(
+      'SELECT account_id FROM pending_sms_transactions WHERE id = ?',
+      [pending.id],
+    )).toEqual({ account_id: account.id });
+  });
+
   it('suggests a uniquely matched credit card and leaves ambiguous cards unselected', () => {
     const cards = [
       { id: 'card-1', name: 'Main Card 1234', type: 'credit_card' as const, isArchived: false },
       { id: 'card-2', name: 'Travel Card 5678', type: 'credit_card' as const, isArchived: false },
     ];
-    expect(suggestCreditCardAccountId(cards, 'XXXX5678')).toBe('card-2');
-    expect(suggestCreditCardAccountId(cards, null)).toBeNull();
-    expect(suggestCreditCardAccountId([
+    expect(suggestSmsAccountId(cards, {
+      type: 'expense', paymentMethod: 'credit_card', maskedAccount: 'XXXX5678',
+      defaultIncomeAccountId: null, defaultExpenseAccountId: null,
+    })).toBe('card-2');
+    expect(suggestSmsAccountId(cards, {
+      type: 'expense', paymentMethod: 'credit_card', maskedAccount: null,
+      defaultIncomeAccountId: null, defaultExpenseAccountId: null,
+    })).toBeNull();
+    expect(suggestSmsAccountId([
       cards[0],
       { ...cards[1], name: 'Second Card 1234' },
-    ], 'XXXX1234')).toBeNull();
-    expect(suggestCreditCardAccountId([cards[0]], null)).toBe('card-1');
+    ], {
+      type: 'expense', paymentMethod: 'credit_card', maskedAccount: 'XXXX1234',
+      defaultIncomeAccountId: null, defaultExpenseAccountId: null,
+    })).toBeNull();
+    expect(suggestSmsAccountId([cards[0]], {
+      type: 'expense', paymentMethod: 'credit_card', maskedAccount: null,
+      defaultIncomeAccountId: null, defaultExpenseAccountId: null,
+    })).toBe('card-1');
   });
 
   it('serializes concurrent acceptance of different pending items without losing either', async () => {

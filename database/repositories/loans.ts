@@ -2,7 +2,7 @@ import { canRepay, loanOutstanding } from '../../domain/accounting';
 import { addDays, nowIso } from '../../domain/dates';
 import { createId } from '../../domain/ids';
 import type { Loan, LoanDirection, LoanRepayment } from '../../domain/types';
-import { ValidationError, requireLocalDate, requirePositivePaise } from '../../domain/validation';
+import { ValidationError, requireLocalDate, requireNotFutureTransactionDate, requirePositivePaise } from '../../domain/validation';
 import type { DbClient } from '../adapter';
 import type { LoanRepaymentRow } from '../mappers';
 import { notifyDataChanged } from '../notify';
@@ -102,6 +102,7 @@ export async function addRepayment(
 ): Promise<LoanRepayment> {
   requirePositivePaise(input.amountPaise);
   requireLocalDate(input.localDate);
+  requireNotFutureTransactionDate('loan_repayment', input.localDate);
   const repayment = await db.withExclusiveTransaction((transactionDb) =>
     createRepaymentInTransaction(transactionDb, input),
   );
@@ -114,6 +115,7 @@ export async function settleLoan(
   input: { loanId: string; localDate: string; accountId: string; note?: string | null },
 ): Promise<LoanRepayment | null> {
   requireLocalDate(input.localDate);
+  requireNotFutureTransactionDate('loan_repayment', input.localDate);
   const repayment = await db.withExclusiveTransaction(async (transactionDb) => {
     const loan = await getLoan(transactionDb, input.loanId);
     if (!loan) throw new ValidationError('Loan not found');

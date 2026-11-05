@@ -1,6 +1,7 @@
 import { parseDateInput, parseLocalDate } from '../domain/dates';
 import { parseRupeeInput } from '../domain/money';
 import type { ParsedSmsTransaction, SmsTransactionType } from '../database/repositories/smsReview';
+import { detectSmsPaymentMethod } from '../domain/smsAccountSuggestion';
 
 const amountPattern = /(?:INR|Rs\.?|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i;
 const referencePattern = /\b(?:UTR|RRN|reference|ref|txn(?:\s*id)?|UPI\s*(?:ref|ID))\s*[:#-]?\s*([A-Z0-9-]{6,30})\b/i;
@@ -88,7 +89,7 @@ export function parseBankSms(
 
   const referenceId = referencePattern.exec(text)?.[1] ?? null;
   const accountDigits = accountPattern.exec(text)?.slice(1).find(Boolean) ?? null;
-  const paymentMethod = /\bupi\b/i.test(text) ? 'upi' : /\bcredit\s+card\b/i.test(text) ? 'credit_card' : 'other';
+  const paymentMethod = detectSmsPaymentMethod(text);
   const bankSender = /\b(?:bank|kotak|hdfc|icici|sbi|axis|yesbank|pnb|idbi)\b/i.test(sender);
   const confidence = Math.min(100,
     45 +

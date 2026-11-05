@@ -67,7 +67,7 @@ import {
   updateTransaction,
 } from './database/repositories';
 import type { DbClient } from './database/adapter';
-import { getDatabase as openDatabase, withFreshDatabase } from './database/expoClient';
+import { getDatabase as openDatabase } from './database/expoClient';
 import { onDataChanged as subscribeToData } from './database/notify';
 import {
   budgetProgress,
@@ -104,7 +104,7 @@ import { monthlyBudgetFormValues, monthlyBudgetPreview, shouldShowOverallBudget 
 import { shouldShowLoadingFeedback } from './domain/loadingState';
 import { pendingSmsReviewCount, pendingSmsReviewsChanged, resolvePendingSmsReviewTarget, shouldBlockForLoading } from './domain/smsReviewNavigation';
 import { getTransactionDefaults } from './domain/transactionDefaults';
-import { suggestCreditCardAccountId } from './domain/smsAccountSuggestion';
+import { suggestSmsAccountId } from './domain/smsAccountSuggestion';
 import type {
   Account,
   AccountType,
@@ -137,7 +137,13 @@ import {
   requestLoanDueNotificationPermission,
   syncLoanDueNotifications,
 } from './services/loanDueNotifications';
-import { requireNotFutureTransactionDate } from './domain/validation';
+import { requireNotFutureTransactionDate, ValidationError } from './domain/validation';
+import {
+  transactionFormOptionsFromFields,
+  validateLoanSettlementForm,
+  validateRepaymentForm,
+  validateTransactionForm,
+} from './domain/formValidation';
 
 type Snapshot = {
   accounts: Account[];
@@ -185,6 +191,8 @@ type FormRequest = {
   initialValues?: Record<string, string>;
   onSubmit: (values: Record<string, string>) => Promise<void>;
   onSecondaryAction?: (values: Record<string, string>) => Promise<void>;
+  validate?: (values: Record<string, string>) => string | null;
+  validateSecondary?: (values: Record<string, string>) => string | null;
 };
 type Tab = 'home' | 'reports' | 'loans' | 'settings';
 
@@ -329,12 +337,13 @@ export default function App() {
       if (updating) return;
       updating = true;
       try {
-        const [settings, pending] = await withFreshDatabase((db) => Promise.all([
+        const db = await openDatabase();
+        const [settings, pending] = await Promise.all([
           getAppSettings(db),
           showSmsReview || pathname === '/settings'
             ? listPendingSmsTransactions(db)
             : Promise.resolve(null),
-        ]));
+        ]);
         if (active) {
           setSmsPermissionGranted(await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECEIVE_SMS));
           setSnapshot((current) => {
@@ -465,7 +474,7 @@ export default function App() {
       title: string,
       fields: FormField[],
       onSubmit: FormRequest['onSubmit'],
-      options?: Pick<FormRequest, 'description' | 'submitLabel' | 'secondaryActionLabel' | 'onSecondaryAction' | 'initialValues' | 'transactionForm' | 'smsReviewForm'>,
+      options?: Pick<FormRequest, 'description' | 'submitLabel' | 'secondaryActionLabel' | 'onSecondaryAction' | 'initialValues' | 'transactionForm' | 'smsReviewForm' | 'validate' | 'validateSecondary'>,
     ) => {
       setForm({ key: Date.now(), title, fields, onSubmit, ...options });
     },
@@ -598,48 +607,44 @@ export default function App() {
       const initialCategory = transaction?.categoryId ?? defaults.categoryId ?? getCategories(type)[0]?.id ?? '';
       const refundableExpenses = snapshot.transactions
         .filter((item) => item.type === 'expense' && remainingRefundable(item, snapshot.transactions) > 0);
+      const fields: FormField[] = [
+        ...(!transaction ? [{ key: 'type', label: 'Type', options: TRANSACTION_OPTIONS }] : []),
+        { key: 'amount', label: 'Amount (₹)', placeholder: '0.00', keyboardType: 'numeric' },
+        {
+          key: 'categoryId',
+          label: 'Category',
+          options: snapshot.categories
+            .filter((item) => !item.isArchived)
+            .map((item) => ({ label: item.name, value: item.id, type: item.kind })),
+        },
+        {
+          key: 'linkedTransactionId',
+          label: 'Original expense',
+          options: refundableExpenses.map((item) => ({
+            label: `${snapshot.categories.find((category) => category.id === item.categoryId)?.name ?? 'Expense'} · ${formatDisplayDate(item.localDate)}`,
+            value: item.id,
+          })),
+        },
+        { key: 'accountId', label: 'Account', options: accounts.map((item) => ({ label: item.name, value: item.id, type: item.type })) },
+        {
+          key: 'counterpartyAccountId',
+          label: 'To account',
+          options: accounts.map((item) => ({ label: item.name, value: item.id, type: item.type })),
+        },
+        { key: 'paymentMethod', label: 'Payment method', options: PAYMENT_OPTIONS },
+        { key: 'localDate', label: 'Date (DD MMM YYYY)', placeholder: formatDisplayDate(toLocalDateString()) },
+        { key: 'localTime', label: 'Time (HH:mm)', placeholder: new Date().toTimeString().slice(0, 5) },
+        { key: 'merchant', label: 'Merchant / payee', placeholder: 'Optional' },
+        { key: 'note', label: 'Note (optional)', placeholder: 'Add a note', multiline: true },
+      ];
+      const validate = (values: Record<string, string>) =>
+        validateTransactionForm(values, transactionFormOptionsFromFields(fields), toLocalDateString());
       openForm(
         transaction ? 'Edit transaction' : 'Add transaction',
-        [
-          ...(!transaction ? [{ key: 'type', label: 'Type', options: TRANSACTION_OPTIONS }] : []),
-          {
-            key: 'amount',
-            label: 'Amount (₹)',
-            placeholder: '0.00',
-            keyboardType: 'numeric',
-          },
-          {
-            key: 'categoryId',
-            label: 'Category',
-            options: snapshot.categories
-              .filter((item) => !item.isArchived)
-              .map((item) => ({ label: item.name, value: item.id, type: item.kind })),
-          },
-          {
-            key: 'linkedTransactionId',
-            label: 'Original expense',
-            options: refundableExpenses.map((item) => ({
-              label: `${snapshot.categories.find((category) => category.id === item.categoryId)?.name ?? 'Expense'} · ${formatDisplayDate(item.localDate)}`,
-              value: item.id,
-            })),
-          },
-          {
-            key: 'accountId',
-            label: 'Account',
-            options: accounts.map((item) => ({ label: item.name, value: item.id, type: item.type })),
-          },
-          {
-            key: 'counterpartyAccountId',
-            label: 'To account',
-            options: accounts.map((item) => ({ label: item.name, value: item.id, type: item.type })),
-          },
-          { key: 'paymentMethod', label: 'Payment method', options: PAYMENT_OPTIONS },
-          { key: 'localDate', label: 'Date (DD MMM YYYY)', placeholder: formatDisplayDate(toLocalDateString()) },
-          { key: 'localTime', label: 'Time (HH:mm)', placeholder: new Date().toTimeString().slice(0, 5) },
-          { key: 'merchant', label: 'Merchant / payee', placeholder: 'Optional' },
-          { key: 'note', label: 'Note (optional)', placeholder: 'Add a note', multiline: true },
-        ],
+        fields,
         async (values) => {
+          const validationError = validate(values);
+          if (validationError) throw new ValidationError(validationError);
           const db = await openDatabase();
           const input = {
             type: (transaction?.type ?? values.type ?? 'expense') as TransactionType,
@@ -650,7 +655,7 @@ export default function App() {
             accountId: values.accountId || null,
             counterpartyAccountId: values.counterpartyAccountId || null,
             paymentMethod: (values.paymentMethod as PaymentMethod) || null,
-            localDate: values.localDate ? parseDateInput(values.localDate) : toLocalDateString(),
+            localDate: parseDateInput(values.localDate),
             localTime: values.localTime?.trim() || null,
             note: values.note?.trim() || null,
             merchant: values.merchant?.trim() || null,
@@ -668,6 +673,7 @@ export default function App() {
         {
           transactionForm: true,
           smsReviewForm: true,
+          validate,
           description: 'Amounts are stored as whole paise. Transfers and card payments are not counted as spending.',
           submitLabel: transaction ? 'Save changes' : 'Save transaction',
           initialValues: {
@@ -906,6 +912,15 @@ export default function App() {
   const addRepaymentForm = (loan: Loan) => {
     if (!snapshot) return;
     const accounts = snapshot.accounts.filter((item) => !item.isArchived && item.type !== 'credit_card');
+    const accountIds = accounts.map((item) => item.id);
+    const outstandingPaise = loanOutstanding(
+      loan,
+      snapshot.repayments.filter((repayment) => repayment.loanId === loan.id),
+    );
+    const validate = (values: Record<string, string>) =>
+      validateRepaymentForm(values, accountIds, outstandingPaise, toLocalDateString());
+    const validateSettlement = (values: Record<string, string>) =>
+      validateLoanSettlementForm(values, accountIds, toLocalDateString());
     openForm(
       'Record repayment',
       [
@@ -915,23 +930,29 @@ export default function App() {
         { key: 'note', label: 'Note (optional)', placeholder: 'Add a note' },
       ],
       async (values) => {
+        const validationError = validate(values);
+        if (validationError) throw new ValidationError(validationError);
         const db = await openDatabase();
         await addRepayment(db, {
           loanId: loan.id,
           amountPaise: parseRupeeInput(values.amount),
           accountId: values.accountId,
-          localDate: values.localDate ? parseDateInput(values.localDate) : currentDate,
+          localDate: parseDateInput(values.localDate),
           note: values.note?.trim() || null,
         });
       },
       {
         submitLabel: 'Save repayment',
+        validate,
+        validateSecondary: validateSettlement,
         secondaryActionLabel: 'Settle remaining balance',
         onSecondaryAction: async (values) => {
+          const validationError = validateSettlement(values);
+          if (validationError) throw new ValidationError(validationError);
           await settleLoan(await openDatabase(), {
             loanId: loan.id,
             accountId: values.accountId ?? '',
-            localDate: values.localDate ? parseDateInput(values.localDate) : currentDate,
+            localDate: parseDateInput(values.localDate),
             note: values.note?.trim() || 'Loan settlement',
           });
         },
@@ -1029,17 +1050,13 @@ export default function App() {
           amount: paiseToRupeeInput(item.amountPaise),
           categoryId: initialCategory ?? '',
           linkedTransactionId: matchingRefund?.id ?? '',
-          accountId:
-            item.accountId ??
-            (item.type === 'expense' && item.paymentMethod === 'credit_card'
-              ? suggestCreditCardAccountId(activeAccounts, item.maskedAccount) ?? ''
-              : undefined) ??
-            (item.type === 'income'
-              ? snapshot.defaultIncomeAccountId
-              : snapshot.defaultExpenseAccountId) ??
-            activeAccounts.find((account) => account.type !== 'credit_card')?.id ??
-            activeAccounts[0]?.id ??
-            '',
+          accountId: item.accountId ?? suggestSmsAccountId(activeAccounts, {
+            type: item.type,
+            paymentMethod: item.paymentMethod,
+            maskedAccount: item.maskedAccount,
+            defaultIncomeAccountId: snapshot.defaultIncomeAccountId,
+            defaultExpenseAccountId: snapshot.defaultExpenseAccountId,
+          }) ?? '',
           paymentMethod: item.paymentMethod ?? 'bank_transfer',
           counterpartyAccountId:
             item.counterpartyAccountId ??
@@ -1061,12 +1078,13 @@ export default function App() {
     if (!snapshot) {
       throw new Error('Your data is still loading');
     }
-    const isCreditCardExpense = item.type === 'expense' && item.paymentMethod === 'credit_card';
-    const accountId = item.accountId ?? (isCreditCardExpense
-      ? suggestCreditCardAccountId(snapshot.accounts, item.maskedAccount)
-      : (item.type === 'income' ? snapshot.defaultIncomeAccountId : snapshot.defaultExpenseAccountId) ??
-        snapshot.accounts.find((account) => !account.isArchived && account.type !== 'credit_card')?.id ??
-        snapshot.accounts.find((account) => !account.isArchived)?.id) ?? null;
+    const accountId = item.accountId ?? suggestSmsAccountId(snapshot.accounts, {
+      type: item.type,
+      paymentMethod: item.paymentMethod,
+      maskedAccount: item.maskedAccount,
+      defaultIncomeAccountId: snapshot.defaultIncomeAccountId,
+      defaultExpenseAccountId: snapshot.defaultExpenseAccountId,
+    });
     const counterpartyAccountId = item.counterpartyAccountId ??
       (item.type === 'credit_card_payment'
         ? suggestCreditCardAccountId(snapshot.accounts, item.maskedAccount)
@@ -2340,7 +2358,15 @@ function FormSheet({
 }) {
   const [values, setValues] = useState<Record<string, string>>(request.initialValues ?? {});
   const [saving, setSaving] = useState(false);
+  const [hasEdited, setHasEdited] = useState(false);
+  const submissionInProgress = useRef(false);
   const selectedType = values.type ?? request.initialValues?.type ?? 'expense';
+  const validationError = request.validate?.(values) ?? null;
+  const secondaryValidationError = request.validateSecondary?.(values) ?? null;
+  const updateValue = (key: string, value: string) => {
+    setHasEdited(true);
+    setValues((current) => ({ ...current, [key]: value }));
+  };
   const visibleFields = request.fields.filter((field) => {
     if (field.key === 'categoryId') return selectedType === 'income' || selectedType === 'expense';
     if (field.key === 'linkedTransactionId') return selectedType === 'refund';
@@ -2374,6 +2400,7 @@ function FormSheet({
     return options;
   };
   const chooseOption = (field: FormField, option: Choice) => {
+    setHasEdited(true);
     setValues((current) => {
       if (field.key !== 'type') return { ...current, [field.key]: option.value };
       const categoryKind = option.value === 'income' ? 'income' : 'expense';
@@ -2395,7 +2422,12 @@ function FormSheet({
     });
   };
   const submit = async () => {
-    if (saving) return;
+    if (saving || submissionInProgress.current) return;
+    if (validationError) {
+      Alert.alert('Check your details', validationError);
+      return;
+    }
+    submissionInProgress.current = true;
     setSaving(true);
     try {
       await request.onSubmit(values);
@@ -2403,11 +2435,17 @@ function FormSheet({
     } catch (cause) {
       Alert.alert('Check your details', cause instanceof Error ? cause.message : 'Please review the form');
     } finally {
+      submissionInProgress.current = false;
       setSaving(false);
     }
   };
   const runSecondaryAction = async () => {
-    if (saving || !request.onSecondaryAction) return;
+    if (saving || submissionInProgress.current || !request.onSecondaryAction) return;
+    if (secondaryValidationError) {
+      Alert.alert('Check your details', secondaryValidationError);
+      return;
+    }
+    submissionInProgress.current = true;
     setSaving(true);
     try {
       await request.onSecondaryAction(values);
@@ -2415,6 +2453,7 @@ function FormSheet({
     } catch (cause) {
       Alert.alert('Could not settle loan', cause instanceof Error ? cause.message : 'Please review the repayment details');
     } finally {
+      submissionInProgress.current = false;
       setSaving(false);
     }
   };
@@ -2461,7 +2500,7 @@ function FormSheet({
                 ) : /date/i.test(field.key) ? (
                   <CalendarDateField
                     value={values[field.key] ?? ''}
-                    onChange={(value) => setValues((current) => ({ ...current, [field.key]: value }))}
+                    onChange={(value) => updateValue(field.key, value)}
                     label={field.placeholder ?? field.label}
                     colors={colors}
                     styles={styles}
@@ -2472,7 +2511,7 @@ function FormSheet({
                     placeholder={field.placeholder}
                     placeholderTextColor={colors.muted}
                     value={values[field.key] ?? ''}
-                    onChangeText={(text) => setValues((current) => ({ ...current, [field.key]: text }))}
+                    onChangeText={(text) => updateValue(field.key, text)}
                     keyboardType={field.keyboardType}
                     multiline={field.multiline}
                     accessibilityLabel={field.label}
@@ -2481,16 +2520,30 @@ function FormSheet({
                 )}
               </View>
             ))}
-            <Button label={saving ? 'Saving…' : request.submitLabel ?? 'Save'} onPress={() => void submit()} disabled={saving} styles={styles} colors={colors} />
+            {hasEdited && validationError ? (
+              <Text style={[styles.smallMuted, { color: colors.danger }]}>{validationError}</Text>
+            ) : null}
+            <Button
+              label={saving ? 'Saving…' : request.submitLabel ?? 'Save'}
+              onPress={() => void submit()}
+              disabled={saving || Boolean(validationError)}
+              styles={styles}
+              colors={colors}
+            />
             {request.secondaryActionLabel && request.onSecondaryAction ? (
-              <Button
-                label={request.secondaryActionLabel}
-                secondary
-                onPress={() => void runSecondaryAction()}
-                disabled={saving}
-                styles={styles}
-                colors={colors}
-              />
+              <>
+                {hasEdited && secondaryValidationError ? (
+                  <Text style={[styles.smallMuted, { color: colors.danger }]}>{secondaryValidationError}</Text>
+                ) : null}
+                <Button
+                  label={request.secondaryActionLabel}
+                  secondary
+                  onPress={() => void runSecondaryAction()}
+                  disabled={saving || Boolean(secondaryValidationError)}
+                  styles={styles}
+                  colors={colors}
+                />
+              </>
             ) : null}
             <Pressable style={styles.cancelButton} onPress={onClose}>
               <Text style={styles.cancelText}>Cancel</Text>

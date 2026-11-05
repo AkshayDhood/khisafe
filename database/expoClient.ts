@@ -4,19 +4,32 @@ import type { DbClient, SqlValue } from './adapter';
 import { migrate } from './migrate';
 import { seedIfEmpty } from './seed';
 import { createResettableInitializer } from './resettableInitializer';
+import { sqliteOperationName, withSerializedSqliteTransaction } from './sqliteTransaction';
 import { serializeSqliteWrite } from './sqliteBusy';
 
 const SQLITE_BUSY_TIMEOUT_MS = 5000;
 
 class ExpoSqliteClient implements DbClient {
-  constructor(private readonly db: SQLite.SQLiteDatabase) {}
+  constructor(
+    private readonly db: SQLite.SQLiteDatabase,
+    private readonly transactionConnection = false,
+  ) {}
 
   async exec(sql: string): Promise<void> {
     await this.db.execAsync(sql);
   }
 
   async run(sql: string, params: SqlValue[] = []): Promise<void> {
-    await this.db.runAsync(sql, params);
+    const execute = async () => {
+      try {
+        await this.db.runAsync(sql, params);
+      } catch (error) {
+        console.error(`[paisa-sqlite] operation=${sqliteOperationName(sql)} result=failure`);
+        throw error;
+      }
+    };
+    if (this.transactionConnection) await execute();
+    else await serializeSqliteWrite(execute);
   }
 
   async get<T>(sql: string, params: SqlValue[] = []): Promise<T | undefined> {
@@ -37,21 +50,20 @@ class ExpoSqliteClient implements DbClient {
   }
 
   async withExclusiveTransaction<T>(fn: (transactionDb: DbClient) => Promise<T>): Promise<T> {
-    return serializeSqliteWrite(async () => {
+    if (Platform.OS === 'web') {
       let result!: T;
-      if (Platform.OS === 'web') {
-        await this.db.withTransactionAsync(async () => {
-          result = await fn(this);
-        });
-      } else {
-        await this.db.withExclusiveTransactionAsync(async (transaction) => {
-          const transactionClient = new ExpoSqliteClient(transaction);
-          await transactionClient.exec(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS};`);
-          result = await fn(transactionClient);
-        });
-      }
+      await this.db.withTransactionAsync(async () => {
+        result = await fn(this);
+      });
       return result;
-    });
+    }
+    return withSerializedSqliteTransaction(async () => {
+      const sqlite = await SQLite.openDatabaseAsync(DATABASE_NAME, { useNewConnection: true });
+      return {
+        db: new ExpoSqliteClient(sqlite, true),
+        close: () => sqlite.closeAsync(),
+      };
+    }, fn, SQLITE_BUSY_TIMEOUT_MS);
   }
 }
 
@@ -59,11 +71,20 @@ export const DATABASE_NAME = 'paisa.db';
 
 const database = createResettableInitializer(async (): Promise<DbClient> => {
   const sqlite = await SQLite.openDatabaseAsync(DATABASE_NAME);
-  const client = new ExpoSqliteClient(sqlite);
-  await client.exec(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS};`);
-  await migrate(client);
-  await seedIfEmpty(client);
-  return client;
+  try {
+    const client = new ExpoSqliteClient(sqlite);
+    await client.exec(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS};`);
+    await migrate(client, Platform.OS !== 'web');
+    await seedIfEmpty(client);
+    return client;
+  } catch (error) {
+    try {
+      await sqlite.closeAsync();
+    } catch {
+      console.error('[paisa-sqlite] stage=initialization_close result=failure');
+    }
+    throw error;
+  }
 });
 
 export function getDatabase(): Promise<DbClient> {

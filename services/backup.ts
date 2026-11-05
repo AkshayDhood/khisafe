@@ -107,19 +107,19 @@ export function parseAndValidateBackup(raw: string): BackupPayload {
 }
 
 export async function restoreBackup(db: DbClient, backup: BackupPayload): Promise<void> {
-  await db.withTransaction(async () => {
-    await db.run('DELETE FROM pending_sms_transactions');
-    await db.run('DELETE FROM loan_repayments');
-    await db.run('DELETE FROM recurring_transactions');
-    await db.run('DELETE FROM monthly_budgets');
-    await db.run('DELETE FROM transactions');
-    await db.run('DELETE FROM loans');
-    await db.run('DELETE FROM categories');
-    await db.run('DELETE FROM accounts');
-    await db.run('DELETE FROM app_settings');
+  await db.withExclusiveTransaction(async (transactionDb) => {
+    await transactionDb.run('DELETE FROM pending_sms_transactions');
+    await transactionDb.run('DELETE FROM loan_repayments');
+    await transactionDb.run('DELETE FROM recurring_transactions');
+    await transactionDb.run('DELETE FROM monthly_budgets');
+    await transactionDb.run('DELETE FROM transactions');
+    await transactionDb.run('DELETE FROM loans');
+    await transactionDb.run('DELETE FROM categories');
+    await transactionDb.run('DELETE FROM accounts');
+    await transactionDb.run('DELETE FROM app_settings');
 
     for (const row of backup.data.accounts) {
-      await db.run(
+      await transactionDb.run(
         `INSERT INTO accounts (id, name, type, opening_balance_paise, credit_limit_paise, is_archived, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         [
@@ -135,7 +135,7 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
       );
     }
     for (const row of backup.data.categories) {
-      await db.run(
+      await transactionDb.run(
         `INSERT INTO categories (id, name, kind, icon, color, is_archived, sort_order, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
@@ -152,7 +152,7 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
       );
     }
     for (const row of backup.data.loans) {
-      await db.run(
+      await transactionDb.run(
         `INSERT INTO loans (id, direction, person_name, principal_paise, local_date, due_date, account_id, notes, created_at, updated_at, is_settled)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
@@ -171,7 +171,7 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
       );
     }
     for (const row of backup.data.transactions) {
-      await db.run(
+      await transactionDb.run(
         `INSERT INTO transactions (
           id, type, amount_paise, category_id, account_id, counterparty_account_id, payment_method,
           local_date, note, merchant, loan_id, linked_transaction_id, created_at, updated_at, local_time
@@ -196,7 +196,7 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
       );
     }
     for (const row of backup.data.loan_repayments) {
-      await db.run(
+      await transactionDb.run(
         `INSERT INTO loan_repayments (id, loan_id, amount_paise, local_date, account_id, note, transaction_id, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         [
@@ -212,14 +212,14 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
       );
     }
     for (const row of backup.data.monthly_budgets) {
-      await db.run(
+      await transactionDb.run(
         `INSERT INTO monthly_budgets (id, category_id, year_month, amount_paise, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?)`,
         [row.id, row.category_id, row.year_month, row.amount_paise, row.created_at, row.updated_at],
       );
     }
     for (const row of backup.data.recurring_transactions) {
-      await db.run(
+      await transactionDb.run(
         `INSERT INTO recurring_transactions (
           id, type, amount_paise, category_id, account_id, payment_method, frequency,
           next_due_date, notes, is_active, last_notified_date, created_at, updated_at
@@ -242,7 +242,7 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
       );
     }
     for (const row of backup.data.app_settings) {
-      await db.run('INSERT INTO app_settings (key, value) VALUES (?, ?)', [row.key, row.value]);
+      await transactionDb.run('INSERT INTO app_settings (key, value) VALUES (?, ?)', [row.key, row.value]);
     }
   });
   await notifyDataChanged();

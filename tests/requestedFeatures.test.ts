@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from '@jest/globals';
 import { createSqlJsClient } from '../database/sqljs';
-import type { DbClient } from '../database/adapter';
+import type { DbClient, SqlValue } from '../database/adapter';
 import { migrate } from '../database/migrate';
 import { seedIfEmpty } from '../database/seed';
 import {
@@ -36,6 +36,12 @@ import { addDays, toLocalDateString, yearMonthOf } from '../domain/dates';
 import { requireNotFutureTransactionDate, ValidationError } from '../domain/validation';
 import type { Account, Category, LedgerTransaction, Loan } from '../domain/types';
 import { parseBankSms } from '../services/smsParser';
+import { withSerializedSqliteTransaction } from '../database/sqliteTransaction';
+import {
+  validateLoanSettlementForm,
+  validateRepaymentForm,
+  validateTransactionForm,
+} from '../domain/formValidation';
 
 describe('requested app improvements', () => {
   let db: DbClient;
@@ -140,13 +146,13 @@ describe('requested app improvements', () => {
     ]);
   });
 
-  it('rejects future income and expense dates but allows today and future non-ledger dates', async () => {
+  it('rejects future dates for all transaction types', async () => {
     const today = toLocalDateString();
     const tomorrow = addDays(today, 1);
     expect(() => requireNotFutureTransactionDate('expense', today, today)).not.toThrow();
     expect(() => requireNotFutureTransactionDate('income', tomorrow, today)).toThrow(ValidationError);
     expect(() => requireNotFutureTransactionDate('expense', tomorrow, today)).toThrow(ValidationError);
-    expect(() => requireNotFutureTransactionDate('transfer', tomorrow, today)).not.toThrow();
+    expect(() => requireNotFutureTransactionDate('transfer', tomorrow, today)).toThrow(ValidationError);
 
     const account = (await listAccounts(db)).find((item) => item.type === 'cash')!;
     const category = (await listCategories(db)).find((item) => item.kind === 'expense')!;
@@ -184,6 +190,86 @@ describe('requested app improvements', () => {
       note: null,
       merchant: null,
     })).rejects.toBeInstanceOf(ValidationError);
+  });
+
+  it('validates required transaction fields and future dates before save', () => {
+    const options = {
+      accounts: [
+        { value: 'cash', type: 'cash' },
+        { value: 'bank', type: 'bank' },
+        { value: 'card', type: 'credit_card' },
+      ],
+      categories: [
+        { value: 'food', type: 'expense' },
+        { value: 'salary', type: 'income' },
+      ],
+      refundableTransactionIds: ['original-expense'],
+      paymentMethods: ['cash', 'upi', 'credit_card'],
+    };
+    const validExpense = {
+      type: 'expense',
+      amount: '12.50',
+      localDate: '02 Nov 2026',
+      categoryId: 'food',
+      accountId: 'cash',
+      paymentMethod: 'cash',
+    };
+    expect(validateTransactionForm(validExpense, options, '2026-11-02')).toBeNull();
+    expect(validateTransactionForm({ ...validExpense, amount: '' }, options, '2026-11-02')).toMatch(/amount/i);
+    expect(validateTransactionForm({ ...validExpense, categoryId: '' }, options, '2026-11-02')).toBe('Choose a category');
+    expect(validateTransactionForm({ ...validExpense, localDate: '03 Nov 2026' }, options, '2026-11-02'))
+      .toMatch(/future/i);
+    expect(validateTransactionForm({
+      ...validExpense,
+      type: 'transfer',
+      counterpartyAccountId: 'cash',
+      categoryId: '',
+    }, options, '2026-11-02')).toBe('Source and destination must be different');
+    expect(validateTransactionForm({
+      ...validExpense,
+      type: 'credit_card_payment',
+      categoryId: '',
+      counterpartyAccountId: 'card',
+    }, options, '2026-11-02')).toBeNull();
+  });
+
+  it('validates repayment balance, account and date before saving or settling', () => {
+    const accountIds = ['cash', 'bank'];
+    const valid = { amount: '25.00', accountId: 'cash', localDate: '02 Nov 2026' };
+    expect(validateRepaymentForm(valid, accountIds, 2500, '2026-11-02')).toBeNull();
+    expect(validateRepaymentForm({ ...valid, amount: '25.01' }, accountIds, 2500, '2026-11-02'))
+      .toBe('Repayment cannot exceed the outstanding balance');
+    expect(validateRepaymentForm({ ...valid, accountId: '' }, accountIds, 2500, '2026-11-02'))
+      .toMatch(/account/i);
+    expect(validateRepaymentForm({ ...valid, localDate: '03 Nov 2026' }, accountIds, 2500, '2026-11-02'))
+      .toMatch(/future/i);
+    expect(validateLoanSettlementForm({ accountId: 'cash', localDate: '02 Nov 2026' }, accountIds, '2026-11-02'))
+      .toBeNull();
+    expect(validateLoanSettlementForm({ accountId: '', localDate: '02 Nov 2026' }, accountIds, '2026-11-02'))
+      .toMatch(/account/i);
+  });
+
+  it('checks journal mode during initialization, not inside write transactions', async () => {
+    const journalQueries: string[] = [];
+    const get = db.get.bind(db);
+    db.get = async <T>(sql: string, params: SqlValue[] = []) => {
+      if (/^PRAGMA journal_mode/i.test(sql)) {
+        journalQueries.push(sql);
+        return { journal_mode: 'wal' } as T;
+      }
+      return get<T>(sql, params);
+    };
+    try {
+      await migrate(db, true);
+      await withSerializedSqliteTransaction(
+        async () => ({ db, close: async () => undefined }),
+        async () => undefined,
+        5000,
+      );
+      expect(journalQueries).toEqual(['PRAGMA journal_mode']);
+    } finally {
+      db.get = get;
+    }
   });
 
   it('builds one time-only notification schedule per active loan due date and deduplicates settled loans', async () => {
@@ -388,6 +474,19 @@ describe('requested app improvements', () => {
       'Rs.500.00 paid for credit card bill on 29-09-26',
       '2026-09-29',
     )).toMatchObject({ type: 'credit_card_payment', amountPaise: 50000 });
+    for (const wording of [
+      'Paid Rs.500.00 using CREDIT CARD on 29-09-26',
+      'Paid Rs.500.00 using Credit Card UPI on 29-09-26',
+      'Paid Rs.500.00 using credit card on 29-09-26',
+    ]) {
+      expect(parseBankSms('VM-BANK', wording, '2026-09-29')?.paymentMethod).toBe('credit_card');
+    }
+    expect(parseBankSms('VM-BANK', 'Paid Rs.500.00 using DEBIT CARD', '2026-09-29')?.paymentMethod).toBe('debit_card');
+    expect(parseBankSms('VM-BANK', 'Paid Rs.500.00 by UPI', '2026-09-29')?.paymentMethod).toBe('upi');
+    for (const rail of ['NEFT', 'IMPS', 'RTGS', 'bank transfer']) {
+      expect(parseBankSms('VM-BANK', `Paid Rs.500.00 using ${rail}`, '2026-09-29')?.paymentMethod)
+        .toBe('bank_transfer');
+    }
     const uncertain = parseBankSms('VM-KOTAKB', 'Bank transaction amount Rs.25.00', '2026-09-29');
     expect(uncertain).toMatchObject({ type: 'expense', confidence: expect.any(Number) });
     expect(uncertain!.confidence).toBeLessThan(75);
