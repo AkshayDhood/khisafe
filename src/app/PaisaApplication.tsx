@@ -59,6 +59,7 @@ import {
 } from '../../database/repositories';
 import type { DbClient } from '../../database/adapter';
 import { getDatabase as openDatabase } from '../../database/expoClient';
+import { isSqliteBusyError } from '../../database/sqliteBusy';
 import {
   budgetProgress,
   categoryExpenseTotals,
@@ -251,8 +252,10 @@ export default function App() {
         Alert.alert('Cannot delete loan', cause.message);
       } else if (cause instanceof ValidationError) {
         Alert.alert('Please check the details', cause.message);
+      } else if (isSqliteBusyError(cause)) {
+        Alert.alert('Could not update safely', 'The local database is busy. Please try again.');
       } else {
-        Alert.alert('Could not save', 'Please try again.');
+        Alert.alert('Could not update safely', 'The transaction could not be deleted or changed. No partial update was saved.');
       }
       return false;
     }
@@ -1398,7 +1401,7 @@ export default function App() {
           </Card>
         )}
 
-        {(snapshot.budgets.length > 0 || shouldShowOverallBudget(snapshot.overallMonthlyBudgetPaise)) && <Card styles={styles}>
+        <Card styles={styles}>
           <SectionHeading title="Monthly Budget" actionLabel="Edit budget" onAction={addBudget} styles={styles} />
           {shouldShowOverallBudget(snapshot.overallMonthlyBudgetPaise) && (
             <OverallBudgetRow
@@ -1443,7 +1446,7 @@ export default function App() {
               <Text style={styles.sectionAction}>{showAllBudgets ? 'Show less' : 'See all budgets'}</Text>
             </Pressable>
           )}
-        </Card>}
+        </Card>
 
         <Card styles={styles}>
           <SectionHeading title="Spending by category" actionLabel={topCategories.length > 3 ? (showAllCategories ? 'Show less' : 'See all') : undefined} onAction={() => setShowAllCategories((shown) => !shown)} styles={styles} />
@@ -2522,7 +2525,7 @@ function OverallBudgetRow({
   styles: ReturnType<typeof makeStyles>;
   colors: Palette;
 }) {
-  const percentUsed = Math.round((spentPaise * 100) / amountPaise);
+  const percentUsed = Math.round((spentPaise * 100) / (amountPaise || 1));
   const exceeded = spentPaise > amountPaise;
   const remainingPaise = Math.max(0, amountPaise - spentPaise);
 

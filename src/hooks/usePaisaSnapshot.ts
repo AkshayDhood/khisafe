@@ -110,7 +110,9 @@ export function usePaisaSnapshot() {
     let active = true;
     let updating = false;
     const refreshPendingSms = async () => {
-      if (Platform.OS !== 'web' && AppState.currentState !== 'active') return;
+      // Native SMS writes do not pass through the JS database notification
+      // registry. Query once per refresh interval so foreground inserts are
+      // observed even when the app is open.
       if (updating) return;
       updating = true;
       try {

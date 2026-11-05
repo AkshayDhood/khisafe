@@ -2,7 +2,7 @@ import { paiseToRupeeInput } from './money';
 import type { MonthlyBudget } from './types';
 
 export function shouldShowOverallBudget(amountPaise: number | null): boolean {
-  return amountPaise != null && amountPaise > 0;
+  return amountPaise != null;
 }
 
 export function monthlyBudgetPreview(

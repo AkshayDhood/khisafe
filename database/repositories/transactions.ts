@@ -269,7 +269,7 @@ async function validateCategory(
 }
 
 export async function deleteTransaction(db: DbClient, id: string): Promise<void> {
-  await withSqliteBusyRetry(() => db.withExclusiveTransaction(async (transactionDb) => {
+  await db.withExclusiveTransaction(async (transactionDb) => {
     const existing = await getTransaction(transactionDb, id);
     if (!existing) {
       return;
@@ -283,7 +283,18 @@ export async function deleteTransaction(db: DbClient, id: string): Promise<void>
       throw new ValidationError('Delete loans from the Loans tab');
     }
     assertCanDeleteTransaction(existing, all, loans);
+    // pending_sms_transactions can reference either the pending review or the
+    // confirmed ledger row. Detach those links before deleting the ledger row
+    // so foreign keys cannot leave a partially deleted or constrained state.
+    await transactionDb.run(
+      'UPDATE pending_sms_transactions SET linked_transaction_id = NULL WHERE linked_transaction_id = ?',
+      [id],
+    );
+    await transactionDb.run(
+      'UPDATE pending_sms_transactions SET transaction_id = NULL WHERE transaction_id = ?',
+      [id],
+    );
     await transactionDb.run('DELETE FROM transactions WHERE id = ?', [id]);
-  }));
+  });
   await notifyDataChanged();
 }

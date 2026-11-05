@@ -76,7 +76,7 @@ describe('requested app improvements', () => {
 
     expect(monthlyBudgetFormValues(budgets, null)['budget:travel']).toBe('2000.00');
     expect(shouldShowOverallBudget(null)).toBe(false);
-    expect(shouldShowOverallBudget(0)).toBe(false);
+    expect(shouldShowOverallBudget(0)).toBe(true);
     expect(shouldShowOverallBudget(1)).toBe(true);
   });
 
@@ -153,7 +153,7 @@ describe('requested app improvements', () => {
         { categoryId: second.id, amountPaise: null },
       ],
     });
-    expect(await getOverallMonthlyBudget(db, '2026-02')).toBeNull();
+    expect(await getOverallMonthlyBudget(db, '2026-02')).toBe(0);
     expect(await listBudgets(db, '2026-02')).toMatchObject([
       { categoryId: first.id, amountPaise: 300000 },
     ]);

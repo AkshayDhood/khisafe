@@ -54,6 +54,14 @@ export function incomeExpenseTotals(transactions: LedgerTransaction[], range?: D
   };
 }
 
+export function monthlyBalance(
+  transactions: LedgerTransaction[],
+  yearMonth: string,
+): number {
+  const { start, end } = monthBounds(yearMonth);
+  return incomeExpenseTotals(transactions, { start, end }).netPaise;
+}
+
 export function categoryExpenseTotals(
   transactions: LedgerTransaction[],
   range?: DateRange,

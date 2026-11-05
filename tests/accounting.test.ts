@@ -6,6 +6,7 @@ import {
   incomeExpenseTotals,
   loanOutstanding,
   repaymentsWithRemainingBalance,
+  monthlyBalance,
 } from '../domain/accounting';
 import { createSqlJsClient } from '../database/sqljs';
 import type { DbClient } from '../database/adapter';
@@ -39,6 +40,25 @@ describe('financial accounting', () => {
     db = await createSqlJsClient();
     await migrate(db);
     await seedIfEmpty(db);
+  });
+
+  it('returns a negative monthly balance when expenses exceed income', async () => {
+    const accounts = await listAccounts(db);
+    const categories = await listCategories(db);
+    const cash = accounts.find((item) => item.type === 'cash')!;
+    const food = categories.find((item) => item.kind === 'expense')!;
+    await createTransaction(db, {
+      type: 'expense',
+      amountPaise: 34000,
+      categoryId: food.id,
+      accountId: cash.id,
+      counterpartyAccountId: null,
+      paymentMethod: 'cash',
+      localDate: '2026-11-05',
+      note: null,
+      merchant: null,
+    });
+    expect(monthlyBalance(await listTransactions(db), '2026-11')).toBe(-34000);
   });
 
   it('keeps transfers, loan principal and card bill payments out of income and expense totals', async () => {
@@ -329,8 +349,19 @@ describe('financial accounting', () => {
       merchant: 'Synthetic test',
     });
     expect(incomeExpenseTotals(await listTransactions(db)).expensePaise).toBe(parseRupeeInput('42'));
+    await db.run(
+      `INSERT INTO pending_sms_transactions (
+        id, fingerprint, suggested_type, amount_paise, local_date, confidence,
+        status, transaction_id, created_at, updated_at
+      ) VALUES (?, ?, 'expense', ?, '2026-02-14', 100, 'confirmed', ?, ?, ?)`,
+      ['pending-linked', 'delete-linked-fingerprint', 4200, transaction.id, '2026-02-14T00:00:00.000Z', '2026-02-14T00:00:00.000Z'],
+    );
     await deleteTransaction(db, transaction.id);
     expect(await listTransactions(db)).toHaveLength(0);
+    expect(await db.get<{ transaction_id: string | null }>(
+      'SELECT transaction_id FROM pending_sms_transactions WHERE id = ?',
+      ['pending-linked'],
+    )).toEqual({ transaction_id: null });
     expect(incomeExpenseTotals(await listTransactions(db)).expensePaise).toBe(0);
   });
 
@@ -431,12 +462,12 @@ describe('financial accounting', () => {
   });
 
   it('stores and reads an overall monthly budget cap', async () => {
-    expect(await getOverallMonthlyBudget(db, '2026-02')).toBeNull();
+    expect(await getOverallMonthlyBudget(db, '2026-02')).toBe(0);
     await upsertOverallMonthlyBudget(db, {
       yearMonth: '2026-02',
       amountPaise: parseRupeeInput('25000'),
     });
     expect(await getOverallMonthlyBudget(db, '2026-02')).toBe(parseRupeeInput('25000'));
-    expect(await getOverallMonthlyBudget(db, '2026-03')).toBeNull();
+    expect(await getOverallMonthlyBudget(db, '2026-03')).toBe(0);
   });
 });
