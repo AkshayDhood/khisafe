@@ -127,7 +127,7 @@ class BankSmsReceiver : BroadcastReceiver() {
           writeDb.rawQuery("PRAGMA busy_timeout=5000", null).use { it.moveToFirst() }
           stage("database_configure", true)
           writeStage = "transaction_begin"
-          writeDb.beginTransaction()
+          writeDb.beginTransactionNonExclusive()
           try {
             if (context.checkSelfPermission(Manifest.permission.RECEIVE_SMS) != PackageManager.PERMISSION_GRANTED) {
               stage("permission_recheck", false, "permission_denied")
@@ -337,7 +337,7 @@ class BankSmsReceiver : BroadcastReceiver() {
     try {
       SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
         db.rawQuery("PRAGMA busy_timeout=5000", null).use { it.moveToFirst() }
-        db.beginTransaction()
+        db.beginTransactionNonExclusive()
         try {
           listOf(
             "sms_last_received_at" to receivedAt.toString(),

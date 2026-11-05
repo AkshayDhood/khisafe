@@ -4,8 +4,8 @@ import type { DbClient, SqlValue } from './adapter';
 import { migrate } from './migrate';
 import { seedIfEmpty } from './seed';
 import { createResettableInitializer } from './resettableInitializer';
-import { sqliteOperationName, withSerializedSqliteTransaction } from './sqliteTransaction';
-import { serializeSqliteWrite } from './sqliteBusy';
+import { sqliteOperationName } from './sqliteTransaction';
+import { serializeSqliteWrite, withSqliteBusyRetry } from './sqliteBusy';
 
 const SQLITE_BUSY_TIMEOUT_MS = 5000;
 
@@ -57,13 +57,32 @@ class ExpoSqliteClient implements DbClient {
       });
       return result;
     }
-    return withSerializedSqliteTransaction(async () => {
-      const sqlite = await SQLite.openDatabaseAsync(DATABASE_NAME, { useNewConnection: true });
-      return {
-        db: new ExpoSqliteClient(sqlite, true),
-        close: () => sqlite.closeAsync(),
-      };
-    }, fn, SQLITE_BUSY_TIMEOUT_MS);
+    return serializeSqliteWrite(() => withSqliteBusyRetry(async () => {
+      let transactionStarted = false;
+      let stage = 'begin_immediate';
+      try {
+        await this.db.execAsync(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS};`);
+        await this.db.execAsync('BEGIN IMMEDIATE');
+        transactionStarted = true;
+        stage = 'transaction_body';
+        const result = await fn(new ExpoSqliteClient(this.db, true));
+        stage = 'commit';
+        await this.db.execAsync('COMMIT');
+        transactionStarted = false;
+        return result;
+      } catch (error) {
+        console.error(`[paisa-sqlite] stage=${stage} result=failure`);
+        if (transactionStarted) {
+          try {
+            await this.db.execAsync('ROLLBACK');
+            transactionStarted = false;
+          } catch (rollbackError) {
+            console.error('[paisa-sqlite] stage=rollback result=failure');
+          }
+        }
+        throw error;
+      }
+    }));
   }
 }
 

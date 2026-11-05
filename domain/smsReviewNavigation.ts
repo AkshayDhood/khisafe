@@ -21,3 +21,5 @@ export function resolvePendingSmsReviewTarget<T extends { id: string }>(
 export function shouldBlockForLoading(isLoading: boolean, hasSnapshot: boolean): boolean {
   return isLoading && !hasSnapshot;
 }
+
+export const PENDING_SMS_REFRESH_INTERVAL_MS = 1000;

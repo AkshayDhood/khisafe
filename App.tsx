@@ -102,7 +102,13 @@ import { ICON_IDS } from './domain/icons';
 import { parseRupeeInput, paiseToRupeeInput } from './domain/money';
 import { monthlyBudgetFormValues, monthlyBudgetPreview, shouldShowOverallBudget } from './domain/budgetPresentation';
 import { shouldShowLoadingFeedback } from './domain/loadingState';
-import { pendingSmsReviewCount, pendingSmsReviewsChanged, resolvePendingSmsReviewTarget, shouldBlockForLoading } from './domain/smsReviewNavigation';
+import {
+  PENDING_SMS_REFRESH_INTERVAL_MS,
+  pendingSmsReviewCount,
+  pendingSmsReviewsChanged,
+  resolvePendingSmsReviewTarget,
+  shouldBlockForLoading,
+} from './domain/smsReviewNavigation';
 import { getTransactionDefaults } from './domain/transactionDefaults';
 import { suggestSmsAccountId } from './domain/smsAccountSuggestion';
 import type {
@@ -330,10 +336,18 @@ export default function App() {
   }, [refresh]);
 
   useEffect(() => {
-    if ((!showSmsReview && pathname !== '/settings') || Platform.OS !== 'android') return;
+    if (Platform.OS === 'web') return;
+    const timer = setInterval(() => {
+      if (AppState.currentState === 'active') void refresh();
+    }, PENDING_SMS_REFRESH_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, [refresh]);
+
+  useEffect(() => {
     let active = true;
     let updating = false;
     const refreshPendingSms = async () => {
+      if (Platform.OS !== 'web' && AppState.currentState !== 'active') return;
       if (updating) return;
       updating = true;
       try {
@@ -345,7 +359,9 @@ export default function App() {
             : Promise.resolve(null),
         ]);
         if (active) {
-          setSmsPermissionGranted(await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECEIVE_SMS));
+          if (Platform.OS === 'android') {
+            setSmsPermissionGranted(await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECEIVE_SMS));
+          }
           setSnapshot((current) => {
             if (!current) return current;
             const pendingChanged = pending !== null &&
@@ -375,7 +391,7 @@ export default function App() {
       }
     };
     void refreshPendingSms();
-    const timer = setInterval(() => void refreshPendingSms(), 5000);
+    const timer = setInterval(() => void refreshPendingSms(), PENDING_SMS_REFRESH_INTERVAL_MS);
     return () => {
       active = false;
       clearInterval(timer);
