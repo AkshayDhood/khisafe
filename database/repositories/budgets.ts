@@ -61,16 +61,16 @@ export async function saveMonthlyBudget(
   for (const budget of input.categoryBudgets) {
     if (budget.amountPaise != null) requirePositivePaise(budget.amountPaise);
   }
-  await db.withTransaction(async () => {
+  await db.withExclusiveTransaction(async (transactionDb) => {
     const timestamp = nowIso();
     for (const budget of input.categoryBudgets) {
       if (budget.amountPaise == null) {
-        await db.run(
+        await transactionDb.run(
           'DELETE FROM monthly_budgets WHERE category_id = ? AND year_month = ?',
           [budget.categoryId, input.yearMonth],
         );
       } else {
-        await db.run(
+        await transactionDb.run(
           `INSERT INTO monthly_budgets (id, category_id, year_month, amount_paise, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?)
            ON CONFLICT(category_id, year_month) DO UPDATE SET
@@ -80,9 +80,9 @@ export async function saveMonthlyBudget(
       }
     }
     if (input.overallAmountPaise == null) {
-      await db.run('DELETE FROM app_settings WHERE key = ?', [`overall_monthly_budget_${input.yearMonth}`]);
+      await transactionDb.run('DELETE FROM app_settings WHERE key = ?', [`overall_monthly_budget_${input.yearMonth}`]);
     } else {
-      await db.run(
+      await transactionDb.run(
         `INSERT INTO app_settings (key, value) VALUES (?, ?)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
         [`overall_monthly_budget_${input.yearMonth}`, String(input.overallAmountPaise)],

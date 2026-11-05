@@ -104,6 +104,7 @@ import { monthlyBudgetFormValues, monthlyBudgetPreview, shouldShowOverallBudget 
 import { shouldShowLoadingFeedback } from './domain/loadingState';
 import { pendingSmsReviewCount, pendingSmsReviewsChanged, resolvePendingSmsReviewTarget, shouldBlockForLoading } from './domain/smsReviewNavigation';
 import { getTransactionDefaults } from './domain/transactionDefaults';
+import { suggestCreditCardAccountId } from './domain/smsAccountSuggestion';
 import type {
   Account,
   AccountType,
@@ -635,6 +636,7 @@ export default function App() {
           { key: 'paymentMethod', label: 'Payment method', options: PAYMENT_OPTIONS },
           { key: 'localDate', label: 'Date (DD MMM YYYY)', placeholder: formatDisplayDate(toLocalDateString()) },
           { key: 'localTime', label: 'Time (HH:mm)', placeholder: new Date().toTimeString().slice(0, 5) },
+          { key: 'merchant', label: 'Merchant / payee', placeholder: 'Optional' },
           { key: 'note', label: 'Note (optional)', placeholder: 'Add a note', multiline: true },
         ],
         async (values) => {
@@ -651,7 +653,7 @@ export default function App() {
             localDate: values.localDate ? parseDateInput(values.localDate) : toLocalDateString(),
             localTime: values.localTime?.trim() || null,
             note: values.note?.trim() || null,
-            merchant: transaction?.merchant ?? null,
+            merchant: values.merchant?.trim() || null,
             ...((transaction?.type ?? values.type) === 'refund'
               ? { linkedTransactionId: values.linkedTransactionId || transaction?.linkedTransactionId || null }
               : {}),
@@ -680,6 +682,7 @@ export default function App() {
                   paymentMethod: transaction.paymentMethod ?? 'cash',
                   localDate: formatDisplayDate(transaction.localDate),
                   localTime: transaction.localTime ?? '',
+                  merchant: transaction.merchant ?? '',
                   note: transaction.note ?? '',
                 }
               : {
@@ -692,6 +695,7 @@ export default function App() {
                   paymentMethod: defaults.paymentMethod,
                   localDate: formatDisplayDate(toLocalDateString()),
                   localTime: new Date().toTimeString().slice(0, 5),
+                  merchant: '',
                   note: '',
                 }),
           },
@@ -1028,7 +1032,7 @@ export default function App() {
           accountId:
             item.accountId ??
             (item.type === 'expense' && item.paymentMethod === 'credit_card'
-              ? activeAccounts.find((account) => account.type === 'credit_card')?.id
+              ? suggestCreditCardAccountId(activeAccounts, item.maskedAccount) ?? ''
               : undefined) ??
             (item.type === 'income'
               ? snapshot.defaultIncomeAccountId
@@ -1040,7 +1044,7 @@ export default function App() {
           counterpartyAccountId:
             item.counterpartyAccountId ??
             (item.type === 'credit_card_payment'
-              ? activeAccounts.find((account) => account.type === 'credit_card')?.id
+              ? suggestCreditCardAccountId(activeAccounts, item.maskedAccount) ?? ''
               : item.type === 'transfer'
                 ? activeAccounts.find((account) => account.type !== 'credit_card' && account.id !== item.accountId)?.id
                 : undefined) ??
@@ -1057,15 +1061,15 @@ export default function App() {
     if (!snapshot) {
       throw new Error('Your data is still loading');
     }
-    const accountId =
-      item.accountId ??
-      (item.type === 'income' ? snapshot.defaultIncomeAccountId : snapshot.defaultExpenseAccountId) ??
-      snapshot.accounts.find((account) => !account.isArchived && account.type !== 'credit_card')?.id ??
-      snapshot.accounts.find((account) => !account.isArchived)?.id ??
-      null;
+    const isCreditCardExpense = item.type === 'expense' && item.paymentMethod === 'credit_card';
+    const accountId = item.accountId ?? (isCreditCardExpense
+      ? suggestCreditCardAccountId(snapshot.accounts, item.maskedAccount)
+      : (item.type === 'income' ? snapshot.defaultIncomeAccountId : snapshot.defaultExpenseAccountId) ??
+        snapshot.accounts.find((account) => !account.isArchived && account.type !== 'credit_card')?.id ??
+        snapshot.accounts.find((account) => !account.isArchived)?.id) ?? null;
     const counterpartyAccountId = item.counterpartyAccountId ??
       (item.type === 'credit_card_payment'
-        ? snapshot.accounts.find((account) => !account.isArchived && account.type === 'credit_card')?.id
+        ? suggestCreditCardAccountId(snapshot.accounts, item.maskedAccount)
         : item.type === 'transfer'
           ? snapshot.accounts.find((account) => !account.isArchived && account.type !== 'credit_card' && account.id !== accountId)?.id
           : null) ?? null;
@@ -1481,6 +1485,7 @@ export default function App() {
                 <Text numberOfLines={1} style={styles.smallMuted}>
                   {formatDisplayDate(item.localDate)} · {account?.name ?? labelForType(item.type)}
                   {item.localTime ? ` · ${item.localTime}` : ''}
+                  {item.merchant && item.merchant !== category?.name ? ` · ${item.merchant}` : ''}
                   {item.note ? ` · ${item.note}` : ''}
                 </Text>
               </View>

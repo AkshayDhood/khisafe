@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
 
 import type { DbClient, SqlValue } from './adapter';
+import { serializeSqliteWrite } from './sqliteBusy';
 
 type SqlJsDatabase = {
   exec: (sql: string) => void;
@@ -67,7 +68,7 @@ export class SqlJsClient implements DbClient {
   }
 
   async withExclusiveTransaction<T>(fn: (transactionDb: DbClient) => Promise<T>): Promise<T> {
-    return this.withTransaction(() => fn(this));
+    return serializeSqliteWrite(() => this.withTransaction(() => fn(this)));
   }
 }
 

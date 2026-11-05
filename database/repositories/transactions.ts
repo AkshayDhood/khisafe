@@ -9,6 +9,7 @@ import { ValidationError, assertCanDeleteTransaction, validateTransactionInput }
 import type { DbClient } from '../adapter';
 import { mapTransaction, type TransactionRow } from '../mappers';
 import { notifyDataChanged } from '../notify';
+import { withSqliteBusyRetry } from '../sqliteBusy';
 import { listAccounts } from './accounts';
 import { listLoans } from './loansRead';
 
@@ -98,7 +99,9 @@ export type UpsertTransactionInput = {
 };
 
 export async function createTransaction(db: DbClient, input: UpsertTransactionInput): Promise<LedgerTransaction> {
-  const created = await db.withTransaction(async () => insertTransaction(db, input));
+  const created = await withSqliteBusyRetry(() =>
+    db.withExclusiveTransaction((transactionDb) => insertTransaction(transactionDb, input)),
+  );
   await notifyDataChanged();
   return created;
 }
@@ -169,8 +172,8 @@ export async function insertTransaction(db: DbClient, input: UpsertTransactionIn
 }
 
 export async function updateTransaction(db: DbClient, id: string, input: UpsertTransactionInput): Promise<void> {
-  await db.withTransaction(async () => {
-    const existing = await getTransaction(db, id);
+  await withSqliteBusyRetry(() => db.withExclusiveTransaction(async (transactionDb) => {
+    const existing = await getTransaction(transactionDb, id);
     if (!existing) {
       throw new ValidationError('Transaction not found');
     }
@@ -180,11 +183,11 @@ export async function updateTransaction(db: DbClient, id: string, input: UpsertT
     if (existing.type === 'loan_given' || existing.type === 'loan_received' || existing.type === 'loan_repayment') {
       throw new ValidationError('Edit this record from the Loans tab');
     }
-    const accounts = await listAccounts(db, true);
+    const accounts = await listAccounts(transactionDb, true);
     const linkedTransactionId = input.linkedTransactionId ?? existing.linkedTransactionId;
     const refundOriginal =
       existing.type === 'refund' && linkedTransactionId
-        ? await getTransaction(db, linkedTransactionId)
+        ? await getTransaction(transactionDb, linkedTransactionId)
         : undefined;
     if (existing.type === 'refund' && (!refundOriginal || refundOriginal.type !== 'expense')) {
       throw new ValidationError('Refunds can only be applied to expenses');
@@ -199,15 +202,15 @@ export async function updateTransaction(db: DbClient, id: string, input: UpsertT
       linkedTransactionId,
       accounts,
     });
-    await validateCategory(db, input.type, categoryId, categoryId === existing.categoryId);
+    await validateCategory(transactionDb, input.type, categoryId, categoryId === existing.categoryId);
     if (existing.type === 'expense') {
-      const all = await listTransactions(db);
+      const all = await listTransactions(transactionDb);
       if (remainingRefundable(existing, all) < 0 || refundsAgainstOriginal(existing, all) > input.amountPaise) {
         throw new ValidationError('Expense cannot be reduced below its refunded amount');
       }
     }
     if (existing.type === 'refund' && refundOriginal) {
-      const all = await listTransactions(db);
+      const all = await listTransactions(transactionDb);
       if (remainingRefundable(refundOriginal, all, existing.id) < input.amountPaise) {
         throw new ValidationError('Refund cannot exceed the original expense');
       }
@@ -216,7 +219,7 @@ export async function updateTransaction(db: DbClient, id: string, input: UpsertT
       input.type === 'expense' && accounts.find((item) => item.id === input.accountId)?.type === 'credit_card'
         ? 'credit_card'
         : input.paymentMethod;
-    await db.run(
+    await transactionDb.run(
       `UPDATE transactions SET
         amount_paise = ?, category_id = ?, account_id = ?, counterparty_account_id = ?, payment_method = ?,
         local_date = ?, note = ?, merchant = ?, linked_transaction_id = ?, updated_at = ?, local_time = ?
@@ -236,7 +239,7 @@ export async function updateTransaction(db: DbClient, id: string, input: UpsertT
         id,
       ],
     );
-  });
+  }));
   await notifyDataChanged();
 }
 
@@ -266,13 +269,13 @@ async function validateCategory(
 }
 
 export async function deleteTransaction(db: DbClient, id: string): Promise<void> {
-  await db.withTransaction(async () => {
-    const existing = await getTransaction(db, id);
+  await withSqliteBusyRetry(() => db.withExclusiveTransaction(async (transactionDb) => {
+    const existing = await getTransaction(transactionDb, id);
     if (!existing) {
       return;
     }
-    const all = await listTransactions(db);
-    const loans = await listLoans(db);
+    const all = await listTransactions(transactionDb);
+    const loans = await listLoans(transactionDb);
     if (existing.type === 'loan_repayment') {
       throw new ValidationError('Delete repayments from the loan screen');
     }
@@ -280,7 +283,7 @@ export async function deleteTransaction(db: DbClient, id: string): Promise<void>
       throw new ValidationError('Delete loans from the Loans tab');
     }
     assertCanDeleteTransaction(existing, all, loans);
-    await db.run('DELETE FROM transactions WHERE id = ?', [id]);
-  });
+    await transactionDb.run('DELETE FROM transactions WHERE id = ?', [id]);
+  }));
   await notifyDataChanged();
 }

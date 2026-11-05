@@ -51,8 +51,8 @@ export async function createLoan(
     updatedAt: timestamp,
   };
 
-  await db.withTransaction(async () => {
-    await db.run(
+  await db.withExclusiveTransaction(async (transactionDb) => {
+    await transactionDb.run(
       `INSERT INTO loans (
         id, direction, person_name, principal_paise, local_date, due_date, account_id, notes, created_at, updated_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -70,7 +70,7 @@ export async function createLoan(
       ],
     );
     await insertTransaction(
-      db,
+      transactionDb,
       {
         type: input.direction === 'lent' ? 'loan_given' : 'loan_received',
         amountPaise: input.principalPaise,
@@ -102,7 +102,9 @@ export async function addRepayment(
 ): Promise<LoanRepayment> {
   requirePositivePaise(input.amountPaise);
   requireLocalDate(input.localDate);
-  const repayment = await db.withTransaction(() => createRepaymentInTransaction(db, input));
+  const repayment = await db.withExclusiveTransaction((transactionDb) =>
+    createRepaymentInTransaction(transactionDb, input),
+  );
   await notifyDataChanged();
   return repayment;
 }
@@ -112,15 +114,15 @@ export async function settleLoan(
   input: { loanId: string; localDate: string; accountId: string; note?: string | null },
 ): Promise<LoanRepayment | null> {
   requireLocalDate(input.localDate);
-  const repayment = await db.withTransaction(async () => {
-    const loan = await getLoan(db, input.loanId);
+  const repayment = await db.withExclusiveTransaction(async (transactionDb) => {
+    const loan = await getLoan(transactionDb, input.loanId);
     if (!loan) throw new ValidationError('Loan not found');
-    const outstanding = loanOutstanding(loan, await listRepayments(db, loan.id));
+    const outstanding = loanOutstanding(loan, await listRepayments(transactionDb, loan.id));
     if (outstanding <= 0) {
-      await db.run('UPDATE loans SET is_settled = 1, updated_at = ? WHERE id = ?', [nowIso(), loan.id]);
+      await transactionDb.run('UPDATE loans SET is_settled = 1, updated_at = ? WHERE id = ?', [nowIso(), loan.id]);
       return null;
     }
-    return createRepaymentInTransaction(db, {
+    return createRepaymentInTransaction(transactionDb, {
       loanId: loan.id,
       amountPaise: outstanding,
       localDate: input.localDate,
@@ -192,17 +194,17 @@ async function createRepaymentInTransaction(
 }
 
 export async function deleteRepayment(db: DbClient, id: string): Promise<void> {
-  await db.withTransaction(async () => {
-    const row = await db.get<LoanRepaymentRow>('SELECT * FROM loan_repayments WHERE id = ?', [id]);
+  await db.withExclusiveTransaction(async (transactionDb) => {
+    const row = await transactionDb.get<LoanRepaymentRow>('SELECT * FROM loan_repayments WHERE id = ?', [id]);
     if (!row) {
       return;
     }
-    await db.run('DELETE FROM loan_repayments WHERE id = ?', [id]);
-    await db.run('DELETE FROM transactions WHERE id = ?', [row.transaction_id]);
-    const loan = await getLoan(db, row.loan_id);
+    await transactionDb.run('DELETE FROM loan_repayments WHERE id = ?', [id]);
+    await transactionDb.run('DELETE FROM transactions WHERE id = ?', [row.transaction_id]);
+    const loan = await getLoan(transactionDb, row.loan_id);
     if (loan) {
-      const settled = loanOutstanding(loan, await listRepayments(db, loan.id)) <= 0;
-      await db.run('UPDATE loans SET is_settled = ?, updated_at = ? WHERE id = ?', [
+      const settled = loanOutstanding(loan, await listRepayments(transactionDb, loan.id)) <= 0;
+      await transactionDb.run('UPDATE loans SET is_settled = ?, updated_at = ? WHERE id = ?', [
         settled ? 1 : 0,
         nowIso(),
         loan.id,
@@ -213,25 +215,25 @@ export async function deleteRepayment(db: DbClient, id: string): Promise<void> {
 }
 
 export async function deleteLoan(db: DbClient, id: string): Promise<void> {
-  await db.withTransaction(async () => {
-    const repayments = await listRepayments(db, id);
+  await db.withExclusiveTransaction(async (transactionDb) => {
+    const repayments = await listRepayments(transactionDb, id);
     if (repayments.length > 0) {
       throw new ValidationError('Delete repayments before deleting this loan');
     }
-    await db.run('DELETE FROM transactions WHERE loan_id = ?', [id]);
-    await db.run('DELETE FROM loans WHERE id = ?', [id]);
+    await transactionDb.run('DELETE FROM transactions WHERE loan_id = ?', [id]);
+    await transactionDb.run('DELETE FROM loans WHERE id = ?', [id]);
   });
   await notifyDataChanged();
 }
 
 export async function setLoanSettled(db: DbClient, id: string, settled: boolean): Promise<void> {
-  await db.withTransaction(async () => {
-    const loan = await getLoan(db, id);
+  await db.withExclusiveTransaction(async (transactionDb) => {
+    const loan = await getLoan(transactionDb, id);
     if (!loan) throw new ValidationError('Loan not found');
-    if (settled && loanOutstanding(loan, await listRepayments(db, loan.id)) > 0) {
+    if (settled && loanOutstanding(loan, await listRepayments(transactionDb, loan.id)) > 0) {
       throw new ValidationError('Record the remaining repayment before settling this loan');
     }
-    await db.run('UPDATE loans SET is_settled = ?, updated_at = ? WHERE id = ?', [
+    await transactionDb.run('UPDATE loans SET is_settled = ?, updated_at = ? WHERE id = ?', [
       settled ? 1 : 0,
       nowIso(),
       id,

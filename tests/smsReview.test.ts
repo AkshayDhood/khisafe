@@ -15,7 +15,7 @@ import {
   type ParsedSmsTransaction,
 } from '../database/repositories/smsReview';
 import { setSmsDetectionEnabled, getAppSettings } from '../database/repositories/settings';
-import { createTransaction, listTransactions } from '../database/repositories/transactions';
+import { createTransaction, listTransactions, updateTransaction } from '../database/repositories/transactions';
 import { listAccounts } from '../database/repositories/accounts';
 import { listCategories } from '../database/repositories/categories';
 import { ValidationError } from '../domain/validation';
@@ -23,6 +23,8 @@ import { createBackup, restoreBackup } from '../services/backup';
 import { MIGRATION_001 } from '../database/migrations/001_initial';
 import { MIGRATION_004 } from '../database/migrations/004_sms_review';
 import { MIGRATION_007 } from '../database/migrations/007_sms_review_details';
+import { suggestCreditCardAccountId } from '../domain/smsAccountSuggestion';
+import { serializeSqliteWrite } from '../database/sqliteBusy';
 
 describe('local SMS transaction review', () => {
   let db: DbClient;
@@ -31,6 +33,20 @@ describe('local SMS transaction review', () => {
     db = await createSqlJsClient();
     await migrate(db);
     await seedIfEmpty(db);
+  });
+
+  it('serializes independent SQLite writers across clients', async () => {
+    let activeWriters = 0;
+    let maximumConcurrentWriters = 0;
+    await Promise.all(Array.from({ length: 5 }, () =>
+      serializeSqliteWrite(async () => {
+        activeWriters += 1;
+        maximumConcurrentWriters = Math.max(maximumConcurrentWriters, activeWriters);
+        await Promise.resolve();
+        activeWriters -= 1;
+      }),
+    ));
+    expect(maximumConcurrentWriters).toBe(1);
   });
 
   it('is opt-in and stores only parsed metadata for review', async () => {
@@ -205,6 +221,80 @@ describe('local SMS transaction review', () => {
         ),
       ).rejects.toThrow();
     }
+  });
+
+  it('serializes normal transaction writes with SMS acceptance and retains merchant and notes', async () => {
+    await setSmsDetectionEnabled(db, true);
+    const accounts = await listAccounts(db);
+    const categories = await listCategories(db);
+    const account = accounts.find((item) => item.type === 'bank')!;
+    const category = categories.find((item) => item.kind === 'expense')!;
+    await storeParsedSmsTransaction(db, candidate({ fingerprint: 'concurrent-sms-write' }));
+    const [pending] = await listPendingSmsTransactions(db);
+    const normalTransaction = createTransaction(db, {
+      type: 'expense',
+      amountPaise: parseRupeeInput('10'),
+      categoryId: category.id,
+      accountId: account.id,
+      counterpartyAccountId: null,
+      paymentMethod: 'upi',
+      localDate: '2026-10-12',
+      note: 'Keep this note',
+      merchant: 'Normal payee',
+    });
+    const smsAcceptance = confirmPendingSmsTransaction(db, pending.id, {
+      type: 'expense',
+      amountPaise: pending.amountPaise,
+      localDate: pending.localDate,
+      localTime: pending.localTime,
+      merchant: 'SMS payee',
+      paymentMethod: 'upi',
+      categoryId: category.id,
+      accountId: account.id,
+      counterpartyAccountId: null,
+      linkedTransactionId: null,
+    });
+    await Promise.all([normalTransaction, smsAcceptance]);
+
+    let transactions = await listTransactions(db);
+    expect(transactions).toHaveLength(2);
+    const normal = transactions.find((item) => item.merchant === 'Normal payee')!;
+    expect(normal.note).toBe('Keep this note');
+    await updateTransaction(db, normal.id, {
+      type: 'expense',
+      amountPaise: normal.amountPaise,
+      categoryId: category.id,
+      accountId: account.id,
+      counterpartyAccountId: null,
+      paymentMethod: 'upi',
+      localDate: normal.localDate,
+      localTime: normal.localTime,
+      note: normal.note,
+      merchant: normal.merchant,
+    });
+    transactions = await listTransactions(db);
+    expect(transactions.find((item) => item.id === normal.id)).toMatchObject({
+      merchant: 'Normal payee',
+      note: 'Keep this note',
+    });
+    expect(transactions.find((item) => item.merchant === 'SMS payee')).toMatchObject({
+      merchant: 'SMS payee',
+      note: null,
+    });
+  });
+
+  it('suggests a uniquely matched credit card and leaves ambiguous cards unselected', () => {
+    const cards = [
+      { id: 'card-1', name: 'Main Card 1234', type: 'credit_card' as const, isArchived: false },
+      { id: 'card-2', name: 'Travel Card 5678', type: 'credit_card' as const, isArchived: false },
+    ];
+    expect(suggestCreditCardAccountId(cards, 'XXXX5678')).toBe('card-2');
+    expect(suggestCreditCardAccountId(cards, null)).toBeNull();
+    expect(suggestCreditCardAccountId([
+      cards[0],
+      { ...cards[1], name: 'Second Card 1234' },
+    ], 'XXXX1234')).toBeNull();
+    expect(suggestCreditCardAccountId([cards[0]], null)).toBe('card-1');
   });
 
   it('serializes concurrent acceptance of different pending items without losing either', async () => {

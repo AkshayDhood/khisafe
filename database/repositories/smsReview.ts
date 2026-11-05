@@ -4,8 +4,8 @@ import type { PaymentMethod, TransactionType } from '../../domain/types';
 import { ValidationError, requireLocalDate, requirePositivePaise } from '../../domain/validation';
 import type { DbClient } from '../adapter';
 import { notifyDataChanged } from '../notify';
-import { insertTransaction } from './transactions';
 import { withSqliteBusyRetry } from '../sqliteBusy';
+import { insertTransaction } from './transactions';
 
 export type SmsTransactionType = Exclude<TransactionType, 'loan_given' | 'loan_received' | 'loan_repayment'>;
 
@@ -115,7 +115,8 @@ export async function storeParsedSmsTransaction(
   if (!Number.isInteger(parsed.confidence) || parsed.confidence < 0 || parsed.confidence > 100) {
     throw new ValidationError('SMS confidence must be between 0 and 100');
   }
-  await db.run(
+  await withSqliteBusyRetry(() => db.withExclusiveTransaction(async (transactionDb) => {
+    await transactionDb.run(
     `INSERT INTO pending_sms_transactions (
       id, fingerprint, reference_id, masked_account, suggested_type, amount_paise,
       local_date, local_time, merchant, payment_method, confidence, category_id, account_id,
@@ -140,7 +141,8 @@ export async function storeParsedSmsTransaction(
       nowIso(),
       nowIso(),
     ],
-  );
+    );
+  }));
   await notifyDataChanged();
 }
 

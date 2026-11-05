@@ -4,6 +4,7 @@ import type { DbClient, SqlValue } from './adapter';
 import { migrate } from './migrate';
 import { seedIfEmpty } from './seed';
 import { createResettableInitializer } from './resettableInitializer';
+import { serializeSqliteWrite } from './sqliteBusy';
 
 const SQLITE_BUSY_TIMEOUT_MS = 5000;
 
@@ -36,19 +37,21 @@ class ExpoSqliteClient implements DbClient {
   }
 
   async withExclusiveTransaction<T>(fn: (transactionDb: DbClient) => Promise<T>): Promise<T> {
-    let result: T | undefined;
-    if (Platform.OS === 'web') {
-      await this.db.withTransactionAsync(async () => {
-        result = await fn(this);
-      });
-    } else {
-      await this.db.withExclusiveTransactionAsync(async (transaction) => {
-        const transactionClient = new ExpoSqliteClient(transaction);
-        await transactionClient.exec(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS};`);
-        result = await fn(transactionClient);
-      });
-    }
-    return result as T;
+    return serializeSqliteWrite(async () => {
+      let result!: T;
+      if (Platform.OS === 'web') {
+        await this.db.withTransactionAsync(async () => {
+          result = await fn(this);
+        });
+      } else {
+        await this.db.withExclusiveTransactionAsync(async (transaction) => {
+          const transactionClient = new ExpoSqliteClient(transaction);
+          await transactionClient.exec(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS};`);
+          result = await fn(transactionClient);
+        });
+      }
+      return result;
+    });
   }
 }
 

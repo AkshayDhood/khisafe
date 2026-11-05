@@ -157,15 +157,15 @@ export async function recordRecurringOccurrence(
   localDate: string,
 ): Promise<void> {
   requireLocalDate(localDate);
-  await db.withTransaction(async () => {
-    const item = await getRecurring(db, id);
+  await db.withExclusiveTransaction(async (transactionDb) => {
+    const item = await getRecurring(transactionDb, id);
     if (!item || !item.isActive) {
       throw new ValidationError('Recurring reminder is no longer active');
     }
     if (item.nextDueDate > localDate) {
       throw new ValidationError('This recurring transaction is not due yet');
     }
-    await insertTransaction(db, {
+    await insertTransaction(transactionDb, {
       type: item.type,
       amountPaise: item.amountPaise,
       categoryId: item.categoryId,
@@ -176,7 +176,7 @@ export async function recordRecurringOccurrence(
       note: item.notes,
       merchant: null,
     });
-    await db.run(
+    await transactionDb.run(
       'UPDATE recurring_transactions SET next_due_date = ?, updated_at = ? WHERE id = ?',
       [advanceDueDate(item.nextDueDate, item.frequency), nowIso(), id],
     );
