@@ -1,4 +1,4 @@
-const PAISE_PER_RUPEE = 100;
+export const PAISE_PER_RUPEE = 100;
 
 export function assertPaise(value: number): number {
   if (!Number.isSafeInteger(value)) {
