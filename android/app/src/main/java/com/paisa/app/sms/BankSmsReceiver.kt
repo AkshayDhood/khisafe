@@ -163,6 +163,12 @@ class BankSmsReceiver : BroadcastReceiver() {
               put("amount_paise", parsed.amountPaise)
               put("local_date", parsed.localDate)
               put("local_time", parsed.localTime)
+              put(
+                "transaction_datetime",
+                "${parsed.localDate}T${parsed.localTime?.takeIf { it.isNotBlank() }?.let { time ->
+                  if (time.length == 5) "$time:00" else time
+                } ?: "00:00:00"}",
+              )
               put("merchant", parsed.merchant)
               put("payment_method", parsed.paymentMethod)
               put("confidence", parsed.confidence)

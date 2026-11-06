@@ -1,4 +1,4 @@
-import { nowIso, safeLocalDate } from '../../domain/dates';
+import { nowIso, safeLocalDate, transactionDatetime } from '../../domain/dates';
 import { createId } from '../../domain/ids';
 import type { PaymentMethod, TransactionType } from '../../domain/types';
 import { ValidationError, requireLocalDate, requirePositivePaise } from '../../domain/validation';
@@ -119,9 +119,9 @@ export async function storeParsedSmsTransaction(
     await transactionDb.run(
     `INSERT INTO pending_sms_transactions (
       id, fingerprint, reference_id, masked_account, suggested_type, amount_paise,
-      local_date, local_time, merchant, payment_method, confidence, category_id, account_id,
+      local_date, local_time, transaction_datetime, merchant, payment_method, confidence, category_id, account_id,
       counterparty_account_id, status, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
     ON CONFLICT(fingerprint) DO NOTHING`,
     [
       createId(),
@@ -132,6 +132,7 @@ export async function storeParsedSmsTransaction(
       parsed.amountPaise,
       parsed.localDate,
       parsed.localTime,
+      transactionDatetime(parsed.localDate, parsed.localTime),
       parsed.merchant,
       parsed.paymentMethod,
       parsed.confidence,
@@ -149,8 +150,10 @@ export async function storeParsedSmsTransaction(
 export async function listPendingSmsTransactions(db: DbClient): Promise<PendingSmsTransaction[]> {
   const rows = await db.all<PendingSmsRow>(
     `SELECT * FROM pending_sms_transactions
-     WHERE status = 'pending' ORDER BY local_date DESC, created_at DESC`,
+     WHERE status = 'pending' 
+     ORDER BY created_at DESC`,
   );
+
   return rows.map(mapPendingSms);
 }
 
@@ -166,7 +169,7 @@ export async function updatePendingSmsTransaction(
     await transactionDb.run(
       `UPDATE pending_sms_transactions SET
         suggested_type = ?, amount_paise = ?, local_date = ?, merchant = ?,
-        local_time = ?, payment_method = ?, category_id = ?, account_id = ?, counterparty_account_id = ?,
+        local_time = ?, transaction_datetime = ?, payment_method = ?, category_id = ?, account_id = ?, counterparty_account_id = ?,
         linked_transaction_id = ?, updated_at = ?
        WHERE id = ? AND status = 'pending'`,
       [
@@ -175,6 +178,7 @@ export async function updatePendingSmsTransaction(
         input.localDate,
         input.merchant,
         input.localTime,
+        transactionDatetime(input.localDate, input.localTime),
         input.paymentMethod,
         input.categoryId,
         input.accountId,

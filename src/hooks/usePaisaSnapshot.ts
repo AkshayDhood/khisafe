@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { AppState, PermissionsAndroid, Platform } from 'react-native';
-import { getDatabase as openDatabase } from '../../database/expoClient';
+import { getDatabase as openDatabase, resetDatabaseConnection } from '../../database/expoClient';
 import { onDataChanged as subscribeToData } from '../../database/notify';
 import {
   getAppSettings,
@@ -91,11 +91,7 @@ export function usePaisaSnapshot() {
     }
   }, []);
 
-  const refreshCoordinatorRef = useRef<ReturnType<typeof createPendingSmsRefreshCoordinator> | null>(null);
-  if (!refreshCoordinatorRef.current) {
-    refreshCoordinatorRef.current = createPendingSmsRefreshCoordinator(refresh);
-  }
-  const refreshCoordinator = refreshCoordinatorRef.current;
+  const [refreshCoordinator] = useState(() => createPendingSmsRefreshCoordinator(refresh));
 
   useEffect(() => {
     void Promise.resolve().then(() => refreshCoordinator.request());
@@ -111,15 +107,15 @@ export function usePaisaSnapshot() {
   }, [refreshCoordinator]);
 
   useEffect(() => {
-    let active = true;
-    const subscription = subscribeToPendingSmsChanges(() => {
-      if (active) void refreshCoordinator.request();
+    const subscription = subscribeToPendingSmsChanges(async () => {
+      await resetDatabaseConnection()
+      void refreshCoordinator.request();
     });
     return () => {
-      active = false;
       subscription.remove();
     };
   }, [refreshCoordinator]);
+
 
   useEffect(() => {
     if (!busy) {

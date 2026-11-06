@@ -166,3 +166,46 @@ export function parseDateInput(value: string): string {
 export function nowIso(): string {
   return new Date().toISOString();
 }
+
+export function normalizeLocalTime(value: string | null | undefined, fallback = '00:00'): string | null {
+  if (!value?.trim()) return null;
+  const match = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(value.trim());
+  if (!match) throw new Error('Enter a valid time in HH:mm format');
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours > 23 || minutes > 59) throw new Error('Enter a valid time in HH:mm format');
+  const seconds = match[3] ? Number(match[3]) : 0;
+  if (seconds > 59) throw new Error('Enter a valid time in HH:mm format');
+  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+}
+
+export function formatLocalTime12(value: string | null | undefined): string {
+  if (!value) return '';
+  try {
+    const normalized = normalizeLocalTime(value);
+    if (!normalized) return '';
+    const [hourText, minuteText] = normalized.split(':');
+    const hour = Number(hourText);
+    const suffix = hour >= 12 ? 'PM' : 'AM';
+    const displayHour = hour % 12 || 12;
+    return `${String(displayHour).padStart(2, '0')}:${minuteText} ${suffix}`;
+  } catch {
+    return '';
+  }
+}
+
+export function parseLocalTime12(value: string): string {
+  const match = /^(\d{1,2}):(\d{2})\s*(AM|PM)$/i.exec(value.trim());
+  if (!match) throw new Error('Enter a time such as 02:30 PM');
+  let hour = Number(match[1]);
+  const minute = Number(match[2]);
+  if (hour < 1 || hour > 12 || minute > 59) throw new Error('Enter a valid 12-hour time');
+  const suffix = match[3].toUpperCase();
+  if (suffix === 'AM') hour = hour === 12 ? 0 : hour;
+  else hour = hour === 12 ? 12 : hour + 12;
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+}
+
+export function transactionDatetime(localDate: string, localTime: string | null | undefined): string {
+  return `${localDate}T${normalizeLocalTime(localTime) ?? '00:00:00'}`;
+}

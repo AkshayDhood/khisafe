@@ -8,6 +8,7 @@ import { MIGRATION_005 } from './migrations/005_loan_settlement';
 import { MIGRATION_006 } from './migrations/006_auto_settle_repaid_loans';
 import { MIGRATION_007 } from './migrations/007_sms_review_details';
 import { MIGRATION_008 } from './migrations/008_list_order_indexes';
+import { MIGRATION_009 } from './migrations/009_transaction_datetime';
 
 const MIGRATIONS: { version: number; sql: string }[] = [
   { version: 1, sql: MIGRATION_001 },
@@ -18,6 +19,7 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   { version: 6, sql: MIGRATION_006 },
   { version: 7, sql: MIGRATION_007 },
   { version: 8, sql: MIGRATION_008 },
+  { version: 9, sql: MIGRATION_009 },
 ];
 
 export async function migrate(db: DbClient, requireWal = false): Promise<void> {

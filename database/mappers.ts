@@ -47,6 +47,7 @@ export type TransactionRow = {
   payment_method: PaymentMethod | null;
   local_date: string;
   local_time?: string | null;
+  transaction_datetime?: string | null;
   note: string | null;
   merchant: string | null;
   loan_id: string | null;
@@ -143,6 +144,7 @@ export function mapTransaction(row: TransactionRow): LedgerTransaction {
     paymentMethod: row.payment_method,
     localDate: row.local_date,
     localTime: row.local_time ?? null,
+    transactionDatetime: row.transaction_datetime ?? null,
     note: row.note,
     merchant: row.merchant,
     loanId: row.loan_id,

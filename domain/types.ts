@@ -68,6 +68,7 @@ export type LedgerTransaction = {
   paymentMethod: PaymentMethod | null;
   localDate: string;
   localTime?: string | null;
+  transactionDatetime?: string | null;
   note: string | null;
   merchant: string | null;
   loanId: string | null;

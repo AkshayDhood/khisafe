@@ -2,7 +2,7 @@ import {
   refundsAgainstOriginal,
   remainingRefundable,
 } from '../../domain/accounting';
-import { nowIso } from '../../domain/dates';
+import { nowIso, transactionDatetime } from '../../domain/dates';
 import { createId } from '../../domain/ids';
 import type { LedgerTransaction, PaymentMethod, TransactionType } from '../../domain/types';
 import { ValidationError, assertCanDeleteTransaction, validateTransactionInput } from '../../domain/validation';
@@ -73,7 +73,9 @@ export async function listTransactions(db: DbClient, filters: TransactionFilters
   }
 
   const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
-  const order = filters.sort === 'oldest' ? 'local_date ASC, created_at ASC' : 'local_date DESC, created_at DESC';
+  const order = filters.sort === 'oldest'
+    ? 'COALESCE(transaction_datetime, local_date || \'T00:00:00\') ASC, created_at ASC'
+    : 'COALESCE(transaction_datetime, local_date || \'T00:00:00\') DESC, created_at DESC';
   const rows = await db.all<TransactionRow>(`SELECT * FROM transactions ${where} ORDER BY ${order}`, params);
   return rows.map(mapTransaction);
 }
@@ -137,6 +139,7 @@ export async function insertTransaction(db: DbClient, input: UpsertTransactionIn
     }
   }
   const timestamp = nowIso();
+  const canonicalDatetime = transactionDatetime(input.localDate, input.localTime);
   const paymentMethod =
     input.type === 'expense' && accounts.find((item) => item.id === input.accountId)?.type === 'credit_card'
       ? 'credit_card'
@@ -144,8 +147,8 @@ export async function insertTransaction(db: DbClient, input: UpsertTransactionIn
   await db.run(
     `INSERT INTO transactions (
       id, type, amount_paise, category_id, account_id, counterparty_account_id, payment_method,
-      local_date, note, merchant, loan_id, linked_transaction_id, created_at, updated_at, local_time
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      local_date, note, merchant, loan_id, linked_transaction_id, created_at, updated_at, local_time, transaction_datetime
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       id,
       input.type,
@@ -162,6 +165,7 @@ export async function insertTransaction(db: DbClient, input: UpsertTransactionIn
       timestamp,
       timestamp,
       input.localTime ?? null,
+      canonicalDatetime,
     ],
   );
   const created = await getTransaction(db, id);
@@ -222,7 +226,8 @@ export async function updateTransaction(db: DbClient, id: string, input: UpsertT
     await transactionDb.run(
       `UPDATE transactions SET
         amount_paise = ?, category_id = ?, account_id = ?, counterparty_account_id = ?, payment_method = ?,
-        local_date = ?, note = ?, merchant = ?, linked_transaction_id = ?, updated_at = ?, local_time = ?
+        local_date = ?, note = ?, merchant = ?, linked_transaction_id = ?, updated_at = ?, local_time = ?,
+        transaction_datetime = ?
        WHERE id = ?`,
       [
         input.amountPaise,
@@ -236,6 +241,7 @@ export async function updateTransaction(db: DbClient, id: string, input: UpsertT
         linkedTransactionId,
         nowIso(),
         input.localTime ?? null,
+        transactionDatetime(input.localDate, input.localTime),
         id,
       ],
     );

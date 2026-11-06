@@ -1,5 +1,13 @@
 import { describe, expect, it } from '@jest/globals';
-import { formatDisplayDate, parseDateInput, parseLocalDate, safeLocalDate } from '../domain/dates';
+import {
+  formatDisplayDate,
+  formatLocalTime12,
+  parseDateInput,
+  parseLocalDate,
+  parseLocalTime12,
+  safeLocalDate,
+  transactionDatetime,
+} from '../domain/dates';
 
 describe('transaction date input', () => {
   it.each([
@@ -19,5 +27,15 @@ describe('transaction date input', () => {
     expect(safeLocalDate('not-a-date', '2026-09-29')).toBe('2026-09-29');
     expect(() => parseLocalDate('2026-02-29')).toThrow('Invalid local date');
     expect(() => parseDateInput('31 02 2026')).toThrow('Invalid local date');
+  });
+
+  it('combines local date and 12-hour time into a canonical sortable datetime', () => {
+    expect(parseLocalTime12('12:30 AM')).toBe('00:30');
+    expect(parseLocalTime12('02:30 PM')).toBe('14:30');
+    expect(formatLocalTime12('00:05')).toBe('12:05 AM');
+    expect(formatLocalTime12('23:59')).toBe('11:59 PM');
+    expect(transactionDatetime('2026-11-06', '14:30')).toBe('2026-11-06T14:30:00');
+    expect(() => parseLocalTime12('13:30 PM')).toThrow();
+    expect(() => parseLocalTime12('11:70 AM')).toThrow();
   });
 });

@@ -77,7 +77,9 @@ import {
   endOfMonth,
   endOfYear,
   formatDisplayDate,
+  formatLocalTime12,
   parseDateInput,
+  parseLocalTime12,
   parseLocalDate,
   safeLocalDate,
   addMonths,
@@ -2214,6 +2216,7 @@ function FormSheet({
   };
   const visibleFields = request.fields.filter((field) => {
     if (field.key === 'categoryId') return selectedType === 'income' || selectedType === 'expense';
+    if (field.key === 'localTime') return false;
     if (field.key === 'linkedTransactionId') return selectedType === 'refund';
     if (field.key === 'counterpartyAccountId') return selectedType === 'transfer' || selectedType === 'credit_card_payment';
     if (field.key === 'paymentMethod') return selectedType === 'income' || selectedType === 'expense' || selectedType === 'refund';
@@ -2343,13 +2346,24 @@ function FormSheet({
                     ))}
                   </ScrollView>
                 ) : /date/i.test(field.key) ? (
-                  <CalendarDateField
-                    value={values[field.key] ?? ''}
-                    onChange={(value) => updateValue(field.key, value)}
-                    label={field.placeholder ?? field.label}
-                    colors={colors}
-                    styles={styles}
-                  />
+                  field.key === 'localDate' ? (
+                    <TransactionDateTimeField
+                      date={values.localDate ?? ''}
+                      time={values.localTime ?? ''}
+                      onDateChange={(value) => updateValue('localDate', value)}
+                      onTimeChange={(value) => updateValue('localTime', value)}
+                      colors={colors}
+                      styles={styles}
+                    />
+                  ) : (
+                    <CalendarDateField
+                      value={values[field.key] ?? ''}
+                      onChange={(value) => updateValue(field.key, value)}
+                      label={field.placeholder ?? field.label}
+                      colors={colors}
+                      styles={styles}
+                    />
+                  )
                 ) : (
                   <TextInput
                     style={[styles.textInput, field.multiline && styles.multilineInput]}
@@ -2397,6 +2411,72 @@ function FormSheet({
         </View>
       </KeyboardAvoidingView>
     </Modal>
+  );
+}
+
+function TransactionDateTimeField({
+  date,
+  time,
+  onDateChange,
+  onTimeChange,
+  colors,
+  styles,
+}: {
+  date: string;
+  time: string;
+  onDateChange: (value: string) => void;
+  onTimeChange: (value: string) => void;
+  colors: Palette;
+  styles: ReturnType<typeof makeStyles>;
+}) {
+  const [timeText, setTimeText] = useState(formatLocalTime12(time) || '12:00 AM');
+  const [timeError, setTimeError] = useState(false);
+
+  const commitTime = () => {
+    try {
+      const normalized = parseLocalTime12(timeText);
+      setTimeError(false);
+      setTimeText(formatLocalTime12(normalized));
+      onTimeChange(normalized);
+    } catch {
+      setTimeError(true);
+      setTimeText(formatLocalTime12(time) || '12:00 AM');
+    }
+  };
+
+  return (
+    <View>
+      <View style={styles.dateTimeFieldRow}>
+        <View style={styles.dateTimeDateField}>
+          <CalendarDateField
+            value={date}
+            onChange={onDateChange}
+            label="Select date"
+            allowClear={false}
+            colors={colors}
+            styles={styles}
+          />
+        </View>
+        <View style={[styles.dateTimeTimeField, timeError && styles.dateTimeTimeFieldError]}>
+          <MaterialCommunityIcons name="clock-outline" size={18} color={colors.accent} />
+          <TextInput
+            value={timeText}
+            onChangeText={(value) => {
+              setTimeError(false);
+              setTimeText(value.toUpperCase());
+            }}
+            onBlur={commitTime}
+            onSubmitEditing={commitTime}
+            autoCapitalize="characters"
+            accessibilityLabel="Transaction time"
+            placeholder="02:30 PM"
+            placeholderTextColor={colors.muted}
+            style={styles.dateTimeTimeInput}
+          />
+        </View>
+      </View>
+      {timeError ? <Text style={[styles.errorText, { marginTop: 6 }]}>Enter a valid 12-hour time such as 02:30 PM.</Text> : null}
+    </View>
   );
 }
 
@@ -2466,10 +2546,8 @@ function CalendarDateField({
               </Pressable>
               <Text style={styles.rowTitle}>{new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numeric' }).format(monthStart)}</Text>
               <Pressable
-                style={[styles.iconButton, month >= today.slice(0, 7) && styles.calendarDisabledControl]}
+                style={styles.iconButton}
                 accessibilityLabel="Next month"
-                accessibilityState={{ disabled: month >= today.slice(0, 7) }}
-                disabled={month >= today.slice(0, 7)}
                 onPress={() => setMonth(toLocalDateString(new Date(year, monthIndex + 1, 1)).slice(0, 7))}
               >
                 <MaterialCommunityIcons name="chevron-right" size={24} color={colors.text} />
@@ -2483,21 +2561,19 @@ function CalendarDateField({
                 if (day === null) return <View key={`empty-${index}`} style={styles.calendarDayCell} />;
                 const date = toLocalDateString(new Date(year, monthIndex, day));
                 const selected = date === selectedDate;
-                const future = date > today;
                 return (
                   <Pressable
                     key={date}
                     accessibilityRole="button"
                     accessibilityLabel={formatDisplayDate(date)}
-                    accessibilityState={{ selected, disabled: future }}
-                    disabled={future}
-                    style={[styles.calendarDayCell, selected && styles.calendarSelectedDay, future && styles.calendarDisabledDay]}
+                    accessibilityState={{ selected }}
+                    style={[styles.calendarDayCell, selected && styles.calendarSelectedDay, date === today && !selected && styles.calendarTodayDay]}
                     onPress={() => {
                       onChange(formatDisplayDate(date));
                       setVisible(false);
                     }}
                   >
-                    <Text style={[styles.calendarDayText, selected && styles.calendarSelectedDayText, future && styles.calendarDisabledDayText]}>{day}</Text>
+                    <Text style={[styles.calendarDayText, selected && styles.calendarSelectedDayText]}>{day}</Text>
                   </Pressable>
                 );
               })}
@@ -2682,6 +2758,11 @@ function makeStyles(c: Palette) {
     datePickerButton: { flex: 1, minWidth: 0, height: 40, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 10 },
     datePickerText: { flex: 1, color: c.text, fontSize: 11, fontWeight: '600' },
     dateClearButton: { width: 30, height: 40, alignItems: 'center', justifyContent: 'center' },
+    dateTimeFieldRow: { flexDirection: 'row', alignItems: 'stretch', gap: 8 },
+    dateTimeDateField: { flex: 1.15, minWidth: 0 },
+    dateTimeTimeField: { flex: 0.85, minWidth: 112, minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, borderRadius: 12, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface },
+    dateTimeTimeFieldError: { borderColor: c.danger },
+    dateTimeTimeInput: { flex: 1, minWidth: 0, height: 40, color: c.text, fontSize: 12, fontWeight: '700', textAlign: 'center' },
     calendarBackdrop: { flex: 1, justifyContent: 'center', padding: 22, backgroundColor: '#00000066' },
     calendarCard: { backgroundColor: c.surface, borderRadius: 20, padding: 16, borderWidth: 1, borderColor: c.border },
     calendarGrid: { flexDirection: 'row', flexWrap: 'wrap', marginTop: 10 },
@@ -2693,6 +2774,7 @@ function makeStyles(c: Palette) {
     calendarDisabledControl: { opacity: 0.35 },
     calendarSelectedDay: { backgroundColor: c.accent },
     calendarSelectedDayText: { color: '#FFFFFF', fontWeight: '800' },
+    calendarTodayDay: { borderWidth: 1, borderColor: c.accent },
     loanCard: { gap: 12, borderTopWidth: StyleSheet.hairlineWidth, borderColor: c.border, paddingTop: 13, paddingBottom: 5 },
     repaymentHistory: { paddingTop: 4 },
     repaymentRow: { flexDirection: 'row', alignItems: 'center', gap: 8, borderTopWidth: StyleSheet.hairlineWidth, borderColor: c.border, paddingVertical: 5 },

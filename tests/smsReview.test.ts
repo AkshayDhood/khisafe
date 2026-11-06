@@ -716,6 +716,13 @@ describe('local SMS transaction review', () => {
     expect((await getAppSettings(db)).smsDetectionEnabled).toBe(false);
   });
 
+  it('adds canonical transaction datetime columns and backfills existing rows', async () => {
+    const transactionColumns = await db.all<{ name: string }>('PRAGMA table_info(transactions)');
+    const pendingColumns = await db.all<{ name: string }>('PRAGMA table_info(pending_sms_transactions)');
+    expect(transactionColumns.map((column) => column.name)).toContain('transaction_datetime');
+    expect(pendingColumns.map((column) => column.name)).toContain('transaction_datetime');
+  });
+
   it('migrates pending review and ledger tables to include time and corrected classifications', async () => {
     const pendingColumns = await db.all<{ name: string }>('PRAGMA table_info(pending_sms_transactions)');
     const transactionColumns = await db.all<{ name: string }>('PRAGMA table_info(transactions)');

@@ -3,7 +3,6 @@ import { Platform } from 'react-native';
 import type { DbClient, SqlValue } from './adapter';
 import { migrate } from './migrate';
 import { seedIfEmpty } from './seed';
-import { createResettableInitializer } from './resettableInitializer';
 import { sqliteOperationName } from './sqliteTransaction';
 import { serializeSqliteWrite, withSqliteBusyRetry } from './sqliteBusy';
 import { ValidationError } from '../domain/validation';
@@ -14,10 +13,15 @@ class ExpoSqliteClient implements DbClient {
   constructor(
     private readonly db: SQLite.SQLiteDatabase,
     private readonly transactionConnection = false,
+    private readonly queueOperations = true,
   ) {}
 
   async exec(sql: string): Promise<void> {
-    await this.db.execAsync(sql);
+    const execute = async () => {
+      await this.db.execAsync(sql);
+    };
+    if (!this.queueOperations || this.transactionConnection) await execute();
+    else await serializeSqliteWrite(execute);
   }
 
   async run(sql: string, params: SqlValue[] = []): Promise<void> {
@@ -29,17 +33,23 @@ class ExpoSqliteClient implements DbClient {
         throw error;
       }
     };
-    if (this.transactionConnection) await execute();
+    if (this.transactionConnection || !this.queueOperations) await execute();
     else await serializeSqliteWrite(execute);
   }
 
   async get<T>(sql: string, params: SqlValue[] = []): Promise<T | undefined> {
-    const row = await this.db.getFirstAsync<T>(sql, params);
-    return row ?? undefined;
+    const execute = async () => {
+      const row = await this.db.getFirstAsync<T>(sql, params);
+      return row ?? undefined;
+    };
+    if (this.transactionConnection || !this.queueOperations) return execute();
+    return serializeSqliteWrite(execute);
   }
 
   async all<T>(sql: string, params: SqlValue[] = []): Promise<T[]> {
-    return this.db.getAllAsync<T>(sql, params);
+    const execute = () => this.db.getAllAsync<T>(sql, params);
+    if (this.transactionConnection || !this.queueOperations) return execute();
+    return serializeSqliteWrite(execute);
   }
 
   async withTransaction<T>(fn: () => Promise<T>): Promise<T> {
@@ -91,13 +101,17 @@ class ExpoSqliteClient implements DbClient {
 
 export const DATABASE_NAME = 'paisa.db';
 
-const database = createResettableInitializer(async (): Promise<DbClient> => {
+let activeConnection: SQLite.SQLiteDatabase | null = null;
+let activeDatabase: Promise<DbClient> | null = null;
+
+async function openDatabaseConnection(): Promise<DbClient> {
   const sqlite = await SQLite.openDatabaseAsync(DATABASE_NAME);
   try {
     const client = new ExpoSqliteClient(sqlite);
     await client.exec(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS};`);
     await migrate(client, Platform.OS !== 'web');
     await seedIfEmpty(client);
+    activeConnection = sqlite;
     return client;
   } catch (error) {
     try {
@@ -107,8 +121,32 @@ const database = createResettableInitializer(async (): Promise<DbClient> => {
     }
     throw error;
   }
-});
+}
 
 export function getDatabase(): Promise<DbClient> {
-  return database.get();
+  if (!activeDatabase) {
+    let attempt: Promise<DbClient>;
+    attempt = openDatabaseConnection().catch((cause) => {
+      if (activeDatabase === attempt) activeDatabase = null;
+      throw cause;
+    });
+    activeDatabase = attempt;
+  }
+  return activeDatabase;
+}
+
+export async function resetDatabaseConnection(): Promise<null> {
+  return serializeSqliteWrite(async () => {
+    const oldConnection = activeConnection;
+    activeConnection = null;
+    activeDatabase = null;
+    if (oldConnection) {
+      try {
+        await oldConnection.closeAsync();
+      } catch {
+        console.error('[paisa-sqlite] stage=connection_close result=failure');
+      }
+    }
+    return null;
+  });
 }
