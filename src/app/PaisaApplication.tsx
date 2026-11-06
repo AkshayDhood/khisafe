@@ -981,7 +981,7 @@ export default function App() {
         <Pressable style={styles.headerIcon} onPress={() => router.back()} accessibilityLabel="Back to settings">
           <MaterialCommunityIcons name="arrow-left" size={22} color={colors.text} />
         </Pressable>
-        <Text style={styles.pageTitle}>Bank SMS review</Text>
+        <Text style={styles.pageTitle}>Bank SMS Review</Text>
       </View>
       <ScrollView contentContainerStyle={styles.content}>
         <Text style={styles.bodyText}>

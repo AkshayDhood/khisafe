@@ -32,7 +32,14 @@ import { parseRupeeInput } from '../domain/money';
 import { monthlyBudgetFormValues, monthlyBudgetPreview, shouldShowOverallBudget } from '../domain/budgetPresentation';
 import { isSqliteBusyError, withSqliteBusyRetry } from '../database/sqliteBusy';
 import { shouldShowLoadingFeedback } from '../domain/loadingState';
-import { pendingSmsReviewCount, pendingSmsReviewsChanged, resolvePendingSmsReviewTarget, shouldBlockForLoading } from '../domain/smsReviewNavigation';
+import {
+  createPendingSmsRefreshCoordinator,
+  pendingSmsReviewCount,
+  pendingSmsReviewsChanged,
+  resolvePendingSmsReviewTarget,
+  shouldBlockForLoading,
+  subscribePendingSmsChanges,
+} from '../domain/smsReviewNavigation';
 import { createResettableInitializer } from '../database/resettableInitializer';
 import { buildLoanDueSchedules, parseReminderTime, shouldScheduleLoanDueReminder } from '../domain/loanDueReminders';
 import { getTransactionDefaults } from '../domain/transactionDefaults';
@@ -474,6 +481,63 @@ describe('requested app improvements', () => {
     expect(resolvePendingSmsReviewTarget(pending, 'already-reviewed')).toBeNull();
     expect(pendingSmsReviewsChanged([{ id: 'pending-a', updatedAt: 'same' }], [{ id: 'pending-a', updatedAt: 'same' }])).toBe(false);
     expect(pendingSmsReviewsChanged([{ id: 'pending-a', updatedAt: 'old' }], [{ id: 'pending-a', updatedAt: 'new' }])).toBe(true);
+  });
+
+  it('subscribes to native SMS changes and cleans up the listener once', () => {
+    let listener: (() => void) | null = null;
+    let removed = false;
+    const nativeModule = {};
+    const subscription = subscribePendingSmsChanges(
+      nativeModule,
+      () => ({
+        addListener: (_eventName, nextListener) => {
+          listener = nextListener;
+          return { remove: () => { removed = true; } };
+        },
+      }),
+      () => undefined,
+    );
+    expect(listener).not.toBeNull();
+    subscription.remove();
+    expect(removed).toBe(true);
+
+    const inactive = subscribePendingSmsChanges(null, () => {
+      throw new Error('Emitter should not be created without a native module');
+    }, () => undefined);
+    expect(() => inactive.remove()).not.toThrow();
+  });
+
+  it('refreshes pending SMS exactly on foreground/native events and coalesces concurrent requests', async () => {
+    let running = false;
+    let refreshes = 0;
+    const refresh = async () => {
+      if (running) throw new Error('Refresh overlapped');
+      running = true;
+      refreshes += 1;
+      await Promise.resolve();
+      running = false;
+    };
+    const coordinator = createPendingSmsRefreshCoordinator(refresh);
+    await coordinator.request();
+    expect(refreshes).toBe(1);
+
+    let releaseResolve = () => {};
+    refreshes = 0;
+    const blocked = createPendingSmsRefreshCoordinator(async () => {
+      refreshes += 1;
+      if (refreshes === 1) {
+        await new Promise<void>((resolve) => { releaseResolve = resolve; });
+      }
+    });
+    const first = blocked.request();
+    const duplicateEvent = blocked.request();
+    await Promise.resolve();
+    expect(refreshes).toBe(1);
+    releaseResolve();
+    await Promise.all([first, duplicateEvent]);
+    await Promise.resolve();
+    expect(refreshes).toBe(2);
+    blocked.stop();
   });
 
   it('parses the Kotak credit SMS and inserts exactly one pending review item', async () => {

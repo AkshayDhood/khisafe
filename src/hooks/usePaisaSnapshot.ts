@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, PermissionsAndroid, Platform } from 'react-native';
 import { getDatabase as openDatabase } from '../../database/expoClient';
 import { onDataChanged as subscribeToData } from '../../database/notify';
@@ -16,10 +16,8 @@ import {
 } from '../../database/repositories';
 import { toLocalDateString, yearMonthOf } from '../../domain/dates';
 import { shouldShowLoadingFeedback } from '../../domain/loadingState';
-import {
-  PENDING_SMS_REFRESH_INTERVAL_MS,
-  pendingSmsReviewsChanged,
-} from '../../domain/smsReviewNavigation';
+import { createPendingSmsRefreshCoordinator } from '../../domain/smsReviewNavigation';
+import { subscribeToPendingSmsChanges } from '../services/pendingSmsEvents';
 import type { PaisaSnapshot } from '../core/appTypes';
 
 let cachedSnapshot: PaisaSnapshot | null = null;
@@ -93,73 +91,35 @@ export function usePaisaSnapshot() {
     }
   }, []);
 
+  const refreshCoordinatorRef = useRef<ReturnType<typeof createPendingSmsRefreshCoordinator> | null>(null);
+  if (!refreshCoordinatorRef.current) {
+    refreshCoordinatorRef.current = createPendingSmsRefreshCoordinator(refresh);
+  }
+  const refreshCoordinator = refreshCoordinatorRef.current;
+
   useEffect(() => {
-    void Promise.resolve().then(refresh);
-    const unsubscribe = subscribeToData(() => refresh());
+    void Promise.resolve().then(() => refreshCoordinator.request());
+    const unsubscribe = subscribeToData(() => refreshCoordinator.request());
     return unsubscribe;
-  }, [refresh]);
+  }, [refreshCoordinator]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void refresh();
+      if (state === 'active') void refreshCoordinator.request();
     });
     return () => subscription.remove();
-  }, [refresh]);
+  }, [refreshCoordinator]);
 
   useEffect(() => {
     let active = true;
-    let updating = false;
-    const refreshPendingSms = async () => {
-      // Native SMS writes do not pass through the JS database notification
-      // registry. Query once per refresh interval so foreground inserts are
-      // observed even when the app is open.
-      if (updating) return;
-      updating = true;
-      try {
-        const db = await openDatabase();
-        const [settings, pending] = await Promise.all([
-          getAppSettings(db),
-          listPendingSmsTransactions(db),
-        ]);
-        if (!active) return;
-        setSnapshot((current) => {
-          if (!current) return current;
-          const pendingChanged = pendingSmsReviewsChanged(
-            current.pendingSmsTransactions,
-            pending,
-          );
-          const settingsChanged =
-            current.smsDetectionEnabled !== settings.smsDetectionEnabled ||
-            current.smsLastReceivedAt !== (settings.smsLastReceivedAt ?? null) ||
-            current.smsLastProcessingStatus !== (settings.smsLastProcessingStatus ?? null) ||
-            current.smsLastFailureReason !== (settings.smsLastFailureReason ?? null);
-          if (!pendingChanged && !settingsChanged) return current;
-          const next: PaisaSnapshot = {
-            ...current,
-            smsDetectionEnabled: settings.smsDetectionEnabled,
-            smsLastReceivedAt: settings.smsLastReceivedAt ?? null,
-            smsLastProcessingStatus: settings.smsLastProcessingStatus ?? null,
-            smsLastFailureReason: settings.smsLastFailureReason ?? null,
-            pendingSmsTransactions: pending,
-          };
-          cachedSnapshot = next;
-          return next;
-        });
-      } catch (cause) {
-        if (active) {
-          setError(cause instanceof Error ? cause.message : 'Could not refresh bank transaction reviews');
-        }
-      } finally {
-        updating = false;
-      }
-    };
-    void refreshPendingSms();
-    const timer = setInterval(() => void refreshPendingSms(), PENDING_SMS_REFRESH_INTERVAL_MS);
+    const subscription = subscribeToPendingSmsChanges(() => {
+      if (active) void refreshCoordinator.request();
+    });
     return () => {
       active = false;
-      clearInterval(timer);
+      subscription.remove();
     };
-  }, []);
+  }, [refreshCoordinator]);
 
   useEffect(() => {
     if (!busy) {
@@ -181,6 +141,6 @@ export function usePaisaSnapshot() {
     setError,
     smsPermissionGranted,
     setSmsPermissionGranted,
-    refresh,
+    refresh: () => refreshCoordinator.request(),
   };
 }

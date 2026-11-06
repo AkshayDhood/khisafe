@@ -211,6 +211,11 @@ class BankSmsReceiver : BroadcastReceiver() {
         }
         if (shouldNotifyForSmsInsert(insertedRowId) && committedPendingRow) {
           stage("pending_entry_saved", true)
+          context.sendBroadcast(
+            Intent(PendingSmsChange.ACTION)
+              .setPackage(context.packageName)
+              .putExtra(PendingSmsChange.EXTRA_PENDING_ID, pendingSmsId),
+          )
           notifyTransactionReady(context, insertedRowId.toInt(), pendingSmsId)
         } else if (duplicate) {
           stage("duplicate", true)
@@ -314,7 +319,8 @@ class BankSmsReceiver : BroadcastReceiver() {
     if (digits.length >= 2) {
       val suffix = digits.takeLast(4)
       val matches = cards.filter { (_, name) -> name.filter { it.isDigit() }.endsWith(suffix) }
-      return matches.singleOrNull()?.first
+      if (matches.isNotEmpty()) return matches.singleOrNull()?.first
+      return cards.singleOrNull()?.first
     }
     return cards.singleOrNull()?.first
   }

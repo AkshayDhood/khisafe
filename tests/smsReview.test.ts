@@ -28,7 +28,6 @@ import { serializeSqliteWrite } from '../database/sqliteBusy';
 import { withSerializedSqliteTransaction } from '../database/sqliteTransaction';
 import { parseBankSms } from '../services/smsParser';
 import { onDataChanged } from '../database/notify';
-import { PENDING_SMS_REFRESH_INTERVAL_MS } from '../domain/smsReviewNavigation';
 
 describe('local SMS transaction review', () => {
   let db: DbClient;
@@ -37,10 +36,6 @@ describe('local SMS transaction review', () => {
     db = await createSqlJsClient();
     await migrate(db);
     await seedIfEmpty(db);
-  });
-
-  it('refreshes pending SMS reviews on a one-second foreground interval', () => {
-    expect(PENDING_SMS_REFRESH_INTERVAL_MS).toBe(1000);
   });
 
   it('serializes independent SQLite writers across clients', async () => {

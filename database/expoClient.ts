@@ -112,18 +112,3 @@ const database = createResettableInitializer(async (): Promise<DbClient> => {
 export function getDatabase(): Promise<DbClient> {
   return database.get();
 }
-
-export async function withFreshDatabase<T>(operation: (db: DbClient) => Promise<T>): Promise<T> {
-  const sqlite = await SQLite.openDatabaseAsync(DATABASE_NAME, { useNewConnection: true });
-  try {
-    const client = new ExpoSqliteClient(sqlite);
-    await client.exec(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS};`);
-    return await operation(client);
-  } finally {
-    await sqlite.closeAsync();
-  }
-}
-
-export async function resetDatabaseCache(): Promise<void> {
-  database.reset();
-}

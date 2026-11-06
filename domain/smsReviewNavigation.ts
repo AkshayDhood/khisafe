@@ -22,4 +22,50 @@ export function shouldBlockForLoading(isLoading: boolean, hasSnapshot: boolean):
   return isLoading && !hasSnapshot;
 }
 
-export const PENDING_SMS_REFRESH_INTERVAL_MS = 1000;
+export type PendingSmsRefreshSubscription = { remove: () => void };
+
+export function subscribePendingSmsChanges(
+  nativeModule: object | null,
+  createEmitter: (nativeModule: object) => {
+    addListener: (eventName: string, listener: () => void) => PendingSmsRefreshSubscription;
+  },
+  listener: () => void,
+): PendingSmsRefreshSubscription {
+  if (!nativeModule) return { remove: () => undefined };
+  const emitter = createEmitter(nativeModule);
+  return emitter.addListener('paisaPendingSmsChanged', listener);
+}
+
+export function createPendingSmsRefreshCoordinator(
+  refresh: () => Promise<void>,
+  isActive: () => boolean = () => true,
+): { request: () => Promise<void>; stop: () => void } {
+  let running = false;
+  let queued = false;
+  let stopped = false;
+
+  const request = async (): Promise<void> => {
+    if (stopped || !isActive()) return;
+    if (running) {
+      queued = true;
+      return;
+    }
+    running = true;
+    try {
+      do {
+        queued = false;
+        await refresh();
+      } while (!stopped && isActive() && queued);
+    } finally {
+      running = false;
+    }
+  };
+
+  return {
+    request,
+    stop: () => {
+      stopped = true;
+      queued = false;
+    },
+  };
+}
