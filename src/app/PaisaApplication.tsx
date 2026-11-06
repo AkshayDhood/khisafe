@@ -66,6 +66,7 @@ import {
   computeAccountBalance,
   creditCardDues,
   incomeExpenseTotals,
+  inYearMonth,
   loanOutstanding,
   loanTotals,
   paymentMethodBreakdown,
@@ -93,7 +94,7 @@ import { formatPaise, formatPaiseCompact } from '../../domain/format';
 import { filterTransactions, transactionDisplaySign, type TransactionKindFilter } from '../../domain/transactionFilters';
 import { ICON_IDS } from '../../domain/icons';
 import { parseRupeeInput, paiseToRupeeInput } from '../../domain/money';
-import { monthlyBudgetFormValues, monthlyBudgetPreview, shouldShowOverallBudget } from '../../domain/budgetPresentation';
+import { calculatePercentage, monthlyBudgetFormValues, monthlyBudgetPreview, shouldShowOverallBudget } from '../../domain/budgetPresentation';
 import {
   pendingSmsReviewCount,
   resolvePendingSmsReviewTarget,
@@ -498,13 +499,14 @@ export default function App() {
   const dailyTotals = transactions
     ? incomeExpenseTotals(transactions, { start: currentDate, end: currentDate })
     : null;
+  const currentMonthTransactions = transactions ? transactions.filter((item) => inYearMonth(item.localDate, currentMonth)) : [];
   const accountBalances = snapshot
     ? snapshot.accounts.map((account) => ({
         account,
-        balance: computeAccountBalance(account, snapshot.transactions, snapshot.loans),
+        balance: computeAccountBalance(account, currentMonthTransactions, snapshot.loans),
       }))
     : [];
-  const lentAndBorrowed = snapshot
+    const lentAndBorrowed = snapshot
     ? loanTotals(snapshot.loans, snapshot.repayments)
     : { lentPaise: 0, borrowedPaise: 0 };
   const dues = snapshot
@@ -2601,7 +2603,7 @@ function OverallBudgetRow({
   styles: ReturnType<typeof makeStyles>;
   colors: Palette;
 }) {
-  const percentUsed = Math.round((spentPaise * 100) / (amountPaise || 1));
+  const percentUsed = calculatePercentage(spentPaise, amountPaise);
   const exceeded = spentPaise > amountPaise;
   const remainingPaise = Math.max(0, amountPaise - spentPaise);
 

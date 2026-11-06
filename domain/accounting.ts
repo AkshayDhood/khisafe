@@ -1,3 +1,4 @@
+import { calculatePercentage } from '../src/features/budgets';
 import { isDateInRange, yearMonthOf } from './dates';
 import { addPaise, assertPaise, subtractPaise } from './money';
 import type {
@@ -192,7 +193,9 @@ export function budgetProgress(
 ): { spentPaise: number; remainingPaise: number; percentUsed: number; exceeded: boolean } {
   const spentPaise = budgetSpent(transactions, budget.categoryId, budget.yearMonth);
   const remainingPaise = subtractPaise(budget.amountPaise, spentPaise);
-  const percentUsed = budget.amountPaise === 0 ? 0 : Math.round((spentPaise * 100) / budget.amountPaise);
+  const percentUsed = calculatePercentage(spentPaise, budget.amountPaise);
+   budget.amountPaise === 0 ? 0 : Math.round((spentPaise * 100) / budget.amountPaise);
+
   return {
     spentPaise,
     remainingPaise,

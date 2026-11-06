@@ -32,3 +32,18 @@ export function monthlyBudgetFormValues(
   }
   return values;
 }
+
+export function calculatePercentage(value: number | null | undefined, total: number | null | undefined): number {
+  // 1. Normalize null/undefined/NaN inputs to 0
+  const normalizedValue = Number(value) || 0;
+  const normalizedTotal = Number(total) || 0;
+
+  // 2. Prevent division by zero (handles if total is 0, or if both are 0)
+  if (normalizedTotal === 0) {
+    return normalizedValue; 
+  }
+
+  // 3. Calculate and round the percentage
+  const percentage = (normalizedValue / normalizedTotal) * 100;
+  return Math.round(percentage);
+}
