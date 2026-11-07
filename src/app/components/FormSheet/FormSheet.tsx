@@ -1,0 +1,233 @@
+import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { useRef, useState } from 'react';
+import { Alert, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import type { Choice, FormField, FormRequest } from '../../../core/appTypes';
+import type { Palette } from '../../../styles/makeStyles';
+import { makeStyles } from '../../../styles/makeStyles';
+import Button from '../Button/Button';
+import CalendarDateField from '../CalendarDateField/CalendarDateField';
+import Chip from '../Chip/Chip';
+import TransactionDateTimeField from '../TransactionDateTimeField/TransactionDateTimeField';
+
+export default function FormSheet({
+  request,
+  colors,
+  styles,
+  onClose,
+}: {
+  request: FormRequest;
+  colors: Palette;
+  styles: ReturnType<typeof makeStyles>;
+  onClose: () => void;
+}) {
+  const [values, setValues] = useState<Record<string, string>>(request.initialValues ?? {});
+  const [saving, setSaving] = useState(false);
+  const [hasEdited, setHasEdited] = useState(false);
+  const submissionInProgress = useRef(false);
+  const selectedType = values.type ?? request.initialValues?.type ?? 'expense';
+  const validationError = request.validate?.(values) ?? null;
+  const secondaryValidationError = request.validateSecondary?.(values) ?? null;
+  const updateValue = (key: string, value: string) => {
+    setHasEdited(true);
+    setValues((current) => ({ ...current, [key]: value }));
+  };
+  const visibleFields = request.fields.filter((field) => {
+    if (field.key === 'categoryId') return selectedType === 'income' || selectedType === 'expense';
+    if (field.key === 'localTime') return false;
+    if (field.key === 'linkedTransactionId') return selectedType === 'refund';
+    if (field.key === 'counterpartyAccountId') return selectedType === 'transfer' || selectedType === 'credit_card_payment';
+    if (field.key === 'paymentMethod') return selectedType === 'income' || selectedType === 'expense' || selectedType === 'refund';
+    return true;
+  });
+  const optionsFor = (field: FormField): Choice[] => {
+    const options = field.options ?? [];
+    if (field.key === 'categoryId') {
+      const expectedKind = selectedType === 'income' ? 'income' : 'expense';
+      return options.filter((option) => !option.type || option.type === expectedKind);
+    }
+    if (field.key === 'accountId') {
+      if (request.smsReviewForm && selectedType === 'income') {
+        return options.filter((option) => option.type !== 'credit_card');
+      }
+      return options.filter((option) =>
+        selectedType === 'transfer' || selectedType === 'credit_card_payment'
+          ? option.type !== 'credit_card'
+          : true,
+      );
+    }
+    if (field.key === 'counterpartyAccountId') {
+      return options.filter((option) =>
+        selectedType === 'credit_card_payment'
+          ? option.type === 'credit_card'
+          : option.type !== 'credit_card',
+      );
+    }
+    return options;
+  };
+  const chooseOption = (field: FormField, option: Choice) => {
+    setHasEdited(true);
+    setValues((current) => {
+      if (field.key !== 'type') return { ...current, [field.key]: option.value };
+      const categoryKind = option.value === 'income' ? 'income' : 'expense';
+      const firstCategory = request.fields.find((item) => item.key === 'categoryId')?.options
+        ?.find((candidate) => candidate.type === categoryKind)?.value;
+      const firstAsset = request.fields.find((item) => item.key === 'accountId')?.options
+        ?.find((candidate) => candidate.type === 'cash' || candidate.type === 'bank' || candidate.type === 'savings')?.value;
+      const firstCard = request.fields.find((item) => item.key === 'counterpartyAccountId')?.options
+        ?.find((candidate) => candidate.type === 'credit_card')?.value;
+      const firstRefundableExpense = request.fields.find((item) => item.key === 'linkedTransactionId')?.options?.[0]?.value;
+      return {
+        ...current,
+        type: option.value,
+        categoryId: firstCategory ?? '',
+        linkedTransactionId: option.value === 'refund' ? firstRefundableExpense ?? '' : '',
+        accountId: firstAsset ?? current.accountId ?? '',
+        counterpartyAccountId: option.value === 'credit_card_payment' ? firstCard ?? '' : '',
+      };
+    });
+  };
+  const submit = async () => {
+    if (saving || submissionInProgress.current) return;
+    if (validationError) {
+      Alert.alert('Check your details', validationError);
+      return;
+    }
+    submissionInProgress.current = true;
+    setSaving(true);
+    try {
+      await request.onSubmit(values);
+      onClose();
+    } catch (cause) {
+      Alert.alert('Check your details', cause instanceof Error ? cause.message : 'Please review the form');
+    } finally {
+      submissionInProgress.current = false;
+      setSaving(false);
+    }
+  };
+  const runSecondaryAction = async () => {
+    if (saving || submissionInProgress.current || !request.onSecondaryAction) return;
+    if (secondaryValidationError) {
+      Alert.alert('Check your details', secondaryValidationError);
+      return;
+    }
+    submissionInProgress.current = true;
+    setSaving(true);
+    try {
+      await request.onSecondaryAction(values);
+      onClose();
+    } catch (cause) {
+      Alert.alert('Could not settle loan', cause instanceof Error ? cause.message : 'Please review the repayment details');
+    } finally {
+      submissionInProgress.current = false;
+      setSaving(false);
+    }
+  };
+  return (
+    <Modal visible animationType="slide" transparent onRequestClose={onClose}>
+      <KeyboardAvoidingView style={styles.modalBackdrop} behavior={Platform.OS === 'android' ? undefined : 'padding'}>
+        <View style={styles.formSheet}>
+          <View style={styles.modalHandle} />
+          <View style={styles.modalHeader}>
+            <View style={styles.flex}>
+              <Text style={styles.modalTitle}>{request.title}</Text>
+              {request.description ? <Text style={styles.smallMuted}>{request.description}</Text> : null}
+            </View>
+            <Pressable style={styles.iconButton} onPress={onClose} accessibilityLabel="Close">
+              <MaterialCommunityIcons name="close" size={23} color={colors.muted} />
+            </Pressable>
+          </View>
+          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.formContent}>
+            {visibleFields.map((field) => (
+              <View key={field.key}>
+                <Text style={styles.formLabel}>
+                  {field.key === 'accountId' && selectedType === 'credit_card_payment'
+                    ? 'Pay from account'
+                    : field.key === 'accountId' && selectedType === 'transfer'
+                      ? 'From account'
+                      : field.key === 'counterpartyAccountId' && selectedType === 'transfer'
+                        ? 'To account'
+                        : field.key === 'counterpartyAccountId'
+                          ? 'Credit card'
+                          : field.label}
+                </Text>
+                {field.options ? (
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.choiceRow}>
+                    {optionsFor(field).map((option) => (
+                      <Chip
+                        key={option.value}
+                        label={option.label}
+                        selected={values[field.key] === option.value}
+                        onPress={() => chooseOption(field, option)}
+                        styles={styles}
+                      />
+                    ))}
+                  </ScrollView>
+                ) : /date/i.test(field.key) ? (
+                  field.key === 'localDate' ? (
+                    <TransactionDateTimeField
+                      date={values.localDate ?? ''}
+                      time={values.localTime ?? ''}
+                      onDateChange={(value) => updateValue('localDate', value)}
+                      onTimeChange={(value) => updateValue('localTime', value)}
+                      colors={colors}
+                      styles={styles}
+                    />
+                  ) : (
+                    <CalendarDateField
+                      value={values[field.key] ?? ''}
+                      onChange={(value) => updateValue(field.key, value)}
+                      label={field.placeholder ?? field.label}
+                      allowFuture={field.key === 'dueDate' || field.key === 'nextDueDate'}
+                      colors={colors}
+                      styles={styles}
+                    />
+                  )
+                ) : (
+                  <TextInput
+                    style={[styles.textInput, field.multiline && styles.multilineInput]}
+                    placeholder={field.placeholder}
+                    placeholderTextColor={colors.muted}
+                    value={values[field.key] ?? ''}
+                    onChangeText={(text) => updateValue(field.key, text)}
+                    keyboardType={field.keyboardType}
+                    multiline={field.multiline}
+                    accessibilityLabel={field.label}
+                    autoCapitalize={field.key.includes('Date') || field.key.includes('date') ? 'none' : 'sentences'}
+                  />
+                )}
+              </View>
+            ))}
+            {hasEdited && validationError ? (
+              <Text style={[styles.smallMuted, { color: colors.danger }]}>{validationError}</Text>
+            ) : null}
+            <Button
+              label={saving ? 'Saving…' : request.submitLabel ?? 'Save'}
+              onPress={() => void submit()}
+              disabled={saving || Boolean(validationError)}
+              styles={styles}
+              colors={colors}
+            />
+            {request.secondaryActionLabel && request.onSecondaryAction ? (
+              <>
+                {hasEdited && secondaryValidationError ? (
+                  <Text style={[styles.smallMuted, { color: colors.danger }]}>{secondaryValidationError}</Text>
+                ) : null}
+                <Button
+                  label={request.secondaryActionLabel}
+                  secondary
+                  onPress={() => void runSecondaryAction()}
+                  disabled={saving || Boolean(secondaryValidationError)}
+                  styles={styles}
+                  colors={colors}
+                />
+              </>
+            ) : null}
+            <Pressable style={styles.cancelButton} onPress={onClose}>
+              <Text style={styles.cancelText}>Cancel</Text>
+            </Pressable>
+          </ScrollView>
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}
