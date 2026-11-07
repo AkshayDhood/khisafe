@@ -233,6 +233,7 @@ export default function App() {
   const [customStart, setCustomStart] = useState(formatDisplayDate(startOfMonth(toLocalDateString())));
   const [customEnd, setCustomEnd] = useState(formatDisplayDate(toLocalDateString()));
   const [processingSmsIds, setProcessingSmsIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [showFullBalance, setShowFullBalance] = useState(false);
   const processingSmsIdsRef = useRef(new Set<string>());
   const { showTransactions, showSmsReview, isWidgetAddRoute, tab } =
     getAppRouteState(pathname);
@@ -1345,12 +1346,14 @@ export default function App() {
 
         <View style={styles.balanceCard}>
           <Text style={styles.balanceLabel}>Available balance</Text>
-          <MoneyAmount
-            amountPaise={accountBalances.filter(({ account }) => account.type !== 'credit_card' && !account.isArchived).reduce((sum, item) => sum + item.balance, 0)}
-            hideAmounts={snapshot.hideAmounts}
-            compact
-            style={styles.balanceValue}
-          />
+          <Pressable onPress={() => setShowFullBalance((prev) => !prev)}>
+            <MoneyAmount
+              amountPaise={accountBalances.filter(({ account }) => account.type !== 'credit_card' && !account.isArchived).reduce((sum, item) => sum + item.balance, 0)}
+              hideAmounts={snapshot.hideAmounts}
+              compact={!showFullBalance}
+              style={styles.balanceValue}
+            />
+          </Pressable>
           <View style={styles.summaryLine}>
             <SummaryItem label="Income this month" amountPaise={totals?.incomePaise ?? 0} hideAmounts={snapshot.hideAmounts} color="#B6F1DF" />
             <SummaryItem label="Expenses this month" amountPaise={totals?.expensePaise ?? 0} hideAmounts={snapshot.hideAmounts} color="#FFD0C7" />
