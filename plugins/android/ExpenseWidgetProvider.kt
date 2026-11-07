@@ -18,6 +18,8 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.text.DecimalFormat
+import java.math.RoundingMode
 
 class ExpenseWidgetProvider : AppWidgetProvider() {
   override fun onUpdate(context: Context, manager: AppWidgetManager, appWidgetIds: IntArray) {
@@ -110,10 +112,19 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
       }
 
     private fun formatPaise(paise: Long): String {
-      val formatter = NumberFormat.getCurrencyInstance(Locale("en", "IN"))
-      formatter.maximumFractionDigits = 0
-      formatter.minimumFractionDigits = 0
-      return formatter.format(Math.floorDiv(paise, 100L))
+      val rupees = Math.floorDiv(paise, 100L)
+      val decimalFormat = DecimalFormat("0.##").apply {
+        roundingMode = RoundingMode.DOWN
+      }
+
+      return when {
+        rupees >= 10000000 -> "₹${decimalFormat.format(rupees / 10000000.0)} Cr"
+        rupees >= 100000 -> "₹${decimalFormat.format(rupees / 100000.0)} L"
+        else -> NumberFormat.getCurrencyInstance(Locale("en", "IN")).apply {
+          minimumFractionDigits = 0
+          maximumFractionDigits = 0
+        }.format(rupees)
+      }
     }
   }
 }
