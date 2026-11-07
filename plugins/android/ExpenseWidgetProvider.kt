@@ -111,9 +111,9 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
 
     private fun formatPaise(paise: Long): String {
       val formatter = NumberFormat.getCurrencyInstance(Locale("en", "IN"))
-      formatter.minimumFractionDigits = 2
-      formatter.maximumFractionDigits = 2
-      return formatter.format(BigDecimal.valueOf(paise, 2))
+      formatter.maximumFractionDigits = 0
+      formatter.minimumFractionDigits = 0
+      return formatter.format(Math.floorDiv(paise, 100L))
     }
   }
 }
