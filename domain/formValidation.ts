@@ -1,4 +1,4 @@
-import { parseDateInput } from './dates';
+import { isFutureLocalDate, parseDateInput } from './dates';
 import { parseRupeeInput } from './money';
 import type { TransactionType } from './types';
 
@@ -36,7 +36,7 @@ export function validateTransactionForm(
   }
   const localDate = parseFormDate(values.localDate);
   if (!localDate) return 'Enter a valid transaction date';
-  if (localDate > today) return 'Transaction dates cannot be in the future';
+  if (isFutureLocalDate(localDate, today)) return 'Transaction dates cannot be in the future';
 
   const account = options.accounts.find((item) => item.value === values.accountId);
   if (!account) return 'Choose an active account';
@@ -80,7 +80,7 @@ export function validateRepaymentForm(
   if (!accountIds.includes(values.accountId)) return 'Choose an active cash or bank account';
   const localDate = parseFormDate(values.localDate);
   if (!localDate) return 'Enter a valid repayment date';
-  if (localDate > today) return 'Repayment dates cannot be in the future';
+  if (isFutureLocalDate(localDate, today)) return 'Repayment dates cannot be in the future';
   return null;
 }
 
@@ -92,7 +92,7 @@ export function validateLoanSettlementForm(
   if (!accountIds.includes(values.accountId)) return 'Choose an active cash or bank account';
   const localDate = parseFormDate(values.localDate);
   if (!localDate) return 'Enter a valid settlement date';
-  if (localDate > today) return 'Settlement dates cannot be in the future';
+  if (isFutureLocalDate(localDate, today)) return 'Settlement dates cannot be in the future';
   return null;
 }
 

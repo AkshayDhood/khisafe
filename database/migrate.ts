@@ -47,6 +47,7 @@ export async function migrate(db: DbClient, requireWal = false): Promise<void> {
       continue;
     }
     await db.withTransaction(async () => {
+      await ensureReplayableColumns(db);
       await db.exec(migration.sql);
       await db.run('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)', [
         migration.version,
@@ -54,6 +55,39 @@ export async function migrate(db: DbClient, requireWal = false): Promise<void> {
       ]);
     });
   }
+}
+
+async function ensureReplayableColumns(db: DbClient): Promise<void> {
+  const hasColumn = async (table: string, column: string): Promise<boolean> =>
+    (await db.all<{ name: string }>(`PRAGMA table_info(${table})`))
+      .some((row) => row.name === column);
+
+  if (await hasTable(db, 'loans') && !(await hasColumn('loans', 'is_settled'))) {
+    await db.exec('ALTER TABLE loans ADD COLUMN is_settled INTEGER NOT NULL DEFAULT 0 CHECK (is_settled IN (0, 1))');
+  }
+  if (await hasTable(db, 'transactions') && !(await hasColumn('transactions', 'local_time'))) {
+    await db.exec('ALTER TABLE transactions ADD COLUMN local_time TEXT');
+  }
+  if (await hasTable(db, 'transactions') && !(await hasColumn('transactions', 'transaction_datetime'))) {
+    await db.exec('ALTER TABLE transactions ADD COLUMN transaction_datetime TEXT');
+  }
+  if (await hasTable(db, 'pending_sms_transactions') && !(await hasColumn('pending_sms_transactions', 'local_time'))) {
+    await db.exec('ALTER TABLE pending_sms_transactions ADD COLUMN local_time TEXT');
+  }
+  if (await hasTable(db, 'pending_sms_transactions') && !(await hasColumn('pending_sms_transactions', 'transaction_datetime'))) {
+    await db.exec('ALTER TABLE pending_sms_transactions ADD COLUMN transaction_datetime TEXT');
+  }
+  if (await hasTable(db, 'pending_sms_transactions') && !(await hasColumn('pending_sms_transactions', 'counterparty_account_id'))) {
+    await db.exec('ALTER TABLE pending_sms_transactions ADD COLUMN counterparty_account_id TEXT REFERENCES accounts(id)');
+  }
+}
+
+async function hasTable(db: DbClient, table: string): Promise<boolean> {
+  const row = await db.get<{ name: string }>(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+    [table],
+  );
+  return Boolean(row);
 }
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;

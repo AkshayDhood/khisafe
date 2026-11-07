@@ -71,9 +71,9 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
     }
 
     private fun readTotals(context: Context): WidgetTotals? {
-      val file = context.getDatabasePath(DATABASE_NAME)
-      if (!File(file.path).exists()) return null
-      val db = SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY)
+      val dbFile = File(File(context.filesDir, "SQLite"), DATABASE_NAME)
+      if (!dbFile.exists()) return null
+      val db = SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READONLY)
       try {
         db.execSQL("PRAGMA busy_timeout=5000")
         val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())

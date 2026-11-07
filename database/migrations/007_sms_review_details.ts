@@ -1,5 +1,5 @@
 export const MIGRATION_007 = `
-ALTER TABLE transactions ADD COLUMN local_time TEXT;
+DROP TABLE IF EXISTS pending_sms_transactions_v7;
 
 CREATE TABLE pending_sms_transactions_v7 (
   id TEXT PRIMARY KEY NOT NULL,
@@ -12,6 +12,7 @@ CREATE TABLE pending_sms_transactions_v7 (
   amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
   local_date TEXT NOT NULL,
   local_time TEXT,
+  transaction_datetime TEXT,
   merchant TEXT,
   payment_method TEXT CHECK (payment_method IN ('cash', 'upi', 'debit_card', 'credit_card', 'bank_transfer', 'other')),
   confidence INTEGER NOT NULL CHECK (confidence BETWEEN 0 AND 100),
@@ -27,12 +28,12 @@ CREATE TABLE pending_sms_transactions_v7 (
 
 INSERT INTO pending_sms_transactions_v7 (
   id, fingerprint, reference_id, masked_account, suggested_type, amount_paise,
-  local_date, merchant, payment_method, confidence, category_id, account_id,
-  linked_transaction_id, status, transaction_id, created_at, updated_at
+  local_date, local_time, transaction_datetime, merchant, payment_method, confidence, category_id, account_id,
+  counterparty_account_id, linked_transaction_id, status, transaction_id, created_at, updated_at
 )
 SELECT id, fingerprint, reference_id, masked_account, suggested_type, amount_paise,
-       local_date, merchant, payment_method, confidence, category_id, account_id,
-       linked_transaction_id, status, transaction_id, created_at, updated_at
+       local_date, local_time, transaction_datetime, merchant, payment_method, confidence, category_id, account_id,
+       counterparty_account_id, linked_transaction_id, status, transaction_id, created_at, updated_at
 FROM pending_sms_transactions;
 
 DROP TABLE pending_sms_transactions;

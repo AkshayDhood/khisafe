@@ -40,6 +40,10 @@ export function compareLocalDates(left: string, right: string): number {
   return left < right ? -1 : 1;
 }
 
+export function isFutureLocalDate(localDate: string, today = toLocalDateString()): boolean {
+  return compareLocalDates(localDate, today) > 0;
+}
+
 export function isDateInRange(localDate: string, start: string, end: string): boolean {
   return compareLocalDates(localDate, start) >= 0 && compareLocalDates(localDate, end) <= 0;
 }

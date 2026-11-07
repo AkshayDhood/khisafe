@@ -2,6 +2,7 @@ import { describe, expect, it } from '@jest/globals';
 import {
   formatDisplayDate,
   formatLocalTime12,
+  isFutureLocalDate,
   parseDateInput,
   parseLocalDate,
   parseLocalTime12,
@@ -10,6 +11,14 @@ import {
 } from '../domain/dates';
 
 describe('transaction date input', () => {
+  it('centralizes future local-date checks without timezone conversion', () => {
+    expect(isFutureLocalDate('2026-11-07', '2026-11-07')).toBe(false);
+    expect(isFutureLocalDate('2026-11-06', '2026-11-07')).toBe(false);
+    expect(isFutureLocalDate('2026-11-08', '2026-11-07')).toBe(true);
+    expect(isFutureLocalDate('2028-02-29', '2028-02-28')).toBe(true);
+    expect(isFutureLocalDate('2027-01-01', '2026-12-31')).toBe(true);
+  });
+
   it.each([
     ['29 Sep 2026', '2026-09-29'],
     ['29-Sep-2026', '2026-09-29'],

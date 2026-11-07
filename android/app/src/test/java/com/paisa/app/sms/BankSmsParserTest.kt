@@ -125,6 +125,8 @@ class BankSmsParserTest {
     assertEquals(first?.fingerprint, redelivered?.fingerprint)
     assertEquals(bodyOnly?.fingerprint, normalizedBodyOnly?.fingerprint)
     assertNotEquals(first?.fingerprint, bodyOnly?.fingerprint)
+    assertEquals("sms-fa8a3441", first?.fingerprint)
+    assertEquals("sms-719b617f", bodyOnly?.fingerprint)
   }
 
   @Test

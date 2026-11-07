@@ -20,8 +20,11 @@ class ExpoSqliteClient implements DbClient {
     const execute = async () => {
       await this.db.execAsync(sql);
     };
-    if (!this.queueOperations || this.transactionConnection) await execute();
-    else await serializeSqliteWrite(execute);
+    if (!this.queueOperations || this.transactionConnection) {
+      await withSqliteBusyRetry(execute);
+    } else {
+      await serializeSqliteWrite(() => withSqliteBusyRetry(execute));
+    }
   }
 
   async run(sql: string, params: SqlValue[] = []): Promise<void> {
@@ -33,8 +36,11 @@ class ExpoSqliteClient implements DbClient {
         throw error;
       }
     };
-    if (this.transactionConnection || !this.queueOperations) await execute();
-    else await serializeSqliteWrite(execute);
+    if (this.transactionConnection || !this.queueOperations) {
+      await withSqliteBusyRetry(execute);
+    } else {
+      await serializeSqliteWrite(() => withSqliteBusyRetry(execute));
+    }
   }
 
   async get<T>(sql: string, params: SqlValue[] = []): Promise<T | undefined> {
@@ -42,14 +48,14 @@ class ExpoSqliteClient implements DbClient {
       const row = await this.db.getFirstAsync<T>(sql, params);
       return row ?? undefined;
     };
-    if (this.transactionConnection || !this.queueOperations) return execute();
-    return serializeSqliteWrite(execute);
+    if (this.transactionConnection || !this.queueOperations) return withSqliteBusyRetry(execute);
+    return serializeSqliteWrite(() => withSqliteBusyRetry(execute));
   }
 
   async all<T>(sql: string, params: SqlValue[] = []): Promise<T[]> {
     const execute = () => this.db.getAllAsync<T>(sql, params);
-    if (this.transactionConnection || !this.queueOperations) return execute();
-    return serializeSqliteWrite(execute);
+    if (this.transactionConnection || !this.queueOperations) return withSqliteBusyRetry(execute);
+    return serializeSqliteWrite(() => withSqliteBusyRetry(execute));
   }
 
   async withTransaction<T>(fn: () => Promise<T>): Promise<T> {

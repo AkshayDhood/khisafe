@@ -91,7 +91,7 @@ import {
   yearMonthOf,
 } from '../../domain/dates';
 import { formatPaise, formatPaiseCompact } from '../../domain/format';
-import { filterTransactions, transactionDisplaySign, type TransactionKindFilter } from '../../domain/transactionFilters';
+import { transactionDisplaySign, type TransactionKindFilter } from '../../domain/transactionFilters';
 import { ICON_IDS } from '../../domain/icons';
 import { parseRupeeInput, paiseToRupeeInput } from '../../domain/money';
 import { calculatePercentage, monthlyBudgetFormValues, monthlyBudgetPreview, shouldShowOverallBudget } from '../../domain/budgetPresentation';
@@ -145,6 +145,7 @@ import {
 } from '../shared/presentation';
 import { getAppRouteState } from '../navigation/routeState';
 import { useApplicationNotifications } from '../initialization/useApplicationNotifications';
+import { useFilteredTransactions } from '../hooks/useFilteredTransactions';
 
 const PAYMENT_OPTIONS: Choice[] = [
   { label: 'Cash', value: 'cash' },
@@ -521,6 +522,21 @@ export default function App() {
     [snapshot?.accounts],
   );
   const loanDirectionMap = new Map(snapshot?.loans.map((loan) => [loan.id, loan.direction]) ?? []);
+  const activeTransactions = useFilteredTransactions(
+    snapshot?.transactions ?? null,
+    snapshot?.categories ?? [],
+    snapshot?.accounts ?? [],
+    currentDate,
+    {
+      search,
+      kind: transactionTypeFilter,
+      categoryId: transactionCategoryFilter,
+      start: transactionStart,
+      end: transactionEnd,
+      minimumAmount,
+      maximumAmount,
+    },
+  );
 
   async function exportFile(filename: string, content: string, mimeType: string): Promise<void> {
     try {
@@ -1217,41 +1233,6 @@ export default function App() {
     );
   }
 
-  const activeTransactions = (() => {
-    let start: string;
-    let end: string;
-    try {
-      start = parseDateInput(transactionStart);
-      end = parseDateInput(transactionEnd);
-    } catch {
-      return [];
-    }
-    if (start > end) return [];
-    const parseBoundary = (value: string): number | null => {
-      if (!value.trim()) return null;
-      const parsed = Number(value.trim().replace(/,/g, ''));
-      return Number.isFinite(parsed) && parsed >= 0 ? Math.round(parsed * 100) : null;
-    };
-    const filtered = filterTransactions(snapshot.transactions, {
-      categoryId: transactionCategoryFilter === 'all' ? null : transactionCategoryFilter,
-      kind: transactionTypeFilter,
-      dateRange: { start, end },
-      search: '',
-      minimumPaise: parseBoundary(minimumAmount),
-      maximumPaise: parseBoundary(maximumAmount),
-    });
-    const query = search.trim().toLowerCase();
-    return query
-      ? filtered.filter((item) => {
-          const category = item.categoryId ? categoryMap.get(item.categoryId)?.name ?? '' : '';
-          const account = item.accountId ? accountMap.get(item.accountId)?.name ?? '' : '';
-          const counterparty = item.counterpartyAccountId ? accountMap.get(item.counterpartyAccountId)?.name ?? '' : '';
-          return `${category} ${account} ${counterparty}`.toLowerCase().includes(query) ||
-            `${item.note ?? ''} ${item.merchant ?? ''}`.toLowerCase().includes(query);
-        })
-      : filtered;
-  })();
-
   const renderTransactionList = (items: LedgerTransaction[], compact = false) => (
     <View>
       {items.length === 0 ? (
@@ -1492,7 +1473,7 @@ export default function App() {
       try {
         const start = parseDateInput(customStart);
         const end = parseDateInput(customEnd);
-        return start <= end ? { start, end } : monthRange;
+        return start <= end && start <= currentDate && end <= currentDate ? { start, end } : monthRange;
       } catch {
         return monthRange;
       }
@@ -1510,7 +1491,9 @@ export default function App() {
     const periodLabels = { day: 'Today', week: 'This week', month: 'This month', year: 'This year', custom: 'Custom period' };
     const customValid = (() => {
       try {
-        return parseDateInput(customStart) <= parseDateInput(customEnd);
+        const start = parseDateInput(customStart);
+        const end = parseDateInput(customEnd);
+        return start <= end && start <= currentDate && end <= currentDate;
       } catch {
         return false;
       }
@@ -2362,6 +2345,7 @@ function FormSheet({
                       value={values[field.key] ?? ''}
                       onChange={(value) => updateValue(field.key, value)}
                       label={field.placeholder ?? field.label}
+                      allowFuture={field.key === 'dueDate' || field.key === 'nextDueDate'}
                       colors={colors}
                       styles={styles}
                     />
@@ -2487,6 +2471,7 @@ function CalendarDateField({
   onChange,
   label,
   allowClear = true,
+  allowFuture = false,
   colors,
   styles,
 }: {
@@ -2494,6 +2479,7 @@ function CalendarDateField({
   onChange: (value: string) => void;
   label: string;
   allowClear?: boolean;
+  allowFuture?: boolean;
   colors: Palette;
   styles: ReturnType<typeof makeStyles>;
 }) {
@@ -2550,7 +2536,12 @@ function CalendarDateField({
               <Pressable
                 style={styles.iconButton}
                 accessibilityLabel="Next month"
-                onPress={() => setMonth(toLocalDateString(new Date(year, monthIndex + 1, 1)).slice(0, 7))}
+                disabled={!allowFuture && month >= today.slice(0, 7)}
+                onPress={() => {
+                  if (allowFuture || month < today.slice(0, 7)) {
+                    setMonth(toLocalDateString(new Date(year, monthIndex + 1, 1)).slice(0, 7));
+                  }
+                }}
               >
                 <MaterialCommunityIcons name="chevron-right" size={24} color={colors.text} />
               </Pressable>
@@ -2563,13 +2554,20 @@ function CalendarDateField({
                 if (day === null) return <View key={`empty-${index}`} style={styles.calendarDayCell} />;
                 const date = toLocalDateString(new Date(year, monthIndex, day));
                 const selected = date === selectedDate;
+                const future = date > today;
                 return (
                   <Pressable
                     key={date}
                     accessibilityRole="button"
                     accessibilityLabel={formatDisplayDate(date)}
-                    accessibilityState={{ selected }}
-                    style={[styles.calendarDayCell, selected && styles.calendarSelectedDay, date === today && !selected && styles.calendarTodayDay]}
+                    accessibilityState={{ selected, disabled: !allowFuture && future }}
+                    disabled={!allowFuture && future}
+                    style={[
+                      styles.calendarDayCell,
+                      selected && styles.calendarSelectedDay,
+                      date === today && !selected && styles.calendarTodayDay,
+                      !allowFuture && future && { opacity: 0.35 },
+                    ]}
                     onPress={() => {
                       onChange(formatDisplayDate(date));
                       setVisible(false);

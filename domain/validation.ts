@@ -1,4 +1,4 @@
-import { isLocalDateString, toLocalDateString } from './dates';
+import { isFutureLocalDate, isLocalDateString, toLocalDateString } from './dates';
 import { assertPaise } from './money';
 import type { Account, LedgerTransaction, Loan, PaymentMethod, TransactionType } from './types';
 
@@ -28,7 +28,7 @@ export function requireNotFutureTransactionDate(
   localDate: string,
   today = toLocalDateString(),
 ): void {
-  if (localDate > today) {
+  if (isFutureLocalDate(localDate, today)) {
     throw new ValidationError('Transactions cannot be dated in the future');
   }
 }

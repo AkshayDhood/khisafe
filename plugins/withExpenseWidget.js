@@ -21,6 +21,17 @@ function withExpenseWidget(config) {
       throw new Error('Could not find the Android application manifest entry for the expense widget.');
     }
 
+    modConfig.modResults.manifest['uses-permission'] ??= [];
+    for (const permission of ['android.permission.RECEIVE_SMS', 'android.permission.POST_NOTIFICATIONS']) {
+      if (!modConfig.modResults.manifest['uses-permission'].some((entry) =>
+        entry.$['android:name'] === permission,
+      )) {
+        modConfig.modResults.manifest['uses-permission'].push({
+          $: { 'android:name': permission },
+        });
+      }
+    }
+
     const mainActivity = application.activity?.find((entry) =>
       [`.MainActivity`, `${packageName}.MainActivity`].includes(entry.$['android:name']),
     );
@@ -103,6 +114,22 @@ function withExpenseWidget(config) {
         },
       });
     }
+
+    const smsReceiverName = `${packageName}.sms.BankSmsReceiver`;
+    if (!application.receiver.some((entry) => entry.$['android:name'] === smsReceiverName)) {
+      application.receiver.push({
+        $: {
+          'android:name': smsReceiverName,
+          'android:exported': 'true',
+        },
+        'intent-filter': [
+          {
+            $: { 'android:priority': '500' },
+            action: [{ $: { 'android:name': 'android.provider.Telephony.SMS_RECEIVED' } }],
+          },
+        ],
+      });
+    }
     return modConfig;
   });
 
@@ -115,6 +142,50 @@ function withExpenseWidget(config) {
       const kotlinRoot = path.join(mainRoot, 'java', packagePath, 'widget');
       const resourceRoot = path.join(mainRoot, 'res');
       fs.mkdirSync(kotlinRoot, { recursive: true });
+
+      const smsRoot = path.join(mainRoot, 'java', packagePath, 'sms');
+      fs.mkdirSync(smsRoot, { recursive: true });
+      for (const filename of ['BankSmsParser.kt', 'BankSmsReceiver.kt', 'PaisaSmsModule.kt', 'PaisaSmsPackage.kt']) {
+        const source = fs.readFileSync(path.join(sourceRoot, 'sms', filename), 'utf8');
+        fs.writeFileSync(
+          path.join(smsRoot, filename),
+          source.replaceAll('com.paisa.app', packageName),
+          'utf8',
+        );
+      }
+
+      const smsTestRoot = path.join(modConfig.modRequest.platformProjectRoot, 'app', 'src', 'test', 'java', packagePath, 'sms');
+      fs.mkdirSync(smsTestRoot, { recursive: true });
+      for (const filename of ['BankSmsParserTest.kt', 'BankSmsDatabasePathTest.kt', 'BankSmsNotificationTest.kt']) {
+        fs.copyFileSync(
+          path.join(sourceRoot, 'sms-tests', filename),
+          path.join(smsTestRoot, filename),
+        );
+      }
+
+      const mainApplicationPath = path.join(mainRoot, 'java', packagePath, 'MainApplication.kt');
+      let mainApplication = fs.readFileSync(mainApplicationPath, 'utf8');
+      if (!mainApplication.includes(`${packageName}.sms.PaisaSmsPackage`)) {
+        mainApplication = mainApplication.replace(
+          'import expo.modules.ExpoReactHostFactory\n',
+          `import expo.modules.ExpoReactHostFactory\nimport ${packageName}.sms.PaisaSmsPackage\n`,
+        );
+        mainApplication = mainApplication.replace(
+          'PackageList(this).packages.apply {\n',
+          'PackageList(this).packages.apply {\n          add(PaisaSmsPackage())\n',
+        );
+      }
+      fs.writeFileSync(mainApplicationPath, mainApplication, 'utf8');
+
+      const appBuildGradlePath = path.join(modConfig.modRequest.platformProjectRoot, 'app', 'build.gradle');
+      let appBuildGradle = fs.readFileSync(appBuildGradlePath, 'utf8');
+      if (!appBuildGradle.includes('testImplementation("junit:junit:4.13.2")')) {
+        appBuildGradle = appBuildGradle.replace(
+          'implementation("com.facebook.react:react-android")\n',
+          'implementation("com.facebook.react:react-android")\n    testImplementation("junit:junit:4.13.2")\n',
+        );
+        fs.writeFileSync(appBuildGradlePath, appBuildGradle, 'utf8');
+      }
 
       for (const filename of ['ExpenseWidgetProvider.kt', 'PaisaAddWidgetProvider.kt', 'ExpenseQuickAddActivity.kt']) {
         const source = fs.readFileSync(path.join(sourceRoot, filename), 'utf8');

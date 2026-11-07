@@ -1,6 +1,4 @@
 export const MIGRATION_009 = `
-ALTER TABLE transactions ADD COLUMN transaction_datetime TEXT;
-
 UPDATE transactions
 SET transaction_datetime = local_date || 'T' ||
   CASE
@@ -9,8 +7,6 @@ SET transaction_datetime = local_date || 'T' ||
     ELSE local_time
   END
 WHERE transaction_datetime IS NULL;
-
-ALTER TABLE pending_sms_transactions ADD COLUMN transaction_datetime TEXT;
 
 UPDATE pending_sms_transactions
 SET transaction_datetime = local_date || 'T' ||

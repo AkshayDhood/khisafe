@@ -2,7 +2,7 @@ import {
   refundsAgainstOriginal,
   remainingRefundable,
 } from '../../domain/accounting';
-import { nowIso, transactionDatetime } from '../../domain/dates';
+import { isFutureLocalDate, nowIso, toLocalDateString, transactionDatetime } from '../../domain/dates';
 import { createId } from '../../domain/ids';
 import type { LedgerTransaction, PaymentMethod, TransactionType } from '../../domain/types';
 import { ValidationError, assertCanDeleteTransaction, validateTransactionInput } from '../../domain/validation';
@@ -27,6 +27,13 @@ export type TransactionFilters = {
 };
 
 export async function listTransactions(db: DbClient, filters: TransactionFilters = {}): Promise<LedgerTransaction[]> {
+  const today = toLocalDateString();
+  if (filters.startDate && isFutureLocalDate(filters.startDate, today)) {
+    throw new ValidationError('Date filters cannot be in the future');
+  }
+  if (filters.endDate && isFutureLocalDate(filters.endDate, today)) {
+    throw new ValidationError('Date filters cannot be in the future');
+  }
   const clauses: string[] = [];
   const params: (string | number | null)[] = [];
 

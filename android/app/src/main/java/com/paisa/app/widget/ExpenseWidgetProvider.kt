@@ -19,9 +19,6 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-internal fun expoSqliteDatabaseFile(filesDirectory: File, databaseName: String): File =
-  File(File(filesDirectory, "SQLite"), databaseName)
-
 class ExpenseWidgetProvider : AppWidgetProvider() {
   override fun onUpdate(context: Context, manager: AppWidgetManager, appWidgetIds: IntArray) {
     appWidgetIds.forEach { updateWidget(context, manager, it) }
@@ -74,42 +71,30 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
     }
 
     private fun readTotals(context: Context): WidgetTotals? {
-      val dbFile = expoSqliteDatabaseFile(context.filesDir, DATABASE_NAME)
+      val dbFile = File(File(context.filesDir, "SQLite"), DATABASE_NAME)
       if (!dbFile.exists()) return null
       val db = SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READONLY)
       try {
-          db.rawQuery("PRAGMA busy_timeout=5000", null).use {
-              if (it.moveToFirst()) {
-                  Log.d(TAG, "Busy timeout: ${it.getInt(0)}")
-              }
-          }
-          val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-          val month = today.substring(0, 7)
-          val query = """
-              SELECT
-                  COALESCE(
-                      SUM(
-                          CASE
-                              WHEN type = 'expense' THEN amount_paise
-                              WHEN type = 'refund' THEN -amount_paise
-                              ELSE 0
-                          END
-                      ), 0
-                  )
-              FROM transactions
-              WHERE local_date %s ?
-          """.trimIndent()
-          val todayPaise = queryTotal(db, query.format("="), today)
-          val monthPaise = queryTotal(db, query.format("LIKE"), "$month-%")
-          val hidden = db.rawQuery(
-              "SELECT value FROM app_settings WHERE key = ?",
-              arrayOf("hide_amounts"),
-          ).use { cursor ->
-              cursor.moveToFirst() && cursor.getString(0) == "1"
-          }
-          return WidgetTotals(todayPaise, monthPaise, hidden)
+        db.execSQL("PRAGMA busy_timeout=5000")
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        val month = today.substring(0, 7)
+        val query = """
+          SELECT
+            COALESCE(SUM(CASE WHEN type = 'expense' THEN amount_paise WHEN type = 'refund' THEN -amount_paise ELSE 0 END), 0)
+          FROM transactions
+          WHERE local_date %s ?
+        """.trimIndent()
+        val todayPaise = queryTotal(db, query.format("="), today)
+        val monthPaise = queryTotal(db, query.format("LIKE"), "$month-%")
+        val hidden = db.rawQuery(
+          "SELECT value FROM app_settings WHERE key = ?",
+          arrayOf("hide_amounts"),
+        ).use { cursor ->
+          cursor.moveToFirst() && cursor.getString(0) == "1"
+        }
+        return WidgetTotals(todayPaise, monthPaise, hidden)
       } finally {
-          db.close()
+        db.close()
       }
     }
 

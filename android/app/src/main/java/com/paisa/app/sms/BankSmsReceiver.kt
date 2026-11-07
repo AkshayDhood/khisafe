@@ -112,6 +112,11 @@ class BankSmsReceiver : BroadcastReceiver() {
         }
         stage("parsed", true)
         stage("classified", true)
+        val today = java.time.LocalDate.now().toString()
+        if (parsed.localDate > today) {
+          stage("parse", false, "future_transaction_date")
+          return@execute
+        }
 
         var insertedRowId = -1L
         var pendingSmsId = ""

@@ -2,7 +2,6 @@ package com.paisa.app.sms
 
 import java.math.BigDecimal
 import java.math.RoundingMode
-import java.security.MessageDigest
 import java.text.ParsePosition
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -151,9 +150,7 @@ object BankSmsParser {
     } else {
       body.trim().replace(Regex("""\s+"""), " ").lowercase(Locale.ROOT)
     }
-    val fingerprint = MessageDigest.getInstance("SHA-256")
-      .digest(fingerprintInput.toByteArray(Charsets.UTF_8))
-      .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    val fingerprint = fingerprintFnv1a(fingerprintInput)
 
     return ParsedBankTransaction(
       type,
@@ -174,6 +171,14 @@ object BankSmsParser {
     return !whole.contains(',') ||
       Regex("""^\d{1,3}(,\d{3})+$""").matches(whole) ||
       Regex("""^\d{1,2}(,\d{2})*,\d{3}$""").matches(whole)
+  }
+
+  private fun fingerprintFnv1a(source: String): String {
+    var hash = -2128831035
+    for (codeUnit in source) {
+      hash = (hash xor codeUnit.code) * 16777619
+    }
+    return "sms-${hash.toUInt().toString(16).padStart(8, '0')}"
   }
 
   private fun confidenceScore(

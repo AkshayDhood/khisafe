@@ -15,6 +15,7 @@ import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import java.io.File
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.SimpleDateFormat
@@ -44,9 +45,9 @@ class ExpenseQuickAddActivity : Activity() {
   }
 
   private fun readPickerItems() {
-    val file = getDatabasePath(DATABASE_NAME)
-    if (!file.exists()) throw IllegalStateException("Expense database has not been initialized")
-    val db = SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY)
+    val dbFile = expoSqliteDatabaseFile(DATABASE_NAME)
+    if (!dbFile.exists()) throw IllegalStateException("Expense database has not been initialized")
+    val db = SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READONLY)
     try {
       db.rawQuery(
         "SELECT id, name FROM categories WHERE kind = 'expense' AND is_archived = 0 ORDER BY sort_order, name",
@@ -151,8 +152,8 @@ class ExpenseQuickAddActivity : Activity() {
     val paymentMethod = if (account.type == "credit_card") "credit_card" else selectedPayment.id
 
     try {
-      val file = getDatabasePath(DATABASE_NAME)
-      val db = SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE)
+      val dbFile = expoSqliteDatabaseFile(DATABASE_NAME)
+      val db = SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READWRITE)
       try {
         db.execSQL("PRAGMA busy_timeout=5000")
         db.beginTransaction()
@@ -168,6 +169,8 @@ class ExpenseQuickAddActivity : Activity() {
           if (!activeCategory || !activeAccount) throw IllegalStateException("Selected item is no longer active")
 
           val now = isoTimestamp()
+          val transactionDate = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+          val localTime = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
           val values = ContentValues().apply {
             put("id", UUID.randomUUID().toString())
             put("type", "expense")
@@ -176,7 +179,9 @@ class ExpenseQuickAddActivity : Activity() {
             put("account_id", account.id)
             putNull("counterparty_account_id")
             put("payment_method", paymentMethod)
-            put("local_date", SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()))
+            put("local_date", transactionDate)
+            put("local_time", localTime)
+            put("transaction_datetime", "${transactionDate}T${localTime}")
             putNull("note")
             putNull("merchant")
             putNull("loan_id")
@@ -219,6 +224,9 @@ class ExpenseQuickAddActivity : Activity() {
     LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
 
   private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+  private fun expoSqliteDatabaseFile(databaseName: String): File =
+    File(File(filesDir, "SQLite"), databaseName)
 
   private fun isoTimestamp(): String {
     val formatter = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)

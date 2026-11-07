@@ -22,7 +22,6 @@ import { ValidationError } from '../domain/validation';
 import { createBackup, restoreBackup } from '../services/backup';
 import { MIGRATION_001 } from '../database/migrations/001_initial';
 import { MIGRATION_004 } from '../database/migrations/004_sms_review';
-import { MIGRATION_007 } from '../database/migrations/007_sms_review_details';
 import { detectSmsPaymentMethod, suggestSmsAccountId } from '../domain/smsAccountSuggestion';
 import { serializeSqliteWrite } from '../database/sqliteBusy';
 import { withSerializedSqliteTransaction } from '../database/sqliteTransaction';
@@ -741,16 +740,53 @@ describe('local SMS transaction review', () => {
        VALUES ('legacy-pending', 'legacy-fingerprint', 'income', 200100, '2026-09-29', 70, 'pending', 'old', 'old')`,
     );
 
-    await legacy.exec(MIGRATION_007);
-    expect(await legacy.get<{ id: string; suggested_type: string; amount_paise: number; local_time: string | null }>(
-      'SELECT id, suggested_type, amount_paise, local_time FROM pending_sms_transactions WHERE id = ?',
+    await migrate(legacy);
+    expect(await legacy.get<{ id: string; suggested_type: string; amount_paise: number; local_time: string | null; counterparty_account_id: string | null }>(
+      'SELECT id, suggested_type, amount_paise, local_time, counterparty_account_id FROM pending_sms_transactions WHERE id = ?',
       ['legacy-pending'],
     )).toEqual({
       id: 'legacy-pending',
       suggested_type: 'income',
       amount_paise: 200100,
       local_time: null,
+      counterparty_account_id: null,
     });
+  });
+
+  it('replays migrations 7 and 9 without losing pending SMS details or transaction time', async () => {
+    const accounts = await listAccounts(db);
+    const bank = accounts.find((account) => account.type === 'bank')!;
+    await db.run(
+      `INSERT INTO pending_sms_transactions (
+        id, fingerprint, suggested_type, amount_paise, local_date, local_time,
+        confidence, account_id, counterparty_account_id, status, created_at, updated_at
+      ) VALUES (?, ?, 'transfer', 3300, '2026-10-12', '08:15:30', 80, ?, ?, 'pending', 'old', 'old')`,
+      ['replay-pending', 'replay-fingerprint', bank.id, bank.id],
+    );
+    await db.run(
+      `INSERT INTO transactions (
+        id, type, amount_paise, category_id, account_id, counterparty_account_id,
+        payment_method, local_date, local_time, transaction_datetime,
+        note, merchant, created_at, updated_at
+      ) VALUES (?, 'expense', 3300, NULL, ?, NULL, 'cash', '2026-10-12',
+        '08:15:30', '2026-10-12T08:15:30', NULL, NULL, 'old', 'old')`,
+      ['replay-transaction', bank.id],
+    );
+    await db.run("DELETE FROM schema_migrations WHERE version IN (7, 9)");
+
+    await migrate(db);
+
+    expect(await db.get<{ local_time: string | null; counterparty_account_id: string | null }>(
+      'SELECT local_time, counterparty_account_id FROM pending_sms_transactions WHERE id = ?',
+      ['replay-pending'],
+    )).toEqual({
+      local_time: '08:15:30',
+      counterparty_account_id: bank.id,
+    });
+    expect(await db.get<{ transaction_datetime: string | null }>(
+      'SELECT transaction_datetime FROM transactions WHERE id = ?',
+      ['replay-transaction'],
+    )).toEqual({ transaction_datetime: '2026-10-12T08:15:30' });
   });
 
   it('preserves transaction times through backup and restore', async () => {

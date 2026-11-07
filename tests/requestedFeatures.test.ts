@@ -29,7 +29,12 @@ import {
   loanStatus,
 } from '../database/repositories';
 import { parseRupeeInput } from '../domain/money';
-import { monthlyBudgetFormValues, monthlyBudgetPreview, shouldShowOverallBudget } from '../domain/budgetPresentation';
+import {
+  calculatePercentage,
+  monthlyBudgetFormValues,
+  monthlyBudgetPreview,
+  shouldShowOverallBudget,
+} from '../domain/budgetPresentation';
 import { isSqliteBusyError, withSqliteBusyRetry } from '../database/sqliteBusy';
 import { shouldShowLoadingFeedback } from '../domain/loadingState';
 import {
@@ -111,6 +116,15 @@ describe('requested app improvements', () => {
       hasMoreBudgets: false,
     });
     expect(monthlyBudgetPreview(budgets.slice(0, 2), 1000, false).hasMoreBudgets).toBe(false);
+  });
+
+  it('handles zero, missing, and finite percentage inputs without division errors', () => {
+    expect(calculatePercentage(0, 0)).toBe(0);
+    expect(calculatePercentage(7500, 0)).toBe(0);
+    expect(calculatePercentage(7500, 10000)).toBe(75);
+    expect(calculatePercentage(null, 10000)).toBe(0);
+    expect(calculatePercentage(7500, null)).toBe(0);
+    expect(calculatePercentage(Number.NaN, 10000)).toBe(0);
   });
 
   it('retries only SQLite busy errors once and preserves persistent failures', async () => {

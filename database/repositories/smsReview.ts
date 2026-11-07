@@ -1,7 +1,7 @@
 import { nowIso, safeLocalDate, transactionDatetime } from '../../domain/dates';
 import { createId } from '../../domain/ids';
 import type { PaymentMethod, TransactionType } from '../../domain/types';
-import { ValidationError, requireLocalDate, requirePositivePaise } from '../../domain/validation';
+import { ValidationError, requireLocalDate, requireNotFutureTransactionDate, requirePositivePaise } from '../../domain/validation';
 import type { DbClient } from '../adapter';
 import { notifyDataChanged } from '../notify';
 import { withSqliteBusyRetry } from '../sqliteBusy';
@@ -164,6 +164,7 @@ export async function updatePendingSmsTransaction(
 ): Promise<void> {
   requirePositivePaise(input.amountPaise);
   requireLocalDate(input.localDate);
+  requireNotFutureTransactionDate(input.type, input.localDate);
   requireSmsTime(input.localTime);
   await withSqliteBusyRetry(() => db.withExclusiveTransaction(async (transactionDb) => {
     await transactionDb.run(
@@ -213,6 +214,7 @@ export async function confirmPendingSmsTransaction(
   const operation = confirmationQueue.then(async () => {
     requirePositivePaise(input.amountPaise);
     requireLocalDate(input.localDate);
+    requireNotFutureTransactionDate(input.type, input.localDate);
     requireSmsTime(input.localTime);
     await withSqliteBusyRetry(() => db.withExclusiveTransaction(async (transactionDb) => {
       await transactionDb.run(
