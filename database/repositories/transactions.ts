@@ -1,3 +1,4 @@
+import { NativeModules } from 'react-native';
 import {
   refundsAgainstOriginal,
   remainingRefundable,
@@ -179,6 +180,10 @@ export async function insertTransaction(db: DbClient, input: UpsertTransactionIn
   if (!created) {
     throw new Error('Failed to create transaction');
   }
+
+  // Notify the widget module to refresh the widget after a transaction is created
+  NativeModules?.WidgetModule?.refreshWidget();
+
   return created;
 }
 
@@ -253,6 +258,10 @@ export async function updateTransaction(db: DbClient, id: string, input: UpsertT
       ],
     );
   }));
+
+  // Notify the widget module to refresh the widget after a transaction is created
+  NativeModules?.WidgetModule?.refreshWidget();
+  
   await notifyDataChanged();
 }
 
@@ -309,5 +318,9 @@ export async function deleteTransaction(db: DbClient, id: string): Promise<void>
     );
     await transactionDb.run('DELETE FROM transactions WHERE id = ?', [id]);
   });
+
+  // Notify the widget module to refresh the widget after a transaction is created
+  NativeModules?.WidgetModule?.refreshWidget();
+  
   await notifyDataChanged();
 }

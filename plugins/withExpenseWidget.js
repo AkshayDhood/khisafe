@@ -187,7 +187,7 @@ function withExpenseWidget(config) {
         fs.writeFileSync(appBuildGradlePath, appBuildGradle, 'utf8');
       }
 
-      for (const filename of ['ExpenseWidgetProvider.kt', 'PaisaAddWidgetProvider.kt', 'ExpenseQuickAddActivity.kt']) {
+      for (const filename of ['ExpenseWidgetProvider.kt', 'PaisaAddWidgetProvider.kt', 'ExpenseQuickAddActivity.kt', 'WidgetModule.kt']) {
         const source = fs.readFileSync(path.join(sourceRoot, filename), 'utf8');
         fs.writeFileSync(
           path.join(kotlinRoot, filename),

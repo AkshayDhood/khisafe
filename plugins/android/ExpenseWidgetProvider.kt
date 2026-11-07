@@ -34,6 +34,10 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
       manager.getAppWidgetIds(component).forEach { updateWidget(context, manager, it) }
     }
 
+    fun updateWidgets(context: Context, manager: AppWidgetManager, widgetIds: IntArray) {
+      for (widgetId in widgetIds) { updateWidget(context, manager, widgetId) }
+    }
+
     private fun updateWidget(context: Context, manager: AppWidgetManager, widgetId: Int) {
       val views = RemoteViews(context.packageName, R.layout.expense_widget)
       val addIntent = Intent(
