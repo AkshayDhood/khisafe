@@ -1,4 +1,4 @@
-import { paiseToRupeeInput } from './money';
+import { PAISE_PER_RUPEE, paiseToRupeeInput } from './money';
 import type { MonthlyBudget } from './types';
 
 export function shouldShowOverallBudget(amountPaise: number | null): boolean {
@@ -38,8 +38,9 @@ export function calculatePercentage(value: number | null | undefined, total: num
   const normalizedTotal = typeof total === 'number' && Number.isFinite(total) ? total : 0;
 
   if (normalizedTotal === 0) {
-    return 0;
+    return  Math.floor(normalizedValue / PAISE_PER_RUPEE);
   }
+
   const percentage = (normalizedValue / normalizedTotal) * 100;
   return Math.round(percentage);
 }
