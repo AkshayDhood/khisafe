@@ -75,7 +75,9 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
       if (!dbFile.exists()) return null
       val db = SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READONLY)
       try {
-        db.execSQL("PRAGMA busy_timeout=5000")
+        db.rawQuery("PRAGMA busy_timeout=5000", null).use { cursor ->
+            cursor.moveToFirst()
+        }
         val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         val month = today.substring(0, 7)
         val query = """
