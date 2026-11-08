@@ -95,8 +95,13 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
         val todayPaise = queryTotal(db, query.format("="), today)
         val monthPaise = queryTotal(db, query.format("LIKE"), "$month-%")
         val hidden = db.rawQuery(
-          "SELECT value FROM app_settings WHERE key = ?",
-          arrayOf("hide_amounts"),
+          """
+          SELECT CASE WHEN
+            EXISTS(SELECT 1 FROM app_settings WHERE key = 'hide_amounts' AND value = '1')
+            OR EXISTS(SELECT 1 FROM app_settings WHERE key = 'biometric_lock_enabled' AND value = '1')
+          THEN 1 ELSE 0 END
+          """.trimIndent(),
+          null,
         ).use { cursor ->
           cursor.moveToFirst() && cursor.getString(0) == "1"
         }

@@ -181,3 +181,57 @@ dependencies {
         implementation jscFlavor
     }
 }
+
+
+// PAISA_RELEASE_SIGNING_CONFIG
+// Persist release signing configuration across Expo prebuilds.
+
+android {
+    def paisaReleaseStoreFile =
+        System.getenv("PAISA_RELEASE_STORE_FILE") ?:
+        project.findProperty("PAISA_RELEASE_STORE_FILE")
+
+    def paisaReleaseStorePassword =
+        System.getenv("PAISA_RELEASE_STORE_PASSWORD") ?:
+        project.findProperty("PAISA_RELEASE_STORE_PASSWORD")
+
+    def paisaReleaseKeyAlias =
+        System.getenv("PAISA_RELEASE_KEY_ALIAS") ?:
+        project.findProperty("PAISA_RELEASE_KEY_ALIAS")
+
+    def paisaReleaseKeyPassword =
+        System.getenv("PAISA_RELEASE_KEY_PASSWORD") ?:
+        project.findProperty("PAISA_RELEASE_KEY_PASSWORD")
+
+    def paisaSigningValues = [
+        paisaReleaseStoreFile,
+        paisaReleaseStorePassword,
+        paisaReleaseKeyAlias,
+        paisaReleaseKeyPassword
+    ]
+
+    if (paisaSigningValues.every { it }) {
+        def paisaReleaseSigning =
+            signingConfigs.maybeCreate("release")
+
+        paisaReleaseSigning.storeFile =
+            file(paisaReleaseStoreFile)
+
+        paisaReleaseSigning.storePassword =
+            paisaReleaseStorePassword
+
+        paisaReleaseSigning.keyAlias =
+            paisaReleaseKeyAlias
+
+        paisaReleaseSigning.keyPassword =
+            paisaReleaseKeyPassword
+
+        buildTypes.getByName("release").signingConfig =
+            paisaReleaseSigning
+
+    } else if (paisaSigningValues.any { it }) {
+        throw new GradleException(
+            "Paisa release signing is incomplete. Configure all four PAISA_RELEASE_* values."
+        )
+    }
+}

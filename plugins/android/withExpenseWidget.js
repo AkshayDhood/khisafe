@@ -1,0 +1,556 @@
+const fs = require("node:fs");
+const path = require("node:path");
+
+const {
+  withAndroidManifest,
+  withDangerousMod,
+} = require("@expo/config-plugins");
+
+const COMPONENTS = {
+  receiver: "widget.ExpenseWidgetProvider",
+  addReceiver: "widget.PaisaAddWidgetProvider",
+  activity: "widget.ExpenseQuickAddActivity",
+};
+
+const DEBUG_ONLY_PERMISSIONS = [
+  "android.permission.INTERNET",
+  "android.permission.SYSTEM_ALERT_WINDOW",
+];
+
+function withExpenseWidget(config) {
+  const packageName = config.android && config.android.package;
+
+  if (!packageName) {
+    throw new Error(
+      "Set expo.android.package before enabling the Paisa widget.",
+    );
+  }
+
+  // Read the environment selected in app.config.js.
+  // Only development receives debug-only permissions.
+  const appEnv = config.extra?.appEnv;
+  const isDevelopment = appEnv === "development";
+
+  const WIDGET_URL_SCHEME = config.scheme || "paisa";
+
+  // --------------------------------------------------
+  // 1. Android Manifest Configuration
+  // --------------------------------------------------
+
+  config = withAndroidManifest(config, (modConfig) => {
+    const manifest = modConfig.modResults.manifest;
+    const application = manifest.application?.[0];
+
+    if (!application) {
+      throw new Error(
+        "Could not find the Android application manifest entry for the expense widget.",
+      );
+    }
+
+    manifest.$["xmlns:tools"] = "http://schemas.android.com/tools";
+
+    manifest["uses-permission"] ??= [];
+
+    application.$["android:allowBackup"] = "false";
+    application.$["android:usesCleartextTraffic"] = "false";
+
+    // Block these permissions in the main manifest.
+    // Development permissions are added separately to the debug manifest.
+    const removedPermissions = [
+      "android.permission.INTERNET",
+      "android.permission.SYSTEM_ALERT_WINDOW",
+      "android.permission.USE_FINGERPRINT",
+      "android.permission.READ_EXTERNAL_STORAGE",
+      "android.permission.WRITE_EXTERNAL_STORAGE",
+    ];
+
+    for (const permission of removedPermissions) {
+      const existing = manifest["uses-permission"].find(
+        (entry) => entry.$["android:name"] === permission,
+      );
+
+      if (existing) {
+        existing.$["tools:node"] = "remove";
+      } else {
+        manifest["uses-permission"].push({
+          $: {
+            "android:name": permission,
+            "tools:node": "remove",
+          },
+        });
+      }
+    }
+
+    // Required Paisa permissions.
+    for (const permission of [
+      "android.permission.RECEIVE_SMS",
+      "android.permission.POST_NOTIFICATIONS",
+    ]) {
+      if (
+        !manifest["uses-permission"].some(
+          (entry) => entry.$["android:name"] === permission,
+        )
+      ) {
+        manifest["uses-permission"].push({
+          $: { "android:name": permission },
+        });
+      }
+    }
+
+    // Main Activity.
+    const mainActivity = application.activity?.find((entry) =>
+      [".MainActivity", `${packageName}.MainActivity`].includes(
+        entry.$["android:name"],
+      ),
+    );
+
+    if (!mainActivity) {
+      throw new Error(
+        "Could not find the Android main activity for the Paisa widget.",
+      );
+    }
+
+    mainActivity["intent-filter"] ??= [];
+
+    if (
+      !mainActivity["intent-filter"].some((filter) =>
+        filter.data?.some(
+          (data) => data.$["android:scheme"] === WIDGET_URL_SCHEME,
+        ),
+      )
+    ) {
+      mainActivity["intent-filter"].push({
+        action: [
+          {
+            $: {
+              "android:name": "android.intent.action.VIEW",
+            },
+          },
+        ],
+        category: [
+          {
+            $: {
+              "android:name": "android.intent.category.DEFAULT",
+            },
+          },
+          {
+            $: {
+              "android:name": "android.intent.category.BROWSABLE",
+            },
+          },
+        ],
+        data: [
+          {
+            $: {
+              "android:scheme": WIDGET_URL_SCHEME,
+            },
+          },
+        ],
+      });
+    }
+
+    // Expense Widget Receiver.
+    const receiverName = `${packageName}.${COMPONENTS.receiver}`;
+
+    application.receiver ??= [];
+
+    if (
+      !application.receiver.some(
+        (entry) => entry.$["android:name"] === receiverName,
+      )
+    ) {
+      application.receiver.push({
+        $: {
+          "android:name": receiverName,
+          "android:exported": "true",
+          "android:label": "Paisa",
+        },
+        "intent-filter": [
+          {
+            action: [
+              {
+                $: {
+                  "android:name": "android.appwidget.action.APPWIDGET_UPDATE",
+                },
+              },
+            ],
+          },
+        ],
+        "meta-data": [
+          {
+            $: {
+              "android:name": "android.appwidget.provider",
+              "android:resource": "@xml/expense_widget_info",
+            },
+          },
+        ],
+      });
+    }
+
+    // Paisa Add Widget Receiver.
+    const addReceiverName = `${packageName}.${COMPONENTS.addReceiver}`;
+
+    if (
+      !application.receiver.some(
+        (entry) => entry.$["android:name"] === addReceiverName,
+      )
+    ) {
+      application.receiver.push({
+        $: {
+          "android:name": addReceiverName,
+          "android:exported": "true",
+          "android:label": "Paisa +",
+        },
+        "intent-filter": [
+          {
+            action: [
+              {
+                $: {
+                  "android:name": "android.appwidget.action.APPWIDGET_UPDATE",
+                },
+              },
+            ],
+          },
+        ],
+        "meta-data": [
+          {
+            $: {
+              "android:name": "android.appwidget.provider",
+              "android:resource": "@xml/paisa_add_widget_info",
+            },
+          },
+        ],
+      });
+    }
+
+    // Quick Add Activity.
+    const activityName = `${packageName}.${COMPONENTS.activity}`;
+
+    application.activity ??= [];
+
+    if (
+      !application.activity.some(
+        (entry) => entry.$["android:name"] === activityName,
+      )
+    ) {
+      application.activity.push({
+        $: {
+          "android:name": activityName,
+          "android:exported": "false",
+          "android:excludeFromRecents": "true",
+          "android:label": "Quick add expense",
+          "android:theme": "@android:style/Theme.Material.Light.NoActionBar",
+        },
+      });
+    }
+
+    // Bank SMS Receiver.
+    const smsReceiverName = `${packageName}.sms.BankSmsReceiver`;
+
+    if (
+      !application.receiver.some(
+        (entry) => entry.$["android:name"] === smsReceiverName,
+      )
+    ) {
+      application.receiver.push({
+        $: {
+          "android:name": smsReceiverName,
+          "android:exported": "true",
+        },
+        "intent-filter": [
+          {
+            $: { "android:priority": "500" },
+            action: [
+              {
+                $: {
+                  "android:name": "android.provider.Telephony.SMS_RECEIVED",
+                },
+              },
+            ],
+          },
+        ],
+      });
+    }
+
+    return modConfig;
+  });
+
+  // --------------------------------------------------
+  // 2. Copy Native Android Files and Resources
+  // --------------------------------------------------
+
+  return withDangerousMod(config, [
+    "android",
+    async (modConfig) => {
+      const androidProjectRoot = modConfig.modRequest.platformProjectRoot;
+
+      // --------------------------------------------------
+      // Debug-only permissions
+      // --------------------------------------------------
+
+      const debugManifestPath = path.join(
+        androidProjectRoot,
+        "app",
+        "src",
+        "debug",
+        "AndroidManifest.xml",
+      );
+
+      fs.mkdirSync(path.dirname(debugManifestPath), {
+        recursive: true,
+      });
+
+      let debugManifest;
+
+      if (fs.existsSync(debugManifestPath)) {
+        debugManifest = fs.readFileSync(debugManifestPath, "utf8");
+      } else {
+        debugManifest = `<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+</manifest>`;
+      }
+
+      // Remove old debug permissions first.
+      // This prevents development permissions from remaining
+      // after switching to staging or production.
+      for (const permission of DEBUG_ONLY_PERMISSIONS) {
+        const escapedPermission = permission.replace(
+          /[.*+?^${}()|[\]\\]/g,
+          "\\$&",
+        );
+
+        const permissionTagRegex = new RegExp(
+          `<uses-permission(?:-sdk-23)?\\b(?=[^>]*\\bandroid:name=["']${escapedPermission}["'])[^>]*/>\\s*`,
+          "g",
+        );
+
+        debugManifest = debugManifest.replace(permissionTagRegex, "");
+      }
+
+      // Add permissions only for development.
+      if (isDevelopment) {
+        for (const permission of DEBUG_ONLY_PERMISSIONS) {
+          const escapedPermission = permission.replace(
+            /[.*+?^${}()|[\]\\]/g,
+            "\\$&",
+          );
+
+          const permissionExists = new RegExp(
+            `<uses-permission(?:-sdk-23)?\\b(?=[^>]*\\bandroid:name=["']${escapedPermission}["'])[^>]*/>`,
+          ).test(debugManifest);
+
+          if (!permissionExists) {
+            debugManifest = debugManifest.replace(
+              "</manifest>",
+              `    <uses-permission android:name="${permission}" />\n</manifest>`,
+            );
+          }
+        }
+      }
+
+      fs.writeFileSync(debugManifestPath, debugManifest, "utf8");
+
+      // --------------------------------------------------
+      // Native source directories
+      // --------------------------------------------------
+
+      const sourceRoot = path.join(__dirname, "native");
+
+      const mainRoot = path.join(androidProjectRoot, "app", "src", "main");
+
+      const packagePath = packageName.split(".").join(path.sep);
+
+      // --------------------------------------------------
+      // Remove stale generated files from other environments
+      // --------------------------------------------------
+
+      const KNOWN_PACKAGES = [
+        "com.paisa.app",
+        "com.paisa.app.dev",
+        "com.paisa.app.staging",
+      ];
+
+      for (const knownPackage of KNOWN_PACKAGES) {
+        const knownPackagePath = knownPackage.split(".").join(path.sep);
+
+        // Remove only plugin-managed widget and SMS sources.
+        fs.rmSync(path.join(mainRoot, "java", knownPackagePath, "widget"), {
+          recursive: true,
+          force: true,
+        });
+
+        fs.rmSync(path.join(mainRoot, "java", knownPackagePath, "sms"), {
+          recursive: true,
+          force: true,
+        });
+
+        // Remove only plugin-managed SMS test sources.
+        fs.rmSync(
+          path.join(
+            androidProjectRoot,
+            "app",
+            "src",
+            "test",
+            "java",
+            knownPackagePath,
+            "sms",
+          ),
+          { recursive: true, force: true },
+        );
+      }
+
+      const kotlinRoot = path.join(mainRoot, "java", packagePath, "widget");
+
+      const resourceRoot = path.join(mainRoot, "res");
+
+      fs.mkdirSync(kotlinRoot, { recursive: true });
+
+      // --------------------------------------------------
+      // SMS Native Files
+      // --------------------------------------------------
+
+      const smsRoot = path.join(mainRoot, "java", packagePath, "sms");
+
+      fs.mkdirSync(smsRoot, { recursive: true });
+
+      for (const filename of [
+        "BankSmsParser.kt",
+        "BankSmsReceiver.kt",
+        "PaisaSmsModule.kt",
+        "PaisaSmsPackage.kt",
+      ]) {
+        const source = fs.readFileSync(
+          path.join(sourceRoot, "sms", filename),
+          "utf8",
+        );
+
+        fs.writeFileSync(
+          path.join(smsRoot, filename),
+          source.replaceAll("com.paisa.app", packageName),
+          "utf8",
+        );
+      }
+
+      // --------------------------------------------------
+      // SMS Test Files
+      // --------------------------------------------------
+
+      const smsTestRoot = path.join(
+        androidProjectRoot,
+        "app",
+        "src",
+        "test",
+        "java",
+        packagePath,
+        "sms",
+      );
+
+      fs.mkdirSync(smsTestRoot, { recursive: true });
+
+      for (const filename of [
+        "BankSmsParserTest.kt",
+        "BankSmsDatabasePathTest.kt",
+        "BankSmsNotificationTest.kt",
+      ]) {
+        fs.copyFileSync(
+          path.join(sourceRoot, "sms-tests", filename),
+          path.join(smsTestRoot, filename),
+        );
+      }
+
+      // --------------------------------------------------
+      // Register SMS Package in MainApplication
+      // --------------------------------------------------
+
+      const mainApplicationPath = path.join(
+        mainRoot,
+        "java",
+        packagePath,
+        "MainApplication.kt",
+      );
+
+      let mainApplication = fs.readFileSync(mainApplicationPath, "utf8");
+
+      if (!mainApplication.includes(`${packageName}.sms.PaisaSmsPackage`)) {
+        mainApplication = mainApplication.replace(
+          "import expo.modules.ExpoReactHostFactory\n",
+          `import expo.modules.ExpoReactHostFactory\nimport ${packageName}.sms.PaisaSmsPackage\n`,
+        );
+
+        mainApplication = mainApplication.replace(
+          "PackageList(this).packages.apply {\n",
+          "PackageList(this).packages.apply {\n          add(PaisaSmsPackage())\n",
+        );
+      }
+
+      fs.writeFileSync(mainApplicationPath, mainApplication, "utf8");
+
+      // --------------------------------------------------
+      // Add JUnit Dependency
+      // --------------------------------------------------
+
+      const appBuildGradlePath = path.join(
+        androidProjectRoot,
+        "app",
+        "build.gradle",
+      );
+
+      let appBuildGradle = fs.readFileSync(appBuildGradlePath, "utf8");
+
+      if (
+        !appBuildGradle.includes('testImplementation("junit:junit:4.13.2")')
+      ) {
+        appBuildGradle = appBuildGradle.replace(
+          'implementation("com.facebook.react:react-android")\n',
+          'implementation("com.facebook.react:react-android")\n    testImplementation("junit:junit:4.13.2")\n',
+        );
+
+        fs.writeFileSync(appBuildGradlePath, appBuildGradle, "utf8");
+      }
+
+      // --------------------------------------------------
+      // Widget Kotlin Files
+      // --------------------------------------------------
+
+      for (const filename of [
+        "ExpenseWidgetProvider.kt",
+        "PaisaAddWidgetProvider.kt",
+        "ExpenseQuickAddActivity.kt",
+        "WidgetModule.kt",
+      ]) {
+        const source = fs.readFileSync(path.join(sourceRoot, filename), "utf8");
+
+        fs.writeFileSync(
+          path.join(kotlinRoot, filename),
+          source
+            .replaceAll("__PACKAGE__", packageName)
+            .replaceAll("__WIDGET_SCHEME__", WIDGET_URL_SCHEME),
+          "utf8",
+        );
+      }
+
+      // --------------------------------------------------
+      // Android Resources
+      // --------------------------------------------------
+
+      for (const folder of ["drawable", "layout", "values", "xml"]) {
+        const destination = path.join(resourceRoot, folder);
+
+        fs.mkdirSync(destination, { recursive: true });
+
+        for (const filename of fs.readdirSync(
+          path.join(sourceRoot, "res", folder),
+        )) {
+          fs.copyFileSync(
+            path.join(sourceRoot, "res", folder, filename),
+            path.join(destination, filename),
+          );
+        }
+      }
+
+      return modConfig;
+    },
+  ]);
+}
+
+module.exports = withExpenseWidget;

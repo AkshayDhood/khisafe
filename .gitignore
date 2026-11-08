@@ -51,3 +51,15 @@ yarn-error.*
 
 # TypeScript
 *.tsbuildinfo
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Android signing keys
+*.jks
+*.keystore
+
+# Production signing credentials
+/paisa-signing/

@@ -1,5 +1,7 @@
 import * as LocalAuthentication from 'expo-local-authentication';
 import * as SecureStore from 'expo-secure-store';
+import { setSetting } from '../database/repositories/settings';
+import { getDatabase } from '../database/expoClient';
 
 const LOCK_KEY = 'biometric_lock_enabled';
 
@@ -32,9 +34,16 @@ export async function setBiometricLockEnabled(enabled: boolean): Promise<void> {
       throw new Error('Authentication was cancelled');
     }
     await SecureStore.setItemAsync(LOCK_KEY, '1');
+    await syncNativeBiometricLockSetting(true);
     return;
   }
   await SecureStore.setItemAsync(LOCK_KEY, '0');
+  await syncNativeBiometricLockSetting(false);
+}
+
+async function syncNativeBiometricLockSetting(enabled: boolean): Promise<void> {
+  const db = await getDatabase();
+  await setSetting(db, 'biometric_lock_enabled', enabled ? '1' : '0');
 }
 
 export async function authenticateUnlock(): Promise<boolean> {

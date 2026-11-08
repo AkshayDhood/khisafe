@@ -1,7 +1,9 @@
 package __PACKAGE__.widget
 
 import android.app.Activity
+import android.app.KeyguardManager
 import android.content.ContentValues
+import android.content.Intent
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.Color
 import android.os.Bundle
@@ -34,6 +36,32 @@ class ExpenseQuickAddActivity : Activity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    if (biometricLockEnabled()) {
+      val keyguard = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
+      val intent = keyguard.createConfirmDeviceCredentialIntent(
+        "Unlock Paisa",
+        "Confirm your identity to add an expense",
+      )
+      if (intent == null) {
+        finish()
+        return
+      }
+      startActivityForResult(intent, CONFIRM_CREDENTIAL_REQUEST)
+      return
+    }
+    initialize()
+  }
+
+  override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+    super.onActivityResult(requestCode, resultCode, data)
+    if (requestCode == CONFIRM_CREDENTIAL_REQUEST && resultCode == RESULT_OK) {
+      initialize()
+    } else {
+      finish()
+    }
+  }
+
+  private fun initialize() {
     try {
       readPickerItems()
       showForm()
@@ -63,6 +91,20 @@ class ExpenseQuickAddActivity : Activity() {
       }
       if (categories.isEmpty()) throw IllegalStateException("No active expense categories")
       if (accounts.isEmpty()) throw IllegalStateException("No active accounts")
+    } finally {
+      db.close()
+    }
+  }
+
+  private fun biometricLockEnabled(): Boolean {
+    val dbFile = expoSqliteDatabaseFile(DATABASE_NAME)
+    if (!dbFile.exists()) return false
+    val db = SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READONLY)
+    return try {
+      db.rawQuery(
+        "SELECT value FROM app_settings WHERE key = ?",
+        arrayOf("biometric_lock_enabled"),
+      ).use { cursor -> cursor.moveToFirst() && cursor.getString(0) == "1" }
     } finally {
       db.close()
     }
@@ -241,5 +283,6 @@ class ExpenseQuickAddActivity : Activity() {
     private const val TAG = "ExpenseQuickAdd"
     private const val DATABASE_NAME = "paisa.db"
     private const val MAX_SAFE_PAISE = 9007199254740991L
+    private const val CONFIRM_CREDENTIAL_REQUEST = 7101
   }
 }
