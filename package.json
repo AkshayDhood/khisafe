@@ -57,7 +57,8 @@
     "config:production": "APP_ENV=production expo config --type public",
     "build:apk:production": "APP_ENV=production expo prebuild --platform android && cd android && ./gradlew :app:assembleRelease && mkdir -p ../apks && cp app/build/outputs/apk/release/app-release.apk ../apks/Paisa-production.apk",
     "test": "npx jest tests/smsReview.test.ts --runInBand",
-    "stop:gradle": "cd android && ./gradlew --stop && cd .."
+    "stop:gradle": "cd android && ./gradlew --stop && cd ..",
+    "test:native": "cd android && ./gradlew :app:testDebugUnitTest && cd .."
   },
   "private": true
 }
