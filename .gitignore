@@ -18,6 +18,7 @@ expo-env.d.ts
 **/local.properties
 
 # Android generated files (keep source code!)
+/android/
 /android/.cxx/
 /android/app/.cxx/
 /android/app/debug/
@@ -62,7 +63,7 @@ yarn-error.*
 *.keystore
 
 # Production signing credentials
-/paisa-signing/
+/paisa-signings/
 
 /apks/
 
