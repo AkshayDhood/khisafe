@@ -69,7 +69,7 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
           views.setTextViewText(R.id.widget_month_value, formatPaise(totals.monthPaise))
         }
       } catch (error: Exception) {
-        Log.e(TAG, "Unable to refresh expense widget from the local database", error)
+        Log.e(TAG, "Unable to refresh expense widget from the local database")
         views.setTextViewText(R.id.widget_today_value, "Could not load")
         views.setTextViewText(R.id.widget_month_value, "Open app to retry")
       }
