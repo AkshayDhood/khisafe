@@ -7,12 +7,41 @@ const {
   withDangerousMod,
 } = require("@expo/config-plugins");
 
-const BLOCKED_PERMISSIONS = [
+const PRODUCTION_BLOCKED_PERMISSIONS = [
+  // Network and remote push permissions
   "android.permission.INTERNET",
+  "android.permission.ACCESS_NETWORK_STATE",
+  "android.permission.WAKE_LOCK",
+  "com.google.android.c2dm.permission.RECEIVE",
+
+  // Overlay and legacy biometric permissions
   "android.permission.SYSTEM_ALERT_WINDOW",
   "android.permission.USE_FINGERPRINT",
+
+  // Legacy storage permissions
   "android.permission.READ_EXTERNAL_STORAGE",
   "android.permission.WRITE_EXTERNAL_STORAGE",
+
+  // Google Play install referrer
+  "com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE",
+
+  // Launcher badge permissions
+  "com.sec.android.provider.badge.permission.READ",
+  "com.sec.android.provider.badge.permission.WRITE",
+  "com.htc.launcher.permission.READ_SETTINGS",
+  "com.htc.launcher.permission.UPDATE_SHORTCUT",
+  "com.sonyericsson.home.permission.BROADCAST_BADGE",
+  "com.sonymobile.home.permission.PROVIDER_INSERT_BADGE",
+  "com.anddoes.launcher.permission.UPDATE_COUNT",
+  "com.majeur.launcher.permission.UPDATE_BADGE",
+  "com.huawei.android.launcher.permission.CHANGE_BADGE",
+  "com.huawei.android.launcher.permission.READ_SETTINGS",
+  "com.huawei.android.launcher.permission.WRITE_SETTINGS",
+  "android.permission.READ_APP_BADGE",
+  "com.oppo.launcher.permission.READ_SETTINGS",
+  "com.oppo.launcher.permission.WRITE_SETTINGS",
+  "me.everything.badger.permission.BADGE_COUNT_READ",
+  "me.everything.badger.permission.BADGE_COUNT_WRITE",
 ];
 
 const BACKUP_FILES = [
@@ -23,6 +52,9 @@ const BACKUP_FILES = [
 const RELEASE_GRADLE_MARKER = "// PAISA_RELEASE_SIGNING_CONFIG";
 
 function withPaisaSecurity(config) {
+  const appEnv = config.extra?.appEnv ?? "development";
+  const isProduction = appEnv === "production";
+
   // --------------------------------------------------
   // 1. Android Manifest Security
   // --------------------------------------------------
@@ -34,23 +66,24 @@ function withPaisaSecurity(config) {
 
     manifest["uses-permission"] ??= [];
 
-    // Block unwanted permissions in the main manifest.
-    // Development debug permissions are managed separately
-    // by withExpenseWidget.
-    for (const permission of BLOCKED_PERMISSIONS) {
-      const existing = manifest["uses-permission"].find(
-        (item) => item.$["android:name"] === permission,
-      );
+    // Block unwanted permissions only in production.
+    // Development and staging permissions remain untouched.
+    if (isProduction) {
+      for (const permission of PRODUCTION_BLOCKED_PERMISSIONS) {
+        const existing = manifest["uses-permission"].find(
+          (item) => item.$["android:name"] === permission,
+        );
 
-      if (existing) {
-        existing.$["tools:node"] = "remove";
-      } else {
-        manifest["uses-permission"].push({
-          $: {
-            "android:name": permission,
-            "tools:node": "remove",
-          },
-        });
+        if (existing) {
+          existing.$["tools:node"] = "remove";
+        } else {
+          manifest["uses-permission"].push({
+            $: {
+              "android:name": permission,
+              "tools:node": "remove",
+            },
+          });
+        }
       }
     }
 
