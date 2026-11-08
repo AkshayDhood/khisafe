@@ -64,5 +64,7 @@ yarn-error.*
 # Production signing credentials
 /paisa-signing/
 
+/apks/
+
 # npm settings
 .npmrc

@@ -54,7 +54,8 @@
     "android:production": "APP_ENV=production expo run:android",
     "config:dev": "APP_ENV=development expo config --type public",
     "config:staging": "APP_ENV=staging expo config --type public",
-    "config:production": "APP_ENV=production expo config --type public"
+    "config:production": "APP_ENV=production expo config --type public",
+    "build:apk:production": "APP_ENV=production expo prebuild --platform android && cd android && ./gradlew :app:assembleRelease && mkdir -p ../apks && cp app/build/outputs/apk/release/app-release.apk ../apks/Paisa-production.apk"
   },
   "private": true
 }
