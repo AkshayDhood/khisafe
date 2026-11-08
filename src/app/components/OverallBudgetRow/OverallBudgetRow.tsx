@@ -45,9 +45,17 @@ export default function OverallBudgetRow({
       <View style={styles.budgetAmountLine}>
         <MoneyAmount amountPaise={spentPaise} hideAmounts={hideAmounts} style={styles.smallMuted} />
         <Text style={styles.smallMuted}>spent of</Text>
-        <MoneyAmount amountPaise={amountPaise} hideAmounts={hideAmounts} style={styles.smallMuted} />
+        <MoneyAmount
+          amountPaise={amountPaise}
+          hideAmounts={hideAmounts}
+          style={styles.smallMuted}
+        />
         <Text style={styles.smallMuted}>·</Text>
-        <MoneyAmount amountPaise={remainingPaise} hideAmounts={hideAmounts} style={styles.smallMuted} />
+        <MoneyAmount
+          amountPaise={remainingPaise}
+          hideAmounts={hideAmounts}
+          style={styles.smallMuted}
+        />
         <Text style={styles.smallMuted}>left</Text>
       </View>
     </View>

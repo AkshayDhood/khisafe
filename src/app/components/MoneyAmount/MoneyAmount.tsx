@@ -1,6 +1,13 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
-import { Pressable, Text, View, useColorScheme, type StyleProp, type TextStyle } from 'react-native';
+import {
+  Pressable,
+  Text,
+  View,
+  useColorScheme,
+  type StyleProp,
+  type TextStyle,
+} from 'react-native';
 import { DARK, LIGHT, makeStyles } from '../../../styles/makeStyles';
 import { formatPaise, formatPaiseCompact } from '../../../../domain/format';
 
@@ -31,7 +38,10 @@ export default function MoneyAmount({
     : formatPaise(amountPaise, hidden);
   return (
     <View style={styles.moneyAmountRow}>
-      <Text numberOfLines={1} style={style}>{prefix}{value}</Text>
+      <Text numberOfLines={1} style={style}>
+        {prefix}
+        {value}
+      </Text>
       {hideAmounts && (
         <Pressable
           accessibilityRole="button"
@@ -42,7 +52,11 @@ export default function MoneyAmount({
             setRevealed((current) => !current);
           }}
         >
-          <MaterialCommunityIcons name={revealed ? 'eye-off-outline' : 'eye-outline'} size={15} color={colors.muted} />
+          <MaterialCommunityIcons
+            name={revealed ? 'eye-off-outline' : 'eye-outline'}
+            size={15}
+            color={colors.muted}
+          />
         </Pressable>
       )}
     </View>

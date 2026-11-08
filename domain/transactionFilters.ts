@@ -23,17 +23,29 @@ export function filterTransactions(
   const search = options.search.trim().toLowerCase();
   return transactions.filter((transaction) => {
     if (options.categoryId && transaction.categoryId !== options.categoryId) return false;
-    if (options.kind === 'expense' && transaction.type !== 'expense' && transaction.type !== 'refund') return false;
+    if (
+      options.kind === 'expense' &&
+      transaction.type !== 'expense' &&
+      transaction.type !== 'refund'
+    )
+      return false;
     if (options.kind === 'income' && transaction.type !== 'income') return false;
     if (
       options.kind === 'loans' &&
       transaction.type !== 'loan_given' &&
       transaction.type !== 'loan_received' &&
       transaction.type !== 'loan_repayment'
-    ) return false;
-    if (transaction.localDate < options.dateRange.start || transaction.localDate > options.dateRange.end) return false;
-    if (options.minimumPaise != null && transaction.amountPaise < options.minimumPaise) return false;
-    if (options.maximumPaise != null && transaction.amountPaise > options.maximumPaise) return false;
+    )
+      return false;
+    if (
+      transaction.localDate < options.dateRange.start ||
+      transaction.localDate > options.dateRange.end
+    )
+      return false;
+    if (options.minimumPaise != null && transaction.amountPaise < options.minimumPaise)
+      return false;
+    if (options.maximumPaise != null && transaction.amountPaise > options.maximumPaise)
+      return false;
     if (!search) return true;
     return `${transaction.note ?? ''} ${transaction.merchant ?? ''}`.toLowerCase().includes(search);
   });
@@ -44,7 +56,8 @@ export function transactionDisplaySign(
   loanDirection?: 'lent' | 'borrowed',
 ): '+' | '-' | '' {
   if (type === 'income' || type === 'refund' || type === 'loan_received') return '+';
-  if (type === 'loan_repayment') return loanDirection === 'borrowed' ? '-' : loanDirection === 'lent' ? '+' : '';
+  if (type === 'loan_repayment')
+    return loanDirection === 'borrowed' ? '-' : loanDirection === 'lent' ? '+' : '';
   if (type === 'expense' || type === 'loan_given') return '-';
   return '';
 }

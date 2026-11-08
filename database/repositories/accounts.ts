@@ -81,7 +81,10 @@ export async function updateAccount(
     throw new ValidationError('Account name is required');
   }
   assertPaise(input.openingBalancePaise);
-  if (input.creditLimitPaise != null && (!Number.isSafeInteger(input.creditLimitPaise) || input.creditLimitPaise < 0)) {
+  if (
+    input.creditLimitPaise != null &&
+    (!Number.isSafeInteger(input.creditLimitPaise) || input.creditLimitPaise < 0)
+  ) {
     throw new ValidationError('Credit limit must be a non-negative paise amount');
   }
   await db.run(

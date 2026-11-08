@@ -31,9 +31,7 @@ export async function syncRecurringNotifications(
   const permission = await Notifications.getPermissionsAsync();
   if (permission.status !== 'granted') return;
 
-  const active = new Map(
-    recurring.filter((item) => item.isActive).map((item) => [item.id, item]),
-  );
+  const active = new Map(recurring.filter((item) => item.isActive).map((item) => [item.id, item]));
   const scheduled = await Notifications.getAllScheduledNotificationsAsync();
   const existing = new Map<string, Notifications.NotificationRequest>();
   for (const notification of scheduled) {

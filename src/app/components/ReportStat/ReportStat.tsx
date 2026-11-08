@@ -2,11 +2,27 @@ import { Text, View } from 'react-native';
 import { makeStyles } from '../../../styles/makeStyles';
 import MoneyAmount from '../MoneyAmount/MoneyAmount';
 
-export default function ReportStat({ label, amountPaise, hideAmounts, color, styles }: { label: string; amountPaise: number; hideAmounts: boolean; color: string; styles: ReturnType<typeof makeStyles> }) {
+export default function ReportStat({
+  label,
+  amountPaise,
+  hideAmounts,
+  color,
+  styles,
+}: {
+  label: string;
+  amountPaise: number;
+  hideAmounts: boolean;
+  color: string;
+  styles: ReturnType<typeof makeStyles>;
+}) {
   return (
     <View style={styles.reportStat}>
       <Text style={styles.reportStatLabel}>{label}</Text>
-      <MoneyAmount amountPaise={amountPaise} hideAmounts={hideAmounts} style={[styles.reportStatValue, { color }]} />
+      <MoneyAmount
+        amountPaise={amountPaise}
+        hideAmounts={hideAmounts}
+        style={[styles.reportStatValue, { color }]}
+      />
     </View>
   );
 }

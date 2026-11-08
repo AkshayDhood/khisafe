@@ -33,7 +33,10 @@ export function requireNotFutureTransactionDate(
   }
 }
 
-export function requirePaymentMethod(value: PaymentMethod | null, required: boolean): PaymentMethod | null {
+export function requirePaymentMethod(
+  value: PaymentMethod | null,
+  required: boolean,
+): PaymentMethod | null {
   if (required && !value) {
     throw new ValidationError('Payment method is required');
   }
@@ -131,7 +134,9 @@ export function assertCanDeleteTransaction(
   loans: Loan[],
 ): void {
   if (tx.type === 'expense') {
-    const hasRefund = all.some((item) => item.type === 'refund' && item.linkedTransactionId === tx.id);
+    const hasRefund = all.some(
+      (item) => item.type === 'refund' && item.linkedTransactionId === tx.id,
+    );
     if (hasRefund) {
       throw new ValidationError('Delete related refunds before deleting this expense');
     }
@@ -139,9 +144,7 @@ export function assertCanDeleteTransaction(
   if (tx.type === 'loan_given' || tx.type === 'loan_received') {
     const loan = loans.find((item) => item.id === tx.loanId);
     if (loan) {
-      const laterActivity = all.some(
-        (item) => item.loanId === loan.id && item.id !== tx.id,
-      );
+      const laterActivity = all.some((item) => item.loanId === loan.id && item.id !== tx.id);
       if (laterActivity) {
         throw new ValidationError('Delete loan repayments before deleting this loan');
       }

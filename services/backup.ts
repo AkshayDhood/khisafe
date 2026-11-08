@@ -242,7 +242,10 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
       );
     }
     for (const row of backup.data.app_settings) {
-      await transactionDb.run('INSERT INTO app_settings (key, value) VALUES (?, ?)', [row.key, row.value]);
+      await transactionDb.run('INSERT INTO app_settings (key, value) VALUES (?, ?)', [
+        row.key,
+        row.value,
+      ]);
     }
   });
   await notifyDataChanged();

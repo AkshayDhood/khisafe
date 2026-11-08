@@ -16,7 +16,10 @@ export async function listRecurring(db: DbClient): Promise<RecurringTransaction[
   return rows.map(mapRecurring);
 }
 
-export async function getRecurring(db: DbClient, id: string): Promise<RecurringTransaction | undefined> {
+export async function getRecurring(
+  db: DbClient,
+  id: string,
+): Promise<RecurringTransaction | undefined> {
   const row = await db.get<RecurringRow>('SELECT * FROM recurring_transactions WHERE id = ?', [id]);
   return row ? mapRecurring(row) : undefined;
 }
@@ -125,11 +128,10 @@ export async function deleteRecurring(db: DbClient, id: string): Promise<void> {
 }
 
 export async function markRecurringNotified(db: DbClient, id: string, date: string): Promise<void> {
-  await db.run('UPDATE recurring_transactions SET last_notified_date = ?, updated_at = ? WHERE id = ?', [
-    date,
-    nowIso(),
-    id,
-  ]);
+  await db.run(
+    'UPDATE recurring_transactions SET last_notified_date = ?, updated_at = ? WHERE id = ?',
+    [date, nowIso(), id],
+  );
 }
 
 export function advanceDueDate(current: string, frequency: RecurringFrequency): string {

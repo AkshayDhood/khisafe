@@ -19,9 +19,8 @@ export async function requestLoanDueNotificationPermission(): Promise<boolean> {
     });
   }
   const current = await Notifications.getPermissionsAsync();
-  const permission = current.status === 'granted'
-    ? current
-    : await Notifications.requestPermissionsAsync();
+  const permission =
+    current.status === 'granted' ? current : await Notifications.requestPermissionsAsync();
   return permission.status === 'granted';
 }
 
@@ -47,8 +46,8 @@ async function syncLoanDueNotificationsNow(
   time: string,
 ): Promise<void> {
   const scheduled = await Notifications.getAllScheduledNotificationsAsync();
-  const existing = scheduled.filter((notification) =>
-    typeof notification.content.data?.loanDueKey === 'string',
+  const existing = scheduled.filter(
+    (notification) => typeof notification.content.data?.loanDueKey === 'string',
   );
   if (!enabled) {
     for (const notification of existing) {
@@ -92,8 +91,17 @@ async function syncLoanDueNotificationsNow(
 
   for (const plan of plans) {
     const settingKey = `${SETTING_PREFIX}${plan.key.replace(':', '_')}`;
-    const marker = await db.get<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', [settingKey]);
-    if (!shouldScheduleLoanDueReminder(time, scheduledByKey.has(plan.key) ? time : null, marker?.value ?? null)) continue;
+    const marker = await db.get<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', [
+      settingKey,
+    ]);
+    if (
+      !shouldScheduleLoanDueReminder(
+        time,
+        scheduledByKey.has(plan.key) ? time : null,
+        marker?.value ?? null,
+      )
+    )
+      continue;
     await Notifications.scheduleNotificationAsync({
       content: {
         title: 'Loan due today',

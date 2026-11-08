@@ -67,7 +67,11 @@ export default function TransactionDateTimeField({
           />
         </View>
       </View>
-      {timeError ? <Text style={[styles.errorText, { marginTop: 6 }]}>Enter a valid 12-hour time such as 02:30 PM.</Text> : null}
+      {timeError ? (
+        <Text style={[styles.errorText, { marginTop: 6 }]}>
+          Enter a valid 12-hour time such as 02:30 PM.
+        </Text>
+      ) : null}
     </View>
   );
 }

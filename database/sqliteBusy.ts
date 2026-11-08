@@ -23,6 +23,9 @@ export async function withSqliteBusyRetry<T>(operation: () => Promise<T>): Promi
 
 export function serializeSqliteWrite<T>(operation: () => Promise<T>): Promise<T> {
   const result = sqliteWriteQueue.then(operation);
-  sqliteWriteQueue = result.then(() => undefined, () => undefined);
+  sqliteWriteQueue = result.then(
+    () => undefined,
+    () => undefined,
+  );
   return result;
 }

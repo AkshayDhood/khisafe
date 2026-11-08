@@ -24,7 +24,8 @@ export function smsFailureMessage(code: string): string {
     settings_read_failed: 'SMS detection settings could not be read.',
     detection_disabled: 'SMS detection is currently disabled.',
     unsupported_or_non_transaction: 'Transaction not recognised',
-    loan_sms_not_imported: 'Loan-related SMS is not added automatically. Review loan details manually.',
+    loan_sms_not_imported:
+      'Loan-related SMS is not added automatically. Review loan details manually.',
     parser_failed: 'Could not identify transaction type.',
     database_insert_failed: 'Waiting for your review could not be saved.',
     database_conflict: 'Waiting for your review already exists.',

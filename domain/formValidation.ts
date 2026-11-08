@@ -26,7 +26,13 @@ export function validateTransactionForm(
   options: TransactionFormOptions,
   today: string,
 ): string | null {
-  const allowedTypes: TransactionType[] = ['income', 'expense', 'transfer', 'credit_card_payment', 'refund'];
+  const allowedTypes: TransactionType[] = [
+    'income',
+    'expense',
+    'transfer',
+    'credit_card_payment',
+    'refund',
+  ];
   const type = values.type as TransactionType;
   if (!allowedTypes.includes(type)) return 'Choose a transaction type';
   try {
@@ -44,9 +50,12 @@ export function validateTransactionForm(
   if (type === 'income' || type === 'expense') {
     const category = options.categories.find((item) => item.value === values.categoryId);
     if (!category || category.type !== type) return 'Choose a category';
-    if (type === 'income' && account.type === 'credit_card') return 'Income cannot be deposited to a credit card';
-    if (!(type === 'expense' && account.type === 'credit_card') &&
-      !options.paymentMethods.includes(values.paymentMethod)) {
+    if (type === 'income' && account.type === 'credit_card')
+      return 'Income cannot be deposited to a credit card';
+    if (
+      !(type === 'expense' && account.type === 'credit_card') &&
+      !options.paymentMethods.includes(values.paymentMethod)
+    ) {
       return 'Choose a payment method';
     }
   } else if (type === 'transfer') {
@@ -100,7 +109,12 @@ export function transactionFormOptionsFromFields(fields: FormField[]): Transacti
   return {
     accounts: fields.find((field) => field.key === 'accountId')?.options ?? [],
     categories: fields.find((field) => field.key === 'categoryId')?.options ?? [],
-    refundableTransactionIds: fields.find((field) => field.key === 'linkedTransactionId')?.options?.map((item) => item.value) ?? [],
-    paymentMethods: fields.find((field) => field.key === 'paymentMethod')?.options?.map((item) => item.value) ?? [],
+    refundableTransactionIds:
+      fields
+        .find((field) => field.key === 'linkedTransactionId')
+        ?.options?.map((item) => item.value) ?? [],
+    paymentMethods:
+      fields.find((field) => field.key === 'paymentMethod')?.options?.map((item) => item.value) ??
+      [],
   };
 }

@@ -21,7 +21,9 @@ export function parseRupeeInput(input: string, allowZero = false): number {
     throw new Error('Enter a valid amount with up to 2 decimal places');
   }
   const [rupees, paisePart = ''] = trimmed.split('.');
-  const paise = Number.parseInt(rupees, 10) * PAISE_PER_RUPEE + Number.parseInt(paisePart.padEnd(2, '0') || '0', 10);
+  const paise =
+    Number.parseInt(rupees, 10) * PAISE_PER_RUPEE +
+    Number.parseInt(paisePart.padEnd(2, '0') || '0', 10);
   if (!Number.isSafeInteger(paise) || paise < 0) {
     throw new Error('Enter a valid amount');
   }

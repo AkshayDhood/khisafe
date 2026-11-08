@@ -1,7 +1,17 @@
 import { Pressable, Text } from 'react-native';
 import { makeStyles } from '../../../styles/makeStyles';
 
-export default function Chip({ label, selected, onPress, styles }: { label: string; selected: boolean; onPress: () => void; styles: ReturnType<typeof makeStyles> }) {
+export default function Chip({
+  label,
+  selected,
+  onPress,
+  styles,
+}: {
+  label: string;
+  selected: boolean;
+  onPress: () => void;
+  styles: ReturnType<typeof makeStyles>;
+}) {
   return (
     <Pressable
       accessibilityRole="button"

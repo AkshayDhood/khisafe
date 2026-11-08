@@ -13,6 +13,7 @@ Built with an **offline-first and privacy-focused approach**, your financial dat
 ## ✨ What Can You Do With Paisa?
 
 ### 📊 Dashboard
+
 Get a quick overview of your financial life.
 
 - Track total income and expenses.
@@ -21,6 +22,7 @@ Get a quick overview of your financial life.
 - See your financial activity at a glance.
 
 ### 💸 Expense Tracking
+
 Keep track of where your money goes.
 
 - Add and manage daily expenses.
@@ -29,6 +31,7 @@ Keep track of where your money goes.
 - Understand your biggest expense categories.
 
 ### 💰 Income Management
+
 Keep your earnings organized.
 
 - Record income transactions.
@@ -36,6 +39,7 @@ Keep your earnings organized.
 - Monitor your overall cash flow.
 
 ### 🏦 SMS-Based Transaction Import
+
 Reduce manual transaction entry.
 
 - Automatically identify supported bank transaction SMS messages.
@@ -45,6 +49,7 @@ Reduce manual transaction entry.
 - Filter OTP and security messages.
 
 ### 🔁 Recurring Transactions
+
 Never lose track of regular financial activities.
 
 - Manage recurring income and expenses.
@@ -52,6 +57,7 @@ Never lose track of regular financial activities.
 - Get local reminders for scheduled activities.
 
 ### 🏠 Loan Management
+
 Keep your loans and payments organized.
 
 - Track loan details.
@@ -60,6 +66,7 @@ Keep your loans and payments organized.
 - Receive payment reminders.
 
 ### 📱 Home-Screen Widgets
+
 Access useful expense features directly from your Android home screen.
 
 - View expense information.
@@ -88,14 +95,14 @@ Managing money shouldn't require multiple apps, complicated spreadsheets, or con
 
 Paisa brings your everyday financial activities together in one simple experience.
 
-| Instead of... | Paisa helps you... |
-|---|---|
-| Guessing where money goes | Track your expenses |
-| Manually entering every transaction | Import supported bank transactions |
-| Forgetting recurring payments | Manage recurring activities |
-| Missing loan due dates | Get payment reminders |
-| Switching between multiple tools | Manage finances in one place |
-| Sharing financial data with cloud services | Keep records locally |
+| Instead of...                              | Paisa helps you...                 |
+| ------------------------------------------ | ---------------------------------- |
+| Guessing where money goes                  | Track your expenses                |
+| Manually entering every transaction        | Import supported bank transactions |
+| Forgetting recurring payments              | Manage recurring activities        |
+| Missing loan due dates                     | Get payment reminders              |
+| Switching between multiple tools           | Manage finances in one place       |
+| Sharing financial data with cloud services | Keep records locally               |
 
 ---
 
@@ -122,6 +129,6 @@ To build a simple, reliable, and privacy-focused personal finance companion that
 
 ### 💚 Paisa — Your Money. Your Control.
 
-*Take control of your finances, one transaction at a time.*
+_Take control of your finances, one transaction at a time._
 
 </p>

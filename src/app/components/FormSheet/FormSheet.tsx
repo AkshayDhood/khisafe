@@ -1,6 +1,16 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRef, useState } from 'react';
-import { Alert, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import {
+  Alert,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import type { Choice, FormField, FormRequest } from '../../../core/appTypes';
 import type { Palette } from '../../../styles/makeStyles';
 import { makeStyles } from '../../../styles/makeStyles';
@@ -35,8 +45,10 @@ export default function FormSheet({
     if (field.key === 'categoryId') return selectedType === 'income' || selectedType === 'expense';
     if (field.key === 'localTime') return false;
     if (field.key === 'linkedTransactionId') return selectedType === 'refund';
-    if (field.key === 'counterpartyAccountId') return selectedType === 'transfer' || selectedType === 'credit_card_payment';
-    if (field.key === 'paymentMethod') return selectedType === 'income' || selectedType === 'expense' || selectedType === 'refund';
+    if (field.key === 'counterpartyAccountId')
+      return selectedType === 'transfer' || selectedType === 'credit_card_payment';
+    if (field.key === 'paymentMethod')
+      return selectedType === 'income' || selectedType === 'expense' || selectedType === 'refund';
     return true;
   });
   const optionsFor = (field: FormField): Choice[] => {
@@ -69,20 +81,28 @@ export default function FormSheet({
     setValues((current) => {
       if (field.key !== 'type') return { ...current, [field.key]: option.value };
       const categoryKind = option.value === 'income' ? 'income' : 'expense';
-      const firstCategory = request.fields.find((item) => item.key === 'categoryId')?.options
-        ?.find((candidate) => candidate.type === categoryKind)?.value;
-      const firstAsset = request.fields.find((item) => item.key === 'accountId')?.options
-        ?.find((candidate) => candidate.type === 'cash' || candidate.type === 'bank' || candidate.type === 'savings')?.value;
-      const firstCard = request.fields.find((item) => item.key === 'counterpartyAccountId')?.options
-        ?.find((candidate) => candidate.type === 'credit_card')?.value;
-      const firstRefundableExpense = request.fields.find((item) => item.key === 'linkedTransactionId')?.options?.[0]?.value;
+      const firstCategory = request.fields
+        .find((item) => item.key === 'categoryId')
+        ?.options?.find((candidate) => candidate.type === categoryKind)?.value;
+      const firstAsset = request.fields
+        .find((item) => item.key === 'accountId')
+        ?.options?.find(
+          (candidate) =>
+            candidate.type === 'cash' || candidate.type === 'bank' || candidate.type === 'savings',
+        )?.value;
+      const firstCard = request.fields
+        .find((item) => item.key === 'counterpartyAccountId')
+        ?.options?.find((candidate) => candidate.type === 'credit_card')?.value;
+      const firstRefundableExpense = request.fields.find(
+        (item) => item.key === 'linkedTransactionId',
+      )?.options?.[0]?.value;
       return {
         ...current,
         type: option.value,
         categoryId: firstCategory ?? '',
-        linkedTransactionId: option.value === 'refund' ? firstRefundableExpense ?? '' : '',
+        linkedTransactionId: option.value === 'refund' ? (firstRefundableExpense ?? '') : '',
         accountId: firstAsset ?? current.accountId ?? '',
-        counterpartyAccountId: option.value === 'credit_card_payment' ? firstCard ?? '' : '',
+        counterpartyAccountId: option.value === 'credit_card_payment' ? (firstCard ?? '') : '',
       };
     });
   };
@@ -98,7 +118,10 @@ export default function FormSheet({
       await request.onSubmit(values);
       onClose();
     } catch (cause) {
-      Alert.alert('Check your details', cause instanceof Error ? cause.message : 'Please review the form');
+      Alert.alert(
+        'Check your details',
+        cause instanceof Error ? cause.message : 'Please review the form',
+      );
     } finally {
       submissionInProgress.current = false;
       setSaving(false);
@@ -116,7 +139,10 @@ export default function FormSheet({
       await request.onSecondaryAction(values);
       onClose();
     } catch (cause) {
-      Alert.alert('Could not settle loan', cause instanceof Error ? cause.message : 'Please review the repayment details');
+      Alert.alert(
+        'Could not settle loan',
+        cause instanceof Error ? cause.message : 'Please review the repayment details',
+      );
     } finally {
       submissionInProgress.current = false;
       setSaving(false);
@@ -124,19 +150,27 @@ export default function FormSheet({
   };
   return (
     <Modal visible animationType="slide" transparent onRequestClose={onClose}>
-      <KeyboardAvoidingView style={styles.modalBackdrop} behavior={Platform.OS === 'android' ? undefined : 'padding'}>
+      <KeyboardAvoidingView
+        style={styles.modalBackdrop}
+        behavior={Platform.OS === 'android' ? undefined : 'padding'}
+      >
         <View style={styles.formSheet}>
           <View style={styles.modalHandle} />
           <View style={styles.modalHeader}>
             <View style={styles.flex}>
               <Text style={styles.modalTitle}>{request.title}</Text>
-              {request.description ? <Text style={styles.smallMuted}>{request.description}</Text> : null}
+              {request.description ? (
+                <Text style={styles.smallMuted}>{request.description}</Text>
+              ) : null}
             </View>
             <Pressable style={styles.iconButton} onPress={onClose} accessibilityLabel="Close">
               <MaterialCommunityIcons name="close" size={23} color={colors.muted} />
             </Pressable>
           </View>
-          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.formContent}>
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={styles.formContent}
+          >
             {visibleFields.map((field) => (
               <View key={field.key}>
                 <Text style={styles.formLabel}>
@@ -151,7 +185,11 @@ export default function FormSheet({
                           : field.label}
                 </Text>
                 {field.options ? (
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.choiceRow}>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.choiceRow}
+                  >
                     {optionsFor(field).map((option) => (
                       <Chip
                         key={option.value}
@@ -192,7 +230,11 @@ export default function FormSheet({
                     keyboardType={field.keyboardType}
                     multiline={field.multiline}
                     accessibilityLabel={field.label}
-                    autoCapitalize={field.key.includes('Date') || field.key.includes('date') ? 'none' : 'sentences'}
+                    autoCapitalize={
+                      field.key.includes('Date') || field.key.includes('date')
+                        ? 'none'
+                        : 'sentences'
+                    }
                   />
                 )}
               </View>
@@ -201,7 +243,7 @@ export default function FormSheet({
               <Text style={[styles.smallMuted, { color: colors.danger }]}>{validationError}</Text>
             ) : null}
             <Button
-              label={saving ? 'Saving…' : request.submitLabel ?? 'Save'}
+              label={saving ? 'Saving…' : (request.submitLabel ?? 'Save')}
               onPress={() => void submit()}
               disabled={saving || Boolean(validationError)}
               styles={styles}
@@ -210,7 +252,9 @@ export default function FormSheet({
             {request.secondaryActionLabel && request.onSecondaryAction ? (
               <>
                 {hasEdited && secondaryValidationError ? (
-                  <Text style={[styles.smallMuted, { color: colors.danger }]}>{secondaryValidationError}</Text>
+                  <Text style={[styles.smallMuted, { color: colors.danger }]}>
+                    {secondaryValidationError}
+                  </Text>
                 ) : null}
                 <Button
                   label={request.secondaryActionLabel}

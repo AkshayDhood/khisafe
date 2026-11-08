@@ -27,9 +27,13 @@ export async function migrate(db: DbClient, requireWal = false): Promise<void> {
   await db.exec('PRAGMA busy_timeout = 5000;');
   const currentJournalMode = await db.get<{ journal_mode: string }>('PRAGMA journal_mode');
   if (currentJournalMode?.journal_mode.toLowerCase() !== 'wal') {
-    const configuredJournalMode = await db.get<{ journal_mode: string }>('PRAGMA journal_mode = WAL');
+    const configuredJournalMode = await db.get<{ journal_mode: string }>(
+      'PRAGMA journal_mode = WAL',
+    );
     if (requireWal && configuredJournalMode?.journal_mode.toLowerCase() !== 'wal') {
-      throw new Error(`SQLite requires WAL journal mode; found ${configuredJournalMode?.journal_mode ?? 'unknown'}`);
+      throw new Error(
+        `SQLite requires WAL journal mode; found ${configuredJournalMode?.journal_mode ?? 'unknown'}`,
+      );
     }
   }
   await db.exec(`
@@ -59,26 +63,43 @@ export async function migrate(db: DbClient, requireWal = false): Promise<void> {
 
 async function ensureReplayableColumns(db: DbClient): Promise<void> {
   const hasColumn = async (table: string, column: string): Promise<boolean> =>
-    (await db.all<{ name: string }>(`PRAGMA table_info(${table})`))
-      .some((row) => row.name === column);
+    (await db.all<{ name: string }>(`PRAGMA table_info(${table})`)).some(
+      (row) => row.name === column,
+    );
 
-  if (await hasTable(db, 'loans') && !(await hasColumn('loans', 'is_settled'))) {
-    await db.exec('ALTER TABLE loans ADD COLUMN is_settled INTEGER NOT NULL DEFAULT 0 CHECK (is_settled IN (0, 1))');
+  if ((await hasTable(db, 'loans')) && !(await hasColumn('loans', 'is_settled'))) {
+    await db.exec(
+      'ALTER TABLE loans ADD COLUMN is_settled INTEGER NOT NULL DEFAULT 0 CHECK (is_settled IN (0, 1))',
+    );
   }
-  if (await hasTable(db, 'transactions') && !(await hasColumn('transactions', 'local_time'))) {
+  if ((await hasTable(db, 'transactions')) && !(await hasColumn('transactions', 'local_time'))) {
     await db.exec('ALTER TABLE transactions ADD COLUMN local_time TEXT');
   }
-  if (await hasTable(db, 'transactions') && !(await hasColumn('transactions', 'transaction_datetime'))) {
+  if (
+    (await hasTable(db, 'transactions')) &&
+    !(await hasColumn('transactions', 'transaction_datetime'))
+  ) {
     await db.exec('ALTER TABLE transactions ADD COLUMN transaction_datetime TEXT');
   }
-  if (await hasTable(db, 'pending_sms_transactions') && !(await hasColumn('pending_sms_transactions', 'local_time'))) {
+  if (
+    (await hasTable(db, 'pending_sms_transactions')) &&
+    !(await hasColumn('pending_sms_transactions', 'local_time'))
+  ) {
     await db.exec('ALTER TABLE pending_sms_transactions ADD COLUMN local_time TEXT');
   }
-  if (await hasTable(db, 'pending_sms_transactions') && !(await hasColumn('pending_sms_transactions', 'transaction_datetime'))) {
+  if (
+    (await hasTable(db, 'pending_sms_transactions')) &&
+    !(await hasColumn('pending_sms_transactions', 'transaction_datetime'))
+  ) {
     await db.exec('ALTER TABLE pending_sms_transactions ADD COLUMN transaction_datetime TEXT');
   }
-  if (await hasTable(db, 'pending_sms_transactions') && !(await hasColumn('pending_sms_transactions', 'counterparty_account_id'))) {
-    await db.exec('ALTER TABLE pending_sms_transactions ADD COLUMN counterparty_account_id TEXT REFERENCES accounts(id)');
+  if (
+    (await hasTable(db, 'pending_sms_transactions')) &&
+    !(await hasColumn('pending_sms_transactions', 'counterparty_account_id'))
+  ) {
+    await db.exec(
+      'ALTER TABLE pending_sms_transactions ADD COLUMN counterparty_account_id TEXT REFERENCES accounts(id)',
+    );
   }
 }
 

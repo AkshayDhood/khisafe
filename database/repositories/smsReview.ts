@@ -1,13 +1,21 @@
 import { nowIso, safeLocalDate, transactionDatetime } from '../../domain/dates';
 import { createId } from '../../domain/ids';
 import type { PaymentMethod, TransactionType } from '../../domain/types';
-import { ValidationError, requireLocalDate, requireNotFutureTransactionDate, requirePositivePaise } from '../../domain/validation';
+import {
+  ValidationError,
+  requireLocalDate,
+  requireNotFutureTransactionDate,
+  requirePositivePaise,
+} from '../../domain/validation';
 import type { DbClient } from '../adapter';
 import { notifyDataChanged } from '../notify';
 import { withSqliteBusyRetry } from '../sqliteBusy';
 import { insertTransaction } from './transactions';
 
-export type SmsTransactionType = Exclude<TransactionType, 'loan_given' | 'loan_received' | 'loan_repayment'>;
+export type SmsTransactionType = Exclude<
+  TransactionType,
+  'loan_given' | 'loan_received' | 'loan_repayment'
+>;
 
 export type ParsedSmsTransaction = {
   fingerprint: string;
@@ -102,10 +110,9 @@ export async function storeParsedSmsTransaction(
   db: DbClient,
   parsed: ParsedSmsTransaction,
 ): Promise<void> {
-  const enabled = await db.get<{ value: string }>(
-    'SELECT value FROM app_settings WHERE key = ?',
-    ['sms_detection_enabled'],
-  );
+  const enabled = await db.get<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', [
+    'sms_detection_enabled',
+  ]);
   if (enabled?.value !== '1') {
     throw new ValidationError('SMS transaction detection is disabled');
   }
@@ -115,35 +122,37 @@ export async function storeParsedSmsTransaction(
   if (!Number.isInteger(parsed.confidence) || parsed.confidence < 0 || parsed.confidence > 100) {
     throw new ValidationError('SMS confidence must be between 0 and 100');
   }
-  await withSqliteBusyRetry(() => db.withExclusiveTransaction(async (transactionDb) => {
-    await transactionDb.run(
-    `INSERT INTO pending_sms_transactions (
+  await withSqliteBusyRetry(() =>
+    db.withExclusiveTransaction(async (transactionDb) => {
+      await transactionDb.run(
+        `INSERT INTO pending_sms_transactions (
       id, fingerprint, reference_id, masked_account, suggested_type, amount_paise,
       local_date, local_time, transaction_datetime, merchant, payment_method, confidence, category_id, account_id,
       counterparty_account_id, status, created_at, updated_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
     ON CONFLICT(fingerprint) DO NOTHING`,
-    [
-      createId(),
-      parsed.fingerprint,
-      parsed.referenceId,
-      parsed.maskedAccount,
-      parsed.type,
-      parsed.amountPaise,
-      parsed.localDate,
-      parsed.localTime,
-      transactionDatetime(parsed.localDate, parsed.localTime),
-      parsed.merchant,
-      parsed.paymentMethod,
-      parsed.confidence,
-      parsed.categoryId ?? null,
-      parsed.accountId ?? null,
-      parsed.counterpartyAccountId ?? null,
-      nowIso(),
-      nowIso(),
-    ],
-    );
-  }));
+        [
+          createId(),
+          parsed.fingerprint,
+          parsed.referenceId,
+          parsed.maskedAccount,
+          parsed.type,
+          parsed.amountPaise,
+          parsed.localDate,
+          parsed.localTime,
+          transactionDatetime(parsed.localDate, parsed.localTime),
+          parsed.merchant,
+          parsed.paymentMethod,
+          parsed.confidence,
+          parsed.categoryId ?? null,
+          parsed.accountId ?? null,
+          parsed.counterpartyAccountId ?? null,
+          nowIso(),
+          nowIso(),
+        ],
+      );
+    }),
+  );
   await notifyDataChanged();
 }
 
@@ -166,43 +175,47 @@ export async function updatePendingSmsTransaction(
   requireLocalDate(input.localDate);
   requireNotFutureTransactionDate(input.type, input.localDate);
   requireSmsTime(input.localTime);
-  await withSqliteBusyRetry(() => db.withExclusiveTransaction(async (transactionDb) => {
-    await transactionDb.run(
-      `UPDATE pending_sms_transactions SET
+  await withSqliteBusyRetry(() =>
+    db.withExclusiveTransaction(async (transactionDb) => {
+      await transactionDb.run(
+        `UPDATE pending_sms_transactions SET
         suggested_type = ?, amount_paise = ?, local_date = ?, merchant = ?,
         local_time = ?, transaction_datetime = ?, payment_method = ?, category_id = ?, account_id = ?, counterparty_account_id = ?,
         linked_transaction_id = ?, updated_at = ?
        WHERE id = ? AND status = 'pending'`,
-      [
-        input.type,
-        input.amountPaise,
-        input.localDate,
-        input.merchant,
-        input.localTime,
-        transactionDatetime(input.localDate, input.localTime),
-        input.paymentMethod,
-        input.categoryId,
-        input.accountId,
-        input.counterpartyAccountId,
-        input.linkedTransactionId,
-        nowIso(),
-        id,
-      ],
-    );
-    await requirePendingRowChange(transactionDb);
-  }));
+        [
+          input.type,
+          input.amountPaise,
+          input.localDate,
+          input.merchant,
+          input.localTime,
+          transactionDatetime(input.localDate, input.localTime),
+          input.paymentMethod,
+          input.categoryId,
+          input.accountId,
+          input.counterpartyAccountId,
+          input.linkedTransactionId,
+          nowIso(),
+          id,
+        ],
+      );
+      await requirePendingRowChange(transactionDb);
+    }),
+  );
   await notifyDataChanged();
 }
 
 export async function deletePendingSmsTransaction(db: DbClient, id: string): Promise<void> {
-  await withSqliteBusyRetry(() => db.withExclusiveTransaction(async (transactionDb) => {
-    await transactionDb.run(
-      `UPDATE pending_sms_transactions SET status = 'dismissed', updated_at = ?
+  await withSqliteBusyRetry(() =>
+    db.withExclusiveTransaction(async (transactionDb) => {
+      await transactionDb.run(
+        `UPDATE pending_sms_transactions SET status = 'dismissed', updated_at = ?
        WHERE id = ? AND status = 'pending'`,
-      [nowIso(), id],
-    );
-    await requirePendingRowChange(transactionDb);
-  }));
+        [nowIso(), id],
+      );
+      await requirePendingRowChange(transactionDb);
+    }),
+  );
   await notifyDataChanged();
 }
 
@@ -216,55 +229,60 @@ export async function confirmPendingSmsTransaction(
     requireLocalDate(input.localDate);
     requireNotFutureTransactionDate(input.type, input.localDate);
     requireSmsTime(input.localTime);
-    await withSqliteBusyRetry(() => db.withExclusiveTransaction(async (transactionDb) => {
-      await transactionDb.run(
-        `UPDATE pending_sms_transactions SET status = 'confirmed', updated_at = ?
+    await withSqliteBusyRetry(() =>
+      db.withExclusiveTransaction(async (transactionDb) => {
+        await transactionDb.run(
+          `UPDATE pending_sms_transactions SET status = 'confirmed', updated_at = ?
          WHERE id = ? AND status = 'pending'`,
-        [nowIso(), id],
-      );
-      await requirePendingRowChange(transactionDb);
+          [nowIso(), id],
+        );
+        await requirePendingRowChange(transactionDb);
 
-      const transaction = await insertTransaction(transactionDb, {
-        type: input.type,
-        amountPaise: input.amountPaise,
-        categoryId: input.categoryId,
-        accountId: input.accountId,
-        counterpartyAccountId: input.counterpartyAccountId,
-        paymentMethod: input.paymentMethod,
-        localDate: input.localDate,
-        localTime: input.localTime,
-        note: null,
-        merchant: input.merchant,
-        loanId: null,
-        linkedTransactionId: input.linkedTransactionId,
-      });
-      await transactionDb.run(
-        `UPDATE pending_sms_transactions
+        const transaction = await insertTransaction(transactionDb, {
+          type: input.type,
+          amountPaise: input.amountPaise,
+          categoryId: input.categoryId,
+          accountId: input.accountId,
+          counterpartyAccountId: input.counterpartyAccountId,
+          paymentMethod: input.paymentMethod,
+          localDate: input.localDate,
+          localTime: input.localTime,
+          note: null,
+          merchant: input.merchant,
+          loanId: null,
+          linkedTransactionId: input.linkedTransactionId,
+        });
+        await transactionDb.run(
+          `UPDATE pending_sms_transactions
          SET suggested_type = ?, amount_paise = ?, local_date = ?, local_time = ?, merchant = ?,
              payment_method = ?, category_id = ?, account_id = ?, counterparty_account_id = ?, linked_transaction_id = ?,
              transaction_id = ?, updated_at = ?
          WHERE id = ? AND status = 'confirmed' AND transaction_id IS NULL`,
-        [
-          input.type,
-          input.amountPaise,
-          input.localDate,
-          input.localTime,
-          input.merchant,
-          input.paymentMethod,
-          input.categoryId,
-          input.accountId,
-          input.counterpartyAccountId,
-          input.linkedTransactionId,
-          transaction.id,
-          nowIso(),
-          id,
-        ],
-      );
-      await requirePendingRowChange(transactionDb);
-    }));
+          [
+            input.type,
+            input.amountPaise,
+            input.localDate,
+            input.localTime,
+            input.merchant,
+            input.paymentMethod,
+            input.categoryId,
+            input.accountId,
+            input.counterpartyAccountId,
+            input.linkedTransactionId,
+            transaction.id,
+            nowIso(),
+            id,
+          ],
+        );
+        await requirePendingRowChange(transactionDb);
+      }),
+    );
     await notifyDataChanged();
   });
-  confirmationQueue = operation.then(() => undefined, () => undefined);
+  confirmationQueue = operation.then(
+    () => undefined,
+    () => undefined,
+  );
   await operation;
 }
 

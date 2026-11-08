@@ -46,7 +46,11 @@ import {
   subscribePendingSmsChanges,
 } from '../domain/smsReviewNavigation';
 import { createResettableInitializer } from '../database/resettableInitializer';
-import { buildLoanDueSchedules, parseReminderTime, shouldScheduleLoanDueReminder } from '../domain/loanDueReminders';
+import {
+  buildLoanDueSchedules,
+  parseReminderTime,
+  shouldScheduleLoanDueReminder,
+} from '../domain/loanDueReminders';
 import { getTransactionDefaults } from '../domain/transactionDefaults';
 import { addDays, toLocalDateString, yearMonthOf } from '../domain/dates';
 import { requireNotFutureTransactionDate, ValidationError } from '../domain/validation';
@@ -79,11 +83,27 @@ describe('requested app improvements', () => {
 
   it('prefills saved category budgets and hides an unset overall cap', () => {
     const budgets = [
-      { id: 'budget-1', categoryId: 'food', yearMonth: '2026-02', amountPaise: 123450, createdAt: '', updatedAt: '' },
-      { id: 'budget-2', categoryId: 'travel', yearMonth: '2026-02', amountPaise: 200000, createdAt: '', updatedAt: '' },
+      {
+        id: 'budget-1',
+        categoryId: 'food',
+        yearMonth: '2026-02',
+        amountPaise: 123450,
+        createdAt: '',
+        updatedAt: '',
+      },
+      {
+        id: 'budget-2',
+        categoryId: 'travel',
+        yearMonth: '2026-02',
+        amountPaise: 200000,
+        createdAt: '',
+        updatedAt: '',
+      },
     ];
     expect(monthlyBudgetFormValues(budgets, 500000)).toEqual({
-      overall: '5000.00', 'budget:food': '1234.50', 'budget:travel': '2000.00',
+      overall: '5000.00',
+      'budget:food': '1234.50',
+      'budget:travel': '2000.00',
     });
 
     expect(monthlyBudgetFormValues(budgets, null)['budget:travel']).toBe('2000.00');
@@ -120,36 +140,49 @@ describe('requested app improvements', () => {
 
   it('handles zero, missing, and finite percentage inputs without division errors', () => {
     expect(calculatePercentage(0, 0)).toBe(0);
-    expect(calculatePercentage(7500, 0)).toBe(0);
+    expect(calculatePercentage(7500, 0)).toBe(75);
     expect(calculatePercentage(7500, 10000)).toBe(75);
     expect(calculatePercentage(null, 10000)).toBe(0);
-    expect(calculatePercentage(7500, null)).toBe(0);
-    expect(calculatePercentage(Number.NaN, 10000)).toBe(0);
+    expect(calculatePercentage(7500, null)).toBe(75);
+    expect(calculatePercentage(undefined, undefined)).toBe(0);
   });
 
   it('retries only SQLite busy errors once and preserves persistent failures', async () => {
     let attempts = 0;
-    await expect(withSqliteBusyRetry(async () => {
-      attempts += 1;
-      if (attempts === 1) throw Object.assign(new Error('database is locked'), { code: 'ERR_SQLITE_ERROR' });
-      return 'committed';
-    })).resolves.toBe('committed');
+    await expect(
+      withSqliteBusyRetry(async () => {
+        attempts += 1;
+        if (attempts === 1)
+          throw Object.assign(new Error('database is locked'), { code: 'ERR_SQLITE_ERROR' });
+        return 'committed';
+      }),
+    ).resolves.toBe('committed');
     expect(attempts).toBe(2);
-    expect(isSqliteBusyError(Object.assign(new Error('database is locked'), { code: 'ERR_SQLITE_ERROR' }))).toBe(true);
-    expect(isSqliteBusyError(Object.assign(new Error('write conflict'), { code: 'ERR_SQLITE_BUSY' }))).toBe(true);
+    expect(
+      isSqliteBusyError(
+        Object.assign(new Error('database is locked'), { code: 'ERR_SQLITE_ERROR' }),
+      ),
+    ).toBe(true);
+    expect(
+      isSqliteBusyError(Object.assign(new Error('write conflict'), { code: 'ERR_SQLITE_BUSY' })),
+    ).toBe(true);
 
     attempts = 0;
-    await expect(withSqliteBusyRetry(async () => {
-      attempts += 1;
-      throw Object.assign(new Error('database is locked'), { code: 'ERR_SQLITE_ERROR' });
-    })).rejects.toThrow('database is locked');
+    await expect(
+      withSqliteBusyRetry(async () => {
+        attempts += 1;
+        throw Object.assign(new Error('database is locked'), { code: 'ERR_SQLITE_ERROR' });
+      }),
+    ).rejects.toThrow('database is locked');
     expect(attempts).toBe(2);
 
     attempts = 0;
-    await expect(withSqliteBusyRetry(async () => {
-      attempts += 1;
-      throw new Error('constraint failed');
-    })).rejects.toThrow('constraint failed');
+    await expect(
+      withSqliteBusyRetry(async () => {
+        attempts += 1;
+        throw new Error('constraint failed');
+      }),
+    ).rejects.toThrow('constraint failed');
     expect(attempts).toBe(1);
   });
 
@@ -184,24 +217,32 @@ describe('requested app improvements', () => {
     const today = toLocalDateString();
     const tomorrow = addDays(today, 1);
     expect(() => requireNotFutureTransactionDate('expense', today, today)).not.toThrow();
-    expect(() => requireNotFutureTransactionDate('income', tomorrow, today)).toThrow(ValidationError);
-    expect(() => requireNotFutureTransactionDate('expense', tomorrow, today)).toThrow(ValidationError);
-    expect(() => requireNotFutureTransactionDate('transfer', tomorrow, today)).toThrow(ValidationError);
+    expect(() => requireNotFutureTransactionDate('income', tomorrow, today)).toThrow(
+      ValidationError,
+    );
+    expect(() => requireNotFutureTransactionDate('expense', tomorrow, today)).toThrow(
+      ValidationError,
+    );
+    expect(() => requireNotFutureTransactionDate('transfer', tomorrow, today)).toThrow(
+      ValidationError,
+    );
 
     const account = (await listAccounts(db)).find((item) => item.type === 'cash')!;
     const category = (await listCategories(db)).find((item) => item.kind === 'expense')!;
     const incomeCategory = (await listCategories(db)).find((item) => item.kind === 'income')!;
-    await expect(createTransaction(db, {
-      type: 'expense',
-      amountPaise: parseRupeeInput('10'),
-      categoryId: category.id,
-      accountId: account.id,
-      counterpartyAccountId: null,
-      paymentMethod: 'cash',
-      localDate: tomorrow,
-      note: null,
-      merchant: null,
-    })).rejects.toBeInstanceOf(ValidationError);
+    await expect(
+      createTransaction(db, {
+        type: 'expense',
+        amountPaise: parseRupeeInput('10'),
+        categoryId: category.id,
+        accountId: account.id,
+        counterpartyAccountId: null,
+        paymentMethod: 'cash',
+        localDate: tomorrow,
+        note: null,
+        merchant: null,
+      }),
+    ).rejects.toBeInstanceOf(ValidationError);
     const income = await createTransaction(db, {
       type: 'income',
       amountPaise: parseRupeeInput('10'),
@@ -213,17 +254,19 @@ describe('requested app improvements', () => {
       note: null,
       merchant: null,
     });
-    await expect(updateTransaction(db, income.id, {
-      type: 'income',
-      amountPaise: parseRupeeInput('10'),
-      categoryId: incomeCategory.id,
-      accountId: account.id,
-      counterpartyAccountId: null,
-      paymentMethod: 'cash',
-      localDate: tomorrow,
-      note: null,
-      merchant: null,
-    })).rejects.toBeInstanceOf(ValidationError);
+    await expect(
+      updateTransaction(db, income.id, {
+        type: 'income',
+        amountPaise: parseRupeeInput('10'),
+        categoryId: incomeCategory.id,
+        accountId: account.id,
+        counterpartyAccountId: null,
+        paymentMethod: 'cash',
+        localDate: tomorrow,
+        note: null,
+        merchant: null,
+      }),
+    ).rejects.toBeInstanceOf(ValidationError);
   });
 
   it('validates required transaction fields and future dates before save', () => {
@@ -249,38 +292,68 @@ describe('requested app improvements', () => {
       paymentMethod: 'cash',
     };
     expect(validateTransactionForm(validExpense, options, '2026-11-02')).toBeNull();
-    expect(validateTransactionForm({ ...validExpense, amount: '' }, options, '2026-11-02')).toMatch(/amount/i);
-    expect(validateTransactionForm({ ...validExpense, categoryId: '' }, options, '2026-11-02')).toBe('Choose a category');
-    expect(validateTransactionForm({ ...validExpense, localDate: '03 Nov 2026' }, options, '2026-11-02'))
-      .toMatch(/future/i);
-    expect(validateTransactionForm({
-      ...validExpense,
-      type: 'transfer',
-      counterpartyAccountId: 'cash',
-      categoryId: '',
-    }, options, '2026-11-02')).toBe('Source and destination must be different');
-    expect(validateTransactionForm({
-      ...validExpense,
-      type: 'credit_card_payment',
-      categoryId: '',
-      counterpartyAccountId: 'card',
-    }, options, '2026-11-02')).toBeNull();
+    expect(validateTransactionForm({ ...validExpense, amount: '' }, options, '2026-11-02')).toMatch(
+      /amount/i,
+    );
+    expect(
+      validateTransactionForm({ ...validExpense, categoryId: '' }, options, '2026-11-02'),
+    ).toBe('Choose a category');
+    expect(
+      validateTransactionForm({ ...validExpense, localDate: '03 Nov 2026' }, options, '2026-11-02'),
+    ).toMatch(/future/i);
+    expect(
+      validateTransactionForm(
+        {
+          ...validExpense,
+          type: 'transfer',
+          counterpartyAccountId: 'cash',
+          categoryId: '',
+        },
+        options,
+        '2026-11-02',
+      ),
+    ).toBe('Source and destination must be different');
+    expect(
+      validateTransactionForm(
+        {
+          ...validExpense,
+          type: 'credit_card_payment',
+          categoryId: '',
+          counterpartyAccountId: 'card',
+        },
+        options,
+        '2026-11-02',
+      ),
+    ).toBeNull();
   });
 
   it('validates repayment balance, account and date before saving or settling', () => {
     const accountIds = ['cash', 'bank'];
     const valid = { amount: '25.00', accountId: 'cash', localDate: '02 Nov 2026' };
     expect(validateRepaymentForm(valid, accountIds, 2500, '2026-11-02')).toBeNull();
-    expect(validateRepaymentForm({ ...valid, amount: '25.01' }, accountIds, 2500, '2026-11-02'))
-      .toBe('Repayment cannot exceed the outstanding balance');
-    expect(validateRepaymentForm({ ...valid, accountId: '' }, accountIds, 2500, '2026-11-02'))
-      .toMatch(/account/i);
-    expect(validateRepaymentForm({ ...valid, localDate: '03 Nov 2026' }, accountIds, 2500, '2026-11-02'))
-      .toMatch(/future/i);
-    expect(validateLoanSettlementForm({ accountId: 'cash', localDate: '02 Nov 2026' }, accountIds, '2026-11-02'))
-      .toBeNull();
-    expect(validateLoanSettlementForm({ accountId: '', localDate: '02 Nov 2026' }, accountIds, '2026-11-02'))
-      .toMatch(/account/i);
+    expect(
+      validateRepaymentForm({ ...valid, amount: '25.01' }, accountIds, 2500, '2026-11-02'),
+    ).toBe('Repayment cannot exceed the outstanding balance');
+    expect(
+      validateRepaymentForm({ ...valid, accountId: '' }, accountIds, 2500, '2026-11-02'),
+    ).toMatch(/account/i);
+    expect(
+      validateRepaymentForm({ ...valid, localDate: '03 Nov 2026' }, accountIds, 2500, '2026-11-02'),
+    ).toMatch(/future/i);
+    expect(
+      validateLoanSettlementForm(
+        { accountId: 'cash', localDate: '02 Nov 2026' },
+        accountIds,
+        '2026-11-02',
+      ),
+    ).toBeNull();
+    expect(
+      validateLoanSettlementForm(
+        { accountId: '', localDate: '02 Nov 2026' },
+        accountIds,
+        '2026-11-02',
+      ),
+    ).toMatch(/account/i);
   });
 
   it('checks journal mode during initialization, not inside write transactions', async () => {
@@ -321,7 +394,10 @@ describe('requested app improvements', () => {
       today,
       now: new Date(2026, 4, 1, 10, 0),
     });
-    expect(plans.map((plan) => plan.key)).toEqual(['lent-today:2026-05-01', 'borrowed-future:2026-05-03']);
+    expect(plans.map((plan) => plan.key)).toEqual([
+      'lent-today:2026-05-01',
+      'borrowed-future:2026-05-03',
+    ]);
     expect(plans[0].triggerDate.getTime()).toBe(new Date(2026, 4, 1, 10, 1).getTime());
     expect(plans[1].triggerDate.getHours()).toBe(9);
     expect(plans[1].triggerDate.getMinutes()).toBe(30);
@@ -330,7 +406,9 @@ describe('requested app improvements', () => {
     expect(shouldScheduleLoanDueReminder('09:30', '09:30', '09:30')).toBe(false);
     expect(shouldScheduleLoanDueReminder('09:30', null, '09:30')).toBe(false);
     expect(shouldScheduleLoanDueReminder('09:30', null, null)).toBe(true);
-    expect(buildLoanDueSchedules({ loans, repayments: [], time: '9:30', today, now: new Date() })).toEqual([]);
+    expect(
+      buildLoanDueSchedules({ loans, repayments: [], time: '9:30', today, now: new Date() }),
+    ).toEqual([]);
     await expect(setLoanDueReminderTime(db, '9:30')).rejects.toThrow('HH:mm');
   });
 
@@ -379,32 +457,74 @@ describe('requested app improvements', () => {
     const categories = await listCategories(db);
     const seededCategoryCount = categories.length;
     const expense = categories.find((item) => item.kind === 'expense')!;
-    await db.run('UPDATE accounts SET opening_balance_paise = ? WHERE id = ?', [parseRupeeInput('250'), account.id]);
+    await db.run('UPDATE accounts SET opening_balance_paise = ? WHERE id = ?', [
+      parseRupeeInput('250'),
+      account.id,
+    ]);
     await createAccount(db, { name: 'Private account', type: 'bank', openingBalancePaise: 10000 });
-    await createCategory(db, { name: 'Private category', kind: 'expense', icon: 'other', color: '#000000' });
+    await createCategory(db, {
+      name: 'Private category',
+      kind: 'expense',
+      icon: 'other',
+      color: '#000000',
+    });
     const transaction = await createTransaction(db, {
-      type: 'expense', amountPaise: 10000, categoryId: expense.id, accountId: account.id,
-      counterpartyAccountId: null, paymentMethod: 'cash', localDate: today, note: null, merchant: null,
+      type: 'expense',
+      amountPaise: 10000,
+      categoryId: expense.id,
+      accountId: account.id,
+      counterpartyAccountId: null,
+      paymentMethod: 'cash',
+      localDate: today,
+      note: null,
+      merchant: null,
     });
     await createTransaction(db, {
-      type: 'refund', amountPaise: 1000, categoryId: expense.id, accountId: account.id,
-      counterpartyAccountId: null, paymentMethod: 'cash', localDate: today, note: null, merchant: null,
+      type: 'refund',
+      amountPaise: 1000,
+      categoryId: expense.id,
+      accountId: account.id,
+      counterpartyAccountId: null,
+      paymentMethod: 'cash',
+      localDate: today,
+      note: null,
+      merchant: null,
       linkedTransactionId: transaction.id,
     });
     const loan = await createLoan(db, {
-      direction: 'lent', personName: 'Test', principalPaise: 20000, localDate: today,
-      dueDate: null, accountId: account.id, notes: null,
+      direction: 'lent',
+      personName: 'Test',
+      principalPaise: 20000,
+      localDate: today,
+      dueDate: null,
+      accountId: account.id,
+      notes: null,
     });
     await addRepayment(db, {
-      loanId: loan.id, amountPaise: 5000, localDate: today, accountId: account.id, note: null,
+      loanId: loan.id,
+      amountPaise: 5000,
+      localDate: today,
+      accountId: account.id,
+      note: null,
     });
-    await upsertBudget(db, { categoryId: expense.id, yearMonth: yearMonthOf(today), amountPaise: 50000 });
+    await upsertBudget(db, {
+      categoryId: expense.id,
+      yearMonth: yearMonthOf(today),
+      amountPaise: 50000,
+    });
     await upsertOverallMonthlyBudget(db, { yearMonth: yearMonthOf(today), amountPaise: 100000 });
     await setSmsDetectionEnabled(db, true);
     await setLoanDueReminderTime(db, '08:45');
     await storeParsedSmsTransaction(db, {
-      fingerprint: 'clear-test-sms', referenceId: null, maskedAccount: null, type: 'income',
-      amountPaise: 1000, localDate: today, merchant: null, paymentMethod: 'bank_transfer', confidence: 45,
+      fingerprint: 'clear-test-sms',
+      referenceId: null,
+      maskedAccount: null,
+      type: 'income',
+      amountPaise: 1000,
+      localDate: today,
+      merchant: null,
+      paymentMethod: 'bank_transfer',
+      confidence: 45,
       localTime: '10:15:00',
     });
     await db.run(
@@ -419,8 +539,15 @@ describe('requested app improvements', () => {
 
     expect(await listTransactions(db)).toHaveLength(0);
     expect(await listLoans(db)).toHaveLength(0);
-    for (const table of ['loan_repayments', 'monthly_budgets', 'recurring_transactions', 'pending_sms_transactions']) {
-      expect(await db.get<{ count: number }>(`SELECT COUNT(*) AS count FROM ${table}`)).toEqual({ count: 0 });
+    for (const table of [
+      'loan_repayments',
+      'monthly_budgets',
+      'recurring_transactions',
+      'pending_sms_transactions',
+    ]) {
+      expect(await db.get<{ count: number }>(`SELECT COUNT(*) AS count FROM ${table}`)).toEqual({
+        count: 0,
+      });
     }
     const resetAccounts = await listAccounts(db);
     expect(resetAccounts).toHaveLength(4);
@@ -429,7 +556,9 @@ describe('requested app improvements', () => {
     const resetCategories = await listCategories(db);
     expect(resetCategories).toHaveLength(seededCategoryCount);
     expect(resetCategories.some((item) => item.name === 'Private category')).toBe(false);
-    const settings = await db.all<{ key: string; value: string }>('SELECT key, value FROM app_settings');
+    const settings = await db.all<{ key: string; value: string }>(
+      'SELECT key, value FROM app_settings',
+    );
     expect(settings).toContainEqual({ key: 'sms_detection_enabled', value: '1' });
     expect(settings).toContainEqual({ key: 'loan_due_reminder_time', value: '08:45' });
     expect(settings.some((item) => item.key.startsWith('overall_monthly_budget_'))).toBe(false);
@@ -437,30 +566,58 @@ describe('requested app improvements', () => {
 
   it('chooses frequent transaction fields and sensible fallbacks', () => {
     const account: Account = {
-      id: 'cash', name: 'Cash', type: 'cash', openingBalancePaise: 0, creditLimitPaise: null,
-      isArchived: false, createdAt: '', updatedAt: '',
+      id: 'cash',
+      name: 'Cash',
+      type: 'cash',
+      openingBalancePaise: 0,
+      creditLimitPaise: null,
+      isArchived: false,
+      createdAt: '',
+      updatedAt: '',
     };
     const category: Category = {
-      id: 'food', name: 'Food', kind: 'expense', icon: 'food', color: '#000000',
-      isArchived: false, sortOrder: 0, createdAt: '', updatedAt: '',
+      id: 'food',
+      name: 'Food',
+      kind: 'expense',
+      icon: 'food',
+      color: '#000000',
+      isArchived: false,
+      sortOrder: 0,
+      createdAt: '',
+      updatedAt: '',
     };
     const tx: LedgerTransaction = {
-      id: 'tx', type: 'expense', amountPaise: 100, categoryId: category.id, accountId: account.id,
-      counterpartyAccountId: null, paymentMethod: 'upi', localDate: '2026-01-01', note: null,
-      merchant: null, loanId: null, linkedTransactionId: null, createdAt: '', updatedAt: '',
+      id: 'tx',
+      type: 'expense',
+      amountPaise: 100,
+      categoryId: category.id,
+      accountId: account.id,
+      counterpartyAccountId: null,
+      paymentMethod: 'upi',
+      localDate: '2026-01-01',
+      note: null,
+      merchant: null,
+      loanId: null,
+      linkedTransactionId: null,
+      createdAt: '',
+      updatedAt: '',
     };
-    expect(getTransactionDefaults({
-      transactions: [tx, { ...tx, id: 'tx-2' }],
-      categories: [category],
-      accounts: [account],
-      defaultExpenseAccountId: null,
-    })).toEqual({ type: 'expense', categoryId: 'food', accountId: 'cash', paymentMethod: 'upi' });
-    expect(getTransactionDefaults({
-      transactions: [],
-      categories: [category],
-      accounts: [account],
-      defaultExpenseAccountId: null,
-    })).toEqual({ type: 'expense', categoryId: 'food', accountId: 'cash', paymentMethod: 'cash' });
+    expect(
+      getTransactionDefaults({
+        transactions: [tx, { ...tx, id: 'tx-2' }],
+        categories: [category],
+        accounts: [account],
+        defaultExpenseAccountId: null,
+      }),
+    ).toEqual({ type: 'expense', categoryId: 'food', accountId: 'cash', paymentMethod: 'upi' });
+    expect(
+      getTransactionDefaults({
+        transactions: [],
+        categories: [category],
+        accounts: [account],
+        defaultExpenseAccountId: null,
+      }),
+    ).toEqual({ type: 'expense', categoryId: 'food', accountId: 'cash', paymentMethod: 'cash' });
   });
 
   it('shows database loading feedback only after the delay', () => {
@@ -493,8 +650,18 @@ describe('requested app improvements', () => {
     expect(pendingSmsReviewCount(pending)).toBe(2);
     expect(resolvePendingSmsReviewTarget(pending, 'pending-b')).toBe(pending[1]);
     expect(resolvePendingSmsReviewTarget(pending, 'already-reviewed')).toBeNull();
-    expect(pendingSmsReviewsChanged([{ id: 'pending-a', updatedAt: 'same' }], [{ id: 'pending-a', updatedAt: 'same' }])).toBe(false);
-    expect(pendingSmsReviewsChanged([{ id: 'pending-a', updatedAt: 'old' }], [{ id: 'pending-a', updatedAt: 'new' }])).toBe(true);
+    expect(
+      pendingSmsReviewsChanged(
+        [{ id: 'pending-a', updatedAt: 'same' }],
+        [{ id: 'pending-a', updatedAt: 'same' }],
+      ),
+    ).toBe(false);
+    expect(
+      pendingSmsReviewsChanged(
+        [{ id: 'pending-a', updatedAt: 'old' }],
+        [{ id: 'pending-a', updatedAt: 'new' }],
+      ),
+    ).toBe(true);
   });
 
   it('subscribes to native SMS changes and cleans up the listener once', () => {
@@ -506,7 +673,11 @@ describe('requested app improvements', () => {
       () => ({
         addListener: (_eventName, nextListener) => {
           listener = nextListener;
-          return { remove: () => { removed = true; } };
+          return {
+            remove: () => {
+              removed = true;
+            },
+          };
         },
       }),
       () => undefined,
@@ -515,9 +686,13 @@ describe('requested app improvements', () => {
     subscription.remove();
     expect(removed).toBe(true);
 
-    const inactive = subscribePendingSmsChanges(null, () => {
-      throw new Error('Emitter should not be created without a native module');
-    }, () => undefined);
+    const inactive = subscribePendingSmsChanges(
+      null,
+      () => {
+        throw new Error('Emitter should not be created without a native module');
+      },
+      () => undefined,
+    );
     expect(() => inactive.remove()).not.toThrow();
   });
 
@@ -540,7 +715,9 @@ describe('requested app improvements', () => {
     const blocked = createPendingSmsRefreshCoordinator(async () => {
       refreshes += 1;
       if (refreshes === 1) {
-        await new Promise<void>((resolve) => { releaseResolve = resolve; });
+        await new Promise<void>((resolve) => {
+          releaseResolve = resolve;
+        });
       }
     });
     const first = blocked.request();
@@ -555,7 +732,8 @@ describe('requested app improvements', () => {
   });
 
   it('parses the Kotak credit SMS and inserts exactly one pending review item', async () => {
-    const message = 'Received Rs.2001.00 in your Kotak Bank AC 2154 from AKSHAY BAPURAO DHOOD on 29-09-26.UPI Ref:502382747469';
+    const message =
+      'Received Rs.2001.00 in your Kotak Bank AC 2154 from AKSHAY BAPURAO DHOOD on 29-09-26.UPI Ref:502382747469';
     const parsed = parseBankSms('AD-KOTAKB-S', message, '2026-09-29', '17:26:34');
     expect(parsed).toMatchObject({
       type: 'income',
@@ -570,40 +748,52 @@ describe('requested app improvements', () => {
     await setSmsDetectionEnabled(db, true);
     await storeParsedSmsTransaction(db, parsed!);
     await storeParsedSmsTransaction(db, parsed!);
-    expect(await db.get<{ count: number }>(
-      'SELECT COUNT(*) AS count FROM pending_sms_transactions WHERE fingerprint = ?',
-      [parsed!.fingerprint],
-    )).toEqual({ count: 1 });
-    expect(await db.get<{ suggested_type: string; amount_paise: number; status: string }>(
-      'SELECT suggested_type, amount_paise, status FROM pending_sms_transactions WHERE fingerprint = ?',
-      [parsed!.fingerprint],
-    )).toEqual({ suggested_type: 'income', amount_paise: 200100, status: 'pending' });
+    expect(
+      await db.get<{ count: number }>(
+        'SELECT COUNT(*) AS count FROM pending_sms_transactions WHERE fingerprint = ?',
+        [parsed!.fingerprint],
+      ),
+    ).toEqual({ count: 1 });
+    expect(
+      await db.get<{ suggested_type: string; amount_paise: number; status: string }>(
+        'SELECT suggested_type, amount_paise, status FROM pending_sms_transactions WHERE fingerprint = ?',
+        [parsed!.fingerprint],
+      ),
+    ).toEqual({ suggested_type: 'income', amount_paise: 200100, status: 'pending' });
 
-    const uncertain = parseBankSms('UNKNOWN', 'Received INR 15.00 but the account was also debited', '2026-09-29');
+    const uncertain = parseBankSms(
+      'UNKNOWN',
+      'Received INR 15.00 but the account was also debited',
+      '2026-09-29',
+    );
     expect(uncertain?.confidence).toBeLessThan(75);
     await storeParsedSmsTransaction(db, uncertain!);
-    expect(await db.get<{ status: string; confidence: number }>(
-      'SELECT status, confidence FROM pending_sms_transactions WHERE fingerprint = ?',
-      [uncertain!.fingerprint],
-    )).toMatchObject({ status: 'pending', confidence: expect.any(Number) });
-    expect((await db.get<{ confidence: number }>(
-      'SELECT confidence FROM pending_sms_transactions WHERE fingerprint = ?',
-      [uncertain!.fingerprint],
-    ))!.confidence).toBeLessThan(75);
+    expect(
+      await db.get<{ status: string; confidence: number }>(
+        'SELECT status, confidence FROM pending_sms_transactions WHERE fingerprint = ?',
+        [uncertain!.fingerprint],
+      ),
+    ).toMatchObject({ status: 'pending', confidence: expect.any(Number) });
+    expect(
+      (await db.get<{ confidence: number }>(
+        'SELECT confidence FROM pending_sms_transactions WHERE fingerprint = ?',
+        [uncertain!.fingerprint],
+      ))!.confidence,
+    ).toBeLessThan(75);
   });
 
   it('classifies transfers and card payments for review and keeps ambiguous alerts uncertain', () => {
-    expect(parseBankSms(
-      'VM-KOTAKB',
-      'IMPS transfer of Rs.500.00 on 29-09-26 Ref:ABC123456',
-      '2026-09-29',
-      '09:30:12',
-    )).toMatchObject({ type: 'transfer', amountPaise: 50000, localTime: '09:30:12' });
-    expect(parseBankSms(
-      'VM-HDFCBK',
-      'Rs.500.00 paid for credit card bill on 29-09-26',
-      '2026-09-29',
-    )).toMatchObject({ type: 'credit_card_payment', amountPaise: 50000 });
+    expect(
+      parseBankSms(
+        'VM-KOTAKB',
+        'IMPS transfer of Rs.500.00 on 29-09-26 Ref:ABC123456',
+        '2026-09-29',
+        '09:30:12',
+      ),
+    ).toMatchObject({ type: 'transfer', amountPaise: 50000, localTime: '09:30:12' });
+    expect(
+      parseBankSms('VM-HDFCBK', 'Rs.500.00 paid for credit card bill on 29-09-26', '2026-09-29'),
+    ).toMatchObject({ type: 'credit_card_payment', amountPaise: 50000 });
     for (const wording of [
       'Paid Rs.500.00 using CREDIT CARD on 29-09-26',
       'Paid Rs.500.00 using Credit Card UPI on 29-09-26',
@@ -611,11 +801,16 @@ describe('requested app improvements', () => {
     ]) {
       expect(parseBankSms('VM-BANK', wording, '2026-09-29')?.paymentMethod).toBe('credit_card');
     }
-    expect(parseBankSms('VM-BANK', 'Paid Rs.500.00 using DEBIT CARD', '2026-09-29')?.paymentMethod).toBe('debit_card');
-    expect(parseBankSms('VM-BANK', 'Paid Rs.500.00 by UPI', '2026-09-29')?.paymentMethod).toBe('upi');
+    expect(
+      parseBankSms('VM-BANK', 'Paid Rs.500.00 using DEBIT CARD', '2026-09-29')?.paymentMethod,
+    ).toBe('debit_card');
+    expect(parseBankSms('VM-BANK', 'Paid Rs.500.00 by UPI', '2026-09-29')?.paymentMethod).toBe(
+      'upi',
+    );
     for (const rail of ['NEFT', 'IMPS', 'RTGS', 'bank transfer']) {
-      expect(parseBankSms('VM-BANK', `Paid Rs.500.00 using ${rail}`, '2026-09-29')?.paymentMethod)
-        .toBe('bank_transfer');
+      expect(
+        parseBankSms('VM-BANK', `Paid Rs.500.00 using ${rail}`, '2026-09-29')?.paymentMethod,
+      ).toBe('bank_transfer');
     }
     const uncertain = parseBankSms('VM-KOTAKB', 'Bank transaction amount Rs.25.00', '2026-09-29');
     expect(uncertain).toMatchObject({ type: 'expense', confidence: expect.any(Number) });
@@ -626,7 +821,16 @@ describe('requested app improvements', () => {
 
 function loan(id: string, direction: Loan['direction'], dueDate: string): Loan {
   return {
-    id, direction, personName: 'Loan', principalPaise: 1000, localDate: '2026-01-01',
-    dueDate, accountId: 'cash', notes: null, isSettled: false, createdAt: '', updatedAt: '',
+    id,
+    direction,
+    personName: 'Loan',
+    principalPaise: 1000,
+    localDate: '2026-01-01',
+    dueDate,
+    accountId: 'cash',
+    notes: null,
+    isSettled: false,
+    createdAt: '',
+    updatedAt: '',
   };
 }

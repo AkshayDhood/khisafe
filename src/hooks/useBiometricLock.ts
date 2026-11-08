@@ -1,18 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AppState } from 'react-native';
-import {
-  authenticateUnlock,
-  getBiometricStatus,
-} from '../../services/biometric';
+import { authenticateUnlock, getBiometricStatus } from '../../services/biometric';
 
 let sharedBiometricEnabled = false;
 let sharedUnlocked = false;
 let biometricCheckedAtStartup = false;
 
 export function useBiometricLock(onError: (message: string) => void) {
-  const [locked, setLocked] = useState(
-    () => sharedBiometricEnabled && !sharedUnlocked,
-  );
+  const [locked, setLocked] = useState(() => sharedBiometricEnabled && !sharedUnlocked);
   const [biometricEnabled, setBiometricEnabled] = useState(sharedBiometricEnabled);
 
   const unlock = useCallback(async (): Promise<boolean> => {

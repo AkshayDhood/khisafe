@@ -1,12 +1,18 @@
 import { NativeModules } from 'react-native';
+import { refundsAgainstOriginal, remainingRefundable } from '../../domain/accounting';
 import {
-  refundsAgainstOriginal,
-  remainingRefundable,
-} from '../../domain/accounting';
-import { isFutureLocalDate, nowIso, toLocalDateString, transactionDatetime } from '../../domain/dates';
+  isFutureLocalDate,
+  nowIso,
+  toLocalDateString,
+  transactionDatetime,
+} from '../../domain/dates';
 import { createId } from '../../domain/ids';
 import type { LedgerTransaction, PaymentMethod, TransactionType } from '../../domain/types';
-import { ValidationError, assertCanDeleteTransaction, validateTransactionInput } from '../../domain/validation';
+import {
+  ValidationError,
+  assertCanDeleteTransaction,
+  validateTransactionInput,
+} from '../../domain/validation';
 import type { DbClient } from '../adapter';
 import { mapTransaction, type TransactionRow } from '../mappers';
 import { notifyDataChanged } from '../notify';
@@ -27,7 +33,10 @@ export type TransactionFilters = {
   sort?: 'newest' | 'oldest';
 };
 
-export async function listTransactions(db: DbClient, filters: TransactionFilters = {}): Promise<LedgerTransaction[]> {
+export async function listTransactions(
+  db: DbClient,
+  filters: TransactionFilters = {},
+): Promise<LedgerTransaction[]> {
   const today = toLocalDateString();
   if (filters.startDate && isFutureLocalDate(filters.startDate, today)) {
     throw new ValidationError('Date filters cannot be in the future');
@@ -81,14 +90,21 @@ export async function listTransactions(db: DbClient, filters: TransactionFilters
   }
 
   const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
-  const order = filters.sort === 'oldest'
-    ? 'COALESCE(transaction_datetime, local_date || \'T00:00:00\') ASC, created_at ASC'
-    : 'COALESCE(transaction_datetime, local_date || \'T00:00:00\') DESC, created_at DESC';
-  const rows = await db.all<TransactionRow>(`SELECT * FROM transactions ${where} ORDER BY ${order}`, params);
+  const order =
+    filters.sort === 'oldest'
+      ? "COALESCE(transaction_datetime, local_date || 'T00:00:00') ASC, created_at ASC"
+      : "COALESCE(transaction_datetime, local_date || 'T00:00:00') DESC, created_at DESC";
+  const rows = await db.all<TransactionRow>(
+    `SELECT * FROM transactions ${where} ORDER BY ${order}`,
+    params,
+  );
   return rows.map(mapTransaction);
 }
 
-export async function getTransaction(db: DbClient, id: string): Promise<LedgerTransaction | undefined> {
+export async function getTransaction(
+  db: DbClient,
+  id: string,
+): Promise<LedgerTransaction | undefined> {
   const row = await db.get<TransactionRow>('SELECT * FROM transactions WHERE id = ?', [id]);
   return row ? mapTransaction(row) : undefined;
 }
@@ -108,7 +124,10 @@ export type UpsertTransactionInput = {
   linkedTransactionId?: string | null;
 };
 
-export async function createTransaction(db: DbClient, input: UpsertTransactionInput): Promise<LedgerTransaction> {
+export async function createTransaction(
+  db: DbClient,
+  input: UpsertTransactionInput,
+): Promise<LedgerTransaction> {
   const created = await withSqliteBusyRetry(() =>
     db.withExclusiveTransaction((transactionDb) => insertTransaction(transactionDb, input)),
   );
@@ -116,7 +135,11 @@ export async function createTransaction(db: DbClient, input: UpsertTransactionIn
   return created;
 }
 
-export async function insertTransaction(db: DbClient, input: UpsertTransactionInput, id = createId()): Promise<LedgerTransaction> {
+export async function insertTransaction(
+  db: DbClient,
+  input: UpsertTransactionInput,
+  id = createId(),
+): Promise<LedgerTransaction> {
   const originalExpense =
     input.type === 'refund' && input.linkedTransactionId
       ? await getTransaction(db, input.linkedTransactionId)
@@ -124,9 +147,8 @@ export async function insertTransaction(db: DbClient, input: UpsertTransactionIn
   if (input.type === 'refund' && (!originalExpense || originalExpense.type !== 'expense')) {
     throw new ValidationError('Refunds can only be applied to expenses');
   }
-  const categoryId = input.type === 'refund'
-    ? originalExpense?.categoryId ?? null
-    : input.categoryId;
+  const categoryId =
+    input.type === 'refund' ? (originalExpense?.categoryId ?? null) : input.categoryId;
   const accounts = await listAccounts(db, true);
   validateTransactionInput({
     ...input,
@@ -149,7 +171,8 @@ export async function insertTransaction(db: DbClient, input: UpsertTransactionIn
   const timestamp = nowIso();
   const canonicalDatetime = transactionDatetime(input.localDate, input.localTime);
   const paymentMethod =
-    input.type === 'expense' && accounts.find((item) => item.id === input.accountId)?.type === 'credit_card'
+    input.type === 'expense' &&
+    accounts.find((item) => item.id === input.accountId)?.type === 'credit_card'
       ? 'credit_card'
       : input.paymentMethod;
   await db.run(
@@ -187,81 +210,99 @@ export async function insertTransaction(db: DbClient, input: UpsertTransactionIn
   return created;
 }
 
-export async function updateTransaction(db: DbClient, id: string, input: UpsertTransactionInput): Promise<void> {
-  await withSqliteBusyRetry(() => db.withExclusiveTransaction(async (transactionDb) => {
-    const existing = await getTransaction(transactionDb, id);
-    if (!existing) {
-      throw new ValidationError('Transaction not found');
-    }
-    if (existing.type !== input.type) {
-      throw new ValidationError('Transaction type cannot be changed');
-    }
-    if (existing.type === 'loan_given' || existing.type === 'loan_received' || existing.type === 'loan_repayment') {
-      throw new ValidationError('Edit this record from the Loans tab');
-    }
-    const accounts = await listAccounts(transactionDb, true);
-    const linkedTransactionId = input.linkedTransactionId ?? existing.linkedTransactionId;
-    const refundOriginal =
-      existing.type === 'refund' && linkedTransactionId
-        ? await getTransaction(transactionDb, linkedTransactionId)
-        : undefined;
-    if (existing.type === 'refund' && (!refundOriginal || refundOriginal.type !== 'expense')) {
-      throw new ValidationError('Refunds can only be applied to expenses');
-    }
-    const categoryId = existing.type === 'refund'
-      ? refundOriginal?.categoryId ?? null
-      : input.categoryId;
-    validateTransactionInput({
-      ...input,
-      categoryId,
-      loanId: existing.loanId,
-      linkedTransactionId,
-      accounts,
-    });
-    await validateCategory(transactionDb, input.type, categoryId, categoryId === existing.categoryId);
-    if (existing.type === 'expense') {
-      const all = await listTransactions(transactionDb);
-      if (remainingRefundable(existing, all) < 0 || refundsAgainstOriginal(existing, all) > input.amountPaise) {
-        throw new ValidationError('Expense cannot be reduced below its refunded amount');
+export async function updateTransaction(
+  db: DbClient,
+  id: string,
+  input: UpsertTransactionInput,
+): Promise<void> {
+  await withSqliteBusyRetry(() =>
+    db.withExclusiveTransaction(async (transactionDb) => {
+      const existing = await getTransaction(transactionDb, id);
+      if (!existing) {
+        throw new ValidationError('Transaction not found');
       }
-    }
-    if (existing.type === 'refund' && refundOriginal) {
-      const all = await listTransactions(transactionDb);
-      if (remainingRefundable(refundOriginal, all, existing.id) < input.amountPaise) {
-        throw new ValidationError('Refund cannot exceed the original expense');
+      if (existing.type !== input.type) {
+        throw new ValidationError('Transaction type cannot be changed');
       }
-    }
-    const paymentMethod =
-      input.type === 'expense' && accounts.find((item) => item.id === input.accountId)?.type === 'credit_card'
-        ? 'credit_card'
-        : input.paymentMethod;
-    await transactionDb.run(
-      `UPDATE transactions SET
+      if (
+        existing.type === 'loan_given' ||
+        existing.type === 'loan_received' ||
+        existing.type === 'loan_repayment'
+      ) {
+        throw new ValidationError('Edit this record from the Loans tab');
+      }
+      const accounts = await listAccounts(transactionDb, true);
+      const linkedTransactionId = input.linkedTransactionId ?? existing.linkedTransactionId;
+      const refundOriginal =
+        existing.type === 'refund' && linkedTransactionId
+          ? await getTransaction(transactionDb, linkedTransactionId)
+          : undefined;
+      if (existing.type === 'refund' && (!refundOriginal || refundOriginal.type !== 'expense')) {
+        throw new ValidationError('Refunds can only be applied to expenses');
+      }
+      const categoryId =
+        existing.type === 'refund' ? (refundOriginal?.categoryId ?? null) : input.categoryId;
+      validateTransactionInput({
+        ...input,
+        categoryId,
+        loanId: existing.loanId,
+        linkedTransactionId,
+        accounts,
+      });
+      await validateCategory(
+        transactionDb,
+        input.type,
+        categoryId,
+        categoryId === existing.categoryId,
+      );
+      if (existing.type === 'expense') {
+        const all = await listTransactions(transactionDb);
+        if (
+          remainingRefundable(existing, all) < 0 ||
+          refundsAgainstOriginal(existing, all) > input.amountPaise
+        ) {
+          throw new ValidationError('Expense cannot be reduced below its refunded amount');
+        }
+      }
+      if (existing.type === 'refund' && refundOriginal) {
+        const all = await listTransactions(transactionDb);
+        if (remainingRefundable(refundOriginal, all, existing.id) < input.amountPaise) {
+          throw new ValidationError('Refund cannot exceed the original expense');
+        }
+      }
+      const paymentMethod =
+        input.type === 'expense' &&
+        accounts.find((item) => item.id === input.accountId)?.type === 'credit_card'
+          ? 'credit_card'
+          : input.paymentMethod;
+      await transactionDb.run(
+        `UPDATE transactions SET
         amount_paise = ?, category_id = ?, account_id = ?, counterparty_account_id = ?, payment_method = ?,
         local_date = ?, note = ?, merchant = ?, linked_transaction_id = ?, updated_at = ?, local_time = ?,
         transaction_datetime = ?
        WHERE id = ?`,
-      [
-        input.amountPaise,
-        categoryId,
-        input.accountId,
-        input.counterpartyAccountId,
-        paymentMethod,
-        input.localDate,
-        input.note,
-        input.merchant,
-        linkedTransactionId,
-        nowIso(),
-        input.localTime ?? null,
-        transactionDatetime(input.localDate, input.localTime),
-        id,
-      ],
-    );
-  }));
+        [
+          input.amountPaise,
+          categoryId,
+          input.accountId,
+          input.counterpartyAccountId,
+          paymentMethod,
+          input.localDate,
+          input.note,
+          input.merchant,
+          linkedTransactionId,
+          nowIso(),
+          input.localTime ?? null,
+          transactionDatetime(input.localDate, input.localTime),
+          id,
+        ],
+      );
+    }),
+  );
 
   // Notify the widget module to refresh the widget after a transaction is created
   NativeModules?.WidgetModule?.refreshWidget();
-  
+
   await notifyDataChanged();
 }
 
@@ -271,7 +312,8 @@ async function validateCategory(
   categoryId: string | null,
   allowArchived = type === 'refund',
 ): Promise<void> {
-  const expectedKind = type === 'income' ? 'income' : ['expense', 'refund'].includes(type) ? 'expense' : null;
+  const expectedKind =
+    type === 'income' ? 'income' : ['expense', 'refund'].includes(type) ? 'expense' : null;
   if (!expectedKind) {
     if (categoryId) {
       throw new ValidationError('This transaction type cannot have a category');
@@ -321,6 +363,6 @@ export async function deleteTransaction(db: DbClient, id: string): Promise<void>
 
   // Notify the widget module to refresh the widget after a transaction is created
   NativeModules?.WidgetModule?.refreshWidget();
-  
+
   await notifyDataChanged();
 }

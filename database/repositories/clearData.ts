@@ -13,7 +13,9 @@ export async function clearFinancialData(db: DbClient): Promise<void> {
     await transactionDb.run('DELETE FROM loans');
     await transactionDb.run("DELETE FROM app_settings WHERE key LIKE 'overall_monthly_budget_%'");
     await transactionDb.run("DELETE FROM app_settings WHERE key LIKE 'loan_due_notified_%'");
-    await transactionDb.run("DELETE FROM app_settings WHERE key IN ('default_expense_account_id', 'default_income_account_id')");
+    await transactionDb.run(
+      "DELETE FROM app_settings WHERE key IN ('default_expense_account_id', 'default_income_account_id')",
+    );
     await transactionDb.run('DELETE FROM accounts');
     await transactionDb.run('DELETE FROM categories');
     await seedIfEmpty(transactionDb);

@@ -16,16 +16,17 @@ export async function listBudgets(db: DbClient, yearMonth?: string): Promise<Mon
 }
 
 export async function listAllBudgets(db: DbClient): Promise<MonthlyBudget[]> {
-  const rows = await db.all<BudgetRow>('SELECT * FROM monthly_budgets ORDER BY year_month DESC, created_at ASC');
+  const rows = await db.all<BudgetRow>(
+    'SELECT * FROM monthly_budgets ORDER BY year_month DESC, created_at ASC',
+  );
   return rows.map(mapBudget);
 }
 
 export async function getOverallMonthlyBudget(db: DbClient, yearMonth: string): Promise<number> {
   requireLocalDate(`${yearMonth}-01`);
-  const row = await db.get<{ value: string }>(
-    'SELECT value FROM app_settings WHERE key = ?',
-    [`overall_monthly_budget_${yearMonth}`],
-  );
+  const row = await db.get<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', [
+    `overall_monthly_budget_${yearMonth}`,
+  ]);
   if (!row) return 0;
   const amountPaise = Number(row.value);
   if (!Number.isSafeInteger(amountPaise) || amountPaise < 0) {
@@ -82,12 +83,21 @@ export async function saveMonthlyBudget(
            VALUES (?, ?, ?, ?, ?, ?)
            ON CONFLICT(category_id, year_month) DO UPDATE SET
              amount_paise = excluded.amount_paise, updated_at = excluded.updated_at`,
-          [createId(), budget.categoryId, input.yearMonth, budget.amountPaise, timestamp, timestamp],
+          [
+            createId(),
+            budget.categoryId,
+            input.yearMonth,
+            budget.amountPaise,
+            timestamp,
+            timestamp,
+          ],
         );
       }
     }
     if (input.overallAmountPaise == null) {
-      await transactionDb.run('DELETE FROM app_settings WHERE key = ?', [`overall_monthly_budget_${input.yearMonth}`]);
+      await transactionDb.run('DELETE FROM app_settings WHERE key = ?', [
+        `overall_monthly_budget_${input.yearMonth}`,
+      ]);
     } else {
       await transactionDb.run(
         `INSERT INTO app_settings (key, value) VALUES (?, ?)

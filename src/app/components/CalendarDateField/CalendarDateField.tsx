@@ -4,7 +4,12 @@ import { Modal, Pressable, Text, View } from 'react-native';
 import type { Palette } from '../../../styles/makeStyles';
 import { makeStyles } from '../../../styles/makeStyles';
 import Button from '../Button/Button';
-import { formatDisplayDate, parseDateInput, safeLocalDate, toLocalDateString } from '../../../../domain/dates';
+import {
+  formatDisplayDate,
+  parseDateInput,
+  safeLocalDate,
+  toLocalDateString,
+} from '../../../../domain/dates';
 
 export default function CalendarDateField({
   value,
@@ -57,22 +62,44 @@ export default function CalendarDateField({
           }}
         >
           <MaterialCommunityIcons name="calendar-month-outline" size={18} color={colors.accent} />
-          <Text numberOfLines={1} style={styles.datePickerText}>{value || label}</Text>
+          <Text numberOfLines={1} style={styles.datePickerText}>
+            {value || label}
+          </Text>
         </Pressable>
         {allowClear && value ? (
-          <Pressable accessibilityRole="button" accessibilityLabel="Clear date" style={styles.dateClearButton} onPress={() => onChange('')}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Clear date"
+            style={styles.dateClearButton}
+            onPress={() => onChange('')}
+          >
             <MaterialCommunityIcons name="close" size={18} color={colors.muted} />
           </Pressable>
         ) : null}
       </View>
-      <Modal visible={visible} transparent animationType="fade" onRequestClose={() => setVisible(false)}>
+      <Modal
+        visible={visible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setVisible(false)}
+      >
         <View style={styles.calendarBackdrop}>
           <View style={styles.calendarCard}>
             <View style={styles.rowBetween}>
-              <Pressable style={styles.iconButton} accessibilityLabel="Previous month" onPress={() => setMonth(toLocalDateString(new Date(year, monthIndex - 1, 1)).slice(0, 7))}>
+              <Pressable
+                style={styles.iconButton}
+                accessibilityLabel="Previous month"
+                onPress={() =>
+                  setMonth(toLocalDateString(new Date(year, monthIndex - 1, 1)).slice(0, 7))
+                }
+              >
                 <MaterialCommunityIcons name="chevron-left" size={24} color={colors.text} />
               </Pressable>
-              <Text style={styles.rowTitle}>{new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numeric' }).format(monthStart)}</Text>
+              <Text style={styles.rowTitle}>
+                {new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numeric' }).format(
+                  monthStart,
+                )}
+              </Text>
               <Pressable
                 style={styles.iconButton}
                 accessibilityLabel="Next month"
@@ -88,10 +115,13 @@ export default function CalendarDateField({
             </View>
             <View style={styles.calendarGrid}>
               {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((day, index) => (
-                <Text key={`${day}-${index}`} style={styles.calendarWeekday}>{day}</Text>
+                <Text key={`${day}-${index}`} style={styles.calendarWeekday}>
+                  {day}
+                </Text>
               ))}
               {days.map((day, index) => {
-                if (day === null) return <View key={`empty-${index}`} style={styles.calendarDayCell} />;
+                if (day === null)
+                  return <View key={`empty-${index}`} style={styles.calendarDayCell} />;
                 const date = toLocalDateString(new Date(year, monthIndex, day));
                 const selected = date === selectedDate;
                 const future = date > today;
@@ -113,12 +143,22 @@ export default function CalendarDateField({
                       setVisible(false);
                     }}
                   >
-                    <Text style={[styles.calendarDayText, selected && styles.calendarSelectedDayText]}>{day}</Text>
+                    <Text
+                      style={[styles.calendarDayText, selected && styles.calendarSelectedDayText]}
+                    >
+                      {day}
+                    </Text>
                   </Pressable>
                 );
               })}
             </View>
-            <Button label="Cancel" secondary onPress={() => setVisible(false)} styles={styles} colors={colors} />
+            <Button
+              label="Cancel"
+              secondary
+              onPress={() => setVisible(false)}
+              styles={styles}
+              colors={colors}
+            />
           </View>
         </View>
       </Modal>

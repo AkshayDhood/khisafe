@@ -7,7 +7,11 @@ import type { DbClient } from '../adapter';
 import { mapCategory, type CategoryRow } from '../mappers';
 import { notifyDataChanged } from '../notify';
 
-export async function listCategories(db: DbClient, kind?: CategoryKind, includeArchived = true): Promise<Category[]> {
+export async function listCategories(
+  db: DbClient,
+  kind?: CategoryKind,
+  includeArchived = true,
+): Promise<Category[]> {
   const rows = kind
     ? await db.all<CategoryRow>(
         includeArchived
@@ -54,7 +58,16 @@ export async function createCategory(
   await db.run(
     `INSERT INTO categories (id, name, kind, icon, color, is_archived, sort_order, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)`,
-    [category.id, category.name, category.kind, category.icon, category.color, category.sortOrder, timestamp, timestamp],
+    [
+      category.id,
+      category.name,
+      category.kind,
+      category.icon,
+      category.color,
+      category.sortOrder,
+      timestamp,
+      timestamp,
+    ],
   );
   await notifyDataChanged();
   return category;

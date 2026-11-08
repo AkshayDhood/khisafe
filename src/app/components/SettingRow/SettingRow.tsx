@@ -1,7 +1,17 @@
 import { View, Text } from 'react-native';
 import { makeStyles } from '../../../styles/makeStyles';
 
-export default function SettingRow({ label, detail, children, styles }: { label: string; detail: string; children: React.ReactNode; styles: ReturnType<typeof makeStyles> }) {
+export default function SettingRow({
+  label,
+  detail,
+  children,
+  styles,
+}: {
+  label: string;
+  detail: string;
+  children: React.ReactNode;
+  styles: ReturnType<typeof makeStyles>;
+}) {
   return (
     <View style={styles.settingRow}>
       <View style={styles.transactionDescription}>

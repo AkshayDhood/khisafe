@@ -31,11 +31,17 @@ export function countsAsRefund(tx: LedgerTransaction): boolean {
   return tx.type === 'refund';
 }
 
-export function filterByDateRange(transactions: LedgerTransaction[], range: DateRange): LedgerTransaction[] {
+export function filterByDateRange(
+  transactions: LedgerTransaction[],
+  range: DateRange,
+): LedgerTransaction[] {
   return transactions.filter((tx) => isDateInRange(tx.localDate, range.start, range.end));
 }
 
-export function incomeExpenseTotals(transactions: LedgerTransaction[], range?: DateRange): IncomeExpenseTotals {
+export function incomeExpenseTotals(
+  transactions: LedgerTransaction[],
+  range?: DateRange,
+): IncomeExpenseTotals {
   const scoped = range ? filterByDateRange(transactions, range) : transactions;
   let incomePaise = 0;
   let expensePaise = 0;
@@ -55,10 +61,7 @@ export function incomeExpenseTotals(transactions: LedgerTransaction[], range?: D
   };
 }
 
-export function monthlyBalance(
-  transactions: LedgerTransaction[],
-  yearMonth: string,
-): number {
+export function monthlyBalance(transactions: LedgerTransaction[], yearMonth: string): number {
   const { start, end } = monthBounds(yearMonth);
   return incomeExpenseTotals(transactions, { start, end }).netPaise;
 }
@@ -146,8 +149,10 @@ export function repaymentsWithRemainingBalance(
 ): Array<LoanRepayment & { remainingBalancePaise: number }> {
   let remaining = loan.principalPaise;
   const balances = new Map<string, number>();
-  const chronological = [...repayments].sort((left, right) =>
-    left.localDate.localeCompare(right.localDate) || left.createdAt.localeCompare(right.createdAt),
+  const chronological = [...repayments].sort(
+    (left, right) =>
+      left.localDate.localeCompare(right.localDate) ||
+      left.createdAt.localeCompare(right.createdAt),
   );
   for (const repayment of chronological) {
     remaining = Math.max(0, remaining - repayment.amountPaise);
@@ -159,7 +164,10 @@ export function repaymentsWithRemainingBalance(
   }));
 }
 
-export function loanTotals(loans: Loan[], repayments: LoanRepayment[]): { lentPaise: number; borrowedPaise: number } {
+export function loanTotals(
+  loans: Loan[],
+  repayments: LoanRepayment[],
+): { lentPaise: number; borrowedPaise: number } {
   let lentPaise = 0;
   let borrowedPaise = 0;
   for (const loan of loans) {
@@ -173,8 +181,15 @@ export function loanTotals(loans: Loan[], repayments: LoanRepayment[]): { lentPa
   return { lentPaise, borrowedPaise };
 }
 
-export function canRepay(loan: Loan, repayments: LoanRepayment[], amountPaise: number, ignoreRepaymentId?: string): boolean {
-  const relevant = repayments.filter((item) => item.loanId === loan.id && item.id !== ignoreRepaymentId);
+export function canRepay(
+  loan: Loan,
+  repayments: LoanRepayment[],
+  amountPaise: number,
+  ignoreRepaymentId?: string,
+): boolean {
+  const relevant = repayments.filter(
+    (item) => item.loanId === loan.id && item.id !== ignoreRepaymentId,
+  );
   return loanOutstanding(loan, relevant) >= assertPaise(amountPaise);
 }
 
@@ -273,14 +288,20 @@ function applyAssetMovement(
   }
 }
 
-function applyCreditCardMovement(accountId: string, duePaise: number, tx: LedgerTransaction): number {
+function applyCreditCardMovement(
+  accountId: string,
+  duePaise: number,
+  tx: LedgerTransaction,
+): number {
   switch (tx.type) {
     case 'expense':
       return tx.accountId === accountId ? addPaise(duePaise, tx.amountPaise) : duePaise;
     case 'refund':
       return tx.accountId === accountId ? subtractPaise(duePaise, tx.amountPaise) : duePaise;
     case 'credit_card_payment':
-      return tx.counterpartyAccountId === accountId ? subtractPaise(duePaise, tx.amountPaise) : duePaise;
+      return tx.counterpartyAccountId === accountId
+        ? subtractPaise(duePaise, tx.amountPaise)
+        : duePaise;
     case 'transfer':
       if (tx.accountId === accountId) {
         return addPaise(duePaise, tx.amountPaise);
@@ -294,27 +315,52 @@ function applyCreditCardMovement(accountId: string, duePaise: number, tx: Ledger
   }
 }
 
-export function availableCash(accounts: Account[], transactions: LedgerTransaction[], loans: Loan[]): number {
+export function availableCash(
+  accounts: Account[],
+  transactions: LedgerTransaction[],
+  loans: Loan[],
+): number {
   return accounts
     .filter((account) => !account.isArchived && isAssetAccount(account))
-    .reduce((sum, account) => addPaise(sum, computeAccountBalance(account, transactions, loans)), 0);
+    .reduce(
+      (sum, account) => addPaise(sum, computeAccountBalance(account, transactions, loans)),
+      0,
+    );
 }
 
-export function creditCardDues(accounts: Account[], transactions: LedgerTransaction[], loans: Loan[]): number {
+export function creditCardDues(
+  accounts: Account[],
+  transactions: LedgerTransaction[],
+  loans: Loan[],
+): number {
   return accounts
     .filter((account) => !account.isArchived && account.type === 'credit_card')
-    .reduce((sum, account) => addPaise(sum, Math.max(0, computeAccountBalance(account, transactions, loans))), 0);
+    .reduce(
+      (sum, account) =>
+        addPaise(sum, Math.max(0, computeAccountBalance(account, transactions, loans))),
+      0,
+    );
 }
 
-export function refundsAgainstOriginal(original: LedgerTransaction, all: LedgerTransaction[]): number {
+export function refundsAgainstOriginal(
+  original: LedgerTransaction,
+  all: LedgerTransaction[],
+): number {
   return all
     .filter((tx) => tx.type === 'refund' && tx.linkedTransactionId === original.id)
     .reduce((sum, tx) => addPaise(sum, tx.amountPaise), 0);
 }
 
-export function remainingRefundable(original: LedgerTransaction, all: LedgerTransaction[], ignoreRefundId?: string): number {
+export function remainingRefundable(
+  original: LedgerTransaction,
+  all: LedgerTransaction[],
+  ignoreRefundId?: string,
+): number {
   const already = all
-    .filter((tx) => tx.type === 'refund' && tx.linkedTransactionId === original.id && tx.id !== ignoreRefundId)
+    .filter(
+      (tx) =>
+        tx.type === 'refund' && tx.linkedTransactionId === original.id && tx.id !== ignoreRefundId,
+    )
     .reduce((sum, tx) => addPaise(sum, tx.amountPaise), 0);
   return subtractPaise(original.amountPaise, already);
 }

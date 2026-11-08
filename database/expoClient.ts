@@ -74,34 +74,36 @@ class ExpoSqliteClient implements DbClient {
       });
       return result;
     }
-    return serializeSqliteWrite(() => withSqliteBusyRetry(async () => {
-      let transactionStarted = false;
-      let stage = 'begin_immediate';
-      try {
-        await this.db.execAsync(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS};`);
-        await this.db.execAsync('BEGIN IMMEDIATE');
-        transactionStarted = true;
-        stage = 'transaction_body';
-        const result = await fn(new ExpoSqliteClient(this.db, true));
-        stage = 'commit';
-        await this.db.execAsync('COMMIT');
-        transactionStarted = false;
-        return result;
-      } catch (error) {
-        if (!(error instanceof ValidationError)) {
-          console.error(`[paisa-sqlite] stage=${stage} result=failure`);
-        }
-        if (transactionStarted) {
-          try {
-            await this.db.execAsync('ROLLBACK');
-            transactionStarted = false;
-          } catch (rollbackError) {
-            console.error('[paisa-sqlite] stage=rollback result=failure');
+    return serializeSqliteWrite(() =>
+      withSqliteBusyRetry(async () => {
+        let transactionStarted = false;
+        let stage = 'begin_immediate';
+        try {
+          await this.db.execAsync(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS};`);
+          await this.db.execAsync('BEGIN IMMEDIATE');
+          transactionStarted = true;
+          stage = 'transaction_body';
+          const result = await fn(new ExpoSqliteClient(this.db, true));
+          stage = 'commit';
+          await this.db.execAsync('COMMIT');
+          transactionStarted = false;
+          return result;
+        } catch (error) {
+          if (!(error instanceof ValidationError)) {
+            console.error(`[paisa-sqlite] stage=${stage} result=failure`);
           }
+          if (transactionStarted) {
+            try {
+              await this.db.execAsync('ROLLBACK');
+              transactionStarted = false;
+            } catch (rollbackError) {
+              console.error('[paisa-sqlite] stage=rollback result=failure');
+            }
+          }
+          throw error;
         }
-        throw error;
-      }
-    }));
+      }),
+    );
   }
 }
 

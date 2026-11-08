@@ -58,7 +58,7 @@ export function usePaisaSnapshot() {
       ]);
       const permissionGranted =
         Platform.OS === 'android' &&
-        await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECEIVE_SMS);
+        (await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECEIVE_SMS));
       setSmsPermissionGranted(permissionGranted);
       const nextSnapshot: PaisaSnapshot = {
         accounts,
@@ -108,14 +108,13 @@ export function usePaisaSnapshot() {
 
   useEffect(() => {
     const subscription = subscribeToPendingSmsChanges(async () => {
-      await resetDatabaseConnection()
+      await resetDatabaseConnection();
       void refreshCoordinator.request();
     });
     return () => {
       subscription.remove();
     };
   }, [refreshCoordinator]);
-
 
   useEffect(() => {
     if (!busy) {

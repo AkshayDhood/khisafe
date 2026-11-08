@@ -83,13 +83,24 @@ async function seedCategories(
     await db.run(
       `INSERT INTO categories (id, name, kind, icon, color, is_archived, sort_order, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)`,
-      [createId(), item.name, kind, item.icon, CATEGORY_COLORS[index % CATEGORY_COLORS.length], index, timestamp, timestamp],
+      [
+        createId(),
+        item.name,
+        kind,
+        item.icon,
+        CATEGORY_COLORS[index % CATEGORY_COLORS.length],
+        index,
+        timestamp,
+        timestamp,
+      ],
     );
   }
 }
 
 async function ensureSetting(db: DbClient, key: string, value: string): Promise<void> {
-  const existing = await db.get<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', [key]);
+  const existing = await db.get<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', [
+    key,
+  ]);
   if (!existing) {
     await db.run('INSERT INTO app_settings (key, value) VALUES (?, ?)', [key, value]);
   }

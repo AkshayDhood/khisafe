@@ -33,12 +33,15 @@ export function monthlyBudgetFormValues(
   return values;
 }
 
-export function calculatePercentage(value: number | null | undefined, total: number | null | undefined): number {
+export function calculatePercentage(
+  value: number | null | undefined,
+  total: number | null | undefined,
+): number {
   const normalizedValue = typeof value === 'number' && Number.isFinite(value) ? value : 0;
   const normalizedTotal = typeof total === 'number' && Number.isFinite(total) ? total : 0;
 
   if (normalizedTotal === 0) {
-    return  Math.floor(normalizedValue / PAISE_PER_RUPEE);
+    return Math.floor(normalizedValue / PAISE_PER_RUPEE);
   }
 
   const percentage = (normalizedValue / normalizedTotal) * 100;

@@ -48,7 +48,10 @@ export async function setThemeMode(db: DbClient, mode: ThemeMode): Promise<void>
   await setSetting(db, KEYS.themeMode, mode);
 }
 
-export async function setDefaultExpenseAccount(db: DbClient, accountId: string | null): Promise<void> {
+export async function setDefaultExpenseAccount(
+  db: DbClient,
+  accountId: string | null,
+): Promise<void> {
   await setSetting(db, KEYS.defaultExpenseAccountId, accountId ?? '');
 }
 
@@ -56,7 +59,10 @@ export async function setSmsDetectionEnabled(db: DbClient, enabled: boolean): Pr
   await setSetting(db, KEYS.smsDetectionEnabled, enabled ? '1' : '0');
 }
 
-export async function setLoanDueNotificationsEnabled(db: DbClient, enabled: boolean): Promise<void> {
+export async function setLoanDueNotificationsEnabled(
+  db: DbClient,
+  enabled: boolean,
+): Promise<void> {
   await setSetting(db, KEYS.loanDueNotificationsEnabled, enabled ? '1' : '0');
 }
 
@@ -76,7 +82,10 @@ export async function getAllSettingsMap(db: DbClient): Promise<Record<string, st
   return Object.fromEntries(rows.map((row) => [row.key, row.value]));
 }
 
-export async function replaceSettings(db: DbClient, settings: Record<string, string>): Promise<void> {
+export async function replaceSettings(
+  db: DbClient,
+  settings: Record<string, string>,
+): Promise<void> {
   await db.run('DELETE FROM app_settings');
   for (const [key, value] of Object.entries(settings)) {
     await db.run('INSERT INTO app_settings (key, value) VALUES (?, ?)', [key, value]);

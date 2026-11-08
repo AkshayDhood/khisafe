@@ -22,13 +22,15 @@ export function useApplicationNotifications(
   useEffect(() => {
     if (!snapshot) return;
     void openDatabase()
-      .then((db) => syncLoanDueNotifications(
-        db,
-        snapshot.loans,
-        snapshot.repayments,
-        snapshot.loanDueNotificationsEnabled,
-        snapshot.loanDueReminderTime,
-      ))
+      .then((db) =>
+        syncLoanDueNotifications(
+          db,
+          snapshot.loans,
+          snapshot.repayments,
+          snapshot.loanDueNotificationsEnabled,
+          snapshot.loanDueReminderTime,
+        ),
+      )
       .catch((cause: unknown) =>
         setError(cause instanceof Error ? cause.message : 'Could not schedule loan due reminders'),
       );

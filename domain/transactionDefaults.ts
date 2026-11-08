@@ -7,11 +7,7 @@ export type TransactionDefaults = {
   paymentMethod: PaymentMethod;
 };
 
-function mostFrequent<T extends string>(
-  values: T[],
-  allowed: Set<T>,
-  fallback: T,
-): T {
+function mostFrequent<T extends string>(values: T[], allowed: Set<T>, fallback: T): T {
   const counts = new Map<T, number>();
   for (const value of values) {
     if (allowed.has(value)) counts.set(value, (counts.get(value) ?? 0) + 1);
@@ -26,14 +22,23 @@ export function getTransactionDefaults(input: {
   defaultExpenseAccountId: string | null;
   defaultIncomeAccountId?: string | null;
 }): TransactionDefaults {
-  const types = new Set<TransactionType>(['income', 'expense', 'transfer', 'credit_card_payment', 'refund']);
+  const types = new Set<TransactionType>([
+    'income',
+    'expense',
+    'transfer',
+    'credit_card_payment',
+    'refund',
+  ]);
   const type = mostFrequent(
     input.transactions.map((transaction) => transaction.type),
     types,
     'expense',
   );
-  const categoryKind = type === 'income' ? 'income' : type === 'expense' || type === 'refund' ? 'expense' : null;
-  const categories = input.categories.filter((category) => !category.isArchived && category.kind === categoryKind);
+  const categoryKind =
+    type === 'income' ? 'income' : type === 'expense' || type === 'refund' ? 'expense' : null;
+  const categories = input.categories.filter(
+    (category) => !category.isArchived && category.kind === categoryKind,
+  );
   const categoryId = mostFrequent(
     input.transactions
       .filter((transaction) => transaction.type === type && transaction.categoryId)
@@ -46,9 +51,8 @@ export function getTransactionDefaults(input: {
     if (account.isArchived) return false;
     return type === 'expense' ? true : account.type !== 'credit_card';
   });
-  const preferredAccountId = type === 'income'
-    ? input.defaultIncomeAccountId
-    : input.defaultExpenseAccountId;
+  const preferredAccountId =
+    type === 'income' ? input.defaultIncomeAccountId : input.defaultExpenseAccountId;
   const selectedDefault = preferredAccountId
     ? eligibleAccounts.find((account) => account.id === preferredAccountId)?.id
     : undefined;
@@ -65,13 +69,21 @@ export function getTransactionDefaults(input: {
     fallbackAccount,
   );
 
-  const methods = new Set<PaymentMethod>(['cash', 'upi', 'debit_card', 'credit_card', 'bank_transfer', 'other']);
+  const methods = new Set<PaymentMethod>([
+    'cash',
+    'upi',
+    'debit_card',
+    'credit_card',
+    'bank_transfer',
+    'other',
+  ]);
   const account = eligibleAccounts.find((candidate) => candidate.id === accountId);
-  const fallbackMethod: PaymentMethod = type === 'expense' && account?.type === 'credit_card'
-    ? 'credit_card'
-    : account?.type === 'cash'
-      ? 'cash'
-      : 'bank_transfer';
+  const fallbackMethod: PaymentMethod =
+    type === 'expense' && account?.type === 'credit_card'
+      ? 'credit_card'
+      : account?.type === 'cash'
+        ? 'cash'
+        : 'bank_transfer';
   const paymentMethod = mostFrequent(
     input.transactions
       .filter((transaction) => transaction.type === type && transaction.paymentMethod)

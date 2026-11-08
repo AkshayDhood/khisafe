@@ -123,7 +123,10 @@ export function formatDisplayDate(localDate: string): string {
   }).format(date);
 }
 
-export function safeLocalDate(value: string | null | undefined, fallback = toLocalDateString()): string {
+export function safeLocalDate(
+  value: string | null | undefined,
+  fallback = toLocalDateString(),
+): string {
   try {
     parseLocalDate(value ?? '');
     return value!;
@@ -140,12 +143,41 @@ export function parseDateInput(value: string): string {
     return trimmed;
   }
   const match = /^(\d{1,2})[-/ ]([A-Za-z]{3,9})[-/ ](\d{2}|\d{4})$/.exec(trimmed);
-  const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-  const fullMonths = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+  const months = [
+    'jan',
+    'feb',
+    'mar',
+    'apr',
+    'may',
+    'jun',
+    'jul',
+    'aug',
+    'sep',
+    'oct',
+    'nov',
+    'dec',
+  ];
+  const fullMonths = [
+    'january',
+    'february',
+    'march',
+    'april',
+    'may',
+    'june',
+    'july',
+    'august',
+    'september',
+    'october',
+    'november',
+    'december',
+  ];
   if (match) {
     const monthName = match[2].toLowerCase();
-    const month = months.findIndex((abbreviation, index) =>
-      monthName === abbreviation || monthName === `${abbreviation}t` || monthName === fullMonths[index],
+    const month = months.findIndex(
+      (abbreviation, index) =>
+        monthName === abbreviation ||
+        monthName === `${abbreviation}t` ||
+        monthName === fullMonths[index],
     );
     if (month < 0) {
       throw new Error('Enter a valid month abbreviation');
@@ -171,7 +203,10 @@ export function nowIso(): string {
   return new Date().toISOString();
 }
 
-export function normalizeLocalTime(value: string | null | undefined, fallback = '00:00'): string | null {
+export function normalizeLocalTime(
+  value: string | null | undefined,
+  fallback = '00:00',
+): string | null {
   if (!value?.trim()) return null;
   const match = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(value.trim());
   if (!match) throw new Error('Enter a valid time in HH:mm format');
@@ -210,6 +245,9 @@ export function parseLocalTime12(value: string): string {
   return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
 }
 
-export function transactionDatetime(localDate: string, localTime: string | null | undefined): string {
+export function transactionDatetime(
+  localDate: string,
+  localTime: string | null | undefined,
+): string {
   return `${localDate}T${normalizeLocalTime(localTime) ?? '00:00:00'}`;
 }

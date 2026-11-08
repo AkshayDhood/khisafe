@@ -67,7 +67,9 @@ describe('financial accounting', () => {
     const cash = accounts.find((item) => item.type === 'cash')!;
     const bank = accounts.find((item) => item.type === 'bank')!;
     const card = accounts.find((item) => item.type === 'credit_card')!;
-    const food = categories.find((item) => item.kind === 'expense' && item.name === 'Food & Dining')!;
+    const food = categories.find(
+      (item) => item.kind === 'expense' && item.name === 'Food & Dining',
+    )!;
     const salary = categories.find((item) => item.kind === 'income' && item.name === 'Salary')!;
 
     await createTransaction(db, {
@@ -192,7 +194,11 @@ describe('financial accounting', () => {
     const transactions = await listTransactions(db);
     expect(loanOutstanding(lent, repayments)).toBe(parseRupeeInput('750'));
     expect(loanOutstanding(borrowed, repayments)).toBe(parseRupeeInput('400'));
-    expect(incomeExpenseTotals(transactions)).toEqual({ incomePaise: 0, expensePaise: 0, netPaise: 0 });
+    expect(incomeExpenseTotals(transactions)).toEqual({
+      incomePaise: 0,
+      expensePaise: 0,
+      netPaise: 0,
+    });
     expect(computeAccountBalance(cash, transactions, loans)).toBe(-parseRupeeInput('350'));
     await expect(
       addRepayment(db, {
@@ -237,42 +243,45 @@ describe('financial accounting', () => {
   });
 
   it('settles through the repayment flow with one final history row for the remaining balance', async () => {
-      const cash = (await listAccounts(db)).find((item) => item.type === 'cash')!;
-      const loan = await createLoan(db, {
-        direction: 'borrowed',
-        personName: 'Mira',
-        principalPaise: parseRupeeInput('250'),
-        localDate: '2026-02-02',
-        dueDate: null,
-        accountId: cash.id,
-        notes: null,
-      });
-      await addRepayment(db, {
-        loanId: loan.id,
-        amountPaise: parseRupeeInput('100'),
-        localDate: '2026-02-04',
-        accountId: cash.id,
-        note: null,
-      });
-      const finalRepayment = await settleLoan(db, {
-        loanId: loan.id,
-        localDate: '2026-02-05',
-        accountId: cash.id,
-      });
-      const history = (await listRepayments(db, loan.id)).reverse();
-      expect(finalRepayment?.amountPaise).toBe(parseRupeeInput('150'));
-      expect(history).toHaveLength(2);
-      expect(repaymentsWithRemainingBalance(loan, history).map((item) => item.remainingBalancePaise)).toEqual([
-        parseRupeeInput('150'),
-        0,
-      ]);
-      expect((await listLoans(db)).find((item) => item.id === loan.id)?.isSettled).toBe(true);
-      expect(await settleLoan(db, { loanId: loan.id, localDate: '2026-02-06', accountId: cash.id })).toBeNull();
-      expect(await listRepayments(db, loan.id)).toHaveLength(2);
-      expect((await listTransactions(db)).filter((item) => item.type === 'loan_repayment')).toHaveLength(2);
-      await deleteRepayment(db, finalRepayment!.id);
-      expect((await listLoans(db)).find((item) => item.id === loan.id)?.isSettled).toBe(false);
-      expect(loanOutstanding(loan, await listRepayments(db, loan.id))).toBe(parseRupeeInput('150'));
+    const cash = (await listAccounts(db)).find((item) => item.type === 'cash')!;
+    const loan = await createLoan(db, {
+      direction: 'borrowed',
+      personName: 'Mira',
+      principalPaise: parseRupeeInput('250'),
+      localDate: '2026-02-02',
+      dueDate: null,
+      accountId: cash.id,
+      notes: null,
+    });
+    await addRepayment(db, {
+      loanId: loan.id,
+      amountPaise: parseRupeeInput('100'),
+      localDate: '2026-02-04',
+      accountId: cash.id,
+      note: null,
+    });
+    const finalRepayment = await settleLoan(db, {
+      loanId: loan.id,
+      localDate: '2026-02-05',
+      accountId: cash.id,
+    });
+    const history = (await listRepayments(db, loan.id)).reverse();
+    expect(finalRepayment?.amountPaise).toBe(parseRupeeInput('150'));
+    expect(history).toHaveLength(2);
+    expect(
+      repaymentsWithRemainingBalance(loan, history).map((item) => item.remainingBalancePaise),
+    ).toEqual([parseRupeeInput('150'), 0]);
+    expect((await listLoans(db)).find((item) => item.id === loan.id)?.isSettled).toBe(true);
+    expect(
+      await settleLoan(db, { loanId: loan.id, localDate: '2026-02-06', accountId: cash.id }),
+    ).toBeNull();
+    expect(await listRepayments(db, loan.id)).toHaveLength(2);
+    expect(
+      (await listTransactions(db)).filter((item) => item.type === 'loan_repayment'),
+    ).toHaveLength(2);
+    await deleteRepayment(db, finalRepayment!.id);
+    expect((await listLoans(db)).find((item) => item.id === loan.id)?.isSettled).toBe(false);
+    expect(loanOutstanding(loan, await listRepayments(db, loan.id))).toBe(parseRupeeInput('150'));
   });
 
   it('rolls back the ledger row when repayment history insertion fails', async () => {
@@ -295,13 +304,15 @@ describe('financial accounting', () => {
       END;
     `);
 
-    await expect(addRepayment(db, {
-      loanId: loan.id,
-      amountPaise: parseRupeeInput('25'),
-      localDate: '2026-02-03',
-      accountId: cash.id,
-      note: null,
-    })).rejects.toThrow('injected repayment history failure');
+    await expect(
+      addRepayment(db, {
+        loanId: loan.id,
+        amountPaise: parseRupeeInput('25'),
+        localDate: '2026-02-03',
+        accountId: cash.id,
+        note: null,
+      }),
+    ).rejects.toThrow('injected repayment history failure');
 
     expect(await listRepayments(db, loan.id)).toHaveLength(0);
     expect(await listTransactions(db)).toEqual(transactionsBefore);
@@ -348,20 +359,31 @@ describe('financial accounting', () => {
       note: null,
       merchant: 'Synthetic test',
     });
-    expect(incomeExpenseTotals(await listTransactions(db)).expensePaise).toBe(parseRupeeInput('42'));
+    expect(incomeExpenseTotals(await listTransactions(db)).expensePaise).toBe(
+      parseRupeeInput('42'),
+    );
     await db.run(
       `INSERT INTO pending_sms_transactions (
         id, fingerprint, suggested_type, amount_paise, local_date, confidence,
         status, transaction_id, created_at, updated_at
       ) VALUES (?, ?, 'expense', ?, '2026-02-14', 100, 'confirmed', ?, ?, ?)`,
-      ['pending-linked', 'delete-linked-fingerprint', 4200, transaction.id, '2026-02-14T00:00:00.000Z', '2026-02-14T00:00:00.000Z'],
+      [
+        'pending-linked',
+        'delete-linked-fingerprint',
+        4200,
+        transaction.id,
+        '2026-02-14T00:00:00.000Z',
+        '2026-02-14T00:00:00.000Z',
+      ],
     );
     await deleteTransaction(db, transaction.id);
     expect(await listTransactions(db)).toHaveLength(0);
-    expect(await db.get<{ transaction_id: string | null }>(
-      'SELECT transaction_id FROM pending_sms_transactions WHERE id = ?',
-      ['pending-linked'],
-    )).toEqual({ transaction_id: null });
+    expect(
+      await db.get<{ transaction_id: string | null }>(
+        'SELECT transaction_id FROM pending_sms_transactions WHERE id = ?',
+        ['pending-linked'],
+      ),
+    ).toEqual({ transaction_id: null });
     expect(incomeExpenseTotals(await listTransactions(db)).expensePaise).toBe(0);
   });
 
@@ -369,7 +391,9 @@ describe('financial accounting', () => {
     const accounts = await listAccounts(db);
     const categories = await listCategories(db);
     const cash = accounts.find((item) => item.type === 'cash')!;
-    const food = categories.find((item) => item.kind === 'expense' && item.name === 'Food & Dining')!;
+    const food = categories.find(
+      (item) => item.kind === 'expense' && item.name === 'Food & Dining',
+    )!;
     const original = await createTransaction(db, {
       type: 'expense',
       amountPaise: parseRupeeInput('100'),
@@ -405,8 +429,12 @@ describe('financial accounting', () => {
       note: null,
       merchant: null,
     };
-    await expect(updateTransaction(db, original.id, updatedInput)).rejects.toBeInstanceOf(ValidationError);
-    expect(incomeExpenseTotals(await listTransactions(db)).expensePaise).toBe(parseRupeeInput('60'));
+    await expect(updateTransaction(db, original.id, updatedInput)).rejects.toBeInstanceOf(
+      ValidationError,
+    );
+    expect(incomeExpenseTotals(await listTransactions(db)).expensePaise).toBe(
+      parseRupeeInput('60'),
+    );
     await expect(
       createTransaction(db, {
         type: 'refund',
@@ -427,7 +455,9 @@ describe('financial accounting', () => {
   it('calculates monthly budgets and keeps migrated user rows intact', async () => {
     const categories = await listCategories(db);
     const accounts = await listAccounts(db);
-    const food = categories.find((item) => item.kind === 'expense' && item.name === 'Food & Dining')!;
+    const food = categories.find(
+      (item) => item.kind === 'expense' && item.name === 'Food & Dining',
+    )!;
     const cash = accounts.find((item) => item.type === 'cash')!;
     await createTransaction(db, {
       type: 'expense',
@@ -457,8 +487,12 @@ describe('financial accounting', () => {
     );
     expect(priorVersion?.version).toBe(1);
     const categoriesAfterMigration = await listCategories(db);
-    expect(categoriesAfterMigration.some((item) => item.kind === 'expense' && item.name === 'Gifts')).toBe(true);
-    expect(categoriesAfterMigration.some((item) => item.kind === 'income' && item.name === 'Refunds')).toBe(true);
+    expect(
+      categoriesAfterMigration.some((item) => item.kind === 'expense' && item.name === 'Gifts'),
+    ).toBe(true);
+    expect(
+      categoriesAfterMigration.some((item) => item.kind === 'income' && item.name === 'Refunds'),
+    ).toBe(true);
   });
 
   it('stores and reads an overall monthly budget cap', async () => {

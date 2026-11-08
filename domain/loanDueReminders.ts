@@ -41,11 +41,13 @@ export function buildLoanDueSchedules(input: {
     if (loan.dueDate === input.today && due.getTime() <= input.now.getTime()) {
       due.setTime(input.now.getTime() + 60_000);
     }
-    return [{
-      key: `${loan.id}:${loan.dueDate}`,
-      loanId: loan.id,
-      dueDate: loan.dueDate,
-      triggerDate: due,
-    }];
+    return [
+      {
+        key: `${loan.id}:${loan.dueDate}`,
+        loanId: loan.id,
+        dueDate: loan.dueDate,
+        triggerDate: due,
+      },
+    ];
   });
 }

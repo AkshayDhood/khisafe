@@ -4,9 +4,7 @@ import {
   type PendingSmsRefreshSubscription,
 } from '../../domain/smsReviewNavigation';
 
-export function subscribeToPendingSmsChanges(
-  listener: () => void,
-): PendingSmsRefreshSubscription {
+export function subscribeToPendingSmsChanges(listener: () => void): PendingSmsRefreshSubscription {
   if (Platform.OS !== 'android') return { remove: () => undefined };
   return subscribePendingSmsChanges(
     NativeModules.PaisaSmsModule ?? null,

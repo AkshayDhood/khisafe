@@ -59,13 +59,15 @@ export function useFilteredTransactions(
     if (!query) return filtered;
 
     return filtered.filter((item) => {
-      const category = item.categoryId ? categoryMap.get(item.categoryId)?.name ?? '' : '';
-      const account = item.accountId ? accountMap.get(item.accountId)?.name ?? '' : '';
+      const category = item.categoryId ? (categoryMap.get(item.categoryId)?.name ?? '') : '';
+      const account = item.accountId ? (accountMap.get(item.accountId)?.name ?? '') : '';
       const counterparty = item.counterpartyAccountId
-        ? accountMap.get(item.counterpartyAccountId)?.name ?? ''
+        ? (accountMap.get(item.counterpartyAccountId)?.name ?? '')
         : '';
-      return `${category} ${account} ${counterparty}`.toLowerCase().includes(query)
-        || `${item.note ?? ''} ${item.merchant ?? ''}`.toLowerCase().includes(query);
+      return (
+        `${category} ${account} ${counterparty}`.toLowerCase().includes(query) ||
+        `${item.note ?? ''} ${item.merchant ?? ''}`.toLowerCase().includes(query)
+      );
     });
   }, [accountMap, categoryMap, currentDate, state, transactions]);
 }

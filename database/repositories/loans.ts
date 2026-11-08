@@ -2,7 +2,12 @@ import { canRepay, loanOutstanding } from '../../domain/accounting';
 import { addDays, nowIso } from '../../domain/dates';
 import { createId } from '../../domain/ids';
 import type { Loan, LoanDirection, LoanRepayment } from '../../domain/types';
-import { ValidationError, requireLocalDate, requireNotFutureTransactionDate, requirePositivePaise } from '../../domain/validation';
+import {
+  ValidationError,
+  requireLocalDate,
+  requireNotFutureTransactionDate,
+  requirePositivePaise,
+} from '../../domain/validation';
 import type { DbClient } from '../adapter';
 import type { LoanRepaymentRow } from '../mappers';
 import { notifyDataChanged } from '../notify';
@@ -128,7 +133,10 @@ export async function settleLoan(
     if (!loan) throw new ValidationError('Loan not found');
     const outstanding = loanOutstanding(loan, await listRepayments(transactionDb, loan.id));
     if (outstanding <= 0) {
-      await transactionDb.run('UPDATE loans SET is_settled = 1, updated_at = ? WHERE id = ?', [nowIso(), loan.id]);
+      await transactionDb.run('UPDATE loans SET is_settled = 1, updated_at = ? WHERE id = ?', [
+        nowIso(),
+        loan.id,
+      ]);
       return null;
     }
     return createRepaymentInTransaction(transactionDb, {
@@ -145,7 +153,13 @@ export async function settleLoan(
 
 async function createRepaymentInTransaction(
   db: DbClient,
-  input: { loanId: string; amountPaise: number; localDate: string; accountId: string; note: string | null },
+  input: {
+    loanId: string;
+    amountPaise: number;
+    localDate: string;
+    accountId: string;
+    note: string | null;
+  },
 ): Promise<LoanRepayment> {
   const loan = await getLoan(db, input.loanId);
   if (!loan) throw new ValidationError('Loan not found');
@@ -160,35 +174,56 @@ async function createRepaymentInTransaction(
   const txId = createId();
   const repaymentId = createId();
   const timestamp = nowIso();
-  await insertTransaction(db, {
-    type: 'loan_repayment',
-    amountPaise: input.amountPaise,
-    categoryId: null,
-    accountId: input.accountId,
-    counterpartyAccountId: null,
-    paymentMethod: account.type === 'cash' ? 'cash' : 'bank_transfer',
-    localDate: input.localDate,
-    note: input.note,
-    merchant: loan.personName,
-    loanId: loan.id,
-  }, txId);
+  await insertTransaction(
+    db,
+    {
+      type: 'loan_repayment',
+      amountPaise: input.amountPaise,
+      categoryId: null,
+      accountId: input.accountId,
+      counterpartyAccountId: null,
+      paymentMethod: account.type === 'cash' ? 'cash' : 'bank_transfer',
+      localDate: input.localDate,
+      note: input.note,
+      merchant: loan.personName,
+      loanId: loan.id,
+    },
+    txId,
+  );
   await db.run(
     `INSERT INTO loan_repayments (
       id, loan_id, amount_paise, local_date, account_id, note, transaction_id, created_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    [repaymentId, loan.id, input.amountPaise, input.localDate, input.accountId, input.note, txId, timestamp],
+    [
+      repaymentId,
+      loan.id,
+      input.amountPaise,
+      input.localDate,
+      input.accountId,
+      input.note,
+      txId,
+      timestamp,
+    ],
   );
-  if (loanOutstanding(loan, [...repayments, {
-    id: repaymentId,
-    loanId: loan.id,
-    amountPaise: input.amountPaise,
-    localDate: input.localDate,
-    accountId: input.accountId,
-    note: input.note,
-    transactionId: txId,
-    createdAt: timestamp,
-  }]) === 0) {
-    await db.run('UPDATE loans SET is_settled = 1, updated_at = ? WHERE id = ?', [nowIso(), loan.id]);
+  if (
+    loanOutstanding(loan, [
+      ...repayments,
+      {
+        id: repaymentId,
+        loanId: loan.id,
+        amountPaise: input.amountPaise,
+        localDate: input.localDate,
+        accountId: input.accountId,
+        note: input.note,
+        transactionId: txId,
+        createdAt: timestamp,
+      },
+    ]) === 0
+  ) {
+    await db.run('UPDATE loans SET is_settled = 1, updated_at = ? WHERE id = ?', [
+      nowIso(),
+      loan.id,
+    ]);
   }
   return {
     id: repaymentId,
@@ -204,7 +239,10 @@ async function createRepaymentInTransaction(
 
 export async function deleteRepayment(db: DbClient, id: string): Promise<void> {
   await db.withExclusiveTransaction(async (transactionDb) => {
-    const row = await transactionDb.get<LoanRepaymentRow>('SELECT * FROM loan_repayments WHERE id = ?', [id]);
+    const row = await transactionDb.get<LoanRepaymentRow>(
+      'SELECT * FROM loan_repayments WHERE id = ?',
+      [id],
+    );
     if (!row) {
       return;
     }

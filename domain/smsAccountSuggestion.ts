@@ -41,10 +41,11 @@ export function suggestSmsAccountId(
   ) {
     return suggestCreditCardAccountId(active, input.maskedAccount);
   }
-  const preferredId = input.type === 'income'
-    ? input.defaultIncomeAccountId
-    : input.defaultExpenseAccountId;
-  return active.find((account) => account.id === preferredId && account.type !== 'credit_card')?.id ??
+  const preferredId =
+    input.type === 'income' ? input.defaultIncomeAccountId : input.defaultExpenseAccountId;
+  return (
+    active.find((account) => account.id === preferredId && account.type !== 'credit_card')?.id ??
     active.find((account) => account.type !== 'credit_card')?.id ??
-    null;
+    null
+  );
 }
