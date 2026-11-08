@@ -256,6 +256,7 @@ function withExpenseWidget(config) {
         $: {
           "android:name": smsReceiverName,
           "android:exported": "true",
+          "android:permission": "android.permission.BROADCAST_SMS",
         },
         "intent-filter": [
           {
