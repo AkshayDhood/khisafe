@@ -210,28 +210,29 @@ android {
         paisaReleaseKeyPassword
     ]
 
-    if (paisaSigningValues.every { it }) {
-        def paisaReleaseSigning =
-            signingConfigs.maybeCreate("release")
-
-        paisaReleaseSigning.storeFile =
-            file(paisaReleaseStoreFile)
-
-        paisaReleaseSigning.storePassword =
-            paisaReleaseStorePassword
-
-        paisaReleaseSigning.keyAlias =
-            paisaReleaseKeyAlias
-
-        paisaReleaseSigning.keyPassword =
-            paisaReleaseKeyPassword
-
-        buildTypes.getByName("release").signingConfig =
-            paisaReleaseSigning
-
-    } else if (paisaSigningValues.any { it }) {
+    if (!paisaSigningValues.every { it }) {
         throw new GradleException(
-            "Paisa release signing is incomplete. Configure all four PAISA_RELEASE_* values."
+            "Paisa release signing is required. Configure all four PAISA_RELEASE_* values."
         )
     }
+
+    def paisaKeystoreFile = file(paisaReleaseStoreFile)
+
+    if (!paisaKeystoreFile.exists() || !paisaKeystoreFile.isFile()) {
+        throw new GradleException(
+            "Paisa release keystore file does not exist: " + paisaKeystoreFile
+        )
+    }
+
+    def paisaReleaseSigning =
+        signingConfigs.maybeCreate("release")
+
+    paisaReleaseSigning.storeFile = paisaKeystoreFile
+    paisaReleaseSigning.storeType = "pkcs12"
+    paisaReleaseSigning.storePassword = paisaReleaseStorePassword
+    paisaReleaseSigning.keyAlias = paisaReleaseKeyAlias
+    paisaReleaseSigning.keyPassword = paisaReleaseKeyPassword
+
+    buildTypes.getByName("release").signingConfig =
+        paisaReleaseSigning
 }
