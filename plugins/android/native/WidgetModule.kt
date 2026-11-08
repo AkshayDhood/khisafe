@@ -1,4 +1,4 @@
-package com.paisa.app.widget
+package __PACKAGE__.widget
 
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
