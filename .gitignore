@@ -63,3 +63,6 @@ yarn-error.*
 
 # Production signing credentials
 /paisa-signing/
+
+# npm settings
+.npmrc
