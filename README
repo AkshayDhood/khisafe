@@ -1,0 +1,127 @@
+# 💰 Paisa
+
+### Your Money. Your Control.
+
+**Paisa** is a personal finance management app designed to help you track, manage, and understand your money — all in one place.
+
+From daily expenses and income to loans, recurring payments, and bank transactions, Paisa gives you a clear picture of your financial life.
+
+Built with an **offline-first and privacy-focused approach**, your financial data stays on your device.
+
+---
+
+## ✨ What Can You Do With Paisa?
+
+### 📊 Dashboard
+Get a quick overview of your financial life.
+
+- Track total income and expenses.
+- View your available balance.
+- Understand your spending patterns.
+- See your financial activity at a glance.
+
+### 💸 Expense Tracking
+Keep track of where your money goes.
+
+- Add and manage daily expenses.
+- Organize transactions by category.
+- Review your spending history.
+- Understand your biggest expense categories.
+
+### 💰 Income Management
+Keep your earnings organized.
+
+- Record income transactions.
+- Track multiple income sources.
+- Monitor your overall cash flow.
+
+### 🏦 SMS-Based Transaction Import
+Reduce manual transaction entry.
+
+- Automatically identify supported bank transaction SMS messages.
+- Extract transaction details.
+- Review imported transactions before adding them.
+- Avoid duplicate transaction imports.
+- Filter OTP and security messages.
+
+### 🔁 Recurring Transactions
+Never lose track of regular financial activities.
+
+- Manage recurring income and expenses.
+- Track upcoming transactions.
+- Get local reminders for scheduled activities.
+
+### 🏠 Loan Management
+Keep your loans and payments organized.
+
+- Track loan details.
+- Monitor payment schedules.
+- Keep an eye on upcoming due dates.
+- Receive payment reminders.
+
+### 📱 Home-Screen Widgets
+Access useful expense features directly from your Android home screen.
+
+- View expense information.
+- Quickly access expense entry.
+- Reduce the effort of recording transactions.
+
+---
+
+## 🔐 Privacy Comes First
+
+Your financial information is personal. Paisa is designed with that in mind.
+
+- **Offline-first:** Core financial features work without internet access.
+- **Local storage:** Financial records are stored on your device.
+- **No cloud dependency:** No remote financial database is required.
+- **SMS privacy:** Original SMS content and OTPs are not intended to be stored.
+- **Local reminders:** Notifications are scheduled on your device.
+
+**Your money matters. Your privacy matters even more.**
+
+---
+
+## 🚀 Why Paisa?
+
+Managing money shouldn't require multiple apps, complicated spreadsheets, or constant manual calculations.
+
+Paisa brings your everyday financial activities together in one simple experience.
+
+| Instead of... | Paisa helps you... |
+|---|---|
+| Guessing where money goes | Track your expenses |
+| Manually entering every transaction | Import supported bank transactions |
+| Forgetting recurring payments | Manage recurring activities |
+| Missing loan due dates | Get payment reminders |
+| Switching between multiple tools | Manage finances in one place |
+| Sharing financial data with cloud services | Keep records locally |
+
+---
+
+## 🛠️ Built With
+
+- React Native
+- Expo
+- TypeScript
+- SQLite
+- Kotlin
+- Android Native APIs
+
+---
+
+## 🎯 Vision
+
+To build a simple, reliable, and privacy-focused personal finance companion that helps people make better financial decisions.
+
+**Track better. Spend smarter. Save more.**
+
+---
+
+<p align="center">
+
+### 💚 Paisa — Your Money. Your Control.
+
+*Take control of your finances, one transaction at a time.*
+
+</p>

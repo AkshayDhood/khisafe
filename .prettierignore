@@ -1,0 +1,14 @@
+node_modules/
+android/
+ios/
+.expo/
+dist/
+build/
+coverage/
+apks/
+.paisa/
+*.lock
+package-lock.json
+*.p12
+*.jks
+*.keystore

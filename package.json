@@ -33,7 +33,9 @@
     "dotenv": "^18.0.9",
     "eslint": "^9.39.5",
     "eslint-config-expo": "^58.0.4",
+    "eslint-config-prettier": "^10.1.8",
     "jest": "^30.5.2",
+    "prettier": "^3.9.10",
     "sql.js": "^1.15.1",
     "ts-jest": "^29.4.15",
     "typescript": "~6.0.3"
@@ -58,7 +60,11 @@
     "build:apk:production": "APP_ENV=production expo prebuild --platform android && cd android && ./gradlew :app:assembleRelease && mkdir -p ../apks && cp app/build/outputs/apk/release/app-release.apk ../apks/Paisa-production.apk",
     "test": "npx jest tests/smsReview.test.ts --runInBand",
     "stop:gradle": "cd android && ./gradlew --stop && cd ..",
-    "test:native": "cd android && ./gradlew :app:testDebugUnitTest && cd .."
+    "test:native": "cd android && ./gradlew :app:testDebugUnitTest && cd ..",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "expo lint",
+    "check": "npm run format:check && npm run lint && npm test"
   },
   "private": true
 }
