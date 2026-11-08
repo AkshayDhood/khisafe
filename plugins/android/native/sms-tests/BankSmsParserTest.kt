@@ -153,8 +153,27 @@ class BankSmsParserTest {
       BankSmsParser.parse("VM-HDFCBK", "Rs 4000 debited for credit card bill payment.", fixtureTime())?.type,
     )
     assertNull(BankSmsParser.parse("VM-SBIINB", "Rs 3500 debited for loan EMI.", fixtureTime()))
+
+    // OTP and security-code messages must never become transactions.
     assertNull(BankSmsParser.parse("VM-HDFCBK", "Your OTP 123456 is for Rs 500 payment.", fixtureTime()))
+    assertNull(BankSmsParser.parse("VM-HDFCBK", "Security code 123456 for transaction of Rs 500.", fixtureTime()))
+    assertNull(BankSmsParser.parse("VM-HDFCBK", "Do not share this code 123456 for payment of Rs 500.", fixtureTime()))
+    assertNull(BankSmsParser.parse("VM-HDFCBK", "Use code 123456 to authorize Rs 500 payment.", fixtureTime()))
+
     assertNull(BankSmsParser.parse("VM-HDFCBK", "Your available balance is Rs 500.", fixtureTime()))
+  }
+
+  @Test
+  fun continuesParsingLegitimateDebitMessagesAfterOtpFiltering() {
+    val result = BankSmsParser.parse(
+      "VM-HDFCBK",
+      "Rs 500 debited from your account. Ref ABC123456",
+      fixtureTime(),
+    )
+
+    assertNotNull(result)
+    assertEquals("expense", result!!.type)
+    assertEquals(50_000L, result.amountPaise)
   }
 
   @Test

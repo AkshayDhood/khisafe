@@ -25,8 +25,10 @@ object BankSmsParser {
     """(?:INR|Rs\.?|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""",
     RegexOption.IGNORE_CASE,
   )
+
+  // Reject OTP, verification, security-code and code-authorisation messages.
   private val otpPattern = Regex(
-    """\b(?:otp|one[\s-]?time\s+password|verification\s+code|authentication\s+code|login\s+code|upi\s+pin)\b""",
+    """\b(?:otp|one[\s-]?time\s+password|verification\s+code|authentication\s+code|login\s+code|security\s+code|upi\s+pin)\b|\b(?:do\s+not|don't|never)\s+share\s+(?:this\s+)?(?:code|otp|password)\b|\b(?:use|enter|provide)\s+(?:the\s+)?(?:code|otp)\b.{0,60}\b(?:authorize|authorise|verify|validate|confirm|complete|approve)\b""",
     RegexOption.IGNORE_CASE,
   )
   private val refundPattern = Regex(

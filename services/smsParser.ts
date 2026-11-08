@@ -15,6 +15,10 @@ const datePattern =
   /\b(?:on|dated|date)?\s*(\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{1,2}[-/][A-Za-z]{3}[-/]\d{2,4}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{2,4})\b/i;
 const timePattern = /\b(?:at\s+)?([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?\b/i;
 
+// Reject OTP, verification, security-code and code-authorisation messages.
+const otpOrSecurityMessagePattern =
+  /\b(?:otp|one[\s-]?time\s+password|verification\s+code|authentication\s+code|login\s+code|security\s+code|upi\s+pin)\b|\b(?:do\s+not|don't|never)\s+share\s+(?:this\s+)?(?:code|otp|password)\b|\b(?:use|enter|provide)\s+(?:the\s+)?(?:code|otp)\b.{0,60}\b(?:authorize|authorise|verify|validate|confirm|complete|approve)\b/i;
+
 function parseDate(value: string): string | null {
   try {
     return parseDateInput(value);
@@ -50,12 +54,8 @@ export function parseBankSms(
   receivedTime = "00:00",
 ): ParsedSmsTransaction | null {
   const text = body.trim();
-  if (
-    !text ||
-    /\b(?:otp|one[\s-]?time\s+password|verification\s+code|authentication\s+code|login\s+code|upi\s+pin)\b/i.test(
-      text,
-    )
-  ) {
+
+  if (!text || otpOrSecurityMessagePattern.test(text)) {
     return null;
   }
   const amountMatch = amountPattern.exec(text);
