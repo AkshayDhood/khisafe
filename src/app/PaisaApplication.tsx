@@ -22,6 +22,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   addRepayment,
+  addLoanAmount,
   archiveAccount,
   archiveCategory,
   createAccount,
@@ -133,6 +134,7 @@ import { requireNotFutureTransactionDate, ValidationError } from '../../domain/v
 import {
   transactionFormOptionsFromFields,
   validateLoanSettlementForm,
+  validateAdditionalLoanAmountForm,
   validateRepaymentForm,
   validateTransactionForm,
 } from '../../domain/formValidation';
@@ -907,6 +909,54 @@ export default function App() {
         initialValues: {
           localDate: formatDisplayDate(currentDate),
           accountId: accounts[0]?.id ?? '',
+        },
+      },
+    );
+  };
+
+  const addLoanAmountForm = (loan: Loan) => {
+    if (!snapshot) return;
+    const accounts = snapshot.accounts.filter(
+      (item) => !item.isArchived && item.type !== 'credit_card',
+    );
+    const accountIds = accounts.map((item) => item.id);
+    const validate = (values: Record<string, string>) =>
+      validateAdditionalLoanAmountForm(values, accountIds, toLocalDateString());
+    openForm(
+      loan.direction === 'borrowed' ? 'Add borrowed amount' : 'Add loan amount',
+      [
+        { key: 'amount', label: 'Amount (₹)', placeholder: '0.00', keyboardType: 'numeric' },
+        {
+          key: 'accountId',
+          label: 'Account',
+          options: accounts.map((item) => ({ label: item.name, value: item.id })),
+        },
+        {
+          key: 'localDate',
+          label: 'Date (DD MMM YYYY)',
+          placeholder: formatDisplayDate(currentDate),
+        },
+        { key: 'note', label: 'Note (optional)', placeholder: 'Add a note' },
+      ],
+      async (values) => {
+        const validationError = validate(values);
+        if (validationError) throw new ValidationError(validationError);
+        await addLoanAmount(await openDatabase(), {
+          loanId: loan.id,
+          amountPaise: parseRupeeInput(values.amount),
+          accountId: values.accountId,
+          localDate: parseDateInput(values.localDate),
+          note: values.note?.trim() || null,
+        });
+      },
+      {
+        submitLabel: loan.direction === 'borrowed' ? 'Add borrowed amount' : 'Add amount',
+        validate,
+        initialValues: {
+          localDate: formatDisplayDate(currentDate),
+          accountId: accounts.some((item) => item.id === loan.accountId)
+            ? loan.accountId
+            : (accounts[0]?.id ?? ''),
         },
       },
     );
@@ -2146,6 +2196,13 @@ export default function App() {
               const repayments = snapshot.repayments.filter((item) => item.loanId === loan.id);
               const repaymentsWithBalance = repaymentsWithRemainingBalance(loan, repayments);
               const outstanding = loanOutstanding(loan, repayments);
+              const addedAmountTransactions = snapshot.transactions.filter(
+                (transaction) =>
+                  transaction.loanId === loan.id &&
+                  transaction.note?.startsWith('Additional amount') &&
+                  transaction.type ===
+                    (loan.direction === 'lent' ? 'loan_given' : 'loan_received'),
+              );
               const overdue = loan.dueDate && loan.dueDate < currentDate && outstanding > 0;
               const settled = loan.isSettled;
               const historyExpanded = expandedRepaymentLoans.has(loan.id);
@@ -2196,6 +2253,14 @@ export default function App() {
                       />
                     </View>
                     <View style={styles.loanActions}>
+                      <Button
+                        compact
+                        secondary
+                        label="+ Add Amount"
+                        onPress={() => addLoanAmountForm(loan)}
+                        styles={styles}
+                        colors={colors}
+                      />
                       {outstanding > 0 && !loan.isSettled && (
                         <Button
                           small
@@ -2223,6 +2288,34 @@ export default function App() {
                     </Text>
                   ) : null}
                   {loan.notes ? <Text style={styles.smallMuted}>{loan.notes}</Text> : null}
+                  {addedAmountTransactions.length > 0 ? (
+                    <View style={styles.repaymentHistory}>
+                      <Text style={styles.formLabel}>
+                        {loan.direction === 'borrowed'
+                          ? 'Additional borrowed history'
+                          : 'Additional amount history'}
+                      </Text>
+                      {addedAmountTransactions.map((transaction) => (
+                        <View key={transaction.id} style={styles.repaymentRow}>
+                          <View style={styles.transactionDescription}>
+                            <Text style={styles.rowTitle}>
+                              {formatDisplayDate(transaction.localDate)}
+                            </Text>
+                            <Text style={styles.smallMuted}>
+                              {transaction.note?.replace(/^Additional amount:?\s*/, '') ||
+                                accountMap.get(transaction.accountId ?? '')?.name ||
+                                'Additional amount'}
+                            </Text>
+                          </View>
+                          <MoneyAmount
+                            amountPaise={transaction.amountPaise}
+                            hideAmounts={snapshot.hideAmounts}
+                            style={styles.amount}
+                          />
+                        </View>
+                      ))}
+                    </View>
+                  ) : null}
                   {repayments.length > 0 && (
                     <View style={styles.repaymentHistory}>
                       <Text style={styles.formLabel}>Repayment history</Text>

@@ -1,0 +1,225 @@
+import { beforeEach, describe, expect, it } from '@jest/globals';
+import { createSqlJsClient } from '../database/sqljs';
+import type { DbClient } from '../database/adapter';
+import { migrate } from '../database/migrate';
+import { seedIfEmpty } from '../database/seed';
+import {
+  addLoanAmount,
+  addRepayment,
+  createLoan,
+  listAccounts,
+  listLoans,
+  listRepayments,
+  listTransactions,
+} from '../database/repositories';
+import { computeAccountBalance, loanOutstanding, loanTotals } from '../domain/accounting';
+import { addDays, toLocalDateString } from '../domain/dates';
+import { parseRupeeInput } from '../domain/money';
+import { ValidationError } from '../domain/validation';
+import { validateAdditionalLoanAmountForm } from '../domain/formValidation';
+
+describe('adding amounts to existing loans', () => {
+  let db: DbClient;
+  let accountId: string;
+
+  beforeEach(async () => {
+    db = await createSqlJsClient();
+    await migrate(db);
+    await seedIfEmpty(db);
+    accountId = (await listAccounts(db)).find((account) => account.type === 'cash')!.id;
+  });
+
+  async function makeLoan(direction: 'lent' | 'borrowed', principal = '100.00') {
+    return createLoan(db, {
+      direction,
+      personName: direction === 'borrowed' ? 'Existing borrower record' : 'Existing loan record',
+      principalPaise: parseRupeeInput(principal),
+      localDate: toLocalDateString(),
+      dueDate: null,
+      accountId,
+      notes: null,
+    });
+  }
+
+  it('adds more money to an existing lent loan, records a related transaction, and preserves history', async () => {
+    const loan = await makeLoan('lent');
+    const originalTransactions = await listTransactions(db);
+    const balanceBefore = computeAccountBalance(
+      (await listAccounts(db)).find((account) => account.id === accountId)!,
+      originalTransactions,
+      [loan],
+    );
+
+    await addLoanAmount(db, {
+      loanId: loan.id,
+      amountPaise: parseRupeeInput('35.50'),
+      localDate: toLocalDateString(),
+      accountId,
+      note: 'Second advance',
+    });
+
+    const updatedLoan = (await listLoans(db)).find((item) => item.id === loan.id)!;
+    const transactions = await listTransactions(db);
+    const additional = transactions.filter(
+      (item) => item.loanId === loan.id && item.note?.startsWith('Additional amount'),
+    );
+    expect(updatedLoan.principalPaise).toBe(parseRupeeInput('135.50'));
+    expect(updatedLoan.isSettled).toBe(false);
+    expect(transactions).toHaveLength(originalTransactions.length + 1);
+    expect(additional).toHaveLength(1);
+    expect(additional[0]).toMatchObject({
+      type: 'loan_given',
+      amountPaise: parseRupeeInput('35.50'),
+      accountId,
+      loanId: loan.id,
+      note: 'Additional amount: Second advance',
+    });
+    expect(
+      computeAccountBalance(
+        (await listAccounts(db)).find((account) => account.id === accountId)!,
+        transactions,
+        [updatedLoan],
+      ),
+    ).toBe(balanceBefore - parseRupeeInput('35.50'));
+  });
+
+  it('increases outstanding and total borrowed balance without creating another loan', async () => {
+    const loan = await makeLoan('borrowed');
+    const initialTotals = loanTotals([loan], []);
+    await addLoanAmount(db, {
+      loanId: loan.id,
+      amountPaise: parseRupeeInput('25.00'),
+      localDate: toLocalDateString(),
+      accountId,
+      note: null,
+    });
+
+    const loans = await listLoans(db);
+    const updatedLoan = loans.find((item) => item.id === loan.id)!;
+    const transactions = await listTransactions(db);
+    expect(loans).toHaveLength(1);
+    expect(loanOutstanding(updatedLoan, [])).toBe(parseRupeeInput('125.00'));
+    expect(loanTotals(loans, []).borrowedPaise).toBe(
+      initialTotals.borrowedPaise + parseRupeeInput('25.00'),
+    );
+    expect(transactions.filter((item) => item.loanId === loan.id)).toHaveLength(2);
+    expect(
+      transactions.filter((item) => item.loanId === loan.id && item.type === 'loan_received'),
+    ).toHaveLength(2);
+  });
+
+  it('retains existing repayment history and recalculates outstanding after an added amount', async () => {
+    const loan = await makeLoan('borrowed');
+    const repayment = await addRepayment(db, {
+      loanId: loan.id,
+      amountPaise: parseRupeeInput('30.00'),
+      localDate: toLocalDateString(),
+      accountId,
+      note: 'First repayment',
+    });
+    await addLoanAmount(db, {
+      loanId: loan.id,
+      amountPaise: parseRupeeInput('20.00'),
+      localDate: toLocalDateString(),
+      accountId,
+      note: 'Additional cash',
+    });
+
+    const updatedLoan = (await listLoans(db)).find((item) => item.id === loan.id)!;
+    const repayments = await listRepayments(db, loan.id);
+    expect(repayments).toHaveLength(1);
+    expect(repayments[0]).toMatchObject({
+      id: repayment.id,
+      amountPaise: parseRupeeInput('30.00'),
+      note: 'First repayment',
+    });
+    expect(loanOutstanding(updatedLoan, repayments)).toBe(parseRupeeInput('90.00'));
+    expect(
+      (await listTransactions(db)).filter((item) => item.loanId === loan.id),
+    ).toHaveLength(3);
+
+    const secondRepayment = await addRepayment(db, {
+      loanId: loan.id,
+      amountPaise: parseRupeeInput('10.00'),
+      localDate: toLocalDateString(),
+      accountId,
+      note: null,
+    });
+    expect(new Set((await listRepayments(db, loan.id)).map((item) => item.id))).toEqual(
+      new Set([secondRepayment.id, repayment.id]),
+    );
+    expect(loanOutstanding(updatedLoan, await listRepayments(db, loan.id))).toBe(
+      parseRupeeInput('80.00'),
+    );
+  });
+
+  it('rejects invalid amounts and missing loans without writing transactions', async () => {
+    const loan = await makeLoan('borrowed');
+    const before = await listTransactions(db);
+    await expect(
+      addLoanAmount(db, {
+        loanId: loan.id,
+        amountPaise: 0,
+        localDate: toLocalDateString(),
+        accountId,
+        note: null,
+      }),
+    ).rejects.toBeInstanceOf(ValidationError);
+    await expect(
+      addLoanAmount(db, {
+        loanId: 'missing-loan',
+        amountPaise: 100,
+        localDate: toLocalDateString(),
+        accountId,
+        note: null,
+      }),
+    ).rejects.toThrow('Loan not found');
+    expect(await listTransactions(db)).toEqual(before);
+  });
+
+  it('validates empty, zero, malformed, missing-account, and future-date form values', () => {
+    const accounts = [accountId];
+    expect(
+      validateAdditionalLoanAmountForm(
+        { amount: '', accountId, localDate: toLocalDateString() },
+        accounts,
+        toLocalDateString(),
+      ),
+    ).toContain('valid amount');
+    expect(
+      validateAdditionalLoanAmountForm(
+        { amount: '0', accountId, localDate: toLocalDateString() },
+        accounts,
+        toLocalDateString(),
+      ),
+    ).toContain('greater than zero');
+    expect(
+      validateAdditionalLoanAmountForm(
+        { amount: 'abc', accountId, localDate: toLocalDateString() },
+        accounts,
+        toLocalDateString(),
+      ),
+    ).toContain('valid amount');
+    expect(
+      validateAdditionalLoanAmountForm(
+        { amount: '1.00', accountId: '', localDate: toLocalDateString() },
+        accounts,
+        toLocalDateString(),
+      ),
+    ).toContain('account');
+    expect(
+      validateAdditionalLoanAmountForm(
+        { amount: '1.00', accountId, localDate: 'invalid' },
+        accounts,
+        toLocalDateString(),
+      ),
+    ).toContain('valid additional amount date');
+    expect(
+      validateAdditionalLoanAmountForm(
+        { amount: '1.00', accountId, localDate: addDays(toLocalDateString(), 1) },
+        accounts,
+        toLocalDateString(),
+      ),
+    ).toContain('cannot be in the future');
+  });
+});

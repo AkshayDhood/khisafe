@@ -7,6 +7,7 @@ export default function Button({
   onPress,
   secondary = false,
   small = false,
+  compact = false,
   disabled = false,
   styles,
   colors,
@@ -15,6 +16,7 @@ export default function Button({
   onPress: () => void;
   secondary?: boolean;
   small?: boolean;
+  compact?: boolean;
   disabled?: boolean;
   styles: ReturnType<typeof makeStyles>;
   colors: Palette;
@@ -28,6 +30,7 @@ export default function Button({
         styles.button,
         secondary && styles.buttonSecondary,
         small && styles.buttonSmall,
+        compact && styles.buttonCompact,
         disabled && styles.buttonDisabled,
       ]}
     >
@@ -35,6 +38,7 @@ export default function Button({
         style={[
           styles.buttonText,
           secondary && styles.buttonTextSecondary,
+          compact && styles.buttonTextCompact,
           { color: secondary ? colors.accent : '#FFFFFF' },
         ]}
       >

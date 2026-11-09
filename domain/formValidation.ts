@@ -93,6 +93,23 @@ export function validateRepaymentForm(
   return null;
 }
 
+export function validateAdditionalLoanAmountForm(
+  values: Record<string, string>,
+  accountIds: string[],
+  today: string,
+): string | null {
+  try {
+    parseRupeeInput(values.amount ?? '');
+  } catch (error) {
+    return error instanceof Error ? error.message : 'Enter a valid amount';
+  }
+  if (!accountIds.includes(values.accountId)) return 'Choose an active cash or bank account';
+  const localDate = parseFormDate(values.localDate);
+  if (!localDate) return 'Enter a valid additional amount date';
+  if (isFutureLocalDate(localDate, today)) return 'Additional amount dates cannot be in the future';
+  return null;
+}
+
 export function validateLoanSettlementForm(
   values: Record<string, string>,
   accountIds: string[],

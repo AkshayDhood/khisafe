@@ -152,8 +152,6 @@ export default function InvestmentsScreen({
         <Card styles={styles}>
           <SectionHeading
             title="Fixed Deposits"
-            actionLabel={deposits.length ? '＋ Add FD' : undefined}
-            onAction={deposits.length ? openNewForm : undefined}
             styles={styles}
           />
           {deposits.length === 0 ? (

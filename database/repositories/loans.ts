@@ -1,6 +1,7 @@
 import { canRepay, loanOutstanding } from '../../domain/accounting';
 import { addDays, nowIso } from '../../domain/dates';
 import { createId } from '../../domain/ids';
+import { addPaise } from '../../domain/money';
 import type { Loan, LoanDirection, LoanRepayment } from '../../domain/types';
 import {
   ValidationError,
@@ -120,6 +121,56 @@ export async function addRepayment(
   );
   await notifyDataChanged();
   return repayment;
+}
+
+export async function addLoanAmount(
+  db: DbClient,
+  input: {
+    loanId: string;
+    amountPaise: number;
+    localDate: string;
+    accountId: string;
+    note: string | null;
+  },
+): Promise<void> {
+  requirePositivePaise(input.amountPaise);
+  requireLocalDate(input.localDate);
+  await db.withExclusiveTransaction(async (transactionDb) => {
+    const loan = await getLoan(transactionDb, input.loanId);
+    if (!loan) throw new ValidationError('Loan not found');
+    const transactionType = loan.direction === 'lent' ? 'loan_given' : 'loan_received';
+    requireNotFutureTransactionDate(transactionType, input.localDate);
+    const account = await getAccount(transactionDb, input.accountId);
+    if (!account || account.isArchived || account.type === 'credit_card') {
+      throw new ValidationError('Additional loan amounts must use an active cash or bank account');
+    }
+
+    const timestamp = nowIso();
+    const newPrincipal = addPaise(loan.principalPaise, input.amountPaise);
+    await transactionDb.run(
+      'UPDATE loans SET principal_paise = ?, is_settled = 0, updated_at = ? WHERE id = ?',
+      [newPrincipal, timestamp, loan.id],
+    );
+    await insertTransaction(
+      transactionDb,
+      {
+        type: transactionType,
+        amountPaise: input.amountPaise,
+        categoryId: null,
+        accountId: input.accountId,
+        counterpartyAccountId: null,
+        paymentMethod: account.type === 'cash' ? 'cash' : 'bank_transfer',
+        localDate: input.localDate,
+        note: input.note?.trim()
+          ? `Additional amount: ${input.note.trim()}`
+          : 'Additional amount',
+        merchant: loan.personName,
+        loanId: loan.id,
+      },
+      createId(),
+    );
+  });
+  await notifyDataChanged();
 }
 
 export async function settleLoan(

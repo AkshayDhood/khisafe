@@ -1,10 +1,12 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useState } from 'react';
-import { Text, TextInput, View } from 'react-native';
+import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import { formatLocalTime12, parseLocalTime12 } from '../../../../domain/dates';
 import type { Palette } from '../../../styles/makeStyles';
 import { makeStyles } from '../../../styles/makeStyles';
 import CalendarDateField from '../CalendarDateField/CalendarDateField';
+
+type TimePart = 'hour' | 'minute' | 'period';
 
 export default function TransactionDateTimeField({
   date,
@@ -21,19 +23,30 @@ export default function TransactionDateTimeField({
   colors: Palette;
   styles: ReturnType<typeof makeStyles>;
 }) {
-  const [timeText, setTimeText] = useState(formatLocalTime12(time) || '12:00 AM');
-  const [timeError, setTimeError] = useState(false);
+  const [selecting, setSelecting] = useState<TimePart | null>(null);
+  const formattedTime = formatLocalTime12(time) || '12:00 AM';
+  const [, hourText, minuteText, period] =
+    /^(\d{2}):(\d{2}) (AM|PM)$/.exec(formattedTime) ?? [];
+  const hour = Number(hourText) || 12;
+  const minute = Number(minuteText) || 0;
+  const meridiem = period === 'PM' ? 'PM' : 'AM';
+  const options =
+    selecting === 'hour'
+      ? Array.from({ length: 12 }, (_, index) => String(index + 1))
+      : selecting === 'minute'
+        ? Array.from({ length: 60 }, (_, index) => String(index).padStart(2, '0'))
+        : ['AM', 'PM'];
 
-  const commitTime = () => {
-    try {
-      const normalized = parseLocalTime12(timeText);
-      setTimeError(false);
-      setTimeText(formatLocalTime12(normalized));
-      onTimeChange(normalized);
-    } catch {
-      setTimeError(true);
-      setTimeText(formatLocalTime12(time) || '12:00 AM');
-    }
+  const updateTime = (nextValue: string) => {
+    const nextHour = selecting === 'hour' ? Number(nextValue) : hour;
+    const nextMinute = selecting === 'minute' ? Number(nextValue) : minute;
+    const nextPeriod = selecting === 'period' ? nextValue : meridiem;
+    onTimeChange(
+      parseLocalTime12(
+        `${String(nextHour).padStart(2, '0')}:${String(nextMinute).padStart(2, '0')} ${nextPeriod}`,
+      ),
+    );
+    setSelecting(null);
   };
 
   return (
@@ -49,29 +62,90 @@ export default function TransactionDateTimeField({
             styles={styles}
           />
         </View>
-        <View style={[styles.dateTimeTimeField, timeError && styles.dateTimeTimeFieldError]}>
+        <View style={styles.dateTimeTimeField}>
           <MaterialCommunityIcons name="clock-outline" size={18} color={colors.accent} />
-          <TextInput
-            value={timeText}
-            onChangeText={(value) => {
-              setTimeError(false);
-              setTimeText(value.toUpperCase());
-            }}
-            onBlur={commitTime}
-            onSubmitEditing={commitTime}
-            autoCapitalize="characters"
-            accessibilityLabel="Transaction time"
-            placeholder="02:30 PM"
-            placeholderTextColor={colors.muted}
-            style={styles.dateTimeTimeInput}
-          />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Select hour"
+            style={styles.timePickerValue}
+            onPress={() => setSelecting('hour')}
+          >
+            <Text style={styles.timePickerValueText}>{hour}</Text>
+          </Pressable>
+          <Text style={styles.timePickerSeparator}>:</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Select minute"
+            style={styles.timePickerValue}
+            onPress={() => setSelecting('minute')}
+          >
+            <Text style={styles.timePickerValueText}>{String(minute).padStart(2, '0')}</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Select AM or PM"
+            style={styles.timePickerPeriod}
+            onPress={() => setSelecting('period')}
+          >
+            <Text style={styles.timePickerValueText}>{meridiem}</Text>
+            <MaterialCommunityIcons name="chevron-down" size={14} color={colors.muted} />
+          </Pressable>
         </View>
       </View>
-      {timeError ? (
-        <Text style={[styles.errorText, { marginTop: 6 }]}>
-          Enter a valid 12-hour time such as 02:30 PM.
-        </Text>
-      ) : null}
+      <Modal
+        visible={selecting !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setSelecting(null)}
+      >
+        <View style={styles.calendarBackdrop}>
+          <View style={styles.timePickerCard}>
+            <Text style={styles.rowTitle}>
+              {selecting === 'hour'
+                ? 'Select hour'
+                : selecting === 'minute'
+                  ? 'Select minute'
+                  : 'Select AM or PM'}
+            </Text>
+            <ScrollView style={styles.timePickerOptionList} keyboardShouldPersistTaps="handled">
+              {options.map((option) => {
+                const selected =
+                  (selecting === 'hour' && Number(option) === hour) ||
+                  (selecting === 'minute' && Number(option) === minute) ||
+                  (selecting === 'period' && option === meridiem);
+                return (
+                  <Pressable
+                    key={option}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    style={[
+                      styles.timePickerOption,
+                      selected && styles.timePickerOptionSelected,
+                    ]}
+                    onPress={() => updateTime(option)}
+                  >
+                    <Text
+                      style={[
+                        styles.timePickerOptionText,
+                        selected && styles.timePickerOptionSelectedText,
+                      ]}
+                    >
+                      {option}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+            <Pressable
+              accessibilityRole="button"
+              style={styles.timePickerCancel}
+              onPress={() => setSelecting(null)}
+            >
+              <Text style={styles.timePickerCancelText}>Cancel</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
