@@ -62,7 +62,12 @@ export default function TransactionDateTimeField({
           />
         </View>
         <View style={styles.dateTimeTimeField}>
-          <MaterialCommunityIcons name="clock-outline" size={14} color={colors.accent} />
+          <MaterialCommunityIcons
+            name="clock-outline"
+            size={14}
+            color={colors.accent}
+            style={styles.timePickerIcon}
+          />
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Select hour"

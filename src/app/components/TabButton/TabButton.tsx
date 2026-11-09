@@ -21,7 +21,9 @@ export default function TabButton({
       accessibilityRole="tab"
       accessibilityState={{ selected }}
       style={styles.tabButton}
-      onPress={onPress}
+      onPress={() => {
+        if (!selected) onPress();
+      }}
     >
       <MaterialCommunityIcons
         name={icon as never}
