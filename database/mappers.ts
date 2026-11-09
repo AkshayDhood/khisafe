@@ -3,6 +3,7 @@ import type {
   AccountType,
   Category,
   CategoryKind,
+  FixedDeposit,
   LedgerTransaction,
   Loan,
   LoanDirection,
@@ -79,6 +80,22 @@ export type LoanRepaymentRow = {
   note: string | null;
   transaction_id: string;
   created_at: string;
+};
+
+export type FixedDepositRow = {
+  id: string;
+  bank_name: string;
+  principal_paise: number;
+  interest_rate: number;
+  start_date: string;
+  tenure_years: number;
+  tenure_months: number;
+  tenure_days: number;
+  maturity_date: string;
+  payout_type: FixedDeposit['payoutType'];
+  compounding_frequency: FixedDeposit['compoundingFrequency'];
+  created_at: string;
+  updated_at: string;
 };
 
 export type BudgetRow = {
@@ -180,6 +197,26 @@ export function mapRepayment(row: LoanRepaymentRow): LoanRepayment {
     note: row.note,
     transactionId: row.transaction_id,
     createdAt: row.created_at,
+  };
+}
+
+export function mapFixedDeposit(row: FixedDepositRow): FixedDeposit {
+  return {
+    id: row.id,
+    bankName: row.bank_name,
+    principalPaise: row.principal_paise,
+    interestRate: row.interest_rate,
+    startDate: row.start_date,
+    tenure: {
+      years: row.tenure_years,
+      months: row.tenure_months,
+      days: row.tenure_days,
+    },
+    maturityDate: row.maturity_date,
+    payoutType: row.payout_type,
+    compoundingFrequency: row.compounding_frequency,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
   };
 }
 

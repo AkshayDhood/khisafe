@@ -1,6 +1,7 @@
 import type {
   Account,
   Category,
+  FixedDeposit,
   LedgerTransaction,
   Loan,
   LoanRepayment,
@@ -15,6 +16,7 @@ export type PaisaSnapshot = {
   categories: Category[];
   transactions: LedgerTransaction[];
   loans: Loan[];
+  fixedDeposits: FixedDeposit[];
   repayments: LoanRepayment[];
   budgets: MonthlyBudget[];
   overallMonthlyBudgetPaise: number | null;
@@ -59,4 +61,4 @@ export type FormRequest = {
   validateSecondary?: (values: Record<string, string>) => string | null;
 };
 
-export type AppTab = 'home' | 'reports' | 'loans' | 'settings';
+export type AppTab = 'home' | 'reports' | 'loans' | 'investments' | 'settings';

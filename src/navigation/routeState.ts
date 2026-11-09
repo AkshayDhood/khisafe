@@ -16,9 +16,11 @@ export function getAppRouteState(pathname: string): AppRouteState {
       ? 'reports'
       : pathname === '/loans'
         ? 'loans'
-        : pathname === '/settings' || showSmsReview
-          ? 'settings'
-          : 'home';
+        : pathname === '/investments'
+          ? 'investments'
+          : pathname === '/settings' || showSmsReview
+            ? 'settings'
+            : 'home';
 
   return { showTransactions, showSmsReview, isWidgetAddRoute, tab };
 }

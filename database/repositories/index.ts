@@ -2,6 +2,7 @@ export * from './accounts';
 export * from './budgets';
 export * from './categories';
 export * from './clearData';
+export * from './fixedDeposits';
 export * from './loans';
 export * from './recurring';
 export * from './settings';

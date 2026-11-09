@@ -102,6 +102,46 @@ export type LoanRepayment = {
   createdAt: string;
 };
 
+export const FIXED_DEPOSIT_PAYOUT_TYPES = [
+  'cumulative',
+  'monthly',
+  'quarterly',
+  'half_yearly',
+] as const;
+export type FixedDepositPayoutType = (typeof FIXED_DEPOSIT_PAYOUT_TYPES)[number];
+
+export const FIXED_DEPOSIT_COMPOUNDING_FREQUENCIES = [
+  'monthly',
+  'quarterly',
+  'half_yearly',
+  'yearly',
+] as const;
+export type FixedDepositCompoundingFrequency =
+  (typeof FIXED_DEPOSIT_COMPOUNDING_FREQUENCIES)[number];
+
+export type FixedDepositTenure = {
+  years: number;
+  months: number;
+  days: number;
+};
+
+export type FixedDepositInput = {
+  bankName: string;
+  principalPaise: number;
+  interestRate: number;
+  startDate: string;
+  tenure: FixedDepositTenure;
+  maturityDate: string;
+  payoutType: FixedDepositPayoutType;
+  compoundingFrequency: FixedDepositCompoundingFrequency;
+};
+
+export type FixedDeposit = FixedDepositInput & {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type MonthlyBudget = {
   id: string;
   categoryId: string;

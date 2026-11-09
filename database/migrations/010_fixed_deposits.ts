@@ -1,0 +1,19 @@
+export const MIGRATION_010 = `
+CREATE TABLE IF NOT EXISTS fixed_deposits (
+  id TEXT PRIMARY KEY NOT NULL,
+  bank_name TEXT NOT NULL,
+  principal_paise INTEGER NOT NULL CHECK (principal_paise > 0),
+  interest_rate REAL NOT NULL CHECK (interest_rate >= 0),
+  start_date TEXT NOT NULL,
+  tenure_years INTEGER NOT NULL CHECK (tenure_years >= 0),
+  tenure_months INTEGER NOT NULL CHECK (tenure_months >= 0),
+  tenure_days INTEGER NOT NULL CHECK (tenure_days >= 0),
+  maturity_date TEXT NOT NULL,
+  payout_type TEXT NOT NULL CHECK (payout_type IN ('cumulative', 'monthly', 'quarterly', 'half_yearly')),
+  compounding_frequency TEXT NOT NULL CHECK (compounding_frequency IN ('monthly', 'quarterly', 'half_yearly', 'yearly')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_fixed_deposits_maturity
+  ON fixed_deposits(maturity_date, created_at);
+`;

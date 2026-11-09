@@ -29,11 +29,13 @@ import {
   createLoan,
   createRecurring,
   createTransaction,
+  createFixedDeposit,
   clearFinancialData,
   deleteLoan,
   deleteRepayment,
   deleteRecurring,
   deleteTransaction,
+  deleteFixedDeposit,
   recordRecurringOccurrence,
   setDefaultExpenseAccount,
   setHideAmounts,
@@ -51,6 +53,7 @@ import {
   updateAccount,
   updateCategory,
   updateTransaction,
+  updateFixedDeposit,
 } from '../../database/repositories';
 import type { DbClient } from '../../database/adapter';
 import { getDatabase as openDatabase } from '../../database/expoClient';
@@ -107,6 +110,7 @@ import type {
   Category,
   CategoryKind,
   DateRange,
+  FixedDepositInput,
   LedgerTransaction,
   Loan,
   PaymentMethod,
@@ -162,6 +166,7 @@ import SectionHeading from './components/SectionHeading/SectionHeading';
 import SettingRow from './components/SettingRow/SettingRow';
 import SummaryItem from './components/SummaryItem/SummaryItem';
 import TabButton from './components/TabButton/TabButton';
+import InvestmentsScreen from './components/Investments/InvestmentsScreen';
 
 const PAYMENT_OPTIONS: Choice[] = [
   { label: 'Cash', value: 'cash' },
@@ -1613,13 +1618,22 @@ export default function App() {
               <Text style={styles.eyebrow}>YOUR MONEY, IN ONE PLACE</Text>
               <Text style={styles.pageTitle}>Overview</Text>
             </View>
-            <Pressable
-              style={styles.headerIcon}
-              onPress={() => router.push('/transactions')}
-              accessibilityLabel="All transactions"
-            >
-              <MaterialCommunityIcons name="magnify" size={23} color={colors.text} />
-            </Pressable>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <Pressable
+                style={styles.headerIcon}
+                onPress={() => router.push('/transactions')}
+                accessibilityLabel="All transactions"
+              >
+                <MaterialCommunityIcons name="magnify" size={23} color={colors.text} />
+              </Pressable>
+              <Pressable
+                style={styles.headerIcon}
+                onPress={() => router.push('/settings')}
+                accessibilityLabel="Settings"
+              >
+                <MaterialCommunityIcons name="cog-outline" size={22} color={colors.text} />
+              </Pressable>
+            </View>
           </View>
 
           <View style={styles.balanceCard}>
@@ -2339,6 +2353,27 @@ export default function App() {
     );
   };
 
+  const renderInvestments = () => (
+    <InvestmentsScreen
+      deposits={snapshot.fixedDeposits}
+      hideAmounts={snapshot.hideAmounts}
+      colors={colors}
+      styles={styles}
+      onCreate={async (input: FixedDepositInput) => {
+        await createFixedDeposit(await openDatabase(), input);
+        await refresh();
+      }}
+      onUpdate={async (id, input) => {
+        await updateFixedDeposit(await openDatabase(), id, input);
+        await refresh();
+      }}
+      onDelete={async (id) => {
+        await deleteFixedDeposit(await openDatabase(), id);
+        await refresh();
+      }}
+    />
+  );
+
   const renderSettings = () => {
     const displayedAccounts = snapshot.accounts;
     const expenseCategories = snapshot.categories.filter((item) => item.kind === 'expense');
@@ -2896,7 +2931,9 @@ export default function App() {
                 ? renderReports()
                 : tab === 'loans'
                   ? renderLoans()
-                  : renderSettings()}
+                  : tab === 'investments'
+                    ? renderInvestments()
+                    : renderSettings()}
           </View>
         )}
       </View>
@@ -2932,10 +2969,10 @@ export default function App() {
             styles={styles}
           />
           <TabButton
-            label="Settings"
-            icon="cog-outline"
-            selected={tab === 'settings'}
-            onPress={() => router.replace('/settings')}
+            label="Investments"
+            icon="chart-line"
+            selected={tab === 'investments'}
+            onPress={() => router.replace('/investments')}
             styles={styles}
           />
         </View>

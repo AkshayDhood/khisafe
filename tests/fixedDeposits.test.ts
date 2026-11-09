@@ -1,0 +1,384 @@
+import { beforeEach, describe, expect, it } from '@jest/globals';
+import { createSqlJsClient } from '../database/sqljs';
+import type { DbClient } from '../database/adapter';
+import {
+  createFixedDeposit,
+  deleteFixedDeposit,
+  getFixedDeposit,
+  listFixedDeposits,
+  updateFixedDeposit,
+} from '../database/repositories/fixedDeposits';
+import { migrate } from '../database/migrate';
+import {
+  createLoan,
+  createTransaction,
+  listAccounts,
+  listCategories,
+  listLoans,
+  listTransactions,
+} from '../database/repositories';
+import {
+  calculateFixedDeposit,
+  calculateMaturityDate,
+  summarizeFixedDeposits,
+  validateFixedDeposit,
+} from '../domain/fixedDeposits';
+import { computeAccountBalance, incomeExpenseTotals } from '../domain/accounting';
+import { toLocalDateString } from '../domain/dates';
+import type { FixedDeposit, FixedDepositInput } from '../domain/types';
+import { getAppRouteState } from '../src/navigation/routeState';
+import { seedIfEmpty } from '../database/seed';
+import { createBackup, parseAndValidateBackup, restoreBackup } from '../services/backup';
+
+const baseInput: FixedDepositInput = {
+  bankName: 'Example Bank',
+  principalPaise: 100_000,
+  interestRate: 12,
+  startDate: '2024-01-01',
+  tenure: { years: 1, months: 0, days: 0 },
+  maturityDate: '2025-01-01',
+  payoutType: 'cumulative',
+  compoundingFrequency: 'yearly',
+};
+
+function deposit(overrides: Partial<FixedDeposit> = {}): FixedDeposit {
+  return {
+    ...baseInput,
+    id: 'fd-1',
+    createdAt: '2024-01-01T00:00:00.000Z',
+    updatedAt: '2024-01-01T00:00:00.000Z',
+    ...overrides,
+  };
+}
+
+describe('fixed deposit calculations', () => {
+  it.each([
+    ['monthly', 112_684],
+    ['quarterly', 112_551],
+    ['half_yearly', 112_360],
+    ['yearly', 112_000],
+  ] as const)('calculates %s cumulative compounding', (frequency, expected) => {
+    const result = calculateFixedDeposit(
+      { ...deposit(), compoundingFrequency: frequency },
+      '2025-01-01',
+    );
+    expect(result.expectedMaturityAmountPaise).toBe(expected);
+    expect(result.accumulatedInterestPaise).toBe(expected - baseInput.principalPaise);
+    expect(result.currentValuePaise).toBe(
+      baseInput.principalPaise + result.accumulatedInterestPaise,
+    );
+  });
+
+  it('calculates simple elapsed-calendar interest between compounding dates', () => {
+    const result = calculateFixedDeposit(deposit(), '2024-07-01');
+    expect(result.status).toBe('active');
+    expect(result.remainingDays).toBeGreaterThan(0);
+    expect(result.currentValuePaise).toBeGreaterThan(baseInput.principalPaise);
+    expect(result.accumulatedInterestPaise).toBe(
+      result.currentValuePaise - baseInput.principalPaise,
+    );
+  });
+
+  it('uses clamped calendar month boundaries for leap years and month ends', () => {
+    expect(
+      calculateMaturityDate('2024-01-31', { years: 0, months: 1, days: 0 }),
+    ).toBe('2024-02-29');
+    expect(
+      calculateMaturityDate('2023-01-31', { years: 0, months: 1, days: 0 }),
+    ).toBe('2023-02-28');
+    expect(calculateMaturityDate('2024-02-29', { years: 1, months: 0, days: 0 })).toBe(
+      '2025-02-28',
+    );
+  });
+
+  it.each([
+    ['monthly', 1],
+    ['quarterly', 3],
+    ['half_yearly', 6],
+  ] as const)('supports %s non-cumulative payouts without reinvesting paid interest', (payout, months) => {
+    const maturityDate = calculateMaturityDate('2024-01-01', {
+      years: 1,
+      months: 0,
+      days: 0,
+    });
+    const fd = deposit({
+      payoutType: payout,
+      compoundingFrequency: 'yearly',
+      maturityDate,
+    });
+    const result = calculateFixedDeposit(fd, calculateMaturityDate('2024-01-01', {
+      years: 0,
+      months,
+      days: 15,
+    }));
+    expect(result.paidInterestPaise).toBeGreaterThan(0);
+    expect(result.accruedUnpaidInterestPaise).toBeGreaterThan(0);
+    expect(result.currentValuePaise).toBe(
+      fd.principalPaise + result.accruedUnpaidInterestPaise,
+    );
+    expect(result.accumulatedInterestPaise).toBe(
+      result.paidInterestPaise + result.accruedUnpaidInterestPaise,
+    );
+    expect(result.currentValuePaise).toBeLessThan(
+      fd.principalPaise + result.paidInterestPaise + result.accruedUnpaidInterestPaise,
+    );
+  });
+
+  it('supports zero rate, future start, matured status, remaining tenure, and maturity cap', () => {
+    const zeroRate = calculateFixedDeposit(
+      { ...deposit(), interestRate: 0 },
+      '2024-06-01',
+    );
+    expect(zeroRate.currentValuePaise).toBe(baseInput.principalPaise);
+    expect(
+      calculateFixedDeposit(
+        deposit({ startDate: '2025-01-01', maturityDate: '2026-01-01' }),
+        '2024-06-01',
+      ).status,
+    ).toBe('upcoming');
+
+    const matured = calculateFixedDeposit(deposit(), '2025-01-01');
+    expect(matured.status).toBe('matured');
+    expect(matured.remainingDays).toBe(0);
+    expect(calculateFixedDeposit(deposit(), '2035-01-01').currentValuePaise).toBe(
+      matured.currentValuePaise,
+    );
+  });
+
+  it('rejects invalid calculation dates and missing or invalid deposit inputs', () => {
+    expect(() => calculateFixedDeposit(deposit(), '2024-02-30')).toThrow();
+    expect(() =>
+      calculateFixedDeposit(
+        deposit({ principalPaise: 0 }),
+        '2024-06-01',
+      ),
+    ).toThrow('Principal amount');
+    expect(validateFixedDeposit({ ...baseInput, bankName: '  ' })).toBe('Bank name is required.');
+    expect(validateFixedDeposit({ ...baseInput, principalPaise: 0 })).toContain('greater than zero');
+    expect(validateFixedDeposit({ ...baseInput, interestRate: -0.01 })).toContain('non-negative');
+    expect(validateFixedDeposit({ ...baseInput, interestRate: Number.NaN })).toContain('non-negative');
+    expect(validateFixedDeposit({ ...baseInput, startDate: '2024-02-30' })).toContain('start date');
+    expect(validateFixedDeposit({ ...baseInput, tenure: { years: 0, months: 0, days: 0 } })).toContain(
+      'positive',
+    );
+    expect(validateFixedDeposit({ ...baseInput, maturityDate: '2024-01-01' })).toContain('after');
+    expect(
+      validateFixedDeposit({ ...baseInput, payoutType: 'invalid' as FixedDepositInput['payoutType'] }),
+    ).toContain('payout');
+    expect(
+      validateFixedDeposit({
+        ...baseInput,
+        compoundingFrequency: 'invalid' as FixedDepositInput['compoundingFrequency'],
+      }),
+    ).toContain('compounding');
+  });
+
+  it('summarizes multiple deposits by current value, retained interest, and status', () => {
+    const active = deposit({ id: 'active', startDate: '2024-01-01', maturityDate: '2025-01-01' });
+    const matured = deposit({
+      id: 'matured',
+      principalPaise: 200_000,
+      startDate: '2022-01-01',
+      maturityDate: '2023-01-01',
+      payoutType: 'quarterly',
+    });
+    const upcoming = deposit({
+      id: 'upcoming',
+      principalPaise: 50_000,
+      startDate: '2025-01-01',
+      maturityDate: '2026-01-01',
+    });
+    const result = summarizeFixedDeposits([active, matured, upcoming], '2024-06-01');
+    expect(result.principalPaise).toBe(350_000);
+    expect(result.activeCount).toBe(1);
+    expect(result.maturedCount).toBe(1);
+    expect(result.totalValuePaise).toBe(
+      result.principalPaise + result.accumulatedInterestPaise,
+    );
+    expect(
+      summarizeFixedDeposits([], '2024-06-01'),
+    ).toEqual({
+      principalPaise: 0,
+      accumulatedInterestPaise: 0,
+      totalValuePaise: 0,
+      activeCount: 0,
+      maturedCount: 0,
+    });
+  });
+});
+
+describe('fixed deposit persistence', () => {
+  let db: DbClient;
+
+  beforeEach(async () => {
+    db = await createSqlJsClient();
+    await migrate(db);
+  });
+
+  it('creates, retrieves, updates, and deletes full fixed deposit records with timestamps', async () => {
+    expect(await listFixedDeposits(db)).toEqual([]);
+    expect(summarizeFixedDeposits(await listFixedDeposits(db), '2024-06-01').totalValuePaise).toBe(0);
+    const created = await createFixedDeposit(db, baseInput);
+    expect(
+      summarizeFixedDeposits(await listFixedDeposits(db), '2024-06-01').principalPaise,
+    ).toBe(baseInput.principalPaise);
+    expect(created.id).toBeTruthy();
+    expect(Number.isNaN(Date.parse(created.createdAt))).toBe(false);
+    expect(created.updatedAt).toBe(created.createdAt);
+    expect(await getFixedDeposit(db, created.id)).toMatchObject({
+      ...baseInput,
+      id: created.id,
+      createdAt: created.createdAt,
+      updatedAt: created.updatedAt,
+    });
+    expect(await listFixedDeposits(db)).toHaveLength(1);
+
+    const updatedInput = { ...baseInput, bankName: 'Updated Bank', principalPaise: 250_000 };
+    const updated = await updateFixedDeposit(db, created.id, updatedInput);
+    expect(
+      summarizeFixedDeposits(await listFixedDeposits(db), '2024-06-01').principalPaise,
+    ).toBe(updatedInput.principalPaise);
+    expect(updated).toMatchObject({
+      ...updatedInput,
+      id: created.id,
+      createdAt: created.createdAt,
+    });
+    expect(Date.parse(updated.updatedAt)).toBeGreaterThanOrEqual(Date.parse(created.updatedAt));
+    await deleteFixedDeposit(db, created.id);
+    expect(summarizeFixedDeposits(await listFixedDeposits(db), '2024-06-01').totalValuePaise).toBe(0);
+    expect(await getFixedDeposit(db, created.id)).toBeUndefined();
+    expect(await listFixedDeposits(db)).toEqual([]);
+  });
+
+  it('lists multiple records and keeps each required field persisted', async () => {
+    const first = await createFixedDeposit(db, baseInput);
+    const second = await createFixedDeposit(db, {
+      ...baseInput,
+      bankName: 'Other Bank',
+      payoutType: 'quarterly',
+      compoundingFrequency: 'monthly',
+      tenure: { years: 0, months: 6, days: 0 },
+      maturityDate: '2024-07-01',
+    });
+    expect(await listFixedDeposits(db)).toHaveLength(2);
+    expect(await getFixedDeposit(db, second.id)).toMatchObject({
+      bankName: 'Other Bank',
+      payoutType: 'quarterly',
+      compoundingFrequency: 'monthly',
+      tenure: { years: 0, months: 6, days: 0 },
+      maturityDate: '2024-07-01',
+    });
+    expect(await getFixedDeposit(db, first.id)).toBeDefined();
+  });
+
+  it('includes deposits in backup and restores them while accepting legacy backups', async () => {
+    const saved = await createFixedDeposit(db, baseInput);
+    const backup = await createBackup(db);
+    expect(backup.data.fixed_deposits).toHaveLength(1);
+
+    const restoredDb = await createSqlJsClient();
+    await migrate(restoredDb);
+    const parsed = parseAndValidateBackup(JSON.stringify(backup));
+    await restoreBackup(restoredDb, parsed);
+    expect(await getFixedDeposit(restoredDb, saved.id)).toMatchObject({
+      bankName: saved.bankName,
+      principalPaise: saved.principalPaise,
+      payoutType: saved.payoutType,
+      compoundingFrequency: saved.compoundingFrequency,
+    });
+
+    const legacyData = { ...backup.data };
+    delete legacyData.fixed_deposits;
+    const legacy = parseAndValidateBackup(
+      JSON.stringify({ ...backup, data: legacyData }),
+    );
+    expect(legacy.data.fixed_deposits).toEqual([]);
+  });
+
+  it('surfaces database errors and does not create financial side effects', async () => {
+    const failure = new Error('database unavailable');
+    const failingDb: DbClient = {
+      exec: async () => undefined,
+      run: async () => {
+        throw failure;
+      },
+      get: async () => undefined,
+      all: async () => {
+        throw failure;
+      },
+      withTransaction: async (operation) => operation(),
+      withExclusiveTransaction: async (operation) => operation(failingDb),
+    };
+    await expect(listFixedDeposits(failingDb)).rejects.toThrow('database unavailable');
+    await expect(createFixedDeposit(failingDb, baseInput)).rejects.toThrow('database unavailable');
+
+    await seedIfEmpty(db);
+    const account = (await listAccounts(db)).find((item) => item.type === 'cash')!;
+    const category = (await listCategories(db)).find((item) => item.kind === 'expense')!;
+    const incomeCategory = (await listCategories(db)).find((item) => item.kind === 'income')!;
+    await createTransaction(db, {
+      type: 'expense',
+      amountPaise: 1000,
+      categoryId: category.id,
+      accountId: account.id,
+      counterpartyAccountId: null,
+      paymentMethod: 'cash',
+      localDate: toLocalDateString(),
+      note: null,
+      merchant: null,
+    });
+    await createTransaction(db, {
+      type: 'income',
+      amountPaise: 5000,
+      categoryId: incomeCategory.id,
+      accountId: account.id,
+      counterpartyAccountId: null,
+      paymentMethod: 'cash',
+      localDate: toLocalDateString(),
+      note: null,
+      merchant: null,
+    });
+    await createLoan(db, {
+      direction: 'lent',
+      personName: 'Sample',
+      principalPaise: 1000,
+      localDate: toLocalDateString(),
+      dueDate: null,
+      accountId: account.id,
+      notes: null,
+    });
+    const transactionsBefore = await db.all('SELECT * FROM transactions');
+    const loansBefore = await db.all('SELECT * FROM loans');
+    const txRowsBefore = await listTransactions(db);
+    const loansBeforeMapped = await listLoans(db);
+    const balanceBefore = computeAccountBalance(account, txRowsBefore, loansBeforeMapped);
+    const incomeBefore = incomeExpenseTotals(txRowsBefore);
+    const record = await createFixedDeposit(db, baseInput);
+    const changed = await updateFixedDeposit(db, record.id, {
+      ...baseInput,
+      principalPaise: 200_000,
+    });
+    await deleteFixedDeposit(db, changed.id);
+    expect(await db.all('SELECT * FROM transactions')).toEqual(transactionsBefore);
+    expect(await db.all('SELECT * FROM loans')).toEqual(loansBefore);
+    const txRowsAfter = await listTransactions(db);
+    const loansAfter = await listLoans(db);
+    expect(incomeExpenseTotals(txRowsAfter)).toEqual(incomeBefore);
+    expect(computeAccountBalance(account, txRowsAfter, loansAfter)).toBe(balanceBefore);
+    expect(
+      await db.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE '%interest%'"),
+    ).toEqual([]);
+  });
+});
+
+describe('investments navigation', () => {
+  it('registers Investments while preserving existing tab and action routes', () => {
+    expect(getAppRouteState('/investments').tab).toBe('investments');
+    expect(getAppRouteState('/').tab).toBe('home');
+    expect(getAppRouteState('/reports').tab).toBe('reports');
+    expect(getAppRouteState('/loans').tab).toBe('loans');
+    expect(getAppRouteState('/settings').tab).toBe('settings');
+    expect(getAppRouteState('/transactions').showTransactions).toBe(true);
+    expect(getAppRouteState('/add').isWidgetAddRoute).toBe(true);
+  });
+});

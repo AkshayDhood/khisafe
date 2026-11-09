@@ -4,6 +4,7 @@ import type {
   AccountRow,
   BudgetRow,
   CategoryRow,
+  FixedDepositRow,
   LoanRepaymentRow,
   LoanRow,
   RecurringRow,
@@ -30,6 +31,7 @@ export type BackupPayload = {
     loan_repayments: LoanRepaymentRow[];
     monthly_budgets: BudgetRow[];
     recurring_transactions: RecurringRow[];
+    fixed_deposits?: FixedDepositRow[];
     app_settings: { key: string; value: string }[];
   };
 };
@@ -50,6 +52,7 @@ export async function createBackup(db: DbClient): Promise<BackupPayload> {
       loan_repayments: await db.all<LoanRepaymentRow>('SELECT * FROM loan_repayments'),
       monthly_budgets: await db.all<BudgetRow>('SELECT * FROM monthly_budgets'),
       recurring_transactions: await db.all<RecurringRow>('SELECT * FROM recurring_transactions'),
+      fixed_deposits: await db.all<FixedDepositRow>('SELECT * FROM fixed_deposits'),
       app_settings: Object.entries(settings).map(([key, value]) => ({ key, value })),
     },
   };
@@ -90,6 +93,10 @@ export function parseAndValidateBackup(raw: string): BackupPayload {
       throw new ValidationError(`Backup is missing ${key}`);
     }
   }
+  if (backup.data.fixed_deposits !== undefined && !Array.isArray(backup.data.fixed_deposits)) {
+    throw new ValidationError('Backup contains invalid fixed deposits');
+  }
+  backup.data.fixed_deposits ??= [];
   for (const account of backup.data.accounts) {
     if (!account.id || !account.name || !account.type) {
       throw new ValidationError('Backup contains an invalid account');
@@ -109,6 +116,7 @@ export function parseAndValidateBackup(raw: string): BackupPayload {
 export async function restoreBackup(db: DbClient, backup: BackupPayload): Promise<void> {
   await db.withExclusiveTransaction(async (transactionDb) => {
     await transactionDb.run('DELETE FROM pending_sms_transactions');
+    await transactionDb.run('DELETE FROM fixed_deposits');
     await transactionDb.run('DELETE FROM loan_repayments');
     await transactionDb.run('DELETE FROM recurring_transactions');
     await transactionDb.run('DELETE FROM monthly_budgets');
@@ -167,6 +175,30 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
           row.created_at,
           row.updated_at,
           row.is_settled ?? 0,
+        ],
+      );
+    }
+    for (const row of backup.data.fixed_deposits ?? []) {
+      await transactionDb.run(
+        `INSERT INTO fixed_deposits (
+          id, bank_name, principal_paise, interest_rate, start_date,
+          tenure_years, tenure_months, tenure_days, maturity_date,
+          payout_type, compounding_frequency, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          row.id,
+          row.bank_name,
+          row.principal_paise,
+          row.interest_rate,
+          row.start_date,
+          row.tenure_years,
+          row.tenure_months,
+          row.tenure_days,
+          row.maturity_date,
+          row.payout_type,
+          row.compounding_frequency,
+          row.created_at,
+          row.updated_at,
         ],
       );
     }
