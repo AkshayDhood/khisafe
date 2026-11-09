@@ -47,7 +47,7 @@ module.exports = {
     android: {
       package: currentConfig.package,
       adaptiveIcon: {
-        backgroundColor: '#E6F4FE',
+        backgroundColor: '#064E3B',
         foregroundImage: './assets/android-icon-foreground.png',
         backgroundImage: './assets/android-icon-background.png',
         monochromeImage: './assets/android-icon-monochrome.png',
@@ -61,8 +61,22 @@ module.exports = {
       'expo-secure-store',
       'expo-sharing',
       'expo-font',
-      'expo-splash-screen',
-      'expo-notifications',
+      [
+        'expo-splash-screen',
+        {
+          image: './assets/splash-icon.png',
+          imageWidth: 220,
+          resizeMode: 'contain',
+          backgroundColor: '#064E3B',
+        },
+      ],
+      [
+        'expo-notifications',
+        {
+          icon: './assets/notification-icon.png',
+          color: '#064E3B',
+        },
+      ],
       './plugins/android/withExpenseWidget',
       './plugins/android/withPaisaSecurity',
     ],
