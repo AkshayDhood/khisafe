@@ -1,5 +1,10 @@
 import { addDays, addMonths, isLocalDateString, parseLocalDate } from './dates';
-import type { FixedDeposit, FixedDepositInput } from './types';
+import type {
+  FixedDeposit,
+  FixedDepositForeclosureInput,
+  FixedDepositInput,
+  FixedDepositStatus,
+} from './types';
 import { ValidationError } from './validation';
 
 const COMPOUNDING_MONTHS = {
@@ -17,13 +22,23 @@ const PAYOUT_MONTHS = {
 } as const;
 
 export type FixedDepositCalculation = {
-  status: 'upcoming' | 'active' | 'matured';
+  status: FixedDepositStatus;
   currentValuePaise: number;
   accumulatedInterestPaise: number;
   accruedUnpaidInterestPaise: number;
   paidInterestPaise: number;
   expectedMaturityAmountPaise: number;
   remainingDays: number;
+};
+
+export type FixedDepositForeclosureCalculation = {
+  accruedInterestPaise: number;
+  paidInterestPaise: number;
+  penaltyPaise: number;
+  estimatedAmountPaise: number;
+  finalAmountPaise: number;
+  totalGainPaise: number;
+  usesActualAmount: boolean;
 };
 
 export type FixedDepositSummary = {
@@ -87,8 +102,11 @@ export function requireValidFixedDeposit(input: FixedDepositInput): void {
 function daysBetween(start: string, end: string): number {
   const left = parseLocalDate(start);
   const right = parseLocalDate(end);
-  return Math.round((Date.UTC(right.getFullYear(), right.getMonth(), right.getDate()) -
-    Date.UTC(left.getFullYear(), left.getMonth(), left.getDate())) / 86_400_000);
+  return Math.round(
+    (Date.UTC(right.getFullYear(), right.getMonth(), right.getDate()) -
+      Date.UTC(left.getFullYear(), left.getMonth(), left.getDate())) /
+      86_400_000,
+  );
 }
 
 function simpleInterest(amountPaise: number, from: string, to: string, rate: number): number {
@@ -119,21 +137,55 @@ export function calculateFixedDeposit(
 ): FixedDepositCalculation {
   requireValidFixedDeposit(deposit);
   parseLocalDate(asOfDate);
+  const expectedMaturity = calculateAtDate(deposit, deposit.maturityDate);
+  if (deposit.reinvestedToId) {
+    return {
+      status: 'reinvested',
+      currentValuePaise: roundPaise(expectedMaturity.value),
+      accumulatedInterestPaise: Math.max(
+        0,
+        roundPaise(expectedMaturity.paid + expectedMaturity.unpaid),
+      ),
+      accruedUnpaidInterestPaise: Math.max(0, roundPaise(expectedMaturity.unpaid)),
+      paidInterestPaise: Math.max(0, roundPaise(expectedMaturity.paid)),
+      expectedMaturityAmountPaise: roundPaise(expectedMaturity.value),
+      remainingDays: 0,
+    };
+  }
+  if (deposit.closureDate) {
+    const closureInterest = deposit.closureAccruedInterestPaise ?? 0;
+    return {
+      status: 'closed_early',
+      currentValuePaise:
+        deposit.closureActualAmountPaise ??
+        deposit.closureEstimatedAmountPaise ??
+        deposit.principalPaise,
+      accumulatedInterestPaise: closureInterest,
+      accruedUnpaidInterestPaise: Math.max(
+        0,
+        closureInterest - (deposit.closurePaidInterestPaise ?? 0),
+      ),
+      paidInterestPaise: deposit.closurePaidInterestPaise ?? 0,
+      expectedMaturityAmountPaise: roundPaise(expectedMaturity.value),
+      remainingDays: 0,
+    };
+  }
   const status =
     asOfDate < deposit.startDate
       ? 'upcoming'
       : asOfDate >= deposit.maturityDate
         ? 'matured'
         : 'active';
-  const endDate = asOfDate < deposit.startDate
-    ? deposit.startDate
-    : asOfDate < deposit.maturityDate
-      ? asOfDate
-      : deposit.maturityDate;
-  const maturity = calculateAtDate(deposit, deposit.maturityDate);
-  const current = asOfDate < deposit.startDate
-    ? { value: deposit.principalPaise, paid: 0, unpaid: 0 }
-    : calculateAtDate(deposit, endDate);
+  const endDate =
+    asOfDate < deposit.startDate
+      ? deposit.startDate
+      : asOfDate < deposit.maturityDate
+        ? asOfDate
+        : deposit.maturityDate;
+  const current =
+    asOfDate < deposit.startDate
+      ? { value: deposit.principalPaise, paid: 0, unpaid: 0 }
+      : calculateAtDate(deposit, endDate);
 
   return {
     status,
@@ -141,8 +193,51 @@ export function calculateFixedDeposit(
     accumulatedInterestPaise: Math.max(0, roundPaise(current.paid + current.unpaid)),
     accruedUnpaidInterestPaise: Math.max(0, roundPaise(current.unpaid)),
     paidInterestPaise: Math.max(0, roundPaise(current.paid)),
-    expectedMaturityAmountPaise: roundPaise(maturity.value),
+    expectedMaturityAmountPaise: roundPaise(expectedMaturity.value),
     remainingDays: status === 'matured' ? 0 : remainingDays(asOfDate, deposit.maturityDate),
+  };
+}
+
+export function calculateFixedDepositForeclosure(
+  deposit: FixedDeposit,
+  input: FixedDepositForeclosureInput,
+): FixedDepositForeclosureCalculation {
+  requireValidFixedDeposit(deposit);
+  if (!input || !isLocalDateString(input.closureDate)) {
+    throw new ValidationError('Enter a valid closure date.');
+  }
+  if (input.closureDate <= deposit.startDate || input.closureDate >= deposit.maturityDate) {
+    throw new ValidationError('Closure date must be after the start date and before maturity.');
+  }
+  if (
+    input.revisedInterestRate != null &&
+    (!Number.isFinite(input.revisedInterestRate) || input.revisedInterestRate < 0)
+  ) {
+    throw new ValidationError('Enter a valid non-negative revised interest rate.');
+  }
+  for (const amount of [input.penaltyPaise, input.actualAmountPaise]) {
+    if (amount != null && (!Number.isSafeInteger(amount) || amount < 0)) {
+      throw new ValidationError('Closure amounts must be non-negative whole paise values.');
+    }
+  }
+  const rate = input.revisedInterestRate ?? deposit.interestRate;
+  const closureDeposit: FixedDeposit = {
+    ...deposit,
+    interestRate: rate,
+    maturityDate: input.closureDate,
+  };
+  const accrued = calculateAtDate(closureDeposit, input.closureDate);
+  const penaltyPaise = input.penaltyPaise ?? 0;
+  const estimatedAmountPaise = Math.max(0, roundPaise(accrued.value) - penaltyPaise);
+  const finalAmountPaise = input.actualAmountPaise ?? estimatedAmountPaise;
+  return {
+    accruedInterestPaise: Math.max(0, roundPaise(accrued.paid + accrued.unpaid)),
+    paidInterestPaise: Math.max(0, roundPaise(accrued.paid)),
+    penaltyPaise,
+    estimatedAmountPaise,
+    finalAmountPaise,
+    totalGainPaise: finalAmountPaise + roundPaise(accrued.paid) - deposit.principalPaise,
+    usesActualAmount: input.actualAmountPaise != null,
   };
 }
 
@@ -199,12 +294,13 @@ export function summarizeFixedDeposits(
   return deposits.reduce<FixedDepositSummary>(
     (summary, deposit) => {
       const calculation = calculateFixedDeposit(deposit, asOfDate);
-      summary.principalPaise += deposit.principalPaise;
-      summary.accumulatedInterestPaise += calculation.accumulatedInterestPaise;
       if (calculation.status === 'matured') summary.maturedCount += 1;
-      if (calculation.status === 'active') summary.activeCount += 1;
-      summary.totalValuePaise =
-        summary.principalPaise + summary.accumulatedInterestPaise;
+      if (calculation.status === 'active') {
+        summary.activeCount += 1;
+        summary.principalPaise += deposit.principalPaise;
+        summary.accumulatedInterestPaise += calculation.accumulatedInterestPaise;
+      }
+      summary.totalValuePaise = summary.principalPaise + summary.accumulatedInterestPaise;
       return summary;
     },
     {

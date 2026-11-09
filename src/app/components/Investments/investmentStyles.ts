@@ -5,6 +5,7 @@ export function makeInvestmentStyles(colors: Palette) {
   return StyleSheet.create({
     flex: { flex: 1 },
     headerActions: { flexDirection: 'row', gap: 7 },
+    actionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 8 },
     summaryCard: {
       backgroundColor: colors.accent,
       borderRadius: 24,
@@ -64,6 +65,16 @@ export function makeInvestmentStyles(colors: Palette) {
       gap: 8,
     },
     detailBankRow: { flexDirection: 'row', alignItems: 'center', gap: 11 },
+    relatedDeposit: {
+      padding: 12,
+      marginTop: 12,
+      borderRadius: 13,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surfaceAlt,
+      gap: 4,
+    },
+    relatedTitle: { color: colors.text, fontSize: 13, fontWeight: '700' },
     bankIcon: {
       width: 46,
       height: 46,
@@ -87,7 +98,13 @@ export function makeInvestmentStyles(colors: Palette) {
     detailValueText: { color: colors.text, fontSize: 13, fontWeight: '700', marginTop: 4 },
     estimateNote: { color: colors.muted, fontSize: 11, lineHeight: 16, marginTop: 8 },
     formContent: { paddingHorizontal: 18, paddingBottom: 28, gap: 8 },
-    formLabel: { color: colors.text, fontSize: 12, fontWeight: '700', marginTop: 7, marginBottom: 6 },
+    formLabel: {
+      color: colors.text,
+      fontSize: 12,
+      fontWeight: '700',
+      marginTop: 7,
+      marginBottom: 6,
+    },
     formInput: {
       height: 46,
       paddingHorizontal: 13,

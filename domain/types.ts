@@ -134,12 +134,35 @@ export type FixedDepositInput = {
   maturityDate: string;
   payoutType: FixedDepositPayoutType;
   compoundingFrequency: FixedDepositCompoundingFrequency;
+  notes?: string | null;
+};
+
+export type FixedDepositStatus = 'upcoming' | 'active' | 'matured' | 'closed_early' | 'reinvested';
+
+export type FixedDepositForeclosureInput = {
+  closureDate: string;
+  revisedInterestRate?: number | null;
+  penaltyPaise?: number | null;
+  actualAmountPaise?: number | null;
+  notes?: string | null;
 };
 
 export type FixedDeposit = FixedDepositInput & {
   id: string;
   createdAt: string;
   updatedAt: string;
+  closureDate?: string | null;
+  closureInterestRate?: number | null;
+  closurePenaltyPaise?: number | null;
+  closureActualAmountPaise?: number | null;
+  closureEstimatedAmountPaise?: number | null;
+  closureAccruedInterestPaise?: number | null;
+  closurePaidInterestPaise?: number | null;
+  closureNotes?: string | null;
+  reinvestedToId?: string | null;
+  reinvestedFromId?: string | null;
+  reinvestedAmountPaise?: number | null;
+  retainedProceedsPaise?: number | null;
 };
 
 export type MonthlyBudget = {

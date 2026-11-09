@@ -10,6 +10,7 @@ import { MIGRATION_007 } from './migrations/007_sms_review_details';
 import { MIGRATION_008 } from './migrations/008_list_order_indexes';
 import { MIGRATION_009 } from './migrations/009_transaction_datetime';
 import { MIGRATION_010 } from './migrations/010_fixed_deposits';
+import { MIGRATION_011 } from './migrations/011_fixed_deposit_lifecycle';
 
 const MIGRATIONS: { version: number; sql: string }[] = [
   { version: 1, sql: MIGRATION_001 },
@@ -22,6 +23,7 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   { version: 8, sql: MIGRATION_008 },
   { version: 9, sql: MIGRATION_009 },
   { version: 10, sql: MIGRATION_010 },
+  { version: 11, sql: MIGRATION_011 },
 ];
 
 export async function migrate(db: DbClient, requireWal = false): Promise<void> {

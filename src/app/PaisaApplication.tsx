@@ -31,6 +31,7 @@ import {
   createRecurring,
   createTransaction,
   createFixedDeposit,
+  closeFixedDepositEarly,
   clearFinancialData,
   deleteLoan,
   deleteRepayment,
@@ -55,6 +56,7 @@ import {
   updateCategory,
   updateTransaction,
   updateFixedDeposit,
+  reinvestFixedDeposit,
 } from '../../database/repositories';
 import type { DbClient } from '../../database/adapter';
 import { getDatabase as openDatabase } from '../../database/expoClient';
@@ -112,6 +114,7 @@ import type {
   CategoryKind,
   DateRange,
   FixedDepositInput,
+  FixedDepositForeclosureInput,
   LedgerTransaction,
   Loan,
   PaymentMethod,
@@ -2462,6 +2465,14 @@ export default function App() {
       }}
       onDelete={async (id) => {
         await deleteFixedDeposit(await openDatabase(), id);
+        await refresh();
+      }}
+      onCloseEarly={async (id, input: FixedDepositForeclosureInput) => {
+        await closeFixedDepositEarly(await openDatabase(), id, input);
+        await refresh();
+      }}
+      onReinvest={async (id, input: FixedDepositInput) => {
+        await reinvestFixedDeposit(await openDatabase(), id, input);
         await refresh();
       }}
     />

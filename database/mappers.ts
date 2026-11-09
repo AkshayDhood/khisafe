@@ -94,6 +94,19 @@ export type FixedDepositRow = {
   maturity_date: string;
   payout_type: FixedDeposit['payoutType'];
   compounding_frequency: FixedDeposit['compoundingFrequency'];
+  closure_date?: string | null;
+  closure_interest_rate?: number | null;
+  closure_penalty_paise?: number | null;
+  closure_actual_amount_paise?: number | null;
+  closure_estimated_amount_paise?: number | null;
+  closure_accrued_interest_paise?: number | null;
+  closure_paid_interest_paise?: number | null;
+  closure_notes?: string | null;
+  reinvested_to_id?: string | null;
+  reinvested_from_id?: string | null;
+  reinvested_amount_paise?: number | null;
+  retained_proceeds_paise?: number | null;
+  notes?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -215,6 +228,19 @@ export function mapFixedDeposit(row: FixedDepositRow): FixedDeposit {
     maturityDate: row.maturity_date,
     payoutType: row.payout_type,
     compoundingFrequency: row.compounding_frequency,
+    closureDate: row.closure_date ?? null,
+    closureInterestRate: row.closure_interest_rate ?? null,
+    closurePenaltyPaise: row.closure_penalty_paise ?? null,
+    closureActualAmountPaise: row.closure_actual_amount_paise ?? null,
+    closureEstimatedAmountPaise: row.closure_estimated_amount_paise ?? null,
+    closureAccruedInterestPaise: row.closure_accrued_interest_paise ?? null,
+    closurePaidInterestPaise: row.closure_paid_interest_paise ?? null,
+    closureNotes: row.closure_notes ?? null,
+    reinvestedToId: row.reinvested_to_id ?? null,
+    reinvestedFromId: row.reinvested_from_id ?? null,
+    reinvestedAmountPaise: row.reinvested_amount_paise ?? null,
+    retainedProceedsPaise: row.retained_proceeds_paise ?? null,
+    notes: row.notes ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

@@ -183,8 +183,13 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
         `INSERT INTO fixed_deposits (
           id, bank_name, principal_paise, interest_rate, start_date,
           tenure_years, tenure_months, tenure_days, maturity_date,
-          payout_type, compounding_frequency, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          payout_type, compounding_frequency, created_at, updated_at,
+          closure_date, closure_interest_rate, closure_penalty_paise,
+          closure_actual_amount_paise, closure_estimated_amount_paise,
+          closure_accrued_interest_paise, closure_paid_interest_paise, closure_notes,
+          reinvested_to_id, reinvested_from_id, reinvested_amount_paise,
+          retained_proceeds_paise, notes
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           row.id,
           row.bank_name,
@@ -199,6 +204,19 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
           row.compounding_frequency,
           row.created_at,
           row.updated_at,
+          row.closure_date ?? null,
+          row.closure_interest_rate ?? null,
+          row.closure_penalty_paise ?? null,
+          row.closure_actual_amount_paise ?? null,
+          row.closure_estimated_amount_paise ?? null,
+          row.closure_accrued_interest_paise ?? null,
+          row.closure_paid_interest_paise ?? null,
+          row.closure_notes ?? null,
+          row.reinvested_to_id ?? null,
+          row.reinvested_from_id ?? null,
+          row.reinvested_amount_paise ?? null,
+          row.retained_proceeds_paise ?? null,
+          row.notes ?? null,
         ],
       );
     }

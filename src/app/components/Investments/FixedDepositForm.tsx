@@ -12,9 +12,11 @@ import {
 } from 'react-native';
 import { formatDisplayDate, parseDateInput, toLocalDateString } from '../../../../domain/dates';
 import {
+  calculateFixedDeposit,
   calculateMaturityDate,
   validateFixedDeposit,
 } from '../../../../domain/fixedDeposits';
+import { formatPaise } from '../../../../domain/format';
 import { parseRupeeInput } from '../../../../domain/money';
 import type {
   FixedDeposit,
@@ -46,6 +48,10 @@ const COMPOUNDING_CHOICES = [
 export default function FixedDepositForm({
   visible,
   deposit,
+  initialInput = null,
+  isReinvestment = false,
+  maturityProceedsPaise = null,
+  hideAmounts,
   colors,
   styles,
   featureStyles,
@@ -54,41 +60,48 @@ export default function FixedDepositForm({
 }: {
   visible: boolean;
   deposit: FixedDeposit | null;
+  initialInput?: FixedDepositInput | null;
+  isReinvestment?: boolean;
+  maturityProceedsPaise?: number | null;
+  hideAmounts: boolean;
   colors: Palette;
   styles: ReturnType<typeof makeStyles>;
   featureStyles: ReturnType<typeof makeInvestmentStyles>;
   onClose: () => void;
   onSave: (input: FixedDepositInput) => Promise<void>;
 }) {
-  const [bankName, setBankName] = useState(deposit?.bankName ?? '');
+  const initial = deposit ?? initialInput;
+  const [bankName, setBankName] = useState(initial?.bankName ?? '');
   const [principal, setPrincipal] = useState(
-    deposit ? (deposit.principalPaise / 100).toFixed(2) : '',
+    initial ? (initial.principalPaise / 100).toFixed(2) : '',
   );
-  const [rate, setRate] = useState(deposit ? String(deposit.interestRate) : '');
+  const [rate, setRate] = useState(initial ? String(initial.interestRate) : '');
   const [startDate, setStartDate] = useState(
-    deposit ? formatDisplayDate(deposit.startDate) : formatDisplayDate(toLocalDateString()),
+    initial ? formatDisplayDate(initial.startDate) : formatDisplayDate(toLocalDateString()),
   );
-  const [years, setYears] = useState(String(deposit?.tenure.years ?? 1));
-  const [months, setMonths] = useState(String(deposit?.tenure.months ?? 0));
-  const [days, setDays] = useState(String(deposit?.tenure.days ?? 0));
+  const [years, setYears] = useState(String(initial?.tenure.years ?? 1));
+  const [months, setMonths] = useState(String(initial?.tenure.months ?? 0));
+  const [days, setDays] = useState(String(initial?.tenure.days ?? 0));
   const [payoutType, setPayoutType] = useState<FixedDepositPayoutType>(
-    deposit?.payoutType ?? 'cumulative',
+    initial?.payoutType ?? 'cumulative',
   );
   const [compoundingFrequency, setCompoundingFrequency] =
-    useState<FixedDepositCompoundingFrequency>(deposit?.compoundingFrequency ?? 'quarterly');
+    useState<FixedDepositCompoundingFrequency>(initial?.compoundingFrequency ?? 'quarterly');
   const [maturityDate, setMaturityDate] = useState(
-    deposit ? formatDisplayDate(deposit.maturityDate) : '',
+    initial ? formatDisplayDate(initial.maturityDate) : '',
   );
   const [maturityAdjusted, setMaturityAdjusted] = useState(() => {
-    if (!deposit) return false;
+    if (!initial) return false;
     try {
-      return deposit.maturityDate !== calculateMaturityDate(deposit.startDate, deposit.tenure);
+      return initial.maturityDate !== calculateMaturityDate(initial.startDate, initial.tenure);
     } catch {
       return true;
     }
   });
+  const [notes, setNotes] = useState(initial?.notes ?? '');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [reviewInput, setReviewInput] = useState<FixedDepositInput | null>(null);
   const submissionInProgress = useRef(false);
 
   const calculatedMaturity = (() => {
@@ -124,10 +137,19 @@ export default function FixedDepositForm({
         maturityDate: parseDateInput(displayedMaturity),
         payoutType,
         compoundingFrequency,
+        notes: notes.trim() || null,
       };
       const validation = validateFixedDeposit(input);
       if (validation) {
         setError(validation);
+        return;
+      }
+      if (isReinvestment) {
+        if (maturityProceedsPaise == null || input.principalPaise > maturityProceedsPaise) {
+          setError('Reinvestment amount cannot exceed the previous maturity proceeds.');
+          return;
+        }
+        setReviewInput(input);
         return;
       }
       setSaving(true);
@@ -141,6 +163,34 @@ export default function FixedDepositForm({
     }
   };
 
+  const confirmReinvestment = async () => {
+    if (!reviewInput || saving || submissionInProgress.current) return;
+    submissionInProgress.current = true;
+    setSaving(true);
+    setError(null);
+    try {
+      await onSave(reviewInput);
+      onClose();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not reinvest this fixed deposit.');
+    } finally {
+      submissionInProgress.current = false;
+      setSaving(false);
+    }
+  };
+
+  const newMaturityAmount = reviewInput
+    ? calculateFixedDeposit(
+        {
+          ...reviewInput,
+          id: 'preview',
+          createdAt: '',
+          updatedAt: '',
+        },
+        reviewInput.maturityDate,
+      ).expectedMaturityAmountPaise
+    : 0;
+
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <KeyboardAvoidingView
@@ -152,9 +202,19 @@ export default function FixedDepositForm({
           <View style={styles.modalHeader}>
             <View style={styles.flex}>
               <Text style={styles.modalTitle}>
-                {deposit ? 'Edit Fixed Deposit' : 'Add Fixed Deposit'}
+                {isReinvestment
+                  ? reviewInput
+                    ? 'Confirm reinvestment'
+                    : 'Reinvest maturity proceeds'
+                  : deposit
+                    ? 'Edit Fixed Deposit'
+                    : 'Add Fixed Deposit'}
               </Text>
-              <Text style={styles.smallMuted}>Values are stored privately on this device.</Text>
+              <Text style={styles.smallMuted}>
+                {isReinvestment
+                  ? 'Review and adjust all details before confirming.'
+                  : 'Values are stored privately on this device.'}
+              </Text>
             </View>
             <Pressable style={styles.iconButton} onPress={onClose} accessibilityLabel="Close">
               <MaterialCommunityIcons name="close" size={22} color={colors.muted} />
@@ -164,125 +224,203 @@ export default function FixedDepositForm({
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={featureStyles.formContent}
           >
-            <FormInput
-              label="Bank name"
-              value={bankName}
-              onChangeText={setBankName}
-              placeholder="e.g. State Bank"
-              colors={colors}
-              styles={featureStyles}
-            />
-            <FormInput
-              label="Principal amount"
-              value={principal}
-              onChangeText={setPrincipal}
-              placeholder="0.00"
-              keyboardType="decimal-pad"
-              colors={colors}
-              styles={featureStyles}
-            />
-            <FormInput
-              label="Annual interest rate (%)"
-              value={rate}
-              onChangeText={setRate}
-              placeholder="e.g. 7.25"
-              keyboardType="decimal-pad"
-              colors={colors}
-              styles={featureStyles}
-            />
-            <View>
-              <Text style={featureStyles.formLabel}>FD start date</Text>
-              <CalendarDateField
-                value={startDate}
-                onChange={(value) => {
-                  setStartDate(value);
-                  setMaturityAdjusted(false);
-                }}
-                label="FD start date"
-                allowFuture
-                allowClear={false}
-                colors={colors}
-                styles={styles}
-              />
-            </View>
-            <Text style={featureStyles.formLabel}>Tenure</Text>
-            <View style={featureStyles.tenureRow}>
-              <FormInput
-                label="Years"
-                value={years}
-                onChangeText={(value) => {
-                  setYears(digitsOnly(value));
-                  setMaturityAdjusted(false);
-                }}
-                keyboardType="numeric"
-                colors={colors}
-                styles={featureStyles}
-                compact
-              />
-              <FormInput
-                label="Months"
-                value={months}
-                onChangeText={(value) => {
-                  setMonths(digitsOnly(value));
-                  setMaturityAdjusted(false);
-                }}
-                keyboardType="numeric"
-                colors={colors}
-                styles={featureStyles}
-                compact
-              />
-              <FormInput
-                label="Days"
-                value={days}
-                onChangeText={(value) => {
-                  setDays(digitsOnly(value));
-                  setMaturityAdjusted(false);
-                }}
-                keyboardType="numeric"
-                colors={colors}
-                styles={featureStyles}
-                compact
-              />
-            </View>
-            <View>
-              <Text style={featureStyles.formLabel}>Maturity date · estimated</Text>
-              <CalendarDateField
-                value={maturityAdjusted ? maturityDate : calculatedMaturity}
-                onChange={(value) => {
-                  setMaturityDate(value);
-                  setMaturityAdjusted(true);
-                }}
-                label="Maturity date"
-                allowFuture
-                allowClear={false}
-                colors={colors}
-                styles={styles}
-              />
-            </View>
-            <Text style={featureStyles.formLabel}>Interest payout type</Text>
-            <ChoiceRow
-              choices={PAYOUT_CHOICES}
-              selected={payoutType}
-              onSelect={(value) => setPayoutType(value as FixedDepositPayoutType)}
-              styles={styles}
-            />
-            <Text style={featureStyles.formLabel}>Compounding frequency</Text>
-            <ChoiceRow
-              choices={COMPOUNDING_CHOICES}
-              selected={compoundingFrequency}
-              onSelect={(value) =>
-                setCompoundingFrequency(value as FixedDepositCompoundingFrequency)
-              }
-              styles={styles}
-            />
+            {reviewInput ? (
+              <>
+                <Text style={featureStyles.estimateNote}>
+                  Previous maturity proceeds: {formatPaise(maturityProceedsPaise ?? 0, hideAmounts)}
+                </Text>
+                <View style={featureStyles.detailsGrid}>
+                  <ReviewValue label="Bank" value={reviewInput.bankName} styles={featureStyles} />
+                  <ReviewValue
+                    label="New principal"
+                    value={formatPaise(reviewInput.principalPaise, hideAmounts)}
+                    styles={featureStyles}
+                  />
+                  <ReviewValue
+                    label="Retained proceeds"
+                    value={formatPaise(
+                      (maturityProceedsPaise ?? 0) - reviewInput.principalPaise,
+                      hideAmounts,
+                    )}
+                    styles={featureStyles}
+                  />
+                  <ReviewValue
+                    label="New maturity amount · estimate"
+                    value={formatPaise(newMaturityAmount, hideAmounts)}
+                    styles={featureStyles}
+                  />
+                  <ReviewValue
+                    label="Start date"
+                    value={formatDisplayDate(reviewInput.startDate)}
+                    styles={featureStyles}
+                  />
+                  <ReviewValue
+                    label="Maturity date"
+                    value={formatDisplayDate(reviewInput.maturityDate)}
+                    styles={featureStyles}
+                  />
+                </View>
+                <Text style={featureStyles.estimateNote}>
+                  Confirming creates a new FD and preserves the previous matured record.
+                </Text>
+              </>
+            ) : (
+              <>
+                <FormInput
+                  label="Bank name"
+                  value={bankName}
+                  onChangeText={setBankName}
+                  placeholder="e.g. State Bank"
+                  colors={colors}
+                  styles={featureStyles}
+                />
+                <FormInput
+                  label="Principal amount"
+                  value={principal}
+                  onChangeText={setPrincipal}
+                  placeholder="0.00"
+                  keyboardType="decimal-pad"
+                  colors={colors}
+                  styles={featureStyles}
+                />
+                <FormInput
+                  label="Annual interest rate (%)"
+                  value={rate}
+                  onChangeText={setRate}
+                  placeholder="e.g. 7.25"
+                  keyboardType="decimal-pad"
+                  colors={colors}
+                  styles={featureStyles}
+                />
+                <View>
+                  <Text style={featureStyles.formLabel}>FD start date</Text>
+                  <CalendarDateField
+                    value={startDate}
+                    onChange={(value) => {
+                      setStartDate(value);
+                      setMaturityAdjusted(false);
+                    }}
+                    label="FD start date"
+                    allowFuture
+                    allowClear={false}
+                    colors={colors}
+                    styles={styles}
+                  />
+                </View>
+                <Text style={featureStyles.formLabel}>Tenure</Text>
+                <View style={featureStyles.tenureRow}>
+                  <FormInput
+                    label="Years"
+                    value={years}
+                    onChangeText={(value) => {
+                      setYears(digitsOnly(value));
+                      setMaturityAdjusted(false);
+                    }}
+                    keyboardType="numeric"
+                    colors={colors}
+                    styles={featureStyles}
+                    compact
+                  />
+                  <FormInput
+                    label="Months"
+                    value={months}
+                    onChangeText={(value) => {
+                      setMonths(digitsOnly(value));
+                      setMaturityAdjusted(false);
+                    }}
+                    keyboardType="numeric"
+                    colors={colors}
+                    styles={featureStyles}
+                    compact
+                  />
+                  <FormInput
+                    label="Days"
+                    value={days}
+                    onChangeText={(value) => {
+                      setDays(digitsOnly(value));
+                      setMaturityAdjusted(false);
+                    }}
+                    keyboardType="numeric"
+                    colors={colors}
+                    styles={featureStyles}
+                    compact
+                  />
+                </View>
+                <View>
+                  <Text style={featureStyles.formLabel}>Maturity date · estimated</Text>
+                  <CalendarDateField
+                    value={maturityAdjusted ? maturityDate : calculatedMaturity}
+                    onChange={(value) => {
+                      setMaturityDate(value);
+                      setMaturityAdjusted(true);
+                    }}
+                    label="Maturity date"
+                    allowFuture
+                    allowClear={false}
+                    colors={colors}
+                    styles={styles}
+                  />
+                </View>
+                <Text style={featureStyles.formLabel}>Interest payout type</Text>
+                <ChoiceRow
+                  choices={PAYOUT_CHOICES}
+                  selected={payoutType}
+                  onSelect={(value) => setPayoutType(value as FixedDepositPayoutType)}
+                  styles={styles}
+                />
+                <Text style={featureStyles.formLabel}>Compounding frequency</Text>
+                <ChoiceRow
+                  choices={COMPOUNDING_CHOICES}
+                  selected={compoundingFrequency}
+                  onSelect={(value) =>
+                    setCompoundingFrequency(value as FixedDepositCompoundingFrequency)
+                  }
+                  styles={styles}
+                />
+                <FormInput
+                  label="Notes · optional"
+                  value={notes}
+                  onChangeText={setNotes}
+                  colors={colors}
+                  styles={featureStyles}
+                />
+              </>
+            )}
             {error ? <Text style={featureStyles.formError}>{error}</Text> : null}
-            <Button
-              label={saving ? 'Saving…' : deposit ? 'Save changes' : 'Add Fixed Deposit'}
-              onPress={() => void save()}
-              disabled={saving}
-              styles={styles}
-              colors={colors}
-            />
+            {reviewInput ? (
+              <View style={featureStyles.actionRow}>
+                <Button
+                  label="Edit details"
+                  secondary
+                  onPress={() => setReviewInput(null)}
+                  styles={styles}
+                  colors={colors}
+                />
+                <Button
+                  label={saving ? 'Saving…' : 'Confirm reinvestment'}
+                  onPress={() => void confirmReinvestment()}
+                  disabled={saving}
+                  styles={styles}
+                  colors={colors}
+                />
+              </View>
+            ) : (
+              <Button
+                label={
+                  saving
+                    ? 'Saving…'
+                    : deposit
+                      ? 'Save changes'
+                      : isReinvestment
+                        ? 'Review reinvestment'
+                        : 'Add Fixed Deposit'
+                }
+                onPress={() => void save()}
+                disabled={saving}
+                styles={styles}
+                colors={colors}
+              />
+            )}
           </ScrollView>
         </View>
       </KeyboardAvoidingView>
@@ -321,6 +459,23 @@ function FormInput({
         keyboardType={keyboardType}
         style={styles.formInput}
       />
+    </View>
+  );
+}
+
+function ReviewValue({
+  label,
+  value,
+  styles,
+}: {
+  label: string;
+  value: string;
+  styles: ReturnType<typeof makeInvestmentStyles>;
+}) {
+  return (
+    <View style={styles.detailValueItem}>
+      <Text style={styles.detailLabel}>{label}</Text>
+      <Text style={styles.detailValueText}>{value}</Text>
     </View>
   );
 }

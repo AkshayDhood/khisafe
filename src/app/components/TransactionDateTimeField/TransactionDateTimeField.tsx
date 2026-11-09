@@ -25,8 +25,7 @@ export default function TransactionDateTimeField({
 }) {
   const [selecting, setSelecting] = useState<TimePart | null>(null);
   const formattedTime = formatLocalTime12(time) || '12:00 AM';
-  const [, hourText, minuteText, period] =
-    /^(\d{2}):(\d{2}) (AM|PM)$/.exec(formattedTime) ?? [];
+  const [, hourText, minuteText, period] = /^(\d{2}):(\d{2}) (AM|PM)$/.exec(formattedTime) ?? [];
   const hour = Number(hourText) || 12;
   const minute = Number(minuteText) || 0;
   const meridiem = period === 'PM' ? 'PM' : 'AM';
@@ -63,7 +62,7 @@ export default function TransactionDateTimeField({
           />
         </View>
         <View style={styles.dateTimeTimeField}>
-          <MaterialCommunityIcons name="clock-outline" size={18} color={colors.accent} />
+          <MaterialCommunityIcons name="clock-outline" size={14} color={colors.accent} />
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Select hour"
@@ -88,7 +87,7 @@ export default function TransactionDateTimeField({
             onPress={() => setSelecting('period')}
           >
             <Text style={styles.timePickerValueText}>{meridiem}</Text>
-            <MaterialCommunityIcons name="chevron-down" size={14} color={colors.muted} />
+            <MaterialCommunityIcons name="chevron-down" size={12} color={colors.muted} />
           </Pressable>
         </View>
       </View>
@@ -118,10 +117,7 @@ export default function TransactionDateTimeField({
                     key={option}
                     accessibilityRole="button"
                     accessibilityState={{ selected }}
-                    style={[
-                      styles.timePickerOption,
-                      selected && styles.timePickerOptionSelected,
-                    ]}
+                    style={[styles.timePickerOption, selected && styles.timePickerOptionSelected]}
                     onPress={() => updateTime(option)}
                   >
                     <Text
