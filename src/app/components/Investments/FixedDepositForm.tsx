@@ -10,25 +10,25 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { formatDisplayDate, parseDateInput, toLocalDateString } from '../../../../domain/dates';
+import { formatDisplayDate, parseDateInput, toLocalDateString } from '../../../shared/utils/dates';
 import {
   calculateFixedDeposit,
   calculateMaturityDate,
   validateFixedDeposit,
-} from '../../../../domain/fixedDeposits';
-import { formatPaise } from '../../../../domain/format';
-import { parseRupeeInput } from '../../../../domain/money';
+} from '../../../features/investments/services/fixedDeposits';
+import { formatPaise } from '../../../shared/utils/format';
+import { parseRupeeInput } from '../../../shared/utils/money';
 import type {
   FixedDeposit,
   FixedDepositCompoundingFrequency,
   FixedDepositInput,
   FixedDepositPayoutType,
-} from '../../../../domain/types';
+} from '../../../shared/types/domain';
 import Button from '../Button/Button';
 import CalendarDateField from '../CalendarDateField/CalendarDateField';
 import ChoiceRow from '../ChoiceRow/ChoiceRow';
-import type { Palette } from '../../../styles/makeStyles';
-import { makeStyles } from '../../../styles/makeStyles';
+import type { Palette } from '../../../theme/makeStyles';
+import { makeStyles } from '../../../theme/makeStyles';
 import { makeInvestmentStyles } from './investmentStyles';
 
 const PAYOUT_CHOICES = [

@@ -1,5 +1,5 @@
 import { StyleSheet } from 'react-native';
-import type { Palette } from '../../../styles/makeStyles';
+import type { Palette } from '../../../theme/makeStyles';
 
 export function makeInvestmentStyles(colors: Palette) {
   return StyleSheet.create({

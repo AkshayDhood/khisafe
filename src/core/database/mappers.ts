@@ -1,0 +1,276 @@
+import type {
+  Account,
+  AccountType,
+  Category,
+  CategoryKind,
+  FixedDeposit,
+  LedgerTransaction,
+  Loan,
+  LoanDirection,
+  LoanRepayment,
+  MonthlyBudget,
+  PaymentMethod,
+  RecurringFrequency,
+  RecurringTransaction,
+  TransactionType,
+} from '../../shared/types/domain';
+
+export type AccountRow = {
+  id: string;
+  name: string;
+  type: AccountType;
+  opening_balance_paise: number;
+  credit_limit_paise: number | null;
+  is_archived: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type CategoryRow = {
+  id: string;
+  name: string;
+  kind: CategoryKind;
+  icon: string;
+  color: string;
+  is_archived: number;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type TransactionRow = {
+  id: string;
+  type: TransactionType;
+  amount_paise: number;
+  category_id: string | null;
+  account_id: string | null;
+  counterparty_account_id: string | null;
+  payment_method: PaymentMethod | null;
+  local_date: string;
+  local_time?: string | null;
+  transaction_datetime?: string | null;
+  note: string | null;
+  merchant: string | null;
+  loan_id: string | null;
+  linked_transaction_id: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type LoanRow = {
+  id: string;
+  direction: LoanDirection;
+  person_name: string;
+  principal_paise: number;
+  local_date: string;
+  due_date: string | null;
+  account_id: string;
+  notes: string | null;
+  is_settled?: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type LoanRepaymentRow = {
+  id: string;
+  loan_id: string;
+  amount_paise: number;
+  local_date: string;
+  account_id: string;
+  note: string | null;
+  transaction_id: string;
+  created_at: string;
+};
+
+export type FixedDepositRow = {
+  id: string;
+  bank_name: string;
+  principal_paise: number;
+  interest_rate: number;
+  start_date: string;
+  tenure_years: number;
+  tenure_months: number;
+  tenure_days: number;
+  maturity_date: string;
+  payout_type: FixedDeposit['payoutType'];
+  compounding_frequency: FixedDeposit['compoundingFrequency'];
+  closure_date?: string | null;
+  closure_interest_rate?: number | null;
+  closure_penalty_paise?: number | null;
+  closure_actual_amount_paise?: number | null;
+  closure_estimated_amount_paise?: number | null;
+  closure_accrued_interest_paise?: number | null;
+  closure_paid_interest_paise?: number | null;
+  closure_notes?: string | null;
+  reinvested_to_id?: string | null;
+  reinvested_from_id?: string | null;
+  reinvested_amount_paise?: number | null;
+  retained_proceeds_paise?: number | null;
+  notes?: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type BudgetRow = {
+  id: string;
+  category_id: string;
+  year_month: string;
+  amount_paise: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type RecurringRow = {
+  id: string;
+  type: 'income' | 'expense';
+  amount_paise: number;
+  category_id: string;
+  account_id: string;
+  payment_method: PaymentMethod | null;
+  frequency: RecurringFrequency;
+  next_due_date: string;
+  notes: string | null;
+  is_active: number;
+  last_notified_date: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export function mapAccount(row: AccountRow): Account {
+  return {
+    id: row.id,
+    name: row.name,
+    type: row.type,
+    openingBalancePaise: row.opening_balance_paise,
+    creditLimitPaise: row.credit_limit_paise,
+    isArchived: Boolean(row.is_archived),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function mapCategory(row: CategoryRow): Category {
+  return {
+    id: row.id,
+    name: row.name,
+    kind: row.kind,
+    icon: row.icon,
+    color: row.color,
+    isArchived: Boolean(row.is_archived),
+    sortOrder: row.sort_order,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function mapTransaction(row: TransactionRow): LedgerTransaction {
+  return {
+    id: row.id,
+    type: row.type,
+    amountPaise: row.amount_paise,
+    categoryId: row.category_id,
+    accountId: row.account_id,
+    counterpartyAccountId: row.counterparty_account_id,
+    paymentMethod: row.payment_method,
+    localDate: row.local_date,
+    localTime: row.local_time ?? null,
+    transactionDatetime: row.transaction_datetime ?? null,
+    note: row.note,
+    merchant: row.merchant,
+    loanId: row.loan_id,
+    linkedTransactionId: row.linked_transaction_id,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function mapLoan(row: LoanRow): Loan {
+  return {
+    id: row.id,
+    direction: row.direction,
+    personName: row.person_name,
+    principalPaise: row.principal_paise,
+    localDate: row.local_date,
+    dueDate: row.due_date,
+    accountId: row.account_id,
+    notes: row.notes,
+    isSettled: Boolean(row.is_settled),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function mapRepayment(row: LoanRepaymentRow): LoanRepayment {
+  return {
+    id: row.id,
+    loanId: row.loan_id,
+    amountPaise: row.amount_paise,
+    localDate: row.local_date,
+    accountId: row.account_id,
+    note: row.note,
+    transactionId: row.transaction_id,
+    createdAt: row.created_at,
+  };
+}
+
+export function mapFixedDeposit(row: FixedDepositRow): FixedDeposit {
+  return {
+    id: row.id,
+    bankName: row.bank_name,
+    principalPaise: row.principal_paise,
+    interestRate: row.interest_rate,
+    startDate: row.start_date,
+    tenure: {
+      years: row.tenure_years,
+      months: row.tenure_months,
+      days: row.tenure_days,
+    },
+    maturityDate: row.maturity_date,
+    payoutType: row.payout_type,
+    compoundingFrequency: row.compounding_frequency,
+    closureDate: row.closure_date ?? null,
+    closureInterestRate: row.closure_interest_rate ?? null,
+    closurePenaltyPaise: row.closure_penalty_paise ?? null,
+    closureActualAmountPaise: row.closure_actual_amount_paise ?? null,
+    closureEstimatedAmountPaise: row.closure_estimated_amount_paise ?? null,
+    closureAccruedInterestPaise: row.closure_accrued_interest_paise ?? null,
+    closurePaidInterestPaise: row.closure_paid_interest_paise ?? null,
+    closureNotes: row.closure_notes ?? null,
+    reinvestedToId: row.reinvested_to_id ?? null,
+    reinvestedFromId: row.reinvested_from_id ?? null,
+    reinvestedAmountPaise: row.reinvested_amount_paise ?? null,
+    retainedProceedsPaise: row.retained_proceeds_paise ?? null,
+    notes: row.notes ?? null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function mapBudget(row: BudgetRow): MonthlyBudget {
+  return {
+    id: row.id,
+    categoryId: row.category_id,
+    yearMonth: row.year_month,
+    amountPaise: row.amount_paise,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function mapRecurring(row: RecurringRow): RecurringTransaction {
+  return {
+    id: row.id,
+    type: row.type,
+    amountPaise: row.amount_paise,
+    categoryId: row.category_id,
+    accountId: row.account_id,
+    paymentMethod: row.payment_method,
+    frequency: row.frequency,
+    nextDueDate: row.next_due_date,
+    notes: row.notes,
+    isActive: Boolean(row.is_active),
+    lastNotifiedDate: row.last_notified_date,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}

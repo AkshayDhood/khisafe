@@ -1,6 +1,6 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Pressable, Text, useColorScheme } from 'react-native';
-import { DARK, LIGHT, makeStyles } from '../../../styles/makeStyles';
+import { DARK, LIGHT, makeStyles } from '../../../theme/makeStyles';
 
 export default function TabButton({
   label,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { createId } from '../domain/ids';
+import { createId } from '../src/shared/utils/ids';
 
 describe('createId', () => {
   it('returns a UUIDv4', () => {

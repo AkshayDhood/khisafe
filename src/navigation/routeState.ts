@@ -1,4 +1,4 @@
-import type { AppTab } from '../core/appTypes';
+import type { AppTab } from '../shared/types/appTypes';
 
 export type AppRouteState = {
   showTransactions: boolean;

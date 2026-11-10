@@ -1,6 +1,6 @@
 import type React from 'react';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import type { TransactionType } from '../../domain/types';
+import type { TransactionType } from './types/domain';
 
 export function labelForType(type: TransactionType): string {
   const labels: Record<TransactionType, string> = {

@@ -1,5 +1,5 @@
 import { Text, View, useColorScheme } from 'react-native';
-import { DARK, LIGHT, makeStyles } from '../../../styles/makeStyles';
+import { DARK, LIGHT, makeStyles } from '../../../theme/makeStyles';
 
 export default function EmptyState({ title, body }: { title: string; body: string }) {
   const styles = makeStyles(useColorScheme() === 'dark' ? DARK : LIGHT);

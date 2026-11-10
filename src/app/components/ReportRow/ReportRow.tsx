@@ -1,5 +1,5 @@
 import { Text, View } from 'react-native';
-import { makeStyles } from '../../../styles/makeStyles';
+import { makeStyles } from '../../../theme/makeStyles';
 import MoneyAmount from '../MoneyAmount/MoneyAmount';
 
 export default function ReportRow({

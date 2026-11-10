@@ -11,9 +11,9 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import type { Choice, FormField, FormRequest } from '../../../core/appTypes';
-import type { Palette } from '../../../styles/makeStyles';
-import { makeStyles } from '../../../styles/makeStyles';
+import type { Choice, FormField, FormRequest } from '../../../shared/types/appTypes';
+import type { Palette } from '../../../theme/makeStyles';
+import { makeStyles } from '../../../theme/makeStyles';
 import Button from '../Button/Button';
 import CalendarDateField from '../CalendarDateField/CalendarDateField';
 import Chip from '../Chip/Chip';

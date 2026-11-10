@@ -1,5 +1,5 @@
 import { View } from 'react-native';
-import { makeStyles } from '../../../styles/makeStyles';
+import { makeStyles } from '../../../theme/makeStyles';
 
 export default function Card({
   children,

@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from '@jest/globals';
-import { createSqlJsClient } from '../database/sqljs';
-import type { DbClient, SqlValue } from '../database/adapter';
-import { migrate } from '../database/migrate';
-import { seedIfEmpty } from '../database/seed';
+import { createSqlJsClient } from '../src/core/database/sqljs';
+import type { DbClient, SqlValue } from '../src/core/database/adapter';
+import { migrate } from '../src/core/database/migrate';
+import { seedIfEmpty } from '../src/core/database/seed';
 import {
   addRepayment,
   clearFinancialData,
@@ -27,16 +27,16 @@ import {
   setLoanSettled,
   listRepayments,
   loanStatus,
-} from '../database/repositories';
-import { parseRupeeInput } from '../domain/money';
+} from '../src/core/database/repositories';
+import { parseRupeeInput } from '../src/shared/utils/money';
 import {
   calculatePercentage,
   monthlyBudgetFormValues,
   monthlyBudgetPreview,
   shouldShowOverallBudget,
-} from '../domain/budgetPresentation';
-import { isSqliteBusyError, withSqliteBusyRetry } from '../database/sqliteBusy';
-import { shouldShowLoadingFeedback } from '../domain/loadingState';
+} from '../src/features/budgets/helpers/budgetPresentation';
+import { isSqliteBusyError, withSqliteBusyRetry } from '../src/core/database/sqliteBusy';
+import { shouldShowLoadingFeedback } from '../src/shared/utils/loadingState';
 import {
   createPendingSmsRefreshCoordinator,
   pendingSmsReviewCount,
@@ -44,24 +44,24 @@ import {
   resolvePendingSmsReviewTarget,
   shouldBlockForLoading,
   subscribePendingSmsChanges,
-} from '../domain/smsReviewNavigation';
-import { createResettableInitializer } from '../database/resettableInitializer';
+} from '../src/features/sms-import/utils/smsReviewNavigation';
+import { createResettableInitializer } from '../src/core/database/resettableInitializer';
 import {
   buildLoanDueSchedules,
   parseReminderTime,
   shouldScheduleLoanDueReminder,
-} from '../domain/loanDueReminders';
-import { getTransactionDefaults } from '../domain/transactionDefaults';
-import { addDays, toLocalDateString, yearMonthOf } from '../domain/dates';
-import { requireNotFutureTransactionDate, ValidationError } from '../domain/validation';
-import type { Account, Category, LedgerTransaction, Loan } from '../domain/types';
-import { parseBankSms } from '../services/smsParser';
-import { withSerializedSqliteTransaction } from '../database/sqliteTransaction';
+} from '../src/features/loans/services/loanDueReminders';
+import { getTransactionDefaults } from '../src/features/transactions/utils/transactionDefaults';
+import { addDays, toLocalDateString, yearMonthOf } from '../src/shared/utils/dates';
+import { requireNotFutureTransactionDate, ValidationError } from '../src/shared/utils/validation';
+import type { Account, Category, LedgerTransaction, Loan } from '../src/shared/types/domain';
+import { parseBankSms } from '../src/features/sms-import/services/smsParser';
+import { withSerializedSqliteTransaction } from '../src/core/database/sqliteTransaction';
 import {
   validateLoanSettlementForm,
   validateRepaymentForm,
   validateTransactionForm,
-} from '../domain/formValidation';
+} from '../src/features/transactions/validation/formValidation';
 import { smsFailureMessage, smsStatusMessage } from '../src/shared/presentation';
 
 describe('requested app improvements', () => {

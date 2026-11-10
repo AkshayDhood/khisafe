@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from '@jest/globals';
-import { createSqlJsClient } from '../database/sqljs';
-import type { DbClient } from '../database/adapter';
+import { createSqlJsClient } from '../src/core/database/sqljs';
+import type { DbClient } from '../src/core/database/adapter';
 import {
   createFixedDeposit,
   closeFixedDepositEarly,
@@ -8,8 +8,8 @@ import {
   getFixedDeposit,
   listFixedDeposits,
   updateFixedDeposit,
-} from '../database/repositories/fixedDeposits';
-import { migrate } from '../database/migrate';
+} from '../src/core/database/repositories/fixedDeposits';
+import { migrate } from '../src/core/database/migrate';
 import {
   createLoan,
   createTransaction,
@@ -18,24 +18,24 @@ import {
   listLoans,
   listTransactions,
   reinvestFixedDeposit,
-} from '../database/repositories';
+} from '../src/core/database/repositories';
 import {
   calculateFixedDeposit,
   calculateFixedDepositForeclosure,
   calculateMaturityDate,
   summarizeFixedDeposits,
   validateFixedDeposit,
-} from '../domain/fixedDeposits';
-import { computeAccountBalance, incomeExpenseTotals } from '../domain/accounting';
-import { toLocalDateString } from '../domain/dates';
+} from '../src/features/investments/services/fixedDeposits';
+import { computeAccountBalance, incomeExpenseTotals } from '../src/features/home/services/accounting';
+import { toLocalDateString } from '../src/shared/utils/dates';
 import type {
   FixedDeposit,
   FixedDepositForeclosureInput,
   FixedDepositInput,
-} from '../domain/types';
+} from '../src/shared/types/domain';
 import { getAppRouteState } from '../src/navigation/routeState';
-import { seedIfEmpty } from '../database/seed';
-import { createBackup, parseAndValidateBackup, restoreBackup } from '../services/backup';
+import { seedIfEmpty } from '../src/core/database/seed';
+import { createBackup, parseAndValidateBackup, restoreBackup } from '../src/services/backup/backup';
 
 const baseInput: FixedDepositInput = {
   bankName: 'Example Bank',

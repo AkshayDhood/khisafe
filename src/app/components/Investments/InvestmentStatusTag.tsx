@@ -1,5 +1,5 @@
 import { Text, View } from 'react-native';
-import type { Palette } from '../../../styles/makeStyles';
+import type { Palette } from '../../../theme/makeStyles';
 import { makeInvestmentStyles } from './investmentStyles';
 
 export default function InvestmentStatusTag({

@@ -8,8 +8,8 @@ import {
   type StyleProp,
   type TextStyle,
 } from 'react-native';
-import { DARK, LIGHT, makeStyles } from '../../../styles/makeStyles';
-import { formatPaise, formatPaiseCompact } from '../../../../domain/format';
+import { DARK, LIGHT, makeStyles } from '../../../theme/makeStyles';
+import { formatPaise, formatPaiseCompact } from '../../../shared/utils/format';
 
 export default function MoneyAmount({
   amountPaise,

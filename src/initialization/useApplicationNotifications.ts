@@ -1,9 +1,9 @@
 import { useEffect } from 'react';
 
-import { getDatabase as openDatabase } from '../../database/expoClient';
-import { syncLoanDueNotifications } from '../../services/loanDueNotifications';
-import { syncRecurringNotifications } from '../../services/recurringNotifications';
-import type { PaisaSnapshot } from '../core/appTypes';
+import { getDatabase as openDatabase } from '../core/database/expoClient';
+import { syncLoanDueNotifications } from '../core/notifications/loanDueNotifications';
+import { syncRecurringNotifications } from '../core/notifications/recurringNotifications';
+import type { PaisaSnapshot } from '../shared/types/appTypes';
 
 export function useApplicationNotifications(
   snapshot: PaisaSnapshot | null,

@@ -1,7 +1,7 @@
 import { Text, View } from 'react-native';
-import { calculatePercentage } from '../../../../domain/budgetPresentation';
-import type { Palette } from '../../../styles/makeStyles';
-import { makeStyles } from '../../../styles/makeStyles';
+import { calculatePercentage } from '../../../features/budgets/helpers/budgetPresentation';
+import type { Palette } from '../../../theme/makeStyles';
+import { makeStyles } from '../../../theme/makeStyles';
 import MoneyAmount from '../MoneyAmount/MoneyAmount';
 
 export default function OverallBudgetRow({

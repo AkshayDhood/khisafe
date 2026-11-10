@@ -1,23 +1,23 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useMemo, useState } from 'react';
 import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
-import { formatDisplayDate, toLocalDateString } from '../../../../domain/dates';
+import { formatDisplayDate, toLocalDateString } from '../../../shared/utils/dates';
 import {
   calculateFixedDeposit,
   calculateMaturityDate,
   summarizeFixedDeposits,
-} from '../../../../domain/fixedDeposits';
-import { formatPaise } from '../../../../domain/format';
+} from '../../../features/investments/services/fixedDeposits';
+import { formatPaise } from '../../../shared/utils/format';
 import type {
   FixedDeposit,
   FixedDepositForeclosureInput,
   FixedDepositInput,
-} from '../../../../domain/types';
+} from '../../../shared/types/domain';
 import Button from '../Button/Button';
 import Card from '../Card/Card';
 import SectionHeading from '../SectionHeading/SectionHeading';
-import type { Palette } from '../../../styles/makeStyles';
-import { makeStyles } from '../../../styles/makeStyles';
+import type { Palette } from '../../../theme/makeStyles';
+import { makeStyles } from '../../../theme/makeStyles';
 import FixedDepositDetails from './FixedDepositDetails';
 import FixedDepositForeclosureForm from './FixedDepositForeclosureForm';
 import FixedDepositForm from './FixedDepositForm';

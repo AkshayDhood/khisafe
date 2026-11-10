@@ -1,6 +1,6 @@
 import { Pressable, Text } from 'react-native';
-import type { Palette } from '../../../styles/makeStyles';
-import { makeStyles } from '../../../styles/makeStyles';
+import type { Palette } from '../../../theme/makeStyles';
+import { makeStyles } from '../../../theme/makeStyles';
 
 export default function Button({
   label,

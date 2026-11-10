@@ -1,5 +1,5 @@
 import { Pressable, Text } from 'react-native';
-import { makeStyles } from '../../../styles/makeStyles';
+import { makeStyles } from '../../../theme/makeStyles';
 
 export default function Chip({
   label,

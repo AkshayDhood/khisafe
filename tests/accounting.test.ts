@@ -7,11 +7,11 @@ import {
   loanOutstanding,
   repaymentsWithRemainingBalance,
   monthlyBalance,
-} from '../domain/accounting';
-import { createSqlJsClient } from '../database/sqljs';
-import type { DbClient } from '../database/adapter';
-import { migrate } from '../database/migrate';
-import { seedIfEmpty } from '../database/seed';
+} from '../src/features/home/services/accounting';
+import { createSqlJsClient } from '../src/core/database/sqljs';
+import type { DbClient } from '../src/core/database/adapter';
+import { migrate } from '../src/core/database/migrate';
+import { seedIfEmpty } from '../src/core/database/seed';
 import {
   addRepayment,
   createLoan,
@@ -29,9 +29,9 @@ import {
   updateTransaction,
   upsertBudget,
   upsertOverallMonthlyBudget,
-} from '../database/repositories';
-import { parseRupeeInput } from '../domain/money';
-import { ValidationError } from '../domain/validation';
+} from '../src/core/database/repositories';
+import { parseRupeeInput } from '../src/shared/utils/money';
+import { ValidationError } from '../src/shared/utils/validation';
 
 describe('financial accounting', () => {
   let db: DbClient;

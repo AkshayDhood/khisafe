@@ -57,10 +57,10 @@ import {
   updateTransaction,
   updateFixedDeposit,
   reinvestFixedDeposit,
-} from '../../database/repositories';
-import type { DbClient } from '../../database/adapter';
-import { getDatabase as openDatabase } from '../../database/expoClient';
-import { isSqliteBusyError } from '../../database/sqliteBusy';
+} from '../core/database/repositories';
+import type { DbClient } from '../core/database/adapter';
+import { getDatabase as openDatabase } from '../core/database/expoClient';
+import { isSqliteBusyError } from '../core/database/sqliteBusy';
 import {
   budgetProgress,
   categoryExpenseTotals,
@@ -73,7 +73,7 @@ import {
   paymentMethodBreakdown,
   remainingRefundable,
   repaymentsWithRemainingBalance,
-} from '../../domain/accounting';
+} from '../features/home/services/accounting';
 import {
   endOfIsoWeek,
   endOfMonth,
@@ -87,26 +87,26 @@ import {
   startOfYear,
   toLocalDateString,
   yearMonthOf,
-} from '../../domain/dates';
-import { formatPaise } from '../../domain/format';
+} from '../shared/utils/dates';
+import { formatPaise } from '../shared/utils/format';
 import {
   transactionDisplaySign,
   type TransactionKindFilter,
-} from '../../domain/transactionFilters';
-import { ICON_IDS } from '../../domain/icons';
-import { parseRupeeInput, paiseToRupeeInput } from '../../domain/money';
+} from '../features/transactions/utils/transactionFilters';
+import { ICON_IDS } from '../shared/utils/icons';
+import { parseRupeeInput, paiseToRupeeInput } from '../shared/utils/money';
 import {
   monthlyBudgetFormValues,
   monthlyBudgetPreview,
   shouldShowOverallBudget,
-} from '../../domain/budgetPresentation';
+} from '../features/budgets/helpers/budgetPresentation';
 import {
   pendingSmsReviewCount,
   resolvePendingSmsReviewTarget,
   shouldBlockForLoading,
-} from '../../domain/smsReviewNavigation';
-import { getTransactionDefaults } from '../../domain/transactionDefaults';
-import { suggestCreditCardAccountId, suggestSmsAccountId } from '../../domain/smsAccountSuggestion';
+} from '../features/sms-import/utils/smsReviewNavigation';
+import { getTransactionDefaults } from '../features/transactions/utils/transactionDefaults';
+import { suggestCreditCardAccountId, suggestSmsAccountId } from '../features/sms-import/services/smsAccountSuggestion';
 import type {
   Account,
   AccountType,
@@ -122,28 +122,28 @@ import type {
   RecurringTransaction,
   ThemeMode,
   TransactionType,
-} from '../../domain/types';
+} from '../shared/types/domain';
 import type {
   ConfirmPendingSmsInput,
   PendingSmsTransaction,
   SmsTransactionType,
-} from '../../database/repositories/smsReview';
-import { setBiometricLockEnabled } from '../../services/biometric';
-import { createBackup, parseAndValidateBackup, restoreBackup } from '../../services/backup';
-import { exportTransactionsCsv } from '../../services/csv';
-import { requestRecurringReminderPermission } from '../../services/recurringNotifications';
-import { requestLoanDueNotificationPermission } from '../../services/loanDueNotifications';
-import { requireNotFutureTransactionDate, ValidationError } from '../../domain/validation';
+} from '../core/database/repositories/smsReview';
+import { setBiometricLockEnabled } from '../core/security/biometric';
+import { createBackup, parseAndValidateBackup, restoreBackup } from '../services/backup/backup';
+import { exportTransactionsCsv } from '../services/export/csv';
+import { requestRecurringReminderPermission } from '../core/notifications/recurringNotifications';
+import { requestLoanDueNotificationPermission } from '../core/notifications/loanDueNotifications';
+import { requireNotFutureTransactionDate, ValidationError } from '../shared/utils/validation';
 import {
   transactionFormOptionsFromFields,
   validateLoanSettlementForm,
   validateAdditionalLoanAmountForm,
   validateRepaymentForm,
   validateTransactionForm,
-} from '../../domain/formValidation';
-import type { Choice, FormField, FormRequest } from '../core/appTypes';
-import { usePaisaSnapshot } from '../hooks/usePaisaSnapshot';
-import { useBiometricLock } from '../hooks/useBiometricLock';
+} from '../features/transactions/validation/formValidation';
+import type { Choice, FormField, FormRequest } from '../shared/types/appTypes';
+import { usePaisaSnapshot } from '../features/home/hooks/usePaisaSnapshot';
+import { useBiometricLock } from '../core/security/hooks/useBiometricLock';
 import {
   iconForCategory,
   labelForType,
@@ -153,8 +153,8 @@ import {
 } from '../shared/presentation';
 import { getAppRouteState } from '../navigation/routeState';
 import { useApplicationNotifications } from '../initialization/useApplicationNotifications';
-import { useFilteredTransactions } from '../hooks/useFilteredTransactions';
-import { DARK, LIGHT, makeStyles } from '../styles/makeStyles';
+import { useFilteredTransactions } from '../features/transactions/hooks/useFilteredTransactions';
+import { DARK, LIGHT, makeStyles } from '../theme/makeStyles';
 import Button from './components/Button/Button';
 import Card from './components/Card/Card';
 import CalendarDateField from './components/CalendarDateField/CalendarDateField';

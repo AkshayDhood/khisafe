@@ -1,10 +1,10 @@
 import { describe, expect, it } from '@jest/globals';
-import type { LedgerTransaction } from '../domain/types';
+import type { LedgerTransaction } from '../src/shared/types/domain';
 import {
   currentMonthRange,
   filterTransactions,
   transactionDisplaySign,
-} from '../domain/transactionFilters';
+} from '../src/features/transactions/utils/transactionFilters';
 
 const transactions: LedgerTransaction[] = [
   {

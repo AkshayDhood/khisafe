@@ -8,7 +8,7 @@ import {
   parseLocalTime12,
   safeLocalDate,
   transactionDatetime,
-} from '../domain/dates';
+} from '../src/shared/utils/dates';
 
 describe('transaction date input', () => {
   it('centralizes future local-date checks without timezone conversion', () => {

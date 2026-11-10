@@ -1,5 +1,5 @@
 import { Text, View, useColorScheme } from 'react-native';
-import { DARK, LIGHT, makeStyles } from '../../../styles/makeStyles';
+import { DARK, LIGHT, makeStyles } from '../../../theme/makeStyles';
 import MoneyAmount from '../MoneyAmount/MoneyAmount';
 
 export default function SummaryItem({

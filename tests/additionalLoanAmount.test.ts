@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from '@jest/globals';
-import { createSqlJsClient } from '../database/sqljs';
-import type { DbClient } from '../database/adapter';
-import { migrate } from '../database/migrate';
-import { seedIfEmpty } from '../database/seed';
+import { createSqlJsClient } from '../src/core/database/sqljs';
+import type { DbClient } from '../src/core/database/adapter';
+import { migrate } from '../src/core/database/migrate';
+import { seedIfEmpty } from '../src/core/database/seed';
 import {
   addLoanAmount,
   addRepayment,
@@ -11,12 +11,12 @@ import {
   listLoans,
   listRepayments,
   listTransactions,
-} from '../database/repositories';
-import { computeAccountBalance, loanOutstanding, loanTotals } from '../domain/accounting';
-import { addDays, toLocalDateString } from '../domain/dates';
-import { parseRupeeInput } from '../domain/money';
-import { ValidationError } from '../domain/validation';
-import { validateAdditionalLoanAmountForm } from '../domain/formValidation';
+} from '../src/core/database/repositories';
+import { computeAccountBalance, loanOutstanding, loanTotals } from '../src/features/home/services/accounting';
+import { addDays, toLocalDateString } from '../src/shared/utils/dates';
+import { parseRupeeInput } from '../src/shared/utils/money';
+import { ValidationError } from '../src/shared/utils/validation';
+import { validateAdditionalLoanAmountForm } from '../src/features/transactions/validation/formValidation';
 
 describe('adding amounts to existing loans', () => {
   let db: DbClient;

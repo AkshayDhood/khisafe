@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it } from '@jest/globals';
-import { incomeExpenseTotals } from '../domain/accounting';
-import { parseRupeeInput } from '../domain/money';
-import { formatDisplayDate, parseDateInput } from '../domain/dates';
-import { createSqlJsClient } from '../database/sqljs';
-import type { DbClient } from '../database/adapter';
-import { migrate } from '../database/migrate';
-import { seedIfEmpty } from '../database/seed';
+import { incomeExpenseTotals } from '../src/features/home/services/accounting';
+import { parseRupeeInput } from '../src/shared/utils/money';
+import { formatDisplayDate, parseDateInput } from '../src/shared/utils/dates';
+import { createSqlJsClient } from '../src/core/database/sqljs';
+import type { DbClient } from '../src/core/database/adapter';
+import { migrate } from '../src/core/database/migrate';
+import { seedIfEmpty } from '../src/core/database/seed';
 import {
   confirmPendingSmsTransaction,
   deletePendingSmsTransaction,
@@ -13,24 +13,24 @@ import {
   storeParsedSmsTransaction,
   updatePendingSmsTransaction,
   type ParsedSmsTransaction,
-} from '../database/repositories/smsReview';
-import { setSmsDetectionEnabled, getAppSettings } from '../database/repositories/settings';
+} from '../src/core/database/repositories/smsReview';
+import { setSmsDetectionEnabled, getAppSettings } from '../src/core/database/repositories/settings';
 import {
   createTransaction,
   listTransactions,
   updateTransaction,
-} from '../database/repositories/transactions';
-import { listAccounts } from '../database/repositories/accounts';
-import { listCategories } from '../database/repositories/categories';
-import { ValidationError } from '../domain/validation';
-import { createBackup, restoreBackup } from '../services/backup';
-import { MIGRATION_001 } from '../database/migrations/001_initial';
-import { MIGRATION_004 } from '../database/migrations/004_sms_review';
-import { detectSmsPaymentMethod, suggestSmsAccountId } from '../domain/smsAccountSuggestion';
-import { serializeSqliteWrite } from '../database/sqliteBusy';
-import { withSerializedSqliteTransaction } from '../database/sqliteTransaction';
-import { parseBankSms } from '../services/smsParser';
-import { onDataChanged } from '../database/notify';
+} from '../src/core/database/repositories/transactions';
+import { listAccounts } from '../src/core/database/repositories/accounts';
+import { listCategories } from '../src/core/database/repositories/categories';
+import { ValidationError } from '../src/shared/utils/validation';
+import { createBackup, restoreBackup } from '../src/services/backup/backup';
+import { MIGRATION_001 } from '../src/core/database/migrations/001_initial';
+import { MIGRATION_004 } from '../src/core/database/migrations/004_sms_review';
+import { detectSmsPaymentMethod, suggestSmsAccountId } from '../src/features/sms-import/services/smsAccountSuggestion';
+import { serializeSqliteWrite } from '../src/core/database/sqliteBusy';
+import { withSerializedSqliteTransaction } from '../src/core/database/sqliteTransaction';
+import { parseBankSms } from '../src/features/sms-import/services/smsParser';
+import { onDataChanged } from '../src/core/database/notify';
 
 describe('local SMS transaction review', () => {
   let db: DbClient;

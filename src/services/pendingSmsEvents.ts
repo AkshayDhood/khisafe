@@ -2,7 +2,7 @@ import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
 import {
   subscribePendingSmsChanges,
   type PendingSmsRefreshSubscription,
-} from '../../domain/smsReviewNavigation';
+} from '../features/sms-import/utils/smsReviewNavigation';
 
 export function subscribeToPendingSmsChanges(listener: () => void): PendingSmsRefreshSubscription {
   if (Platform.OS !== 'android') return { remove: () => undefined };

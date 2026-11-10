@@ -1,16 +1,16 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Pressable, ScrollView, Text, View } from 'react-native';
-import { formatDisplayDate } from '../../../../domain/dates';
+import { formatDisplayDate } from '../../../shared/utils/dates';
 import {
   calculateFixedDeposit,
   type FixedDepositCalculation,
-} from '../../../../domain/fixedDeposits';
-import { formatPaise } from '../../../../domain/format';
-import type { FixedDeposit } from '../../../../domain/types';
+} from '../../../features/investments/services/fixedDeposits';
+import { formatPaise } from '../../../shared/utils/format';
+import type { FixedDeposit } from '../../../shared/types/domain';
 import Button from '../Button/Button';
 import Card from '../Card/Card';
-import type { Palette } from '../../../styles/makeStyles';
-import { makeStyles } from '../../../styles/makeStyles';
+import type { Palette } from '../../../theme/makeStyles';
+import { makeStyles } from '../../../theme/makeStyles';
 import { makeInvestmentStyles } from './investmentStyles';
 import InvestmentStatusTag from './InvestmentStatusTag';
 
