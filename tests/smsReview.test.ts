@@ -26,7 +26,10 @@ import { ValidationError } from '../src/shared/utils/validation';
 import { createBackup, restoreBackup } from '../src/services/backup/backup';
 import { MIGRATION_001 } from '../src/core/database/migrations/001_initial';
 import { MIGRATION_004 } from '../src/core/database/migrations/004_sms_review';
-import { detectSmsPaymentMethod, suggestSmsAccountId } from '../src/features/sms-import/services/smsAccountSuggestion';
+import {
+  detectSmsPaymentMethod,
+  suggestSmsAccountId,
+} from '../src/features/sms-import/services/smsAccountSuggestion';
 import { serializeSqliteWrite } from '../src/core/database/sqliteBusy';
 import { withSerializedSqliteTransaction } from '../src/core/database/sqliteTransaction';
 import { parseBankSms } from '../src/features/sms-import/services/smsParser';
@@ -941,6 +944,97 @@ describe('local SMS transaction review', () => {
         ['replay-transaction'],
       ),
     ).toEqual({ transaction_datetime: '2026-10-12T08:15:30' });
+  });
+
+  it('preserves migration data and permits recovery when the SMS migration staging name is occupied', async () => {
+    await db.run(
+      `INSERT INTO pending_sms_transactions (
+      id, fingerprint, suggested_type, amount_paise, local_date, confidence, status, created_at, updated_at
+    ) VALUES ('recovery-pending', 'recovery-fingerprint', 'income', 4500, '2026-10-12', 80, 'pending', 'old', 'old')`,
+    );
+
+    await db.exec('CREATE TABLE pending_sms_transactions_v7 (marker TEXT NOT NULL)');
+    await db.run('INSERT INTO pending_sms_transactions_v7 (marker) VALUES (?)', ['preserve-me']);
+    await db.run('DELETE FROM schema_migrations WHERE version = 7');
+
+    // Recovery must fail safely when the staging table name is occupied.
+    await expect(migrate(db)).rejects.toThrow();
+
+    expect(
+      await db.get<{ id: string }>('SELECT id FROM pending_sms_transactions WHERE id = ?', [
+        'recovery-pending',
+      ]),
+    ).toEqual({ id: 'recovery-pending' });
+
+    expect(
+      await db.get<{ marker: string }>('SELECT marker FROM pending_sms_transactions_v7'),
+    ).toEqual({ marker: 'preserve-me' });
+
+    expect(
+      await db.get<{ version: number }>('SELECT version FROM schema_migrations WHERE version = 7'),
+    ).toBeUndefined();
+
+    // Remove the staging-table conflict.
+    await db.exec('DROP TABLE pending_sms_transactions_v7');
+
+    // Remove the original index so we can simulate an index-name conflict.
+    await db.exec('DROP INDEX idx_pending_sms_status_date');
+
+    await db.exec('CREATE TABLE migration_index_conflict (marker TEXT NOT NULL)');
+
+    // Deliberately occupy the exact index name expected by migration 7.
+    await db.exec('CREATE INDEX idx_pending_sms_status_date ON migration_index_conflict(marker)');
+
+    // Migration must reject the conflicting index without losing data.
+    await expect(migrate(db)).rejects.toThrow();
+
+    expect(
+      await db.get<{ id: string }>('SELECT id FROM pending_sms_transactions WHERE id = ?', [
+        'recovery-pending',
+      ]),
+    ).toEqual({ id: 'recovery-pending' });
+
+    expect(
+      await db.get<{ name: string; tbl_name: string }>(
+        "SELECT name, tbl_name FROM sqlite_master WHERE type = 'index' AND name = ?",
+        ['idx_pending_sms_status_date'],
+      ),
+    ).toEqual({
+      name: 'idx_pending_sms_status_date',
+      tbl_name: 'migration_index_conflict',
+    });
+
+    expect(
+      await db.get<{ version: number }>('SELECT version FROM schema_migrations WHERE version = 7'),
+    ).toBeUndefined();
+
+    // Remove the artificial conflict and retry migration.
+    await db.exec('DROP INDEX idx_pending_sms_status_date');
+    await db.exec('DROP TABLE migration_index_conflict');
+
+    await migrate(db);
+
+    // Verify original pending data survives successful recovery.
+    expect(
+      await db.get<{ id: string }>('SELECT id FROM pending_sms_transactions WHERE id = ?', [
+        'recovery-pending',
+      ]),
+    ).toEqual({ id: 'recovery-pending' });
+
+    expect(
+      await db.get<{ version: number }>('SELECT version FROM schema_migrations WHERE version = 7'),
+    ).toEqual({ version: 7 });
+
+    // Verify the correct index was recreated on the correct table.
+    expect(
+      await db.get<{ name: string; tbl_name: string }>(
+        "SELECT name, tbl_name FROM sqlite_master WHERE type = 'index' AND name = ?",
+        ['idx_pending_sms_status_date'],
+      ),
+    ).toEqual({
+      name: 'idx_pending_sms_status_date',
+      tbl_name: 'pending_sms_transactions',
+    });
   });
 
   it('preserves transaction times through backup and restore', async () => {

@@ -1,6 +1,4 @@
 export const MIGRATION_007 = `
-DROP TABLE IF EXISTS pending_sms_transactions_v7;
-
 CREATE TABLE pending_sms_transactions_v7 (
   id TEXT PRIMARY KEY NOT NULL,
   fingerprint TEXT NOT NULL UNIQUE,
