@@ -34,6 +34,13 @@ export function useFilteredTransactions(
     () => new Map(accounts.map((account) => [account.id, account])),
     [accounts],
   );
+  const creditCardAccountIds = useMemo(
+    () =>
+      accounts
+        .filter((account) => account.type === 'credit_card' && !account.isArchived)
+        .map((account) => account.id),
+    [accounts],
+  );
 
   return useMemo(() => {
     if (!transactions) return [];
@@ -54,6 +61,7 @@ export function useFilteredTransactions(
       search: '',
       minimumPaise: parseBoundary(state.minimumAmount),
       maximumPaise: parseBoundary(state.maximumAmount),
+      creditCardAccountIds,
     });
     const query = state.search.trim().toLowerCase();
     if (!query) return filtered;
@@ -69,5 +77,5 @@ export function useFilteredTransactions(
         `${item.note ?? ''} ${item.merchant ?? ''}`.toLowerCase().includes(query)
       );
     });
-  }, [accountMap, categoryMap, currentDate, state, transactions]);
+  }, [accountMap, categoryMap, creditCardAccountIds, currentDate, state, transactions]);
 }

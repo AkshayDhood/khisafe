@@ -92,6 +92,8 @@ import {
 } from '../shared/utils/dates';
 import { formatPaise } from '../shared/utils/format';
 import {
+  getInitialTransactionFilters,
+  homeTransactionRouteParams,
   transactionDisplaySign,
   type TransactionKindFilter,
 } from '../features/transactions/utils/transactionFilters';
@@ -216,7 +218,21 @@ export default function App() {
   const systemScheme = useColorScheme();
   const pathname = usePathname();
   const router = useRouter();
-  const { id: pendingSmsId } = useLocalSearchParams<{ id?: string | string[] }>();
+  const {
+    id: pendingSmsId,
+    filter: transactionRouteFilter,
+    date: transactionRouteDate,
+  } = useLocalSearchParams<{
+    id?: string | string[];
+    filter?: string | string[];
+    date?: string | string[];
+  }>();
+  const currentDate = toLocalDateString();
+  const initialTransactionFilters = getInitialTransactionFilters(
+    pathname === '/transactions' ? transactionRouteFilter : undefined,
+    pathname === '/transactions' ? transactionRouteDate : undefined,
+    currentDate,
+  );
   const {
     snapshot,
     busy,
@@ -232,12 +248,18 @@ export default function App() {
     useBiometricLock(reportBiometricError);
   const [form, setForm] = useState<FormRequest | null>(null);
   const [search, setSearch] = useState('');
-  const [transactionTypeFilter, setTransactionTypeFilter] = useState<TransactionKindFilter>('all');
-  const [transactionCategoryFilter, setTransactionCategoryFilter] = useState('all');
-  const [transactionStart, setTransactionStart] = useState(
-    formatDisplayDate(startOfMonth(toLocalDateString())),
+  const [transactionTypeFilter, setTransactionTypeFilter] = useState<TransactionKindFilter>(
+    () => initialTransactionFilters.kind,
   );
-  const [transactionEnd, setTransactionEnd] = useState(formatDisplayDate(toLocalDateString()));
+  const [transactionCategoryFilter, setTransactionCategoryFilter] = useState(
+    () => initialTransactionFilters.categoryId,
+  );
+  const [transactionStart, setTransactionStart] = useState(() =>
+    formatDisplayDate(initialTransactionFilters.start),
+  );
+  const [transactionEnd, setTransactionEnd] = useState(() =>
+    formatDisplayDate(initialTransactionFilters.end),
+  );
   const [minimumAmount, setMinimumAmount] = useState('');
   const [maximumAmount, setMaximumAmount] = useState('');
   const [showAllCategories, setShowAllCategories] = useState(false);
@@ -287,7 +309,7 @@ export default function App() {
     ) => {
       setForm({ key: Date.now(), title, fields, onSubmit, ...options });
     },
-    [],
+    [setForm],
   );
 
   const dbAction = useCallback(
@@ -572,7 +594,10 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isWidgetAddRoute, snapshot, form]);
 
-  const currentDate = toLocalDateString();
+  const navigateToTransactionPreset = (preset: 'today-spending' | 'credit-card-dues') => {
+    const params = homeTransactionRouteParams(preset, currentDate);
+    router.push({ pathname: '/transactions', params });
+  };
   const currentMonth = yearMonthOf(currentDate);
   const monthRange: DateRange = { start: startOfMonth(currentDate), end: endOfMonth(currentDate) };
   const transactions = snapshot?.transactions ?? null;
@@ -1731,6 +1756,7 @@ export default function App() {
               hideAmounts={snapshot.hideAmounts}
               icon="calendar-today"
               styles={styles}
+              onPress={() => navigateToTransactionPreset('today-spending')}
             />
             <MetricCard
               title="Credit card dues"
@@ -1738,6 +1764,7 @@ export default function App() {
               hideAmounts={snapshot.hideAmounts}
               icon="credit-card-outline"
               styles={styles}
+              onPress={() => navigateToTransactionPreset('credit-card-dues')}
             />
             <MetricCard
               title="Money lent"
@@ -3028,6 +3055,12 @@ export default function App() {
                   label="Loans"
                   selected={transactionTypeFilter === 'loans'}
                   onPress={() => setTransactionTypeFilter('loans')}
+                  styles={styles}
+                />
+                <Chip
+                  label="Credit card dues"
+                  selected={transactionTypeFilter === 'credit_card_dues'}
+                  onPress={() => setTransactionTypeFilter('credit_card_dues')}
                   styles={styles}
                 />
               </ScrollView>

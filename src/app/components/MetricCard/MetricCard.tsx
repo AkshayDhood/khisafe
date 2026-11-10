@@ -1,5 +1,5 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { Text, View, useColorScheme } from 'react-native';
+import { Pressable, Text, useColorScheme } from 'react-native';
 import { DARK, LIGHT, makeStyles } from '../../../theme/makeStyles';
 import MoneyAmount from '../MoneyAmount/MoneyAmount';
 
@@ -9,16 +9,24 @@ export default function MetricCard({
   hideAmounts,
   icon,
   styles,
+  onPress,
 }: {
   title: string;
   amountPaise: number;
   hideAmounts: boolean;
   icon: string;
   styles: ReturnType<typeof makeStyles>;
+  onPress?: () => void;
 }) {
   const colors = useColorScheme() === 'dark' ? DARK : LIGHT;
   return (
-    <View style={styles.metricCard}>
+    <Pressable
+      style={styles.metricCard}
+      onPress={onPress}
+      disabled={!onPress}
+      accessibilityRole={onPress ? 'button' : undefined}
+      accessibilityLabel={onPress ? title : undefined}
+    >
       <MaterialCommunityIcons
         style={styles.metricIcon}
         name={icon as never}
@@ -32,6 +40,6 @@ export default function MetricCard({
         compact
         style={styles.metricAmount}
       />
-    </View>
+    </Pressable>
   );
 }

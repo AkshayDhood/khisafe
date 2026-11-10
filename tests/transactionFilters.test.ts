@@ -3,6 +3,9 @@ import type { LedgerTransaction } from '../src/shared/types/domain';
 import {
   currentMonthRange,
   filterTransactions,
+  getInitialTransactionFilters,
+  homeTransactionRouteParams,
+  resolveTransactionRouteFilter,
   transactionDisplaySign,
 } from '../src/features/transactions/utils/transactionFilters';
 
@@ -83,6 +86,59 @@ const defaultOptions = {
 };
 
 describe('transaction list filtering', () => {
+  it('builds and resolves Home transaction filter navigation parameters', () => {
+    expect(homeTransactionRouteParams('today-spending', '2026-02-10')).toEqual({
+      filter: 'today-spending',
+      date: '2026-02-10',
+    });
+    expect(resolveTransactionRouteFilter('today-spending', '2026-02-10', '2026-02-10')).toEqual({
+      kind: 'expense',
+      start: '2026-02-10',
+      end: '2026-02-10',
+    });
+    expect(homeTransactionRouteParams('credit-card-dues', '2026-02-10')).toEqual({
+      filter: 'credit-card-dues',
+    });
+    expect(resolveTransactionRouteFilter('credit-card-dues', undefined, '2026-02-10')).toEqual({
+      kind: 'credit_card_dues',
+      start: '2026-02-01',
+      end: '2026-02-10',
+    });
+  });
+
+  it('initializes filters from route presets without replacing normal transaction defaults', () => {
+    expect(getInitialTransactionFilters('today-spending', '2026-02-10', '2026-02-10')).toEqual({
+      kind: 'expense',
+      start: '2026-02-10',
+      end: '2026-02-10',
+      categoryId: 'all',
+    });
+    expect(getInitialTransactionFilters('credit-card-dues', undefined, '2026-02-10')).toEqual({
+      kind: 'credit_card_dues',
+      start: '2026-02-01',
+      end: '2026-02-10',
+      categoryId: 'all',
+    });
+    expect(getInitialTransactionFilters(undefined, undefined, '2026-02-10')).toEqual({
+      kind: 'all',
+      start: '2026-02-01',
+      end: '2026-02-10',
+      categoryId: 'all',
+    });
+  });
+
+  it('applies the today-spending navigation preset to current-day expenses', () => {
+    const preset = resolveTransactionRouteFilter('today-spending', '2026-02-10', '2026-02-10')!;
+    const todayExpense = { ...transactions[0], id: 'expense-today', localDate: preset.start };
+    expect(
+      filterTransactions([todayExpense, ...transactions], {
+        ...defaultOptions,
+        kind: preset.kind,
+        dateRange: { start: preset.start, end: preset.end },
+      }).map((item) => item.id),
+    ).toEqual(['expense-today']);
+  });
+
   it('defaults the date range to the complete current month', () => {
     expect(currentMonthRange('2026-02-10')).toEqual({ start: '2026-02-01', end: '2026-02-28' });
   });
@@ -134,6 +190,54 @@ describe('transaction list filtering', () => {
         kind: 'income',
       }),
     ).toHaveLength(0);
+  });
+
+  it('filters credit card due activity through the shared transaction filter', () => {
+    const cardTransactions: LedgerTransaction[] = [
+      {
+        ...transactions[0],
+        id: 'card-expense',
+        accountId: 'card',
+        localDate: '2026-02-10',
+      },
+      {
+        ...transactions[0],
+        id: 'bank-expense',
+        accountId: 'bank',
+        localDate: '2026-02-10',
+      },
+      {
+        ...transactions[0],
+        id: 'card-payment',
+        type: 'credit_card_payment',
+        accountId: 'bank',
+        counterpartyAccountId: 'card',
+        localDate: '2026-02-10',
+      },
+      {
+        ...transactions[0],
+        id: 'card-transfer',
+        type: 'transfer',
+        accountId: 'bank',
+        counterpartyAccountId: 'card',
+        localDate: '2026-02-10',
+      },
+    ];
+
+    expect(
+      filterTransactions(cardTransactions, {
+        ...defaultOptions,
+        kind: 'credit_card_dues',
+        dateRange: { start: '2026-02-10', end: '2026-02-10' },
+        creditCardAccountIds: ['card'],
+      }).map((item) => item.id),
+    ).toEqual(['card-expense', 'card-payment', 'card-transfer']);
+    expect(
+      filterTransactions(cardTransactions, {
+        ...defaultOptions,
+        creditCardAccountIds: ['card'],
+      }),
+    ).toHaveLength(cardTransactions.length);
   });
 });
 

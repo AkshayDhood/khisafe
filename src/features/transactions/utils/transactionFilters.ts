@@ -1,7 +1,13 @@
-import { monthRangeFromYearMonth, yearMonthOf } from '../../../shared/utils/dates';
+import {
+  isLocalDateString,
+  monthRangeFromYearMonth,
+  startOfMonth,
+  yearMonthOf,
+} from '../../../shared/utils/dates';
 import type { DateRange, LedgerTransaction } from '../../../shared/types/domain';
 
-export type TransactionKindFilter = 'all' | 'expense' | 'income' | 'loans';
+export type TransactionKindFilter = 'all' | 'expense' | 'income' | 'loans' | 'credit_card_dues';
+export type HomeTransactionPreset = 'today-spending' | 'credit-card-dues';
 
 export type TransactionFilterOptions = {
   categoryId: string | null;
@@ -10,7 +16,48 @@ export type TransactionFilterOptions = {
   search: string;
   minimumPaise: number | null;
   maximumPaise: number | null;
+  creditCardAccountIds?: string[];
 };
+
+export function homeTransactionRouteParams(
+  preset: HomeTransactionPreset,
+  today: string,
+): { filter: string; date?: string } {
+  return preset === 'today-spending'
+    ? { filter: 'today-spending', date: today }
+    : { filter: 'credit-card-dues' };
+}
+
+export function resolveTransactionRouteFilter(
+  filter: string | string[] | undefined,
+  date: string | string[] | undefined,
+  today: string,
+): { kind: TransactionKindFilter; start: string; end: string } | null {
+  const selectedFilter = Array.isArray(filter) ? filter[0] : filter;
+  const selectedDate = Array.isArray(date) ? date[0] : date;
+  if (selectedFilter === 'today-spending') {
+    const filterDate =
+      selectedDate && isLocalDateString(selectedDate) && selectedDate <= today
+        ? selectedDate
+        : today;
+    return { kind: 'expense', start: filterDate, end: filterDate };
+  }
+  if (selectedFilter === 'credit-card-dues') {
+    return { kind: 'credit_card_dues', start: startOfMonth(today), end: today };
+  }
+  return null;
+}
+
+export function getInitialTransactionFilters(
+  filter: string | string[] | undefined,
+  date: string | string[] | undefined,
+  today: string,
+): { kind: TransactionKindFilter; start: string; end: string; categoryId: string } {
+  const preset = resolveTransactionRouteFilter(filter, date, today);
+  return preset
+    ? { ...preset, categoryId: 'all' }
+    : { kind: 'all', start: startOfMonth(today), end: today, categoryId: 'all' };
+}
 
 export function currentMonthRange(today: string): DateRange {
   return monthRangeFromYearMonth(yearMonthOf(today));
@@ -35,6 +82,20 @@ export function filterTransactions(
       transaction.type !== 'loan_given' &&
       transaction.type !== 'loan_received' &&
       transaction.type !== 'loan_repayment'
+    )
+      return false;
+    if (
+      options.kind === 'credit_card_dues' &&
+      !options.creditCardAccountIds?.some(
+        (accountId) =>
+          ((transaction.type === 'expense' || transaction.type === 'refund') &&
+            transaction.accountId === accountId) ||
+          (transaction.type === 'credit_card_payment' &&
+            transaction.counterpartyAccountId === accountId) ||
+          (transaction.type === 'transfer' &&
+            (transaction.accountId === accountId ||
+              transaction.counterpartyAccountId === accountId)),
+      )
     )
       return false;
     if (
