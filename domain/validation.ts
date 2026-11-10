@@ -1,5 +1,4 @@
 import { isFutureLocalDate, isLocalDateString, toLocalDateString } from './dates';
-import { assertPaise } from './money';
 import type { Account, LedgerTransaction, Loan, PaymentMethod, TransactionType } from './types';
 
 export class ValidationError extends Error {
@@ -150,8 +149,4 @@ export function assertCanDeleteTransaction(
       }
     }
   }
-}
-
-export function assertPaiseInteger(value: number): void {
-  assertPaise(value);
 }

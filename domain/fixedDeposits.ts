@@ -267,7 +267,6 @@ function calculateAtDate(
     return { value, paid: 0, unpaid: value - principal };
   }
 
-  let value = principal;
   let paid = 0;
   let payoutIndex = 1;
   let nextPayout = addMonths(deposit.startDate, payoutIndex * payoutMonths);

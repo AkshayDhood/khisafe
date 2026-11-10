@@ -2203,8 +2203,7 @@ export default function App() {
                 (transaction) =>
                   transaction.loanId === loan.id &&
                   transaction.note?.startsWith('Additional amount') &&
-                  transaction.type ===
-                    (loan.direction === 'lent' ? 'loan_given' : 'loan_received'),
+                  transaction.type === (loan.direction === 'lent' ? 'loan_given' : 'loan_received'),
               );
               const overdue = loan.dueDate && loan.dueDate < currentDate && outstanding > 0;
               const settled = loan.isSettled;

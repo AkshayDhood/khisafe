@@ -361,9 +361,7 @@ describe('fixed deposit persistence', () => {
       maturityDate: calculateMaturityDate(asOfDate, baseInput.tenure),
     };
     expect(await listFixedDeposits(db)).toEqual([]);
-    expect(summarizeFixedDeposits(await listFixedDeposits(db), asOfDate).totalValuePaise).toBe(
-      0,
-    );
+    expect(summarizeFixedDeposits(await listFixedDeposits(db), asOfDate).totalValuePaise).toBe(0);
     const created = await createFixedDeposit(db, editableInput);
     expect(summarizeFixedDeposits(await listFixedDeposits(db), asOfDate).principalPaise).toBe(
       baseInput.principalPaise,
@@ -391,9 +389,7 @@ describe('fixed deposit persistence', () => {
     });
     expect(Date.parse(updated.updatedAt)).toBeGreaterThanOrEqual(Date.parse(created.updatedAt));
     await deleteFixedDeposit(db, created.id);
-    expect(summarizeFixedDeposits(await listFixedDeposits(db), asOfDate).totalValuePaise).toBe(
-      0,
-    );
+    expect(summarizeFixedDeposits(await listFixedDeposits(db), asOfDate).totalValuePaise).toBe(0);
     expect(await getFixedDeposit(db, created.id)).toBeUndefined();
     expect(await listFixedDeposits(db)).toEqual([]);
   });

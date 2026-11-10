@@ -81,13 +81,3 @@ export async function getAllSettingsMap(db: DbClient): Promise<Record<string, st
   const rows = await db.all<{ key: string; value: string }>('SELECT key, value FROM app_settings');
   return Object.fromEntries(rows.map((row) => [row.key, row.value]));
 }
-
-export async function replaceSettings(
-  db: DbClient,
-  settings: Record<string, string>,
-): Promise<void> {
-  await db.run('DELETE FROM app_settings');
-  for (const [key, value] of Object.entries(settings)) {
-    await db.run('INSERT INTO app_settings (key, value) VALUES (?, ?)', [key, value]);
-  }
-}

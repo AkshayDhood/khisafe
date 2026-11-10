@@ -41,10 +41,3 @@ export function paiseToRupeeInput(paise: number): string {
   const fraction = absolute % PAISE_PER_RUPEE;
   return `${sign}${rupees}.${fraction.toString().padStart(2, '0')}`;
 }
-
-export function rupeesToPaise(rupees: number): number {
-  if (!Number.isInteger(rupees)) {
-    throw new Error('Use parseRupeeInput for decimal rupee values');
-  }
-  return rupees * PAISE_PER_RUPEE;
-}

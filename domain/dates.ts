@@ -203,10 +203,7 @@ export function nowIso(): string {
   return new Date().toISOString();
 }
 
-export function normalizeLocalTime(
-  value: string | null | undefined,
-  fallback = '00:00',
-): string | null {
+export function normalizeLocalTime(value: string | null | undefined): string | null {
   if (!value?.trim()) return null;
   const match = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(value.trim());
   if (!match) throw new Error('Enter a valid time in HH:mm format');

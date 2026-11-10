@@ -37,12 +37,3 @@ function trimNumber(value: number): string {
     minimumFractionDigits: 0,
   }).format(value);
 }
-
-export function formatPercent(usedPaise: number, budgetPaise: number): number {
-  if (budgetPaise <= 0) {
-    return 0;
-  }
-  return Math.round((usedPaise * 100) / budgetPaise);
-}
-
-export const hiddenAmountLabel = HIDDEN_AMOUNT;

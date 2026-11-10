@@ -11,14 +11,6 @@ import type {
   MonthlyBudget,
 } from './types';
 
-export function isAssetAccount(account: Pick<Account, 'type'>): boolean {
-  return account.type !== 'credit_card';
-}
-
-export function isIncomeExpenseType(type: LedgerTransaction['type']): boolean {
-  return type === 'income' || type === 'expense';
-}
-
 export function countsAsIncome(tx: LedgerTransaction): boolean {
   return tx.type === 'income';
 }
@@ -86,21 +78,6 @@ export function categoryExpenseTotals(
   return totals;
 }
 
-export function categoryIncomeTotals(
-  transactions: LedgerTransaction[],
-  range?: DateRange,
-): Map<string, number> {
-  const scoped = range ? filterByDateRange(transactions, range) : transactions;
-  const totals = new Map<string, number>();
-  for (const tx of scoped) {
-    if (!tx.categoryId || !countsAsIncome(tx)) {
-      continue;
-    }
-    totals.set(tx.categoryId, addPaise(totals.get(tx.categoryId) ?? 0, tx.amountPaise));
-  }
-  return totals;
-}
-
 export function paymentMethodBreakdown(
   transactions: LedgerTransaction[],
   range?: DateRange,
@@ -119,21 +96,6 @@ export function paymentMethodBreakdown(
     }
   }
   return totals;
-}
-
-export function accountActivity(
-  transactions: LedgerTransaction[],
-  accountId: string,
-  range?: DateRange,
-): number {
-  const scoped = range ? filterByDateRange(transactions, range) : transactions;
-  let total = 0;
-  for (const tx of scoped) {
-    if (tx.accountId === accountId || tx.counterpartyAccountId === accountId) {
-      total = addPaise(total, tx.amountPaise);
-    }
-  }
-  return total;
 }
 
 export function loanOutstanding(loan: Loan, repayments: LoanRepayment[]): number {
@@ -313,19 +275,6 @@ function applyCreditCardMovement(
     default:
       return duePaise;
   }
-}
-
-export function availableCash(
-  accounts: Account[],
-  transactions: LedgerTransaction[],
-  loans: Loan[],
-): number {
-  return accounts
-    .filter((account) => !account.isArchived && isAssetAccount(account))
-    .reduce(
-      (sum, account) => addPaise(sum, computeAccountBalance(account, transactions, loans)),
-      0,
-    );
 }
 
 export function creditCardDues(

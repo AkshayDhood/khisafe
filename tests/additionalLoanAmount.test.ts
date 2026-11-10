@@ -134,9 +134,7 @@ describe('adding amounts to existing loans', () => {
       note: 'First repayment',
     });
     expect(loanOutstanding(updatedLoan, repayments)).toBe(parseRupeeInput('90.00'));
-    expect(
-      (await listTransactions(db)).filter((item) => item.loanId === loan.id),
-    ).toHaveLength(3);
+    expect((await listTransactions(db)).filter((item) => item.loanId === loan.id)).toHaveLength(3);
 
     const secondRepayment = await addRepayment(db, {
       loanId: loan.id,

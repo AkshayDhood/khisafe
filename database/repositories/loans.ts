@@ -161,9 +161,7 @@ export async function addLoanAmount(
         counterpartyAccountId: null,
         paymentMethod: account.type === 'cash' ? 'cash' : 'bank_transfer',
         localDate: input.localDate,
-        note: input.note?.trim()
-          ? `Additional amount: ${input.note.trim()}`
-          : 'Additional amount',
+        note: input.note?.trim() ? `Additional amount: ${input.note.trim()}` : 'Additional amount',
         merchant: loan.personName,
         loanId: loan.id,
       },

@@ -453,9 +453,15 @@ function withExpenseWidget(config) {
         "BankSmsDatabasePathTest.kt",
         "BankSmsNotificationTest.kt",
       ]) {
-        fs.copyFileSync(
+        const source = fs.readFileSync(
           path.join(sourceRoot, "sms-tests", filename),
+          "utf8",
+        );
+
+        fs.writeFileSync(
           path.join(smsTestRoot, filename),
+          source.replaceAll("com.paisa.app", packageName),
+          "utf8",
         );
       }
 

@@ -43,38 +43,6 @@ export function resolveIconId(icon: string | null | undefined): IconId {
   return FALLBACK_ICON;
 }
 
-export const ICON_GLYPHS: Record<IconId, string> = {
-  cart: 'cart-outline',
-  food: 'silverware-fork-knife',
-  gas: 'gas-station',
-  transport: 'bus',
-  home: 'home-outline',
-  bills: 'lightning-bolt-outline',
-  shopping: 'shopping-outline',
-  healthcare: 'medical-bag',
-  entertainment: 'movie-open-outline',
-  education: 'school-outline',
-  phone: 'cellphone',
-  laptop: 'laptop',
-  travel: 'airplane',
-  clothing: 'tshirt-crew-outline',
-  repairs: 'hammer-wrench',
-  insurance: 'shield-check-outline',
-  subscriptions: 'youtube-subscription',
-  'personal-care': 'face-woman-outline',
-  fitness: 'dumbbell',
-  gifts: 'gift-outline',
-  fees: 'cash-minus',
-  salary: 'cash',
-  wallet: 'wallet-outline',
-  bank: 'bank-outline',
-  'credit-card': 'credit-card-outline',
-  savings: 'piggy-bank-outline',
-  receipt: 'receipt',
-  calendar: 'calendar-month-outline',
-  other: 'dots-horizontal-circle-outline',
-};
-
 export const CATEGORY_COLORS = [
   '#0F766E',
   '#B45309',

@@ -1,4 +1,4 @@
-import { addDays, addMonths, addYears, nowIso, toLocalDateString } from '../../domain/dates';
+import { addDays, addMonths, addYears, nowIso } from '../../domain/dates';
 import { createId } from '../../domain/ids';
 import { ValidationError, requireLocalDate, requirePositivePaise } from '../../domain/validation';
 import type { PaymentMethod, RecurringFrequency, RecurringTransaction } from '../../domain/types';
@@ -16,10 +16,7 @@ export async function listRecurring(db: DbClient): Promise<RecurringTransaction[
   return rows.map(mapRecurring);
 }
 
-export async function getRecurring(
-  db: DbClient,
-  id: string,
-): Promise<RecurringTransaction | undefined> {
+async function getRecurring(db: DbClient, id: string): Promise<RecurringTransaction | undefined> {
   const row = await db.get<RecurringRow>('SELECT * FROM recurring_transactions WHERE id = ?', [id]);
   return row ? mapRecurring(row) : undefined;
 }
@@ -77,64 +74,12 @@ export async function createRecurring(
   return item;
 }
 
-export async function updateRecurring(
-  db: DbClient,
-  id: string,
-  input: {
-    amountPaise: number;
-    categoryId: string;
-    accountId: string;
-    paymentMethod: PaymentMethod | null;
-    frequency: RecurringFrequency;
-    nextDueDate: string;
-    notes: string | null;
-    isActive: boolean;
-  },
-): Promise<void> {
-  requirePositivePaise(input.amountPaise);
-  requireLocalDate(input.nextDueDate);
-  const existing = await getRecurring(db, id);
-  if (!existing) throw new ValidationError('Recurring reminder not found');
-  const account = await getAccount(db, input.accountId);
-  const category = await getCategory(db, input.categoryId);
-  if (!account || account.isArchived) throw new ValidationError('Choose an active account');
-  if (!category || category.isArchived || category.kind !== existing.type) {
-    throw new ValidationError(`Choose an active ${existing.type} category`);
-  }
-  await db.run(
-    `UPDATE recurring_transactions SET
-      amount_paise = ?, category_id = ?, account_id = ?, payment_method = ?, frequency = ?,
-      next_due_date = ?, notes = ?, is_active = ?, updated_at = ?
-     WHERE id = ?`,
-    [
-      input.amountPaise,
-      input.categoryId,
-      input.accountId,
-      input.paymentMethod,
-      input.frequency,
-      input.nextDueDate,
-      input.notes,
-      input.isActive ? 1 : 0,
-      nowIso(),
-      id,
-    ],
-  );
-  await notifyDataChanged();
-}
-
 export async function deleteRecurring(db: DbClient, id: string): Promise<void> {
   await db.run('DELETE FROM recurring_transactions WHERE id = ?', [id]);
   await notifyDataChanged();
 }
 
-export async function markRecurringNotified(db: DbClient, id: string, date: string): Promise<void> {
-  await db.run(
-    'UPDATE recurring_transactions SET last_notified_date = ?, updated_at = ? WHERE id = ?',
-    [date, nowIso(), id],
-  );
-}
-
-export function advanceDueDate(current: string, frequency: RecurringFrequency): string {
+function advanceDueDate(current: string, frequency: RecurringFrequency): string {
   switch (frequency) {
     case 'daily':
       return addDays(current, 1);
@@ -147,10 +92,6 @@ export function advanceDueDate(current: string, frequency: RecurringFrequency): 
     default:
       return addMonths(current, 1);
   }
-}
-
-export async function confirmRecurringOccurrence(db: DbClient, id: string): Promise<void> {
-  await recordRecurringOccurrence(db, id, toLocalDateString());
 }
 
 export async function recordRecurringOccurrence(

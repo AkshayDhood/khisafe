@@ -14,7 +14,7 @@ type SqlJsDatabase = {
   };
 };
 
-export class SqlJsClient implements DbClient {
+class SqlJsClient implements DbClient {
   private depth = 0;
 
   constructor(private readonly db: SqlJsDatabase) {}

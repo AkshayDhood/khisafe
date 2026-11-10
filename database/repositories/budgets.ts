@@ -15,13 +15,6 @@ export async function listBudgets(db: DbClient, yearMonth?: string): Promise<Mon
   return rows.map(mapBudget);
 }
 
-export async function listAllBudgets(db: DbClient): Promise<MonthlyBudget[]> {
-  const rows = await db.all<BudgetRow>(
-    'SELECT * FROM monthly_budgets ORDER BY year_month DESC, created_at ASC',
-  );
-  return rows.map(mapBudget);
-}
-
 export async function getOverallMonthlyBudget(db: DbClient, yearMonth: string): Promise<number> {
   requireLocalDate(`${yearMonth}-01`);
   const row = await db.get<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', [
@@ -144,9 +137,4 @@ export async function upsertBudget(
   );
   await notifyDataChanged();
   return budget;
-}
-
-export async function deleteBudget(db: DbClient, id: string): Promise<void> {
-  await db.run('DELETE FROM monthly_budgets WHERE id = ?', [id]);
-  await notifyDataChanged();
 }

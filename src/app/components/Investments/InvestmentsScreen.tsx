@@ -1,9 +1,12 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useMemo, useState } from 'react';
 import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
-import { calculateMaturityDate } from '../../../../domain/fixedDeposits';
 import { formatDisplayDate, toLocalDateString } from '../../../../domain/dates';
-import { calculateFixedDeposit, summarizeFixedDeposits } from '../../../../domain/fixedDeposits';
+import {
+  calculateFixedDeposit,
+  calculateMaturityDate,
+  summarizeFixedDeposits,
+} from '../../../../domain/fixedDeposits';
 import { formatPaise } from '../../../../domain/format';
 import type {
   FixedDeposit,

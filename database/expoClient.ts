@@ -96,7 +96,7 @@ class ExpoSqliteClient implements DbClient {
             try {
               await this.db.execAsync('ROLLBACK');
               transactionStarted = false;
-            } catch (rollbackError) {
+            } catch {
               console.error('[paisa-sqlite] stage=rollback result=failure');
             }
           }
@@ -107,7 +107,7 @@ class ExpoSqliteClient implements DbClient {
   }
 }
 
-export const DATABASE_NAME = 'paisa.db';
+const DATABASE_NAME = 'paisa.db';
 
 let activeConnection: SQLite.SQLiteDatabase | null = null;
 let activeDatabase: Promise<DbClient> | null = null;

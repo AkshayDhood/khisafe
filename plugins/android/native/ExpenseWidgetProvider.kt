@@ -12,10 +12,8 @@ import android.util.Log
 import android.widget.RemoteViews
 import __PACKAGE__.R
 import java.io.File
-import java.math.BigDecimal
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.text.DecimalFormat
