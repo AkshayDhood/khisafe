@@ -106,7 +106,10 @@ import {
   shouldBlockForLoading,
 } from '../features/sms-import/utils/smsReviewNavigation';
 import { getTransactionDefaults } from '../features/transactions/utils/transactionDefaults';
-import { suggestCreditCardAccountId, suggestSmsAccountId } from '../features/sms-import/services/smsAccountSuggestion';
+import {
+  suggestCreditCardAccountId,
+  suggestSmsAccountId,
+} from '../features/sms-import/services/smsAccountSuggestion';
 import type {
   Account,
   AccountType,
@@ -131,7 +134,6 @@ import type {
 import { setBiometricLockEnabled } from '../core/security/biometric';
 import { createBackup, parseAndValidateBackup, restoreBackup } from '../services/backup/backup';
 import { exportTransactionsCsv } from '../services/export/csv';
-import { requestRecurringReminderPermission } from '../core/notifications/recurringNotifications';
 import { requestLoanDueNotificationPermission } from '../core/notifications/loanDueNotifications';
 import { requireNotFutureTransactionDate, ValidationError } from '../shared/utils/validation';
 import {
@@ -143,6 +145,10 @@ import {
 } from '../features/transactions/validation/formValidation';
 import type { Choice, FormField, FormRequest } from '../shared/types/appTypes';
 import { usePaisaSnapshot } from '../features/home/hooks/usePaisaSnapshot';
+import {
+  getHomeRecurringReminderPreview,
+  hasHomeRecurringReminders,
+} from '../features/home/services/recurringReminderPresentation';
 import { useBiometricLock } from '../core/security/hooks/useBiometricLock';
 import {
   iconForCategory,
@@ -251,7 +257,8 @@ export default function App() {
   const [processingSmsIds, setProcessingSmsIds] = useState<ReadonlySet<string>>(() => new Set());
   const [showFullBalance, setShowFullBalance] = useState(false);
   const processingSmsIdsRef = useRef(new Set<string>());
-  const { showTransactions, showSmsReview, isWidgetAddRoute, tab } = getAppRouteState(pathname);
+  const { showTransactions, showSmsReview, showRecurringReminders, isWidgetAddRoute, tab } =
+    getAppRouteState(pathname);
 
   useApplicationNotifications(snapshot, setError);
 
@@ -1419,7 +1426,9 @@ export default function App() {
       ],
       async (values) => {
         const db = await openDatabase();
-        await requestRecurringReminderPermission();
+        if (!(await requestLoanDueNotificationPermission())) {
+          throw new Error('Allow notifications to set a recurring reminder');
+        }
         await createRecurring(db, {
           type: values.type as 'income' | 'expense',
           amountPaise: parseRupeeInput(values.amount),
@@ -1659,9 +1668,7 @@ export default function App() {
       snapshot.overallMonthlyBudgetPaise,
       showAllBudgets,
     );
-    const dueReminders = snapshot.recurring.filter(
-      (item) => item.isActive && item.nextDueDate <= currentDate,
-    );
+    const recurringPreview = getHomeRecurringReminderPreview(snapshot.recurring);
     const pendingSmsCount = pendingSmsReviewCount(snapshot.pendingSmsTransactions);
     return (
       <View style={styles.flex}>
@@ -1765,19 +1772,21 @@ export default function App() {
             </View>
           </Pressable>
 
-          {dueReminders.length > 0 && (
+          {hasHomeRecurringReminders(snapshot.recurring) && (
             <Card styles={styles}>
               <SectionHeading
-                title="Due reminders"
+                title="Recurring Reminders"
                 actionLabel="Manage"
-                onAction={() => router.replace('/settings')}
+                onAction={() => router.push('/recurring-reminders')}
                 styles={styles}
               />
-              {dueReminders.map((item) => (
+              {recurringPreview.map((item) => (
                 <Pressable
                   key={item.id}
                   style={styles.reminderRow}
-                  onPress={() => confirmRecurring(item)}
+                  onPress={() =>
+                    item.isActive && item.nextDueDate <= currentDate && confirmRecurring(item)
+                  }
                 >
                   <View style={styles.transactionDescription}>
                     <Text style={styles.rowTitle}>
@@ -1786,7 +1795,10 @@ export default function App() {
                         'Recurring transaction'}
                     </Text>
                     <Text style={styles.smallMuted}>
-                      Due {formatDisplayDate(item.nextDueDate)} · Tap to review and create
+                      {item.isActive ? `Next ${formatDisplayDate(item.nextDueDate)}` : 'Inactive'}
+                      {item.isActive && item.nextDueDate <= currentDate
+                        ? ' · Tap to review and create'
+                        : ''}
                     </Text>
                   </View>
                   <MoneyAmount
@@ -2477,6 +2489,84 @@ export default function App() {
     />
   );
 
+  const renderRecurringReminders = () => (
+    <View style={styles.flex}>
+      <View style={styles.transactionHeader}>
+        <Pressable
+          style={styles.headerIcon}
+          onPress={() => router.back()}
+          accessibilityLabel="Back"
+        >
+          <MaterialCommunityIcons name="arrow-left" size={22} color={colors.text} />
+        </Pressable>
+        <Text style={styles.pageTitle}>Recurring Reminders</Text>
+        <Pressable
+          style={styles.headerIcon}
+          onPress={addRecurring}
+          accessibilityLabel="Add recurring reminder"
+        >
+          <MaterialCommunityIcons name="plus" size={24} color={colors.accent} />
+        </Pressable>
+      </View>
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        {snapshot.recurring.length === 0 ? (
+          <EmptyState
+            title="No recurring reminders"
+            body="Add a reminder for a recurring income or expense."
+          />
+        ) : (
+          <Card styles={styles}>
+            {snapshot.recurring.map((item) => (
+              <View key={item.id} style={styles.reminderRow}>
+                <Pressable
+                  style={styles.transactionDescription}
+                  onPress={() => {
+                    if (item.isActive && item.nextDueDate <= currentDate) confirmRecurring(item);
+                  }}
+                >
+                  <Text style={styles.rowTitle}>
+                    {item.notes || categoryMap.get(item.categoryId)?.name || 'Recurring'}
+                  </Text>
+                  <Text style={styles.smallMuted}>
+                    {item.frequency} · next {formatDisplayDate(item.nextDueDate)}
+                    {!item.isActive
+                      ? ' · Inactive'
+                      : item.nextDueDate <= currentDate
+                        ? ' · Tap to review and create'
+                        : ''}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() =>
+                    Alert.alert(
+                      'Remove reminder?',
+                      'This will not delete any transactions already created.',
+                      [
+                        { text: 'Cancel', style: 'cancel' },
+                        {
+                          text: 'Remove',
+                          style: 'destructive',
+                          onPress: () =>
+                            void dbAction(async (db) => {
+                              await deleteRecurring(db, item.id);
+                            }),
+                        },
+                      ],
+                    )
+                  }
+                  style={styles.iconButton}
+                  accessibilityLabel="Remove reminder"
+                >
+                  <MaterialCommunityIcons name="close" size={20} color={colors.muted} />
+                </Pressable>
+              </View>
+            ))}
+          </Card>
+        )}
+      </ScrollView>
+    </View>
+  );
+
   const renderSettings = () => {
     const displayedAccounts = snapshot.accounts;
     const expenseCategories = snapshot.categories.filter((item) => item.kind === 'expense');
@@ -2599,12 +2689,12 @@ export default function App() {
         </Card>
 
         <Card styles={styles}>
-          <SectionHeading title="Loan due reminders" styles={styles} />
+          <SectionHeading title="Loan & recurring reminders" styles={styles} />
           <SettingRow
-            label="Notify on a loan's due date"
+            label="Notify for loan and recurring reminders"
             detail={
               snapshot.loanDueNotificationsEnabled
-                ? 'Each active loan due date is scheduled at the selected time'
+                ? 'Due loans and recurring reminders are scheduled at the selected time'
                 : 'Notifications are off'
             }
             styles={styles}
@@ -2761,54 +2851,22 @@ export default function App() {
         </Card>
 
         <Card styles={styles}>
-          <SectionHeading title="Budgets & reminders" styles={styles} />
+          <SectionHeading title="Budgets" styles={styles} />
           <Button
             label="Set a monthly budget"
             onPress={addBudget}
             styles={styles}
             colors={colors}
           />
-          <Button
-            label="Add recurring reminder"
-            onPress={addRecurring}
+        </Card>
+
+        <Card styles={styles}>
+          <SectionHeading
+            title="Recurring Reminders"
+            actionLabel="Manage"
+            onAction={() => router.push('/recurring-reminders')}
             styles={styles}
-            colors={colors}
           />
-          {snapshot.recurring.map((item) => (
-            <View key={item.id} style={styles.reminderRow}>
-              <View style={styles.transactionDescription}>
-                <Text style={styles.rowTitle}>
-                  {item.notes || categoryMap.get(item.categoryId)?.name || 'Recurring'}
-                </Text>
-                <Text style={styles.smallMuted}>
-                  {item.frequency} · next {formatDisplayDate(item.nextDueDate)}
-                </Text>
-              </View>
-              <Pressable
-                onPress={() =>
-                  Alert.alert(
-                    'Remove reminder?',
-                    'This will not delete any transactions already created.',
-                    [
-                      { text: 'Cancel', style: 'cancel' },
-                      {
-                        text: 'Remove',
-                        style: 'destructive',
-                        onPress: () =>
-                          void dbAction(async (db) => {
-                            await deleteRecurring(db, item.id);
-                          }),
-                      },
-                    ],
-                  )
-                }
-                style={styles.iconButton}
-                accessibilityLabel="Remove reminder"
-              >
-                <MaterialCommunityIcons name="close" size={20} color={colors.muted} />
-              </Pressable>
-            </View>
-          ))}
         </Card>
 
         <Card styles={styles}>
@@ -2889,7 +2947,9 @@ export default function App() {
         </Pressable>
       ) : null}
       <View style={styles.screen}>
-        {showSmsReview ? (
+        {showRecurringReminders ? (
+          renderRecurringReminders()
+        ) : showSmsReview ? (
           renderSmsReview()
         ) : showTransactions ? (
           <View style={styles.flex}>
@@ -3040,7 +3100,7 @@ export default function App() {
           </View>
         )}
       </View>
-      {!showTransactions && !showSmsReview && (
+      {!showTransactions && !showSmsReview && !showRecurringReminders && (
         <View style={styles.bottomBar}>
           <TabButton
             label="Home"

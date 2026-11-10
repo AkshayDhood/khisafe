@@ -1,5 +1,11 @@
 import { isFutureLocalDate, isLocalDateString, toLocalDateString } from './dates';
-import type { Account, LedgerTransaction, Loan, PaymentMethod, TransactionType } from '../types/domain';
+import type {
+  Account,
+  LedgerTransaction,
+  Loan,
+  PaymentMethod,
+  TransactionType,
+} from '../types/domain';
 
 export class ValidationError extends Error {
   constructor(message: string) {

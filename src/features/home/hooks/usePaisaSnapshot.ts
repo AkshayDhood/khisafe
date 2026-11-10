@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AppState, PermissionsAndroid, Platform } from 'react-native';
-import { getDatabase as openDatabase, resetDatabaseConnection } from '../../../core/database/expoClient';
+import {
+  getDatabase as openDatabase,
+  resetDatabaseConnection,
+} from '../../../core/database/expoClient';
 import { onDataChanged as subscribeToData } from '../../../core/database/notify';
 import {
   getAppSettings,

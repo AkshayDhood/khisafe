@@ -1,5 +1,8 @@
 import { NativeModules } from 'react-native';
-import { refundsAgainstOriginal, remainingRefundable } from '../../../features/home/services/accounting';
+import {
+  refundsAgainstOriginal,
+  remainingRefundable,
+} from '../../../features/home/services/accounting';
 import {
   isFutureLocalDate,
   nowIso,
@@ -7,7 +10,11 @@ import {
   transactionDatetime,
 } from '../../../shared/utils/dates';
 import { createId } from '../../../shared/utils/ids';
-import type { LedgerTransaction, PaymentMethod, TransactionType } from '../../../shared/types/domain';
+import type {
+  LedgerTransaction,
+  PaymentMethod,
+  TransactionType,
+} from '../../../shared/types/domain';
 import {
   ValidationError,
   assertCanDeleteTransaction,

@@ -1,6 +1,9 @@
 import { parseDateInput, parseLocalDate } from '../../../shared/utils/dates';
 import { parseRupeeInput } from '../../../shared/utils/money';
-import type { ParsedSmsTransaction, SmsTransactionType } from '../../../core/database/repositories/smsReview';
+import type {
+  ParsedSmsTransaction,
+  SmsTransactionType,
+} from '../../../core/database/repositories/smsReview';
 import { detectSmsPaymentMethod } from './smsAccountSuggestion';
 
 const amountPattern = /(?:INR|Rs\.?|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i;

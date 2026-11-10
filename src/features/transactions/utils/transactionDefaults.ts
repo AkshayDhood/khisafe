@@ -1,4 +1,10 @@
-import type { Account, Category, LedgerTransaction, PaymentMethod, TransactionType } from '../../../shared/types/domain';
+import type {
+  Account,
+  Category,
+  LedgerTransaction,
+  PaymentMethod,
+  TransactionType,
+} from '../../../shared/types/domain';
 
 export type TransactionDefaults = {
   type: TransactionType;

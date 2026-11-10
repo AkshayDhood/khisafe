@@ -47,14 +47,26 @@ import {
 } from '../src/features/sms-import/utils/smsReviewNavigation';
 import { createResettableInitializer } from '../src/core/database/resettableInitializer';
 import {
+  buildReminderWindowSchedules,
   buildLoanDueSchedules,
   parseReminderTime,
   shouldScheduleLoanDueReminder,
 } from '../src/features/loans/services/loanDueReminders';
+import {
+  getHomeRecurringReminderPreview,
+  hasHomeRecurringReminders,
+} from '../src/features/home/services/recurringReminderPresentation';
+import { getAppRouteState } from '../src/navigation/routeState';
 import { getTransactionDefaults } from '../src/features/transactions/utils/transactionDefaults';
 import { addDays, toLocalDateString, yearMonthOf } from '../src/shared/utils/dates';
 import { requireNotFutureTransactionDate, ValidationError } from '../src/shared/utils/validation';
-import type { Account, Category, LedgerTransaction, Loan } from '../src/shared/types/domain';
+import type {
+  Account,
+  Category,
+  LedgerTransaction,
+  Loan,
+  RecurringTransaction,
+} from '../src/shared/types/domain';
 import { parseBankSms } from '../src/features/sms-import/services/smsParser';
 import { withSerializedSqliteTransaction } from '../src/core/database/sqliteTransaction';
 import {
@@ -410,6 +422,69 @@ describe('requested app improvements', () => {
       buildLoanDueSchedules({ loans, repayments: [], time: '9:30', today, now: new Date() }),
     ).toEqual([]);
     await expect(setLoanDueReminderTime(db, '9:30')).rejects.toThrow('HH:mm');
+  });
+
+  it('groups loans and recurring reminders into one notification per date window', () => {
+    const today = '2026-05-01';
+    const recurring: RecurringTransaction[] = ['rent', 'internet'].map((id) => ({
+      id,
+      type: 'expense' as const,
+      amountPaise: 10000,
+      categoryId: 'utilities',
+      accountId: 'cash',
+      paymentMethod: 'cash' as const,
+      frequency: 'monthly' as const,
+      nextDueDate: today,
+      notes: null,
+      isActive: true,
+      lastNotifiedDate: null,
+      createdAt: '',
+      updatedAt: '',
+    }));
+    const plans = buildReminderWindowSchedules({
+      loans: [loan('loan-a', 'lent', today), loan('loan-b', 'borrowed', today)],
+      repayments: [],
+      recurring,
+      categoryNames: new Map([['utilities', 'Utilities']]),
+      time: '09:30',
+      today,
+      now: new Date(2026, 4, 1, 8, 0),
+    });
+
+    expect(plans).toHaveLength(1);
+    expect(plans[0]).toMatchObject({
+      key: today,
+      loanIds: ['loan-a', 'loan-b'],
+      recurringIds: ['rent', 'internet'],
+      recurringCategoryNames: ['Utilities', 'Utilities'],
+    });
+  });
+
+  it('limits the Home recurring reminder preview and registers the management route', () => {
+    const reminders = Array.from({ length: 4 }, (_, index) => ({
+      id: `reminder-${index}`,
+      type: 'expense' as const,
+      amountPaise: 100,
+      categoryId: 'category',
+      accountId: 'account',
+      paymentMethod: null,
+      frequency: 'monthly' as const,
+      nextDueDate: '2026-05-01',
+      notes: null,
+      isActive: true,
+      lastNotifiedDate: null,
+      createdAt: '',
+      updatedAt: '',
+    }));
+
+    expect(getHomeRecurringReminderPreview(reminders)).toEqual(reminders.slice(0, 3));
+    expect(getHomeRecurringReminderPreview([])).toEqual([]);
+    expect(hasHomeRecurringReminders(reminders)).toBe(true);
+    expect(hasHomeRecurringReminders([])).toBe(false);
+    expect(getAppRouteState('/recurring-reminders')).toMatchObject({
+      showRecurringReminders: true,
+      tab: 'settings',
+    });
   });
 
   it('reopens persisted settled loans without duplicating or deleting repayment history', async () => {

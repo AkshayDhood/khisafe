@@ -1,7 +1,15 @@
 import { addDays, addMonths, addYears, nowIso } from '../../../shared/utils/dates';
 import { createId } from '../../../shared/utils/ids';
-import { ValidationError, requireLocalDate, requirePositivePaise } from '../../../shared/utils/validation';
-import type { PaymentMethod, RecurringFrequency, RecurringTransaction } from '../../../shared/types/domain';
+import {
+  ValidationError,
+  requireLocalDate,
+  requirePositivePaise,
+} from '../../../shared/utils/validation';
+import type {
+  PaymentMethod,
+  RecurringFrequency,
+  RecurringTransaction,
+} from '../../../shared/types/domain';
 import type { DbClient } from '../adapter';
 import { mapRecurring, type RecurringRow } from '../mappers';
 import { notifyDataChanged } from '../notify';

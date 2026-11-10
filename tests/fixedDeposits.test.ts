@@ -26,7 +26,10 @@ import {
   summarizeFixedDeposits,
   validateFixedDeposit,
 } from '../src/features/investments/services/fixedDeposits';
-import { computeAccountBalance, incomeExpenseTotals } from '../src/features/home/services/accounting';
+import {
+  computeAccountBalance,
+  incomeExpenseTotals,
+} from '../src/features/home/services/accounting';
 import { toLocalDateString } from '../src/shared/utils/dates';
 import type {
   FixedDeposit,

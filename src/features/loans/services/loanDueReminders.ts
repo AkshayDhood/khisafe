@@ -1,12 +1,20 @@
 import { loanOutstanding } from '../../home/services/accounting';
 import { parseLocalDate } from '../../../shared/utils/dates';
-import type { Loan, LoanRepayment } from '../../../shared/types/domain';
+import type { Loan, LoanRepayment, RecurringTransaction } from '../../../shared/types/domain';
 
 export type LoanDueSchedule = {
   key: string;
   loanId: string;
   dueDate: string;
   triggerDate: Date;
+};
+
+export type ReminderWindowSchedule = {
+  key: string;
+  triggerDate: Date;
+  loanIds: string[];
+  recurringIds: string[];
+  recurringCategoryNames: string[];
 };
 
 export function parseReminderTime(value: string): { hour: number; minute: number } | null {
@@ -50,4 +58,63 @@ export function buildLoanDueSchedules(input: {
       },
     ];
   });
+}
+
+export function buildReminderWindowSchedules(input: {
+  loans: Loan[];
+  repayments: LoanRepayment[];
+  recurring: RecurringTransaction[];
+  categoryNames: Map<string, string>;
+  time: string;
+  today: string;
+  now: Date;
+}): ReminderWindowSchedule[] {
+  const parsedTime = parseReminderTime(input.time);
+  if (!parsedTime) return [];
+
+  const windows = new Map<string, ReminderWindowSchedule>();
+  const addToWindow = (
+    date: string,
+    triggerDate: Date,
+    kind: 'loan' | 'recurring',
+    id: string,
+    categoryName?: string,
+  ) => {
+    const window = windows.get(date) ?? {
+      key: date,
+      triggerDate,
+      loanIds: [],
+      recurringIds: [],
+      recurringCategoryNames: [],
+    };
+    if (kind === 'loan') window.loanIds.push(id);
+    else {
+      window.recurringIds.push(id);
+      if (categoryName) window.recurringCategoryNames.push(categoryName);
+    }
+    windows.set(date, window);
+  };
+
+  for (const plan of buildLoanDueSchedules(input)) {
+    addToWindow(plan.dueDate, plan.triggerDate, 'loan', plan.loanId);
+  }
+
+  for (const item of input.recurring) {
+    if (!item.isActive) continue;
+    const date = item.nextDueDate < input.today ? input.today : item.nextDueDate;
+    const triggerDate = parseLocalDate(date);
+    triggerDate.setHours(parsedTime.hour, parsedTime.minute, 0, 0);
+    if (date === input.today && triggerDate.getTime() <= input.now.getTime()) {
+      triggerDate.setTime(input.now.getTime() + 60_000);
+    }
+    addToWindow(
+      date,
+      triggerDate,
+      'recurring',
+      item.id,
+      input.categoryNames.get(item.categoryId) ?? 'Transaction',
+    );
+  }
+
+  return [...windows.values()].sort((left, right) => left.key.localeCompare(right.key));
 }

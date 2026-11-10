@@ -12,7 +12,11 @@ import {
   listRepayments,
   listTransactions,
 } from '../src/core/database/repositories';
-import { computeAccountBalance, loanOutstanding, loanTotals } from '../src/features/home/services/accounting';
+import {
+  computeAccountBalance,
+  loanOutstanding,
+  loanTotals,
+} from '../src/features/home/services/accounting';
 import { addDays, toLocalDateString } from '../src/shared/utils/dates';
 import { parseRupeeInput } from '../src/shared/utils/money';
 import { ValidationError } from '../src/shared/utils/validation';
