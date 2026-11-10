@@ -2972,17 +2972,6 @@ export default function App() {
             Backups and exports are created locally and shared only when you choose an app.
           </Text>
         </Card>
-        <Card styles={styles}>
-          <SectionHeading title="Android widget" styles={styles} />
-          <Text style={styles.bodyText}>
-            Add the Paisa widget from your Android home screen to view spending and record an
-            expense. The widget uses the same local SQLite ledger.
-          </Text>
-          <Text style={styles.smallMuted}>
-            Widget actions are available in an Android development or production build, not in Expo
-            Go.
-          </Text>
-        </Card>
       </ScrollView>
     );
   };
