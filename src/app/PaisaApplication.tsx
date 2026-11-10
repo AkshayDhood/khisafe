@@ -31,6 +31,7 @@ import {
   createRecurring,
   createTransaction,
   createFixedDeposit,
+  deleteCategory,
   closeFixedDepositEarly,
   clearFinancialData,
   deleteLoan,
@@ -49,6 +50,7 @@ import {
   setSmsDetectionEnabled,
   deletePendingSmsTransaction,
   setThemeMode,
+  isProtectedDefaultCategory,
   saveMonthlyBudget,
   confirmPendingSmsTransaction,
   updatePendingSmsTransaction,
@@ -93,7 +95,7 @@ import {
   transactionDisplaySign,
   type TransactionKindFilter,
 } from '../features/transactions/utils/transactionFilters';
-import { ICON_IDS } from '../shared/utils/icons';
+import { CATEGORY_COLORS, ICON_IDS } from '../shared/utils/icons';
 import { parseRupeeInput, paiseToRupeeInput } from '../shared/utils/money';
 import {
   monthlyBudgetFormValues,
@@ -209,8 +211,6 @@ const SMS_TRANSACTION_OPTIONS: Choice[] = [
   { label: 'Card payment', value: 'credit_card_payment' },
   { label: 'Refund', value: 'refund' },
 ];
-
-const COLOR_OPTIONS = ['#0F766E', '#B45309', '#B91C1C', '#1D4ED8', '#7C3AED', '#BE185D', '#0E7490'];
 
 export default function App() {
   const systemScheme = useColorScheme();
@@ -734,7 +734,7 @@ export default function App() {
         {
           key: 'color',
           label: 'Color',
-          options: COLOR_OPTIONS.map((value) => ({ label: '●', value })),
+          options: CATEGORY_COLORS.map((value) => ({ label: value, value })),
         },
       ],
       async (values) => {
@@ -748,7 +748,7 @@ export default function App() {
       },
       {
         submitLabel: 'Add category',
-        initialValues: { kind: 'expense', icon: 'other', color: COLOR_OPTIONS[0] },
+        initialValues: { kind: 'expense', icon: 'other', color: CATEGORY_COLORS[0] },
       },
     );
 
@@ -1495,7 +1495,7 @@ export default function App() {
         {
           key: 'color',
           label: 'Color',
-          options: COLOR_OPTIONS.map((value) => ({ label: '●', value })),
+          options: CATEGORY_COLORS.map((value) => ({ label: value, value })),
         },
       ],
       async (values) => {
@@ -2846,6 +2846,28 @@ export default function App() {
                   color={colors.muted}
                 />
               </Pressable>
+              {!isProtectedDefaultCategory(category) ? (
+                <Pressable
+                  onPress={() =>
+                    Alert.alert(
+                      'Delete category?',
+                      'Transactions in this category will be reassigned to Other.',
+                      [
+                        { text: 'Cancel', style: 'cancel' },
+                        {
+                          text: 'Delete',
+                          style: 'destructive',
+                          onPress: () => void dbAction((db) => deleteCategory(db, category.id)),
+                        },
+                      ],
+                    )
+                  }
+                  style={styles.iconButton}
+                  accessibilityLabel={`Delete ${category.name}`}
+                >
+                  <MaterialCommunityIcons name="delete-outline" size={19} color={colors.danger} />
+                </Pressable>
+              ) : null}
             </View>
           ))}
         </Card>

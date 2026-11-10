@@ -1,0 +1,114 @@
+import { beforeEach, describe, expect, it } from '@jest/globals';
+import { createSqlJsClient } from '../src/core/database/sqljs';
+import type { DbClient } from '../src/core/database/adapter';
+import { migrate } from '../src/core/database/migrate';
+import { seedIfEmpty } from '../src/core/database/seed';
+import {
+  createCategory,
+  createTransaction,
+  deleteCategory,
+  isProtectedDefaultCategory,
+  listAccounts,
+  listCategories,
+  listTransactions,
+} from '../src/core/database/repositories';
+import { categoryColorSwatchStyle } from '../src/features/transactions/utils/categoryColorPresentation';
+import { CATEGORY_COLORS } from '../src/shared/utils/icons';
+import { toLocalDateString } from '../src/shared/utils/dates';
+
+describe('category management', () => {
+  let db: DbClient;
+
+  beforeEach(async () => {
+    db = await createSqlJsClient();
+    await migrate(db);
+    await seedIfEmpty(db);
+  });
+
+  it('uses each selected category color as the visible swatch fill', () => {
+    const [first, second] = CATEGORY_COLORS;
+    expect(categoryColorSwatchStyle(first, false, '#FFFFFF', '#CCCCCC')).toEqual({
+      backgroundColor: first,
+      borderColor: '#CCCCCC',
+    });
+    expect(categoryColorSwatchStyle(second, true, '#123456', '#CCCCCC')).toEqual({
+      backgroundColor: second,
+      borderColor: '#123456',
+    });
+    expect(first).not.toBe(second);
+  });
+
+  it('prevents deleting the default Other category', async () => {
+    const other = (await listCategories(db, 'expense')).find(
+      (category) => category.name === 'Other',
+    )!;
+    expect(isProtectedDefaultCategory(other)).toBe(true);
+    await expect(deleteCategory(db, other.id)).rejects.toThrow('default Other category');
+    expect((await listCategories(db, 'expense')).some((category) => category.id === other.id)).toBe(
+      true,
+    );
+  });
+
+  it('reassigns transactions to Other before deleting a category', async () => {
+    const category = await createCategory(db, {
+      name: 'Temporary category',
+      kind: 'expense',
+      icon: 'other',
+      color: CATEGORY_COLORS[0],
+    });
+    const other = (await listCategories(db, 'expense')).find((item) => item.name === 'Other')!;
+    const account = (await listAccounts(db)).find((item) => item.type === 'cash')!;
+    for (const amountPaise of [1000, 2000]) {
+      await createTransaction(db, {
+        type: 'expense',
+        amountPaise,
+        categoryId: category.id,
+        accountId: account.id,
+        counterpartyAccountId: null,
+        paymentMethod: 'cash',
+        localDate: toLocalDateString(),
+        note: null,
+        merchant: null,
+      });
+    }
+
+    await deleteCategory(db, category.id);
+
+    expect((await listCategories(db)).some((item) => item.id === category.id)).toBe(false);
+    expect(await listTransactions(db)).toMatchObject([
+      { categoryId: other.id },
+      { categoryId: other.id },
+    ]);
+  });
+
+  it('rolls back transaction reassignment if category deletion fails', async () => {
+    const category = await createCategory(db, {
+      name: 'Protected by trigger',
+      kind: 'expense',
+      icon: 'other',
+      color: CATEGORY_COLORS[0],
+    });
+    const account = (await listAccounts(db)).find((item) => item.type === 'cash')!;
+    await createTransaction(db, {
+      type: 'expense',
+      amountPaise: 1000,
+      categoryId: category.id,
+      accountId: account.id,
+      counterpartyAccountId: null,
+      paymentMethod: 'cash',
+      localDate: toLocalDateString(),
+      note: null,
+      merchant: null,
+    });
+    await db.exec(
+      `CREATE TRIGGER reject_category_delete BEFORE DELETE ON categories
+       WHEN OLD.id = '${category.id}'
+       BEGIN SELECT RAISE(ABORT, 'delete rejected'); END`,
+    );
+
+    await expect(deleteCategory(db, category.id)).rejects.toThrow('delete rejected');
+
+    expect((await listCategories(db)).some((item) => item.id === category.id)).toBe(true);
+    expect(await listTransactions(db)).toMatchObject([{ categoryId: category.id }]);
+  });
+});

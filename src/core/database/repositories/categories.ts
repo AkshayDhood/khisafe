@@ -7,6 +7,20 @@ import type { DbClient } from '../adapter';
 import { mapCategory, type CategoryRow } from '../mappers';
 import { notifyDataChanged } from '../notify';
 
+const DEFAULT_OTHER_SORT_ORDER: Record<CategoryKind, number> = {
+  expense: 20,
+  income: 7,
+};
+
+const DEFAULT_OTHER_NAME: Record<CategoryKind, string> = {
+  expense: 'Other',
+  income: 'Other Income',
+};
+
+export function isProtectedDefaultCategory(category: Category): boolean {
+  return category.sortOrder === DEFAULT_OTHER_SORT_ORDER[category.kind];
+}
+
 export async function listCategories(
   db: DbClient,
   kind?: CategoryKind,
@@ -97,5 +111,62 @@ export async function archiveCategory(db: DbClient, id: string, archived: boolea
     nowIso(),
     id,
   ]);
+  await notifyDataChanged();
+}
+
+export async function deleteCategory(db: DbClient, id: string): Promise<void> {
+  await db.withExclusiveTransaction(async (transactionDb) => {
+    const category = await transactionDb.get<CategoryRow>('SELECT * FROM categories WHERE id = ?', [
+      id,
+    ]);
+    if (!category) throw new ValidationError('Category no longer exists');
+    const mappedCategory = mapCategory(category);
+    if (isProtectedDefaultCategory(mappedCategory)) {
+      throw new ValidationError('The default Other category cannot be deleted');
+    }
+
+    const other = await transactionDb.get<{ id: string }>(
+      'SELECT id FROM categories WHERE kind = ? AND sort_order = ?',
+      [mappedCategory.kind, DEFAULT_OTHER_SORT_ORDER[mappedCategory.kind]],
+    );
+    if (!other)
+      throw new ValidationError(
+        `The default ${DEFAULT_OTHER_NAME[mappedCategory.kind]} category is unavailable`,
+      );
+
+    await transactionDb.run('UPDATE transactions SET category_id = ? WHERE category_id = ?', [
+      other.id,
+      id,
+    ]);
+    await transactionDb.run(
+      'UPDATE recurring_transactions SET category_id = ? WHERE category_id = ?',
+      [other.id, id],
+    );
+    await transactionDb.run(
+      'UPDATE pending_sms_transactions SET category_id = ? WHERE category_id = ?',
+      [other.id, id],
+    );
+
+    const budgets = await transactionDb.all<{
+      year_month: string;
+      amount_paise: number;
+      created_at: string;
+    }>('SELECT year_month, amount_paise, created_at FROM monthly_budgets WHERE category_id = ?', [
+      id,
+    ]);
+    for (const budget of budgets) {
+      await transactionDb.run(
+        `INSERT INTO monthly_budgets (
+           id, category_id, year_month, amount_paise, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(category_id, year_month) DO UPDATE SET
+           amount_paise = monthly_budgets.amount_paise + excluded.amount_paise,
+           updated_at = excluded.updated_at`,
+        [createId(), other.id, budget.year_month, budget.amount_paise, budget.created_at, nowIso()],
+      );
+    }
+    await transactionDb.run('DELETE FROM monthly_budgets WHERE category_id = ?', [id]);
+    await transactionDb.run('DELETE FROM categories WHERE id = ?', [id]);
+  });
   await notifyDataChanged();
 }

@@ -14,6 +14,7 @@ import {
 import type { Choice, FormField, FormRequest } from '../../../shared/types/appTypes';
 import type { Palette } from '../../../theme/makeStyles';
 import { makeStyles } from '../../../theme/makeStyles';
+import { categoryColorSwatchStyle } from '../../../features/transactions/utils/categoryColorPresentation';
 import Button from '../Button/Button';
 import CalendarDateField from '../CalendarDateField/CalendarDateField';
 import Chip from '../Chip/Chip';
@@ -190,15 +191,37 @@ export default function FormSheet({
                     showsHorizontalScrollIndicator={false}
                     contentContainerStyle={styles.choiceRow}
                   >
-                    {optionsFor(field).map((option) => (
-                      <Chip
-                        key={option.value}
-                        label={option.label}
-                        selected={values[field.key] === option.value}
-                        onPress={() => chooseOption(field, option)}
-                        styles={styles}
-                      />
-                    ))}
+                    {optionsFor(field).map((option) =>
+                      field.key === 'color' ? (
+                        <Pressable
+                          key={option.value}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Color ${option.value}`}
+                          accessibilityState={{ selected: values[field.key] === option.value }}
+                          onPress={() => chooseOption(field, option)}
+                          style={{
+                            width: 32,
+                            height: 32,
+                            borderRadius: 16,
+                            borderWidth: 3,
+                            ...categoryColorSwatchStyle(
+                              option.value,
+                              values[field.key] === option.value,
+                              colors.accent,
+                              colors.border,
+                            ),
+                          }}
+                        />
+                      ) : (
+                        <Chip
+                          key={option.value}
+                          label={option.label}
+                          selected={values[field.key] === option.value}
+                          onPress={() => chooseOption(field, option)}
+                          styles={styles}
+                        />
+                      ),
+                    )}
                   </ScrollView>
                 ) : /date/i.test(field.key) ? (
                   field.key === 'localDate' ? (
