@@ -2742,6 +2742,23 @@ export default function App() {
         </Card>
 
         <Card styles={styles}>
+          <SectionHeading title="Budgets & Recurring Reminders" styles={styles} />
+          <Button
+            label="Set a monthly budget"
+            onPress={addBudget}
+            styles={styles}
+            colors={colors}
+          />
+          <Button
+            label="Manage Recurring Reminders"
+            secondary
+            onPress={() => router.push('/recurring-reminders')}
+            styles={styles}
+            colors={colors}
+          />
+        </Card>
+
+        <Card styles={styles}>
           <SectionHeading
             title="Accounts"
             actionLabel="Add"
@@ -2897,25 +2914,6 @@ export default function App() {
               ) : null}
             </View>
           ))}
-        </Card>
-
-        <Card styles={styles}>
-          <SectionHeading title="Budgets" styles={styles} />
-          <Button
-            label="Set a monthly budget"
-            onPress={addBudget}
-            styles={styles}
-            colors={colors}
-          />
-        </Card>
-
-        <Card styles={styles}>
-          <SectionHeading
-            title="Recurring Reminders"
-            actionLabel="Manage"
-            onAction={() => router.push('/recurring-reminders')}
-            styles={styles}
-          />
         </Card>
 
         <Card styles={styles}>
