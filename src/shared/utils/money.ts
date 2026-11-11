@@ -16,7 +16,7 @@ export function subtractPaise(left: number, right: number): number {
 }
 
 export function parseRupeeInput(input: string, allowZero = false): number {
-  const trimmed = input.trim().replace(/,/g, '');
+  const trimmed = input?.trim().replace(/,/g, '');
   if (!/^\d+(\.\d{1,2})?$/.test(trimmed)) {
     throw new Error('Enter a valid amount with up to 2 decimal places');
   }

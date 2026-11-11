@@ -2562,10 +2562,15 @@ export default function App() {
                     {!item.isActive
                       ? ' · Inactive'
                       : item.nextDueDate <= currentDate
-                        ? ' · Tap to review and create'
+                        ? ' · Tap to create'
                         : ''}
                   </Text>
                 </Pressable>
+                <MoneyAmount
+                  amountPaise={item.amountPaise}
+                  hideAmounts={snapshot.hideAmounts}
+                  style={styles.amount}
+                />
                 <Pressable
                   onPress={() =>
                     Alert.alert(
