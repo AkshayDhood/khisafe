@@ -2543,8 +2543,11 @@ export default function App() {
           />
         ) : (
           <Card styles={styles}>
-            {snapshot.recurring.map((item) => (
-              <View key={item.id} style={styles.reminderRow}>
+            {snapshot.recurring.map((item, index) => (
+              <View
+                key={item.id}
+                style={{ ...styles.reminderRow, borderTopWidth: index == 0 ? 0 : 1 }}
+              >
                 <Pressable
                   style={styles.transactionDescription}
                   onPress={() => {
