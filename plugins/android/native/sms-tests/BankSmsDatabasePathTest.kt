@@ -10,16 +10,16 @@ class BankSmsDatabasePathTest {
     val filesDirectory = File("/data/user/0/com.paisa.app/files")
 
     assertEquals(
-      File(filesDirectory, "SQLite/paisa.db"),
-      expoSqliteDatabaseFile(filesDirectory, "paisa.db"),
+            File(filesDirectory, "SQLite/paisa.db"),
+            expoSqliteDatabaseFile(filesDirectory, "paisa.db"),
     )
   }
 
   @Test
   fun reassemblesMultipartBodyWithoutAddingCharacters() {
     assertEquals(
-      "Received Rs.2001.00 credited",
-      joinSmsMessageParts(listOf("Received Rs.2001.00 ", "credited")),
+            "Received Rs.2001.00 credited",
+            joinSmsMessageParts(listOf("Received Rs.2001.00 ", "credited")),
     )
   }
 }

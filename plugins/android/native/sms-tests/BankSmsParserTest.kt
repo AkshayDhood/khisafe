@@ -1,23 +1,24 @@
 package com.paisa.app.sms
 
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.text.SimpleDateFormat
-import java.util.Locale
-import java.util.TimeZone
 
 class BankSmsParserTest {
   @Test
   fun parsesIndianCurrencyAndDebitsWithMaskedAccountAndReference() {
-    val result = BankSmsParser.parse(
-      "VM-HDFCBK",
-      "INR 1,25,050.50 debited from A/c XX1234 at BigBasket on 12/10/2026 via UPI. UPI Ref 123456789012",
-      fixtureTime(),
-    )
+    val result =
+            BankSmsParser.parse(
+                    "VM-HDFCBK",
+                    "INR 1,25,050.50 debited from A/c XX1234 at BigBasket on 12/10/2026 via UPI. UPI Ref 123456789012",
+                    fixtureTime(),
+            )
 
     assertNotNull(result)
     assertEquals("expense", result!!.type)
@@ -43,11 +44,12 @@ class BankSmsParserTest {
 
   @Test
   fun parsesKotakReceivedCreditFormat() {
-    val result = BankSmsParser.parse(
-      "AD-KOTAKB-S",
-      "Received Rs.2001.00 in your Kotak Bank AC 2154 from AKSHAY BAPURAO DHOOD on 29-09-26.UPI Ref:502382747469",
-      fixtureTime(),
-    )
+    val result =
+            BankSmsParser.parse(
+                    "AD-KOTAKB-S",
+                    "Received Rs.2001.00 in your Kotak Bank AC 2154 from AKSHAY BAPURAO DHOOD on 29-09-26.UPI Ref:502382747469",
+                    fixtureTime(),
+            )
 
     assertNotNull(result)
     assertEquals("income", result!!.type)
@@ -61,28 +63,32 @@ class BankSmsParserTest {
 
   @Test
   fun parsesShortNumericDatesAsTwentyFirstCenturyDates() {
-    val result = BankSmsParser.parse(
-      "AD-KOTAKB-S",
-      "Received Rs.2001.00 in your Kotak Bank AC 2154 on 04-11-26. UPI Ref:947311204566",
-      fixtureTime(),
-    )
+    val result =
+            BankSmsParser.parse(
+                    "AD-KOTAKB-S",
+                    "Received Rs.2001.00 in your Kotak Bank AC 2154 on 04-11-26. UPI Ref:947311204566",
+                    fixtureTime(),
+            )
 
     assertEquals("2026-11-04", result?.localDate)
   }
 
   @Test
   fun classifiesTransfersCardPaymentsAndUncertainTransactionAlertsForReview() {
-    val transfer = BankSmsParser.parse(
-      "VM-KOTAKB",
-      "IMPS transfer of Rs.500.00 on 29-09-26 Ref:ABC123456",
-      fixtureTime(),
-    )
-    val cardPayment = BankSmsParser.parse(
-      "VM-HDFCBK",
-      "Rs.500.00 paid for credit card bill on 29-09-26",
-      fixtureTime(),
-    )
-    val uncertain = BankSmsParser.parse("VM-KOTAKB", "Bank transaction amount Rs.25.00", fixtureTime())
+    val transfer =
+            BankSmsParser.parse(
+                    "VM-KOTAKB",
+                    "IMPS transfer of Rs.500.00 on 29-09-26 Ref:ABC123456",
+                    fixtureTime(),
+            )
+    val cardPayment =
+            BankSmsParser.parse(
+                    "VM-HDFCBK",
+                    "Rs.500.00 paid for credit card bill on 29-09-26",
+                    fixtureTime(),
+            )
+    val uncertain =
+            BankSmsParser.parse("VM-KOTAKB", "Bank transaction amount Rs.25.00", fixtureTime())
 
     assertEquals("transfer", transfer?.type)
     assertEquals("credit_card_payment", cardPayment?.type)
@@ -90,15 +96,22 @@ class BankSmsParserTest {
     assertTrue(requireNotNull(uncertain).confidence < 75)
     assertTrue(BankSmsParser.isLoanAlert("Loan EMI Rs.500 debited"))
     assertEquals(
-      "18:42:17",
-      BankSmsParser.parse("VM-HDFCBK", "Rs.500 debited on 29-09-26 at 18:42:17", fixtureTime())?.localTime,
+            "18:42:17",
+            BankSmsParser.parse(
+                            "VM-HDFCBK",
+                            "Rs.500 debited on 29-09-26 at 18:42:17",
+                            fixtureTime()
+                    )
+                    ?.localTime,
     )
   }
 
   @Test
   fun classifiesRefundsAndReversalsSeparately() {
-    val refund = BankSmsParser.parse("VM-AXISBK", "Rs. 250.00 refunded to your account.", fixtureTime())
-    val reversal = BankSmsParser.parse("VM-AXISBK", "INR 250.00 transaction reversed.", fixtureTime())
+    val refund =
+            BankSmsParser.parse("VM-AXISBK", "Rs. 250.00 refunded to your account.", fixtureTime())
+    val reversal =
+            BankSmsParser.parse("VM-AXISBK", "INR 250.00 transaction reversed.", fixtureTime())
 
     assertEquals("refund", refund?.type)
     assertEquals("refund", reversal?.type)
@@ -118,9 +131,11 @@ class BankSmsParserTest {
   @Test
   fun fingerprintsByReferenceAndByNormalizedBodyForRepeatedDelivery() {
     val first = BankSmsParser.parse("VM-HDFCBK", "Rs 25 debited. Ref ABC123456", fixtureTime())
-    val redelivered = BankSmsParser.parse("AD-ICICIB", "Rs 25 debited. Ref ABC123456", fixtureTime() + 60_000)
+    val redelivered =
+            BankSmsParser.parse("AD-ICICIB", "Rs 25 debited. Ref ABC123456", fixtureTime() + 60_000)
     val bodyOnly = BankSmsParser.parse("VM-HDFCBK", "Rs 25 debited from account", fixtureTime())
-    val normalizedBodyOnly = BankSmsParser.parse("VM-HDFCBK", "  Rs 25   debited from account ", fixtureTime())
+    val normalizedBodyOnly =
+            BankSmsParser.parse("VM-HDFCBK", "  Rs 25   debited from account ", fixtureTime())
 
     assertEquals(first?.fingerprint, redelivered?.fingerprint)
     assertEquals(bodyOnly?.fingerprint, normalizedBodyOnly?.fingerprint)
@@ -131,11 +146,12 @@ class BankSmsParserTest {
 
   @Test
   fun scoresUncertainDetectionsForMandatoryReview() {
-    val certain = BankSmsParser.parse(
-      "VM-HDFCBK",
-      "Rs 500 debited on 12/10/2026. Ref ABC123456.",
-      fixtureTime(),
-    )
+    val certain =
+            BankSmsParser.parse(
+                    "VM-HDFCBK",
+                    "Rs 500 debited on 12/10/2026. Ref ABC123456.",
+                    fixtureTime(),
+            )
     val uncertain = BankSmsParser.parse("X", "Rs 10 debited.", fixtureTime())
 
     assertTrue(requireNotNull(certain).confidence >= 75)
@@ -145,31 +161,66 @@ class BankSmsParserTest {
   @Test
   fun classifiesTransfersAndCardPaymentsButIgnoresLoansAndOtpMessages() {
     assertEquals(
-      "transfer",
-      BankSmsParser.parse("VM-HDFCBK", "Rs 500 transferred to your other account.", fixtureTime())?.type,
+            "transfer",
+            BankSmsParser.parse(
+                            "VM-HDFCBK",
+                            "Rs 500 transferred to your other account.",
+                            fixtureTime()
+                    )
+                    ?.type,
     )
     assertEquals(
-      "credit_card_payment",
-      BankSmsParser.parse("VM-HDFCBK", "Rs 4000 debited for credit card bill payment.", fixtureTime())?.type,
+            "credit_card_payment",
+            BankSmsParser.parse(
+                            "VM-HDFCBK",
+                            "Rs 4000 debited for credit card bill payment.",
+                            fixtureTime()
+                    )
+                    ?.type,
     )
     assertNull(BankSmsParser.parse("VM-SBIINB", "Rs 3500 debited for loan EMI.", fixtureTime()))
 
     // OTP and security-code messages must never become transactions.
-    assertNull(BankSmsParser.parse("VM-HDFCBK", "Your OTP 123456 is for Rs 500 payment.", fixtureTime()))
-    assertNull(BankSmsParser.parse("VM-HDFCBK", "Security code 123456 for transaction of Rs 500.", fixtureTime()))
-    assertNull(BankSmsParser.parse("VM-HDFCBK", "Do not share this code 123456 for payment of Rs 500.", fixtureTime()))
-    assertNull(BankSmsParser.parse("VM-HDFCBK", "Use code 123456 to authorize Rs 500 payment.", fixtureTime()))
+    assertNull(
+            BankSmsParser.parse(
+                    "VM-HDFCBK",
+                    "Your OTP 123456 is for Rs 500 payment.",
+                    fixtureTime()
+            )
+    )
+    assertNull(
+            BankSmsParser.parse(
+                    "VM-HDFCBK",
+                    "Security code 123456 for transaction of Rs 500.",
+                    fixtureTime()
+            )
+    )
+    assertNull(
+            BankSmsParser.parse(
+                    "VM-HDFCBK",
+                    "Do not share this code 123456 for payment of Rs 500.",
+                    fixtureTime()
+            )
+    )
+    assertNull(
+            BankSmsParser.parse(
+                    "VM-HDFCBK",
+                    "Use code 123456 to authorize Rs 500 payment.",
+                    fixtureTime()
+            )
+    )
 
     assertNull(BankSmsParser.parse("VM-HDFCBK", "Your available balance is Rs 500.", fixtureTime()))
   }
 
   @Test
   fun continuesParsingLegitimateDebitMessagesAfterOtpFiltering() {
-    val result = BankSmsParser.parse(
-      "VM-HDFCBK",
-      "Rs 500 debited from your account. Ref ABC123456",
-      fixtureTime(),
-    )
+    val result =
+            BankSmsParser.parse(
+                    "VM-HDFCBK",
+                    "Rs 500 debited from your account. Ref ABC123456",
+                    fixtureTime(),
+            )
 
     assertNotNull(result)
     assertEquals("expense", result!!.type)
@@ -178,11 +229,12 @@ class BankSmsParserTest {
 
   @Test
   fun countsCreditCardPurchasesAsExpensesAndRejectsMalformedMessages() {
-    val cardPurchase = BankSmsParser.parse(
-      "VM-HDFCBK",
-      "INR 450 debited for credit card purchase at Store.",
-      fixtureTime(),
-    )
+    val cardPurchase =
+            BankSmsParser.parse(
+                    "VM-HDFCBK",
+                    "INR 450 debited for credit card purchase at Store.",
+                    fixtureTime(),
+            )
     assertEquals("expense", cardPurchase?.type)
     assertEquals("credit_card", cardPurchase?.paymentMethod)
 
@@ -195,9 +247,10 @@ class BankSmsParserTest {
   }
 
   private fun fixtureTime(): Long {
-    val formatter = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
-      timeZone = TimeZone.getTimeZone("UTC")
-    }
+    val formatter =
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+              timeZone = TimeZone.getTimeZone("UTC")
+            }
     formatter.applyPattern("yyyy-MM-dd HH:mm")
     return formatter.parse("2026-10-12 12:00")!!.time
   }

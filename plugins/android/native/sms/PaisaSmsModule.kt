@@ -5,26 +5,36 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
+import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
-import com.facebook.react.bridge.Arguments
 
-class PaisaSmsModule(private val reactContext: ReactApplicationContext) : ReactContextBaseJavaModule(reactContext) {
+class PaisaSmsModule(private val reactContext: ReactApplicationContext) :
+        ReactContextBaseJavaModule(reactContext) {
   private var listenerCount = 0
   private var receiverRegistered = false
 
-  private val receiver = object : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) {
-      if (intent.action != PendingSmsChange.ACTION || !reactContext.hasActiveReactInstance()) return
-      reactContext.emitDeviceEvent(
-        PendingSmsChange.EVENT_NAME,
-        Arguments.fromBundle(android.os.Bundle().apply {
-          putString("pendingId", intent.getStringExtra(PendingSmsChange.EXTRA_PENDING_ID).orEmpty())
-        }),
-      )
-    }
-  }
+  private val receiver =
+          object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+              if (intent.action != PendingSmsChange.ACTION || !reactContext.hasActiveReactInstance()
+              )
+                      return
+              reactContext.emitDeviceEvent(
+                      PendingSmsChange.EVENT_NAME,
+                      Arguments.fromBundle(
+                              android.os.Bundle().apply {
+                                putString(
+                                        "pendingId",
+                                        intent.getStringExtra(PendingSmsChange.EXTRA_PENDING_ID)
+                                                .orEmpty()
+                                )
+                              }
+                      ),
+              )
+            }
+          }
 
   override fun getName(): String = "PaisaSmsModule"
 

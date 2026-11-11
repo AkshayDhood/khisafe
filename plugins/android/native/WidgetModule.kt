@@ -6,7 +6,8 @@ import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 
-class WidgetModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaModule(reactContext) {
+class WidgetModule(reactContext: ReactApplicationContext) :
+        ReactContextBaseJavaModule(reactContext) {
 
     override fun getName(): String = "WidgetModule"
 
@@ -15,19 +16,12 @@ class WidgetModule(reactContext: ReactApplicationContext) : ReactContextBaseJava
         val context = reactApplicationContext.applicationContext
         val manager = AppWidgetManager.getInstance(context)
 
-        val component = ComponentName(
-            context,
-            ExpenseWidgetProvider::class.java
-        )
+        val component = ComponentName(context, ExpenseWidgetProvider::class.java)
 
         val widgetIds = manager.getAppWidgetIds(component)
 
         if (widgetIds.isNotEmpty()) {
-            ExpenseWidgetProvider.updateWidgets(
-                context,
-                manager,
-                widgetIds
-            )
+            ExpenseWidgetProvider.updateWidgets(context, manager, widgetIds)
         }
     }
 }
