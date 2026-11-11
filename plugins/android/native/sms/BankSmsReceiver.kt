@@ -14,7 +14,6 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
 import android.Manifest
 import android.provider.Telephony
-import android.util.Log
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -30,18 +29,14 @@ internal fun joinSmsMessageParts(parts: Iterable<String>): String = parts.joinTo
 class BankSmsReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
-    logStage("broadcast", true)
     val messages = try {
       Telephony.Sms.Intents.getMessagesFromIntent(intent)
     } catch (_: RuntimeException) {
-      logStage("message_parts", false, "decode_failed")
       return
     }
     if (messages.isNullOrEmpty()) {
-      logStage("message_parts", false, "empty")
       return
     }
-    logStage("message_parts", true)
 
     val pendingResult = goAsync()
     executor.execute {
@@ -52,7 +47,6 @@ class BankSmsReceiver : BroadcastReceiver() {
         lastStatus = "$name:${if (success) "success" else "failure"}"
         if (success && name == "pending_entry_saved") failureReason = ""
         if (!success) failureReason = code ?: "processing_failed"
-        logStage(name, success, code)
       }
       try {
         if (context.checkSelfPermission(Manifest.permission.RECEIVE_SMS) != PackageManager.PERMISSION_GRANTED) {
@@ -348,7 +342,6 @@ class BankSmsReceiver : BroadcastReceiver() {
   private fun saveStatus(context: Context, receivedAt: Long, status: String, failureReason: String) {
     val dbFile = expoSqliteDatabaseFile(context.filesDir, DATABASE_NAME)
     if (!dbFile.exists()) {
-      logStage("status_saved", false, "database_missing")
       return
     }
     try {
@@ -371,9 +364,7 @@ class BankSmsReceiver : BroadcastReceiver() {
           db.endTransaction()
         }
       }
-      logStage("status_saved", true)
     } catch (error: SQLiteException) {
-      logStage("status_saved", false, sqliteFailureCode(error))
     }
   }
 
@@ -451,11 +442,8 @@ class BankSmsReceiver : BroadcastReceiver() {
         .apply { if (pendingIntent != null) setContentIntent(pendingIntent) }
         .build()
       manager.notify(notificationId, notification)
-      logStage("notification", true)
     } catch (_: SecurityException) {
-      logStage("notification", false, "permission_denied")
     } catch (_: RuntimeException) {
-      logStage("notification", false, "notification_error")
     }
   }
 
@@ -467,16 +455,6 @@ class BankSmsReceiver : BroadcastReceiver() {
     const val NOTIFICATION_CHANNEL_ID = "sms_transaction_review"
     const val URL_SCHEME_METADATA = "com.paisa.app.url_scheme"
     val executor = Executors.newSingleThreadExecutor()
-  }
-}
-
-private fun logStage(stage: String, success: Boolean, errorCode: String? = null) {
-  val result = if (success) "success" else "failure"
-  val message = "stage=$stage result=$result${errorCode?.let { " code=$it" } ?: ""}"
-  if (success) {
-    Log.i("PaisaSmsReceiver", message)
-  } else {
-    Log.w("PaisaSmsReceiver", message)
   }
 }
 

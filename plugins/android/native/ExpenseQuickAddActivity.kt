@@ -8,7 +8,6 @@ import android.database.sqlite.SQLiteDatabase
 import android.graphics.Color
 import android.os.Bundle
 import android.text.InputType
-import android.util.Log
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.Button
@@ -66,7 +65,6 @@ class ExpenseQuickAddActivity : Activity() {
       readPickerItems()
       showForm()
     } catch (error: Exception) {
-      Log.e(TAG, "Unable to open the existing expense database")
       Toast.makeText(this, "Open Paisa once, then try the widget again.", Toast.LENGTH_LONG).show()
       finish()
     }
@@ -243,7 +241,6 @@ class ExpenseQuickAddActivity : Activity() {
       Toast.makeText(this, "Expense saved.", Toast.LENGTH_SHORT).show()
       finish()
     } catch (error: Exception) {
-      Log.e(TAG, "Could not save expense to the shared SQLite database")
       Toast.makeText(this, "Could not save expense. Reopen the app and try again.", Toast.LENGTH_LONG).show()
     }
   }

@@ -8,7 +8,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.database.sqlite.SQLiteDatabase
-import android.util.Log
 import android.widget.RemoteViews
 import __PACKAGE__.R
 import java.io.File
@@ -67,7 +66,6 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
           views.setTextViewText(R.id.widget_month_value, formatPaise(totals.monthPaise))
         }
       } catch (error: Exception) {
-        Log.e(TAG, "Unable to refresh expense widget from the local database")
         views.setTextViewText(R.id.widget_today_value, "Could not load")
         views.setTextViewText(R.id.widget_month_value, "Open app to retry")
       }
