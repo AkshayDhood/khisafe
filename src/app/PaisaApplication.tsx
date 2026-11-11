@@ -1275,7 +1275,7 @@ export default function App() {
         <View style={styles.transactionHeader}>
           <Pressable
             style={styles.headerIcon}
-            onPress={() => router.back()}
+            onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
             accessibilityLabel="Back to settings"
           >
             <MaterialCommunityIcons name="arrow-left" size={22} color={colors.text} />
@@ -2521,7 +2521,7 @@ export default function App() {
       <View style={styles.transactionHeader}>
         <Pressable
           style={styles.headerIcon}
-          onPress={() => router.back()}
+          onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
           accessibilityLabel="Back"
         >
           <MaterialCommunityIcons name="arrow-left" size={22} color={colors.text} />
@@ -3000,7 +3000,7 @@ export default function App() {
             <View style={styles.transactionHeader}>
               <Pressable
                 style={styles.headerIcon}
-                onPress={() => router.back()}
+                onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
                 accessibilityLabel="Back"
               >
                 <MaterialCommunityIcons name="arrow-left" size={22} color={colors.text} />

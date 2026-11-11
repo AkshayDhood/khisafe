@@ -11,6 +11,7 @@ export type LoanDueSchedule = {
 
 export type ReminderWindowSchedule = {
   key: string;
+  type: 'loan_due' | 'recurring_reminder';
   triggerDate: Date;
   loanIds: string[];
   recurringIds: string[];
@@ -76,27 +77,29 @@ export function buildReminderWindowSchedules(input: {
   const addToWindow = (
     date: string,
     triggerDate: Date,
-    kind: 'loan' | 'recurring',
+    kind: 'loan_due' | 'recurring_reminder',
     id: string,
     categoryName?: string,
   ) => {
-    const window = windows.get(date) ?? {
+    const windowKey = `${kind}:${date}`;
+    const window = windows.get(windowKey) ?? {
       key: date,
+      type: kind,
       triggerDate,
       loanIds: [],
       recurringIds: [],
       recurringCategoryNames: [],
     };
-    if (kind === 'loan') window.loanIds.push(id);
+    if (kind === 'loan_due') window.loanIds.push(id);
     else {
       window.recurringIds.push(id);
       if (categoryName) window.recurringCategoryNames.push(categoryName);
     }
-    windows.set(date, window);
+    windows.set(windowKey, window);
   };
 
   for (const plan of buildLoanDueSchedules(input)) {
-    addToWindow(plan.dueDate, plan.triggerDate, 'loan', plan.loanId);
+    addToWindow(plan.dueDate, plan.triggerDate, 'loan_due', plan.loanId);
   }
 
   for (const item of input.recurring) {
@@ -110,11 +113,13 @@ export function buildReminderWindowSchedules(input: {
     addToWindow(
       date,
       triggerDate,
-      'recurring',
+      'recurring_reminder',
       item.id,
       input.categoryNames.get(item.categoryId) ?? 'Transaction',
     );
   }
 
-  return [...windows.values()].sort((left, right) => left.key.localeCompare(right.key));
+  return [...windows.values()].sort(
+    (left, right) => left.key.localeCompare(right.key) || left.type.localeCompare(right.type),
+  );
 }

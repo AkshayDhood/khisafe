@@ -389,16 +389,41 @@ class BankSmsReceiver : BroadcastReceiver() {
           ),
         )
       }
-      val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
-      launchIntent?.data = Uri.parse("paisa:///sms-review?id=${Uri.encode(pendingId)}")
-      val pendingIntent = launchIntent?.let {
-        PendingIntent.getActivity(
+
+      val appInfo = context.packageManager.getApplicationInfo(
+          context.packageName,
+          android.content.pm.PackageManager.GET_META_DATA
+      )
+
+      val scheme = appInfo.metaData
+          ?.getString(URL_SCHEME_METADATA) ?: "paisa"
+
+      val deepLink = Uri.parse(
+          "$scheme:///sms-review"
+      )
+          
+      val launchIntent = Intent(
+          Intent.ACTION_VIEW,
+          deepLink
+      ).apply {
+          setClassName(
+              context.packageName,
+              "${context.packageName}.MainActivity"
+          )
+          addFlags(
+              Intent.FLAG_ACTIVITY_NEW_TASK or
+              Intent.FLAG_ACTIVITY_CLEAR_TOP or
+              Intent.FLAG_ACTIVITY_SINGLE_TOP
+          )
+      }
+
+      val pendingIntent = PendingIntent.getActivity(
           context,
           notificationId,
-          it,
-          PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-      }
+          launchIntent,
+          PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+      )
+
       val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
         Notification.Builder(context, NOTIFICATION_CHANNEL_ID)
       } else {
@@ -440,6 +465,7 @@ class BankSmsReceiver : BroadcastReceiver() {
     const val PENDING_TABLE = "pending_sms_transactions"
     const val SMS_SETTING_KEY = "sms_detection_enabled"
     const val NOTIFICATION_CHANNEL_ID = "sms_transaction_review"
+    const val URL_SCHEME_METADATA = "com.paisa.app.url_scheme"
     val executor = Executors.newSingleThreadExecutor()
   }
 }

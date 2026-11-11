@@ -11,7 +11,7 @@ import Button from '../Button/Button';
 import Card from '../Card/Card';
 import type { Palette } from '../../../theme/makeStyles';
 import { makeStyles } from '../../../theme/makeStyles';
-import { makeInvestmentStyles } from './investmentStyles';
+import { makeInvestmentStyles } from '../../../components/Investments/investmentStyles';
 import InvestmentStatusTag from './InvestmentStatusTag';
 
 export default function FixedDepositDetails({

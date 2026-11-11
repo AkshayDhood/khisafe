@@ -22,7 +22,7 @@ import FixedDepositDetails from './FixedDepositDetails';
 import FixedDepositForeclosureForm from './FixedDepositForeclosureForm';
 import FixedDepositForm from './FixedDepositForm';
 import InvestmentStatusTag from './InvestmentStatusTag';
-import { makeInvestmentStyles } from './investmentStyles';
+import { makeInvestmentStyles } from '../../../components/Investments/investmentStyles';
 
 type Props = {
   deposits: FixedDeposit[];

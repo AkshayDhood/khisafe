@@ -32,6 +32,7 @@ function withExpenseWidget(config) {
   const isDevelopment = appEnv === "development";
 
   const WIDGET_URL_SCHEME = config.scheme || "paisa";
+  const URL_SCHEME_METADATA = `${packageName}.url_scheme`;
 
   // --------------------------------------------------
   // 1. Android Manifest Configuration
@@ -45,6 +46,21 @@ function withExpenseWidget(config) {
       throw new Error(
         "Could not find the Android application manifest entry for the expense widget.",
       );
+    }
+
+    application["meta-data"] ??= [];
+    const urlSchemeMetadata = application["meta-data"].find(
+      (entry) => entry.$["android:name"] === URL_SCHEME_METADATA,
+    );
+    if (urlSchemeMetadata) {
+      urlSchemeMetadata.$["android:value"] = WIDGET_URL_SCHEME;
+    } else {
+      application["meta-data"].push({
+        $: {
+          "android:name": URL_SCHEME_METADATA,
+          "android:value": WIDGET_URL_SCHEME,
+        },
+      });
     }
 
     manifest.$["xmlns:tools"] = "http://schemas.android.com/tools";

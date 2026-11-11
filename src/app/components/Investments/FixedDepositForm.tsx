@@ -29,7 +29,7 @@ import CalendarDateField from '../CalendarDateField/CalendarDateField';
 import ChoiceRow from '../ChoiceRow/ChoiceRow';
 import type { Palette } from '../../../theme/makeStyles';
 import { makeStyles } from '../../../theme/makeStyles';
-import { makeInvestmentStyles } from './investmentStyles';
+import { makeInvestmentStyles } from '../../../components/Investments/investmentStyles';
 
 const PAYOUT_CHOICES = [
   { label: 'Cumulative', value: 'cumulative' },

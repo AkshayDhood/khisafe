@@ -424,7 +424,7 @@ describe('requested app improvements', () => {
     await expect(setLoanDueReminderTime(db, '9:30')).rejects.toThrow('HH:mm');
   });
 
-  it('groups loans and recurring reminders into one notification per date window', () => {
+  it('schedules loans and recurring reminders independently for the same date', () => {
     const today = '2026-05-01';
     const recurring: RecurringTransaction[] = ['rent', 'internet'].map((id) => ({
       id,
@@ -451,13 +451,23 @@ describe('requested app improvements', () => {
       now: new Date(2026, 4, 1, 8, 0),
     });
 
-    expect(plans).toHaveLength(1);
-    expect(plans[0]).toMatchObject({
-      key: today,
-      loanIds: ['loan-a', 'loan-b'],
-      recurringIds: ['rent', 'internet'],
-      recurringCategoryNames: ['Utilities', 'Utilities'],
-    });
+    expect(plans).toHaveLength(2);
+    expect(plans).toEqual([
+      expect.objectContaining({
+        key: today,
+        type: 'loan_due',
+        loanIds: ['loan-a', 'loan-b'],
+        recurringIds: [],
+        recurringCategoryNames: [],
+      }),
+      expect.objectContaining({
+        key: today,
+        type: 'recurring_reminder',
+        loanIds: [],
+        recurringIds: ['rent', 'internet'],
+        recurringCategoryNames: ['Utilities', 'Utilities'],
+      }),
+    ]);
   });
 
   it('limits the Home recurring reminder preview and registers the management route', () => {

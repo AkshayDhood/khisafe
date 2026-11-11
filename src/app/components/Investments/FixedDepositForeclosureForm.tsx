@@ -22,7 +22,7 @@ import Button from '../Button/Button';
 import CalendarDateField from '../CalendarDateField/CalendarDateField';
 import type { Palette } from '../../../theme/makeStyles';
 import { makeStyles } from '../../../theme/makeStyles';
-import { makeInvestmentStyles } from './investmentStyles';
+import { makeInvestmentStyles } from '../../../components/Investments/investmentStyles';
 
 export default function FixedDepositForeclosureForm({
   visible,

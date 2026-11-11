@@ -9,6 +9,7 @@ import type { DbClient } from '../database/adapter';
 const CHANNEL_ID = 'loan-due-reminders';
 const SETTING_PREFIX = 'loan_due_notified_';
 const WINDOW_SETTING_PREFIX = 'reminder_window_notified_';
+const TYPE_SETTING_PREFIX = 'reminder_notification_notified_';
 let syncQueue: Promise<void> = Promise.resolve();
 
 export async function requestLoanDueNotificationPermission(): Promise<boolean> {
@@ -55,15 +56,17 @@ async function syncLoanDueNotificationsNow(
     (notification) =>
       typeof notification.content.data?.loanDueKey === 'string' ||
       typeof notification.content.data?.recurringId === 'string' ||
-      typeof notification.content.data?.reminderWindowKey === 'string',
+      typeof notification.content.data?.reminderWindowKey === 'string' ||
+      typeof notification.content.data?.reminderType === 'string',
   );
   if (!enabled) {
     for (const notification of existing) {
       await Notifications.cancelScheduledNotificationAsync(notification.identifier);
     }
-    await db.run('DELETE FROM app_settings WHERE key LIKE ? OR key LIKE ?', [
+    await db.run('DELETE FROM app_settings WHERE key LIKE ? OR key LIKE ? OR key LIKE ?', [
       `${SETTING_PREFIX}%`,
       `${WINDOW_SETTING_PREFIX}%`,
+      `${TYPE_SETTING_PREFIX}%`,
     ]);
     return;
   }
@@ -89,107 +92,68 @@ async function syncLoanDueNotificationsNow(
     today: toLocalDateString(),
     now: new Date(),
   });
-  const planned = new Map(plans.map((plan) => [plan.key, plan]));
-  const scheduledByDate = new Map<string, Notifications.NotificationRequest>();
-  const rescheduleDates = new Set<string>();
+  const planKey = (type: string, date: string) => `${type}:${date}`;
+  const planned = new Map(plans.map((plan) => [planKey(plan.type, plan.key), plan]));
+  const scheduledByPlan = new Map<string, Notifications.NotificationRequest>();
+  const reschedulePlans = new Set<string>();
   for (const notification of existing) {
     const data = notification.content.data;
-    const recurringId = typeof data?.recurringId === 'string' ? data.recurringId : null;
-    const recurringItem = recurringId
-      ? recurring.find((item) => item.id === recurringId && item.isActive)
-      : undefined;
-    const windowKey =
-      typeof data?.reminderWindowKey === 'string'
-        ? data.reminderWindowKey
-        : typeof data?.loanDueKey === 'string'
-          ? data.loanDueKey.slice(data.loanDueKey.lastIndexOf(':') + 1)
-          : recurringItem
-            ? recurringItem.nextDueDate < toLocalDateString()
-              ? toLocalDateString()
-              : recurringItem.nextDueDate
-            : null;
-    const plan = windowKey ? planned.get(windowKey) : undefined;
-    if (!plan || scheduledByDate.has(plan.key)) {
+    const type = typeof data?.reminderType === 'string' ? data.reminderType : null;
+    const date = typeof data?.reminderWindowKey === 'string' ? data.reminderWindowKey : null;
+    const key = type && date ? planKey(type, date) : null;
+    const plan = key ? planned.get(key) : undefined;
+    if (!plan || !key || scheduledByPlan.has(key)) {
       await Notifications.cancelScheduledNotificationAsync(notification.identifier);
       continue;
     }
-    const legacyLoanKey = typeof data?.loanDueKey === 'string' ? data.loanDueKey : null;
-    const loanId =
-      legacyLoanKey === null ? null : legacyLoanKey.slice(0, legacyLoanKey.lastIndexOf(':'));
-    const matchesExisting =
-      data?.reminderWindowKey === plan.key &&
-      data?.reminderIds === `${plan.loanIds.join(',')}|${plan.recurringIds.join(',')}`;
-    const matchesLegacyLoan =
-      loanId != null &&
-      plan.loanIds.length === 1 &&
-      plan.loanIds[0] === loanId &&
-      plan.recurringIds.length === 0;
-    if (data?.time !== time || (!matchesExisting && !matchesLegacyLoan)) {
+    const reminderIds = `${plan.loanIds.join(',')}|${plan.recurringIds.join(',')}`;
+    if (data?.time !== time || data?.reminderIds !== reminderIds) {
       await Notifications.cancelScheduledNotificationAsync(notification.identifier);
-      rescheduleDates.add(plan.key);
+      reschedulePlans.add(key);
       continue;
     }
-    scheduledByDate.set(plan.key, notification);
+    scheduledByPlan.set(key, notification);
   }
 
   for (const plan of plans) {
-    if (scheduledByDate.has(plan.key)) continue;
+    const key = planKey(plan.type, plan.key);
+    if (scheduledByPlan.has(key)) continue;
     let alreadyNotified = false;
-    if (!rescheduleDates.has(plan.key)) {
+    if (!reschedulePlans.has(key)) {
       const marker = await db.get<{ value: string }>(
         'SELECT value FROM app_settings WHERE key = ?',
-        [`${WINDOW_SETTING_PREFIX}${plan.key}`],
+        [`${TYPE_SETTING_PREFIX}${key}`],
       );
       alreadyNotified = marker?.value === time;
-      for (const loanId of plan.loanIds) {
-        if (alreadyNotified) break;
-        const legacyMarker = await db.get<{ value: string }>(
-          'SELECT value FROM app_settings WHERE key = ?',
-          [`${SETTING_PREFIX}${`${loanId}:${plan.key}`.replace(':', '_')}`],
-        );
-        alreadyNotified = legacyMarker?.value === time;
-      }
     }
     if (alreadyNotified) continue;
 
-    const loanCount = plan.loanIds.length;
-    const recurringCount = plan.recurringIds.length;
-    const singleLoan = loanCount === 1 && recurringCount === 0;
-    const singleRecurring = loanCount === 0 && recurringCount === 1;
-    const dueTiming = plan.key === toLocalDateString() ? 'today' : `on ${plan.key}`;
-    const content = singleLoan
-      ? {
-          title: 'Loan due today',
-          body: `A ${loans.find((loan) => loan.id === plan.loanIds[0])?.direction === 'lent' ? 'given' : 'taken'} loan is due today.`,
-        }
-      : singleRecurring
+    const singleRecurring = plan.type === 'recurring_reminder' && plan.recurringIds.length === 1;
+    const content =
+      plan.type === 'loan_due'
         ? {
-            title:
-              recurring.find((item) => item.id === plan.recurringIds[0])?.type === 'expense'
-                ? 'Recurring expense reminder'
-                : 'Recurring income reminder',
-            body: `${plan.recurringCategoryNames[0]} · Review and confirm to record it.`,
+            title: 'Loan due reminder',
+            body:
+              plan.loanIds.length === 1
+                ? `A ${loans.find((loan) => loan.id === plan.loanIds[0])?.direction === 'lent' ? 'given' : 'taken'} loan is due.`
+                : `${plan.loanIds.length} loans are due.`,
           }
         : {
-            title: 'Upcoming reminders',
-            body:
-              [
-                loanCount ? `${loanCount} loan ${loanCount === 1 ? 'reminder' : 'reminders'}` : '',
-                recurringCount
-                  ? `${recurringCount} recurring ${recurringCount === 1 ? 'reminder' : 'reminders'}`
-                  : '',
-              ]
-                .filter(Boolean)
-                .join(' and ') +
-              (loanCount + recurringCount === 1
-                ? ` is due ${dueTiming}.`
-                : ` are due ${dueTiming}.`),
+            title: singleRecurring
+              ? recurring.find((item) => item.id === plan.recurringIds[0])?.type === 'expense'
+                ? 'Recurring expense reminder'
+                : 'Recurring income reminder'
+              : 'Recurring reminders',
+            body: singleRecurring
+              ? `${plan.recurringCategoryNames[0]} · Review and confirm to record it.`
+              : `${plan.recurringIds.length} recurring reminders are due.`,
           };
 
     await Notifications.scheduleNotificationAsync({
       content: {
         ...content,
         data: {
+          reminderType: plan.type,
           reminderWindowKey: plan.key,
           reminderIds: `${plan.loanIds.join(',')}|${plan.recurringIds.join(',')}`,
           time,
@@ -204,7 +168,12 @@ async function syncLoanDueNotificationsNow(
     await db.run(
       `INSERT INTO app_settings (key, value) VALUES (?, ?)
        ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-      [`${WINDOW_SETTING_PREFIX}${plan.key}`, time],
+      [`${TYPE_SETTING_PREFIX}${key}`, time],
     );
   }
+
+  await db.run('DELETE FROM app_settings WHERE key LIKE ? OR key LIKE ?', [
+    `${WINDOW_SETTING_PREFIX}%`,
+    `${SETTING_PREFIX}%`,
+  ]);
 }
