@@ -2546,7 +2546,7 @@ export default function App() {
             {snapshot.recurring.map((item, index) => (
               <View
                 key={item.id}
-                style={{ ...styles.reminderRow, borderTopWidth: index == 0 ? 0 : 1 }}
+                style={{ ...styles.reminderRow, borderTopWidth: index === 0 ? 0 : 1 }}
               >
                 <Pressable
                   style={styles.transactionDescription}

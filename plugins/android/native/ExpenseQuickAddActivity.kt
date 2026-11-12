@@ -16,6 +16,7 @@ import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import __PACKAGE__.database.withSqliteBusyRetry
 import java.io.File
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -231,49 +232,62 @@ class ExpenseQuickAddActivity : Activity() {
       val db = SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READWRITE)
       try {
         db.execSQL("PRAGMA busy_timeout=5000")
-        db.beginTransaction()
-        try {
-          val activeCategory =
-                  db.rawQuery(
-                                  "SELECT 1 FROM categories WHERE id = ? AND kind = 'expense' AND is_archived = 0",
-                                  arrayOf(category.id),
-                          )
-                          .use { it.moveToFirst() }
-          val activeAccount =
-                  db.rawQuery(
-                                  "SELECT 1 FROM accounts WHERE id = ? AND is_archived = 0",
-                                  arrayOf(account.id),
-                          )
-                          .use { it.moveToFirst() }
-          if (!activeCategory || !activeAccount)
-                  throw IllegalStateException("Selected item is no longer active")
+        db.execSQL("PRAGMA foreign_keys=ON")
+        val transactionId = UUID.randomUUID().toString()
+        var commitAttempted = false
+        var transactionOpen = false
+        withSqliteBusyRetry(canRetry = { !commitAttempted && !transactionOpen }) {
+          commitAttempted = false
+          transactionOpen = false
+          db.beginTransaction()
+          transactionOpen = true
+          var transactionSuccessful = false
+          try {
+            val activeCategory =
+                    db.rawQuery(
+                                    "SELECT 1 FROM categories WHERE id = ? AND kind = 'expense' AND is_archived = 0",
+                                    arrayOf(category.id),
+                            )
+                            .use { it.moveToFirst() }
+            val activeAccount =
+                    db.rawQuery(
+                                    "SELECT 1 FROM accounts WHERE id = ? AND is_archived = 0",
+                                    arrayOf(account.id),
+                            )
+                            .use { it.moveToFirst() }
+            if (!activeCategory || !activeAccount)
+                    throw IllegalStateException("Selected item is no longer active")
 
-          val now = isoTimestamp()
-          val transactionDate = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-          val localTime = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
-          val values =
-                  ContentValues().apply {
-                    put("id", UUID.randomUUID().toString())
-                    put("type", "expense")
-                    put("amount_paise", paise)
-                    put("category_id", category.id)
-                    put("account_id", account.id)
-                    putNull("counterparty_account_id")
-                    put("payment_method", paymentMethod)
-                    put("local_date", transactionDate)
-                    put("local_time", localTime)
-                    put("transaction_datetime", "${transactionDate}T${localTime}")
-                    putNull("note")
-                    putNull("merchant")
-                    putNull("loan_id")
-                    putNull("linked_transaction_id")
-                    put("created_at", now)
-                    put("updated_at", now)
-                  }
-          db.insertOrThrow("transactions", null, values)
-          db.setTransactionSuccessful()
-        } finally {
-          db.endTransaction()
+            val now = isoTimestamp()
+            val transactionDate = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+            val localTime = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+            val values =
+                    ContentValues().apply {
+                      put("id", transactionId)
+                      put("type", "expense")
+                      put("amount_paise", paise)
+                      put("category_id", category.id)
+                      put("account_id", account.id)
+                      putNull("counterparty_account_id")
+                      put("payment_method", paymentMethod)
+                      put("local_date", transactionDate)
+                      put("local_time", localTime)
+                      put("transaction_datetime", "${transactionDate}T${localTime}")
+                      putNull("note")
+                      putNull("merchant")
+                      putNull("loan_id")
+                      putNull("linked_transaction_id")
+                      put("created_at", now)
+                      put("updated_at", now)
+                    }
+            db.insertOrThrow("transactions", null, values)
+            db.setTransactionSuccessful()
+            transactionSuccessful = true
+          } finally {
+            if (transactionSuccessful) commitAttempted = true
+            db.endTransaction()
+            transactionOpen = false
+          }
         }
       } finally {
         db.close()

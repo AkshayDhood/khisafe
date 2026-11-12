@@ -1,4 +1,4 @@
-package com.paisa.app.sms
+package __PACKAGE__.sms
 
 import android.Manifest
 import android.app.Notification
@@ -12,12 +12,16 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
+import android.util.Log
 import android.net.Uri
 import android.os.Build
 import android.provider.Telephony
+import __PACKAGE__.database.withSqliteBusyRetry
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executors
+
+private const val SQLITE_BUSY_TIMEOUT_MS = 5000
 
 internal fun shouldNotifyForSmsInsert(rowId: Long): Boolean = rowId > 0L
 
@@ -26,6 +30,27 @@ internal fun expoSqliteDatabaseFile(filesDirectory: File, databaseName: String):
 
 internal fun joinSmsMessageParts(parts: Iterable<String>): String =
         parts.joinToString(separator = "")
+
+private enum class SmsProcessingDisposition {
+  INSERTED,
+  DUPLICATE,
+  NOT_READY,
+  DISABLED,
+  PERMISSION_DENIED,
+  FAILED,
+}
+
+private data class SmsProcessingResult(
+        val disposition: SmsProcessingDisposition,
+        val failureReason: String = "",
+)
+
+private fun configureSmsDatabase(db: SQLiteDatabase) {
+  db.rawQuery("PRAGMA busy_timeout=$SQLITE_BUSY_TIMEOUT_MS", null).use {
+    if (it.moveToFirst()) Unit
+  }
+  db.execSQL("PRAGMA foreign_keys = ON")
+}
 
 class BankSmsReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
@@ -60,34 +85,11 @@ class BankSmsReceiver : BroadcastReceiver() {
         stage("permission", true)
 
         val dbFile = expoSqliteDatabaseFile(context.filesDir, DATABASE_NAME)
-        if (!dbFile.exists()) {
-          stage("database_file", false, "database_missing")
-          return@execute
-        }
-        stage("database_file", true)
-
-        val db =
-                try {
-                  SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READWRITE)
-                } catch (_: SQLiteException) {
-                  stage("database_open", false, "database_open_failed")
-                  return@execute
-                }
-        stage("database_open", true)
         val enabled =
-                try {
-                  db.rawQuery(
-                                  "SELECT value FROM app_settings WHERE key = ?",
-                                  arrayOf(SMS_SETTING_KEY),
-                          )
-                          .use { cursor -> cursor.moveToFirst() && cursor.getString(0) == "1" }
-                } catch (_: SQLiteException) {
-                  stage("settings_read", false, "settings_read_failed")
-                  return@execute
-                } finally {
-                  db.close()
-                }
-        stage("settings_read", true)
+                SmsDatabaseReadiness.isSmsDetectionEnabled(
+                        context,
+                        readSmsDetectionSetting(dbFile),
+                )
         if (!enabled) {
           stage("settings_enabled", false, "detection_disabled")
           return@execute
@@ -121,141 +123,38 @@ class BankSmsReceiver : BroadcastReceiver() {
           return@execute
         }
 
-        var insertedRowId = -1L
-        var pendingSmsId = ""
-        val writeDb =
+        val result =
                 try {
-                  SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READWRITE)
-                } catch (_: SQLiteException) {
-                  stage("database_open", false, "database_open_failed")
+                  processParsedSms(context, parsed)
+                } catch (error: RuntimeException) {
+                  Log.e(TAG, "SMS transaction processing failed", error)
+                  if (deferParsedSms(context, receivedAt, parsed)) {
+                    stage("database_deferred", true)
+                  } else {
+                    stage("database_deferred", false, "deferred_storage_failed")
+                  }
                   return@execute
                 }
-        var writeStage = "database_configure"
-        var duplicate = false
-        try {
-          writeDb.rawQuery("PRAGMA busy_timeout=5000", null).use { it.moveToFirst() }
-          stage("database_configure", true)
-          writeStage = "transaction_begin"
-          writeDb.beginTransactionNonExclusive()
-          try {
-            if (context.checkSelfPermission(Manifest.permission.RECEIVE_SMS) !=
-                            PackageManager.PERMISSION_GRANTED
-            ) {
-              stage("permission_recheck", false, "permission_denied")
-              return@execute
+        when (result.disposition) {
+          SmsProcessingDisposition.INSERTED -> stage("pending_entry_saved", true)
+          SmsProcessingDisposition.DUPLICATE -> stage("duplicate", true)
+          SmsProcessingDisposition.NOT_READY -> {
+            if (deferParsedSms(context, receivedAt, parsed)) {
+              stage("database_deferred", true)
+            } else {
+              stage("database_deferred", false, "deferred_storage_failed")
             }
-            val stillEnabled =
-                    writeDb.rawQuery(
-                                    "SELECT value FROM app_settings WHERE key = ?",
-                                    arrayOf(SMS_SETTING_KEY),
-                            )
-                            .use { cursor -> cursor.moveToFirst() && cursor.getString(0) == "1" }
-            if (!stillEnabled) {
-              stage("settings_recheck", false, "detection_disabled")
-              return@execute
-            }
-
-            writeStage = "account_suggestion"
-            val accountId =
-                    suggestAccountId(
-                            writeDb,
-                            parsed.type,
-                            parsed.paymentMethod,
-                            parsed.maskedAccount
-                    )
-            writeStage = "category_suggestion"
-            val categoryId = suggestCategoryId(writeDb, parsed.type, parsed.merchant)
-            writeStage = "counterparty_suggestion"
-            val counterpartyAccountId =
-                    suggestCounterpartyAccountId(
-                            writeDb,
-                            parsed.type,
-                            accountId,
-                            parsed.maskedAccount,
-                    )
-            pendingSmsId = UUID.randomUUID().toString()
-            val values =
-                    ContentValues().apply {
-                      put("id", pendingSmsId)
-                      put("fingerprint", parsed.fingerprint)
-                      put("reference_id", parsed.referenceId)
-                      put("masked_account", parsed.maskedAccount)
-                      put("suggested_type", parsed.type)
-                      put("amount_paise", parsed.amountPaise)
-                      put("local_date", parsed.localDate)
-                      put("local_time", parsed.localTime)
-                      put(
-                              "transaction_datetime",
-                              "${parsed.localDate}T${parsed.localTime?.takeIf { it.isNotBlank() }?.let { time ->
-                  if (time.length == 5) "$time:00" else time
-                } ?: "00:00:00"}",
-                      )
-                      put("merchant", parsed.merchant)
-                      put("payment_method", parsed.paymentMethod)
-                      put("confidence", parsed.confidence)
-                      put("category_id", categoryId)
-                      put("account_id", accountId)
-                      put("counterparty_account_id", counterpartyAccountId)
-                      put("status", "pending")
-                      put("created_at", java.time.Instant.now().toString())
-                      put("updated_at", java.time.Instant.now().toString())
-                    }
-            writeStage = "pending_insert"
-            insertedRowId =
-                    writeDb.insertWithOnConflict(
-                            PENDING_TABLE,
-                            null,
-                            values,
-                            SQLiteDatabase.CONFLICT_IGNORE,
-                    )
-            if (insertedRowId == -1L) {
-              duplicate =
-                      writeDb.rawQuery(
-                                      "SELECT 1 FROM $PENDING_TABLE WHERE fingerprint = ?",
-                                      arrayOf(parsed.fingerprint),
-                              )
-                              .use { cursor -> cursor.moveToFirst() }
-            }
-            writeStage = "transaction_commit"
-            writeDb.setTransactionSuccessful()
-          } finally {
-            writeDb.endTransaction()
           }
-        } catch (error: SQLiteException) {
-          stage(writeStage, false, sqliteFailureCode(error))
-          return@execute
-        } finally {
-          writeDb.close()
-        }
-        var verificationFailure: String? = null
-        val committedPendingRow =
-                if (shouldNotifyForSmsInsert(insertedRowId)) {
-                  try {
-                    hasCommittedPendingEntry(dbFile, pendingSmsId, parsed.fingerprint)
-                  } catch (error: SQLiteException) {
-                    verificationFailure = sqliteFailureCode(error)
-                    stage("pending_verification", false, verificationFailure)
-                    false
-                  }
-                } else {
-                  false
-                }
-        if (shouldNotifyForSmsInsert(insertedRowId) && committedPendingRow) {
-          stage("pending_entry_saved", true)
-          context.sendBroadcast(
-                  Intent(PendingSmsChange.ACTION)
-                          .setPackage(context.packageName)
-                          .putExtra(PendingSmsChange.EXTRA_PENDING_ID, pendingSmsId),
-          )
-          notifyTransactionReady(context, insertedRowId.toInt(), pendingSmsId)
-        } else if (duplicate) {
-          stage("duplicate", true)
-        } else if (shouldNotifyForSmsInsert(insertedRowId)) {
-          if (verificationFailure == null) {
-            stage("pending_verification", false, "pending_row_not_found")
+          SmsProcessingDisposition.DISABLED ->
+                  stage("settings_recheck", false, "detection_disabled")
+          SmsProcessingDisposition.PERMISSION_DENIED ->
+                  stage("permission_recheck", false, "permission_denied")
+          SmsProcessingDisposition.FAILED -> {
+            stage("pending_entry_saved", false, result.failureReason)
+            if (!deferParsedSms(context, receivedAt, parsed)) {
+              stage("database_deferred", false, "deferred_storage_failed")
+            }
           }
-        } else {
-          stage("pending_entry_saved", false, "database_conflict")
         }
       } catch (_: SecurityException) {
         stage("processing", false, "permission_error")
@@ -264,7 +163,11 @@ class BankSmsReceiver : BroadcastReceiver() {
       } catch (_: RuntimeException) {
         stage("processing", false, "processing_error")
       } finally {
-        saveStatus(context, receivedAt, lastStatus, failureReason)
+        try {
+          saveStatus(context, receivedAt, lastStatus, failureReason)
+        } catch (error: RuntimeException) {
+          Log.w(TAG, "Could not save SMS processing status", error)
+        }
         try {
           pendingResult.finish()
         } catch (_: RuntimeException) {
@@ -272,6 +175,221 @@ class BankSmsReceiver : BroadcastReceiver() {
         }
       }
     }
+  }
+
+  private fun processParsedSms(
+          context: Context,
+          parsed: ParsedBankTransaction,
+  ): SmsProcessingResult {
+    val dbFile = expoSqliteDatabaseFile(context.filesDir, DATABASE_NAME)
+    if (!isDatabaseReady(context, dbFile)) {
+      return SmsProcessingResult(SmsProcessingDisposition.NOT_READY)
+    }
+
+    val writeDb =
+            try {
+              SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READWRITE)
+            } catch (error: SQLiteException) {
+              return SmsProcessingResult(
+                      SmsProcessingDisposition.FAILED,
+                      sqliteFailureCode(error),
+              )
+            }
+    var pendingSmsId = UUID.randomUUID().toString()
+    var insertedRowId = -1L
+    var duplicate = false
+    var transactionOpen = false
+    var disposition = SmsProcessingDisposition.FAILED
+    var failureReason = "database_error"
+
+    try {
+      configureSmsDatabase(writeDb)
+      val transactionCompleted =
+              withSqliteBusyRetry(canRetry = { !transactionOpen }) {
+                insertedRowId = -1L
+                duplicate = false
+                writeDb.beginTransactionNonExclusive()
+                transactionOpen = true
+                try {
+                  if (context.checkSelfPermission(Manifest.permission.RECEIVE_SMS) !=
+                                  PackageManager.PERMISSION_GRANTED
+                  ) {
+                    disposition = SmsProcessingDisposition.PERMISSION_DENIED
+                    return@withSqliteBusyRetry false
+                  }
+                  if (!SmsDatabaseReadiness.isReady(context, writeDb)) {
+                    disposition = SmsProcessingDisposition.NOT_READY
+                    return@withSqliteBusyRetry false
+                  }
+                  val stillEnabled =
+                          SmsDatabaseReadiness.isSmsDetectionEnabled(
+                                  context,
+                                  readSmsDetectionSetting(writeDb),
+                          )
+                  if (!stillEnabled) {
+                    disposition = SmsProcessingDisposition.DISABLED
+                    return@withSqliteBusyRetry false
+                  }
+
+                  val accountId =
+                          suggestAccountId(
+                                  writeDb,
+                                  parsed.type,
+                                  parsed.paymentMethod,
+                                  parsed.maskedAccount,
+                          )
+                  val categoryId = suggestCategoryId(writeDb, parsed.type, parsed.merchant)
+                  val counterpartyAccountId =
+                          suggestCounterpartyAccountId(
+                                  writeDb,
+                                  parsed.type,
+                                  accountId,
+                                  parsed.maskedAccount,
+                          )
+                  val values =
+                          ContentValues().apply {
+                            put("id", pendingSmsId)
+                            put("fingerprint", parsed.fingerprint)
+                            put("reference_id", parsed.referenceId)
+                            put("masked_account", parsed.maskedAccount)
+                            put("suggested_type", parsed.type)
+                            put("amount_paise", parsed.amountPaise)
+                            put("local_date", parsed.localDate)
+                            put("local_time", parsed.localTime)
+                            put(
+                              "transaction_datetime",
+                              buildTransactionDatetime(parsed.localDate, parsed.localTime),
+                            )
+                            put("merchant", parsed.merchant)
+                            put("payment_method", parsed.paymentMethod)
+                            put("confidence", parsed.confidence)
+                            put("category_id", categoryId)
+                            put("account_id", accountId)
+                            put("counterparty_account_id", counterpartyAccountId)
+                            put("status", "pending")
+                            put("created_at", java.time.Instant.now().toString())
+                            put("updated_at", java.time.Instant.now().toString())
+                          }
+                  insertedRowId =
+                          writeDb.insertWithOnConflict(
+                                  PENDING_TABLE,
+                                  null,
+                                  values,
+                                  SQLiteDatabase.CONFLICT_IGNORE,
+                          )
+                  if (insertedRowId == -1L) {
+                    duplicate =
+                            writeDb.rawQuery(
+                                            "SELECT 1 FROM $PENDING_TABLE WHERE fingerprint = ?",
+                                            arrayOf(parsed.fingerprint),
+                                    )
+                                    .use { cursor -> cursor.moveToFirst() }
+                    if (!duplicate) {
+                      disposition = SmsProcessingDisposition.FAILED
+                      failureReason = "database_conflict"
+                      return@withSqliteBusyRetry false
+                    }
+                  }
+                  writeDb.setTransactionSuccessful()
+                  disposition =
+                          if (duplicate) SmsProcessingDisposition.DUPLICATE
+                          else SmsProcessingDisposition.INSERTED
+                  true
+                } finally {
+                  writeDb.endTransaction()
+                  transactionOpen = false
+                }
+              }
+      if (!transactionCompleted) {
+        return SmsProcessingResult(disposition, failureReason)
+      }
+      if (duplicate) return SmsProcessingResult(SmsProcessingDisposition.DUPLICATE)
+      if (!shouldNotifyForSmsInsert(insertedRowId)) {
+        return SmsProcessingResult(
+                SmsProcessingDisposition.FAILED,
+                "database_conflict",
+        )
+      }
+      if (!hasCommittedPendingEntry(dbFile, pendingSmsId, parsed.fingerprint)) {
+        return SmsProcessingResult(
+                SmsProcessingDisposition.FAILED,
+                "pending_row_not_found",
+        )
+      }
+      try {
+        context.sendBroadcast(
+                Intent(PendingSmsChange.ACTION)
+                        .setPackage(context.packageName)
+                        .putExtra(PendingSmsChange.EXTRA_PENDING_ID, pendingSmsId),
+        )
+      } catch (error: RuntimeException) {
+        Log.w(TAG, "Could not broadcast SMS transaction change", error)
+      }
+      notifyTransactionReady(context, insertedRowId.toInt(), pendingSmsId)
+      return SmsProcessingResult(SmsProcessingDisposition.INSERTED)
+    } catch (error: SQLiteException) {
+      return SmsProcessingResult(SmsProcessingDisposition.FAILED, sqliteFailureCode(error))
+    } finally {
+      writeDb.close()
+    }
+  }
+
+  private fun readSmsDetectionSetting(dbFile: File): Boolean? {
+    if (!dbFile.exists()) return null
+    return try {
+      SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+        configureSmsDatabase(db)
+        readSmsDetectionSetting(db)
+      }
+    } catch (_: SQLiteException) {
+      null
+    }
+  }
+
+  private fun readSmsDetectionSetting(db: SQLiteDatabase): Boolean =
+          db.rawQuery(
+                          "SELECT value FROM app_settings WHERE key = ?",
+                          arrayOf(SMS_SETTING_KEY),
+                  )
+                  .use { cursor -> cursor.moveToFirst() && cursor.getString(0) == "1" }
+
+  private fun isDatabaseReady(context: Context, dbFile: File): Boolean {
+    if (!dbFile.exists()) return false
+    return try {
+      SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+        configureSmsDatabase(db)
+        SmsDatabaseReadiness.isReady(context, db)
+      }
+    } catch (_: SQLiteException) {
+      false
+    }
+  }
+
+  private fun deferParsedSms(
+      context: Context,
+      receivedAt: Long,
+      parsed: ParsedBankTransaction,
+  ): Boolean {
+      return try {
+          when (
+              SmsDatabaseReadiness.deferredQueue(context)
+                  .enqueue(DeferredSmsTransaction(receivedAt, parsed))
+          ) {
+              DeferredSmsEnqueueResult.ENQUEUED -> true
+              DeferredSmsEnqueueResult.DUPLICATE -> true
+              DeferredSmsEnqueueResult.QUEUE_FULL -> {
+                  Log.w(TAG, "Deferred SMS queue is full; transaction was not queued")
+                  false
+              }
+              DeferredSmsEnqueueResult.FAILED -> {
+                  Log.e(TAG, "Could not persist deferred SMS transaction")
+                  false
+              }
+          }
+      } catch (error: RuntimeException) {
+          Log.e(TAG, "Could not persist deferred SMS transaction", error)
+          false
+      }
   }
 
   private fun suggestAccountId(
@@ -374,6 +492,7 @@ class BankSmsReceiver : BroadcastReceiver() {
           fingerprint: String
   ): Boolean {
     SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+      configureSmsDatabase(db)
       return db.rawQuery(
                       "SELECT 1 FROM $PENDING_TABLE WHERE id = ? AND fingerprint = ? AND status = 'pending'",
                       arrayOf(pendingId, fingerprint),
@@ -392,28 +511,40 @@ class BankSmsReceiver : BroadcastReceiver() {
     if (!dbFile.exists()) {
       return
     }
+    if (!isDatabaseReady(context, dbFile)) return
     try {
       SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
-        db.rawQuery("PRAGMA busy_timeout=5000", null).use { it.moveToFirst() }
-        db.beginTransactionNonExclusive()
-        try {
-          listOf(
-                          "sms_last_received_at" to receivedAt.toString(),
-                          "sms_last_processing_status" to status,
-                          "sms_last_failure_reason" to failureReason,
-                  )
-                  .forEach { (key, value) ->
-                    db.execSQL(
-                            "INSERT INTO app_settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                            arrayOf<Any?>(key, value),
+        configureSmsDatabase(db)
+        var transactionOpen = false
+        withSqliteBusyRetry(canRetry = { !transactionOpen }) {
+          transactionOpen = false
+          db.beginTransactionNonExclusive()
+          transactionOpen = true
+          try {
+            if (!SmsDatabaseReadiness.isReady(context, db)) {
+              return@withSqliteBusyRetry
+            }
+            listOf(
+                            "sms_last_received_at" to receivedAt.toString(),
+                            "sms_last_processing_status" to status,
+                            "sms_last_failure_reason" to failureReason,
                     )
-                  }
-          db.setTransactionSuccessful()
-        } finally {
-          db.endTransaction()
+                    .forEach { (key, value) ->
+                      db.execSQL(
+                              "INSERT INTO app_settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                              arrayOf<Any?>(key, value),
+                      )
+                    }
+            db.setTransactionSuccessful()
+          } finally {
+            db.endTransaction()
+            transactionOpen = false
+          }
         }
       }
-    } catch (error: SQLiteException) {}
+    } catch (error: SQLiteException) {
+      Log.w(TAG, "Could not save SMS processing status: ${sqliteFailureCode(error)}")
+    }
   }
 
   private fun notifyTransactionReady(context: Context, notificationId: Int, pendingId: String) {
@@ -489,14 +620,83 @@ class BankSmsReceiver : BroadcastReceiver() {
     } catch (_: SecurityException) {} catch (_: RuntimeException) {}
   }
 
-  private companion object {
-    const val TAG = "PaisaSmsReceiver"
-    const val DATABASE_NAME = "paisa.db"
-    const val PENDING_TABLE = "pending_sms_transactions"
-    const val SMS_SETTING_KEY = "sms_detection_enabled"
-    const val NOTIFICATION_CHANNEL_ID = "sms_transaction_review"
-    const val URL_SCHEME_METADATA = "com.paisa.app.url_scheme"
-    val executor = Executors.newSingleThreadExecutor()
+  companion object {
+    private const val TAG = "PaisaSmsReceiver"
+    private const val DATABASE_NAME = "paisa.db"
+    private const val PENDING_TABLE = "pending_sms_transactions"
+    private const val SMS_SETTING_KEY = "sms_detection_enabled"
+    private const val NOTIFICATION_CHANNEL_ID = "sms_transaction_review"
+    private const val URL_SCHEME_METADATA = "__PACKAGE__.url_scheme"
+    private val executor = Executors.newSingleThreadExecutor()
+
+    internal fun replayDeferredSms(context: Context) {
+      val appContext = context.applicationContext
+      executor.execute {
+        try {
+          val receiver = BankSmsReceiver()
+          val queue = SmsDatabaseReadiness.deferredQueue(appContext)
+          val dbFile = expoSqliteDatabaseFile(appContext.filesDir, DATABASE_NAME)
+          val summary =
+                  queue.replay { deferred ->
+                    try {
+                      val enabled =
+                              SmsDatabaseReadiness.isSmsDetectionEnabled(
+                                      appContext,
+                                      receiver.readSmsDetectionSetting(dbFile),
+                              )
+                      if (!enabled) {
+                        DeferredSmsReplayResult.KEEP
+                      } else {
+                        val result = receiver.processParsedSms(appContext, deferred.parsed)
+                        when (result.disposition) {
+                          SmsProcessingDisposition.INSERTED -> {
+                            receiver.saveStatus(
+                                    appContext,
+                                    deferred.receivedAt,
+                                    "pending_entry_saved:success",
+                                    "",
+                            )
+                            DeferredSmsReplayResult.PROCESSED
+                          }
+                          SmsProcessingDisposition.DUPLICATE -> {
+                            receiver.saveStatus(
+                                    appContext,
+                                    deferred.receivedAt,
+                                    "duplicate:success",
+                                    "",
+                            )
+                            DeferredSmsReplayResult.DUPLICATE
+                          }
+                          SmsProcessingDisposition.NOT_READY -> DeferredSmsReplayResult.NOT_READY
+                          SmsProcessingDisposition.DISABLED,
+                          SmsProcessingDisposition.PERMISSION_DENIED ->
+                                  DeferredSmsReplayResult.KEEP
+                          SmsProcessingDisposition.FAILED -> {
+                            Log.w(
+                                    TAG,
+                                    "Deferred SMS replay failed: ${result.failureReason}",
+                            )
+                            DeferredSmsReplayResult.KEEP
+                          }
+                        }
+                      }
+                    } catch (error: RuntimeException) {
+                      Log.e(TAG, "Deferred SMS replay item failed", error)
+                      DeferredSmsReplayResult.KEEP
+                    }
+                  }
+          if (summary.removeFailures > 0) {
+            Log.w(TAG, "Could not remove ${summary.removeFailures} processed deferred SMS records")
+          }
+          if (summary.retained > 0) {
+            Log.w(TAG, "${summary.retained} deferred SMS records remain pending")
+          }
+        } catch (error: RuntimeException) {
+          Log.e(TAG, "Deferred SMS replay failed", error)
+        }
+      }
+    }
+
   }
 }
 
@@ -518,4 +718,17 @@ private fun sqliteFailureCode(error: SQLiteException): String {
     else ->
             "sqlite_${error.javaClass.simpleName.filter(Char::isLetterOrDigit).lowercase(java.util.Locale.ROOT)}"
   }
+}
+
+internal fun buildTransactionDatetime(
+    localDate: String,
+    localTime: String,
+): String {
+    val normalizedTime = when {
+        localTime.isBlank() -> "00:00:00"
+        localTime.length == 5 -> "$localTime:00"
+        else -> localTime
+    }
+
+    return "${localDate}T${normalizedTime}"
 }

@@ -420,8 +420,49 @@ describe('fixed deposit persistence', () => {
 
   it('includes deposits in backup and restores them while accepting legacy backups', async () => {
     const saved = await createFixedDeposit(db, baseInput);
+    await db.run(
+      `UPDATE fixed_deposits SET
+        closure_date = ?, closure_interest_rate = ?, closure_penalty_paise = ?,
+        closure_actual_amount_paise = ?, closure_estimated_amount_paise = ?,
+        closure_accrued_interest_paise = ?, closure_paid_interest_paise = ?,
+        closure_notes = ?, reinvested_to_id = ?, reinvested_from_id = ?,
+        reinvested_amount_paise = ?, retained_proceeds_paise = ?, notes = ?
+       WHERE id = ?`,
+      [
+        '2024-06-01',
+        4.5,
+        100,
+        104_900,
+        104_800,
+        5_000,
+        4_000,
+        'Closed early',
+        'reinvested-to',
+        'reinvested-from',
+        90_000,
+        14_900,
+        'Deposit notes',
+        saved.id,
+      ],
+    );
     const backup = await createBackup(db);
+    expect(backup.schemaVersion).toBe(5);
     expect(backup.data.fixed_deposits).toHaveLength(1);
+    expect(backup.data.fixed_deposits?.[0]).toMatchObject({
+      closure_date: '2024-06-01',
+      closure_interest_rate: 4.5,
+      closure_penalty_paise: 100,
+      closure_actual_amount_paise: 104_900,
+      closure_estimated_amount_paise: 104_800,
+      closure_accrued_interest_paise: 5_000,
+      closure_paid_interest_paise: 4_000,
+      closure_notes: 'Closed early',
+      reinvested_to_id: 'reinvested-to',
+      reinvested_from_id: 'reinvested-from',
+      reinvested_amount_paise: 90_000,
+      retained_proceeds_paise: 14_900,
+      notes: 'Deposit notes',
+    });
 
     const restoredDb = await createSqlJsClient();
     await migrate(restoredDb);
@@ -432,6 +473,19 @@ describe('fixed deposit persistence', () => {
       principalPaise: saved.principalPaise,
       payoutType: saved.payoutType,
       compoundingFrequency: saved.compoundingFrequency,
+      closureDate: '2024-06-01',
+      closureInterestRate: 4.5,
+      closurePenaltyPaise: 100,
+      closureActualAmountPaise: 104_900,
+      closureEstimatedAmountPaise: 104_800,
+      closureAccruedInterestPaise: 5_000,
+      closurePaidInterestPaise: 4_000,
+      closureNotes: 'Closed early',
+      reinvestedToId: 'reinvested-to',
+      reinvestedFromId: 'reinvested-from',
+      reinvestedAmountPaise: 90_000,
+      retainedProceedsPaise: 14_900,
+      notes: 'Deposit notes',
     });
 
     const legacyData = { ...backup.data };

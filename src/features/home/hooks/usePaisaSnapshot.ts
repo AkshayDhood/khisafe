@@ -22,6 +22,7 @@ import { toLocalDateString, yearMonthOf } from '../../../shared/utils/dates';
 import { shouldShowLoadingFeedback } from '../../../shared/utils/loadingState';
 import { createPendingSmsRefreshCoordinator } from '../../sms-import/utils/smsReviewNavigation';
 import { subscribeToPendingSmsChanges } from '../../../services/pendingSmsEvents';
+import { requestDeferredSmsReplay } from '../../../core/database/databaseReadiness';
 import type { PaisaSnapshot } from '../../../shared/types/appTypes';
 
 let cachedSnapshot: PaisaSnapshot | null = null;
@@ -108,7 +109,12 @@ export function usePaisaSnapshot() {
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void refreshCoordinator.request();
+      if (state === 'active') {
+        void requestDeferredSmsReplay().catch(() => {
+          console.error('[paisa-sms] deferred replay request failed');
+        });
+        void refreshCoordinator.request();
+      }
     });
     return () => subscription.remove();
   }, [refreshCoordinator]);

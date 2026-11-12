@@ -33,6 +33,7 @@ function withExpenseWidget(config) {
 
   const WIDGET_URL_SCHEME = config.scheme || "paisa";
   const URL_SCHEME_METADATA = `${packageName}.url_scheme`;
+  const currentSchemaVersion = readCurrentSchemaVersion();
 
   // --------------------------------------------------
   // 1. Android Manifest Configuration
@@ -401,6 +402,11 @@ function withExpenseWidget(config) {
           force: true,
         });
 
+        fs.rmSync(
+          path.join(mainRoot, "java", knownPackagePath, "database", "SqliteBusyRetry.kt"),
+          { force: true },
+        );
+
         // Remove only plugin-managed SMS test sources.
         fs.rmSync(
           path.join(
@@ -430,9 +436,22 @@ function withExpenseWidget(config) {
 
       fs.mkdirSync(smsRoot, { recursive: true });
 
+      const databaseRoot = path.join(mainRoot, "java", packagePath, "database");
+      fs.mkdirSync(databaseRoot, { recursive: true });
+      const sqliteBusyRetrySource = fs.readFileSync(
+        path.join(sourceRoot, "SqliteBusyRetry.kt"),
+        "utf8",
+      );
+      fs.writeFileSync(
+        path.join(databaseRoot, "SqliteBusyRetry.kt"),
+        sqliteBusyRetrySource.replaceAll("__PACKAGE__", packageName),
+        "utf8",
+      );
+
       for (const filename of [
         "BankSmsParser.kt",
         "BankSmsReceiver.kt",
+        "DeferredSmsQueue.kt",
         "PaisaSmsModule.kt",
         "PaisaSmsPackage.kt",
       ]) {
@@ -443,10 +462,23 @@ function withExpenseWidget(config) {
 
         fs.writeFileSync(
           path.join(smsRoot, filename),
-          source.replaceAll("com.paisa.app", packageName),
+          source.replaceAll("__PACKAGE__", packageName),
           "utf8",
         );
       }
+
+      const readinessSource = fs
+        .readFileSync(
+          path.join(sourceRoot, "sms", "SmsDatabaseReadiness.kt"),
+          "utf8",
+        )
+        .replaceAll("__PACKAGE__", packageName)
+        .replaceAll("__SCHEMA_VERSION__", String(currentSchemaVersion));
+      fs.writeFileSync(
+        path.join(smsRoot, "SmsDatabaseReadiness.kt"),
+        readinessSource,
+        "utf8",
+      );
 
       // --------------------------------------------------
       // SMS Test Files
@@ -468,6 +500,7 @@ function withExpenseWidget(config) {
         "BankSmsParserTest.kt",
         "BankSmsDatabasePathTest.kt",
         "BankSmsNotificationTest.kt",
+        "DeferredSmsQueueTest.kt",
       ]) {
         const source = fs.readFileSync(
           path.join(sourceRoot, "sms-tests", filename),
@@ -476,7 +509,7 @@ function withExpenseWidget(config) {
 
         fs.writeFileSync(
           path.join(smsTestRoot, filename),
-          source.replaceAll("com.paisa.app", packageName),
+          source.replaceAll("__PACKAGE__", packageName),
           "utf8",
         );
       }
@@ -574,6 +607,33 @@ function withExpenseWidget(config) {
       return modConfig;
     },
   ]);
+}
+
+function readCurrentSchemaVersion() {
+  const migrationFile = path.resolve(
+    __dirname,
+    "..",
+    "..",
+    "src",
+    "core",
+    "database",
+    "migrate.ts",
+  );
+  const migrationSource = fs.readFileSync(migrationFile, "utf8");
+  const migrationList = migrationSource.match(
+    /const MIGRATIONS:[\s\S]*?=\s*\[([\s\S]*?)\r?\n\];/,
+  );
+  if (!migrationList) {
+    throw new Error("Could not read the SQLite migration list for native SMS readiness.");
+  }
+  const versions = Array.from(
+    migrationList[1].matchAll(/\{\s*version:\s*(\d+)\s*,/g),
+    (match) => Number(match[1]),
+  );
+  if (versions.length === 0 || versions.some((version, index) => version !== index + 1)) {
+    throw new Error("SQLite migration versions must be a contiguous sequence starting at 1.");
+  }
+  return versions[versions.length - 1];
 }
 
 module.exports = withExpenseWidget;

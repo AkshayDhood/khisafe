@@ -24,8 +24,6 @@ import { listAccounts } from '../src/core/database/repositories/accounts';
 import { listCategories } from '../src/core/database/repositories/categories';
 import { ValidationError } from '../src/shared/utils/validation';
 import { createBackup, restoreBackup } from '../src/services/backup/backup';
-import { MIGRATION_001 } from '../src/core/database/migrations/001_initial';
-import { MIGRATION_004 } from '../src/core/database/migrations/004_sms_review';
 import {
   detectSmsPaymentMethod,
   suggestSmsAccountId,
@@ -854,186 +852,52 @@ describe('local SMS transaction review', () => {
     expect((await getAppSettings(db)).smsDetectionEnabled).toBe(false);
   });
 
-  it('adds canonical transaction datetime columns and backfills existing rows', async () => {
-    const transactionColumns = await db.all<{ name: string }>('PRAGMA table_info(transactions)');
-    const pendingColumns = await db.all<{ name: string }>(
-      'PRAGMA table_info(pending_sms_transactions)',
-    );
-    expect(transactionColumns.map((column) => column.name)).toContain('transaction_datetime');
-    expect(pendingColumns.map((column) => column.name)).toContain('transaction_datetime');
-  });
-
-  it('migrates pending review and ledger tables to include time and corrected classifications', async () => {
-    const pendingColumns = await db.all<{ name: string }>(
-      'PRAGMA table_info(pending_sms_transactions)',
-    );
-    const transactionColumns = await db.all<{ name: string }>('PRAGMA table_info(transactions)');
-    expect(pendingColumns.map((column) => column.name)).toContain('local_time');
-    expect(pendingColumns.map((column) => column.name)).toContain('counterparty_account_id');
-    expect(transactionColumns.map((column) => column.name)).toContain('local_time');
-  });
-
-  it('preserves existing pending SMS rows while applying the review migration', async () => {
-    const legacy = await createSqlJsClient();
-    await legacy.exec(MIGRATION_001);
-    await legacy.exec(MIGRATION_004);
-    await legacy.run(
-      `INSERT INTO pending_sms_transactions
-       (id, fingerprint, suggested_type, amount_paise, local_date, confidence, status, created_at, updated_at)
-       VALUES ('legacy-pending', 'legacy-fingerprint', 'income', 200100, '2026-09-29', 70, 'pending', 'old', 'old')`,
-    );
-
-    await migrate(legacy);
-    expect(
-      await legacy.get<{
-        id: string;
-        suggested_type: string;
-        amount_paise: number;
-        local_time: string | null;
-        counterparty_account_id: string | null;
-      }>(
-        'SELECT id, suggested_type, amount_paise, local_time, counterparty_account_id FROM pending_sms_transactions WHERE id = ?',
-        ['legacy-pending'],
-      ),
-    ).toEqual({
-      id: 'legacy-pending',
-      suggested_type: 'income',
-      amount_paise: 200100,
-      local_time: null,
-      counterparty_account_id: null,
-    });
-  });
-
-  it('replays migrations 7 and 9 without losing pending SMS details or transaction time', async () => {
+  it('preserves pending SMS and transaction datetime fields when migrations are rerun', async () => {
     const accounts = await listAccounts(db);
-    const bank = accounts.find((account) => account.type === 'bank')!;
-    await db.run(
-      `INSERT INTO pending_sms_transactions (
-        id, fingerprint, suggested_type, amount_paise, local_date, local_time,
-        confidence, account_id, counterparty_account_id, status, created_at, updated_at
-      ) VALUES (?, ?, 'transfer', 3300, '2026-10-12', '08:15:30', 80, ?, ?, 'pending', 'old', 'old')`,
-      ['replay-pending', 'replay-fingerprint', bank.id, bank.id],
-    );
-    await db.run(
-      `INSERT INTO transactions (
-        id, type, amount_paise, category_id, account_id, counterparty_account_id,
-        payment_method, local_date, local_time, transaction_datetime,
-        note, merchant, created_at, updated_at
-      ) VALUES (?, 'expense', 3300, NULL, ?, NULL, 'cash', '2026-10-12',
-        '08:15:30', '2026-10-12T08:15:30', NULL, NULL, 'old', 'old')`,
-      ['replay-transaction', bank.id],
-    );
-    await db.run('DELETE FROM schema_migrations WHERE version IN (7, 9)');
+    const categories = await listCategories(db);
+    const account = accounts.find((item) => item.type === 'bank')!;
+    const category = categories.find((item) => item.kind === 'expense')!;
+    await setSmsDetectionEnabled(db, true);
+    await storeParsedSmsTransaction(db, candidate());
+    const [pending] = await listPendingSmsTransactions(db);
+    await createTransaction(db, {
+      type: 'expense',
+      amountPaise: parseRupeeInput('25'),
+      categoryId: category.id,
+      accountId: account.id,
+      counterpartyAccountId: null,
+      paymentMethod: 'upi',
+      localDate: '2026-09-29',
+      localTime: '18:42:17',
+      note: null,
+      merchant: 'Store',
+    });
 
     await migrate(db);
 
     expect(
       await db.get<{
         local_time: string | null;
+        transaction_datetime: string | null;
         counterparty_account_id: string | null;
-      }>('SELECT local_time, counterparty_account_id FROM pending_sms_transactions WHERE id = ?', [
-        'replay-pending',
-      ]),
+      }>(
+        `SELECT local_time, transaction_datetime, counterparty_account_id
+         FROM pending_sms_transactions WHERE id = ?`,
+        [pending.id],
+      ),
     ).toEqual({
-      local_time: '08:15:30',
-      counterparty_account_id: bank.id,
+      local_time: '12:30:00',
+      transaction_datetime: '2026-10-12T12:30:00',
+      counterparty_account_id: null,
     });
     expect(
-      await db.get<{ transaction_datetime: string | null }>(
-        'SELECT transaction_datetime FROM transactions WHERE id = ?',
-        ['replay-transaction'],
-      ),
-    ).toEqual({ transaction_datetime: '2026-10-12T08:15:30' });
-  });
-
-  it('preserves migration data and permits recovery when the SMS migration staging name is occupied', async () => {
-    await db.run(
-      `INSERT INTO pending_sms_transactions (
-      id, fingerprint, suggested_type, amount_paise, local_date, confidence, status, created_at, updated_at
-    ) VALUES ('recovery-pending', 'recovery-fingerprint', 'income', 4500, '2026-10-12', 80, 'pending', 'old', 'old')`,
-    );
-
-    await db.exec('CREATE TABLE pending_sms_transactions_v7 (marker TEXT NOT NULL)');
-    await db.run('INSERT INTO pending_sms_transactions_v7 (marker) VALUES (?)', ['preserve-me']);
-    await db.run('DELETE FROM schema_migrations WHERE version = 7');
-
-    // Recovery must fail safely when the staging table name is occupied.
-    await expect(migrate(db)).rejects.toThrow();
-
-    expect(
-      await db.get<{ id: string }>('SELECT id FROM pending_sms_transactions WHERE id = ?', [
-        'recovery-pending',
-      ]),
-    ).toEqual({ id: 'recovery-pending' });
-
-    expect(
-      await db.get<{ marker: string }>('SELECT marker FROM pending_sms_transactions_v7'),
-    ).toEqual({ marker: 'preserve-me' });
-
-    expect(
-      await db.get<{ version: number }>('SELECT version FROM schema_migrations WHERE version = 7'),
-    ).toBeUndefined();
-
-    // Remove the staging-table conflict.
-    await db.exec('DROP TABLE pending_sms_transactions_v7');
-
-    // Remove the original index so we can simulate an index-name conflict.
-    await db.exec('DROP INDEX idx_pending_sms_status_date');
-
-    await db.exec('CREATE TABLE migration_index_conflict (marker TEXT NOT NULL)');
-
-    // Deliberately occupy the exact index name expected by migration 7.
-    await db.exec('CREATE INDEX idx_pending_sms_status_date ON migration_index_conflict(marker)');
-
-    // Migration must reject the conflicting index without losing data.
-    await expect(migrate(db)).rejects.toThrow();
-
-    expect(
-      await db.get<{ id: string }>('SELECT id FROM pending_sms_transactions WHERE id = ?', [
-        'recovery-pending',
-      ]),
-    ).toEqual({ id: 'recovery-pending' });
-
-    expect(
-      await db.get<{ name: string; tbl_name: string }>(
-        "SELECT name, tbl_name FROM sqlite_master WHERE type = 'index' AND name = ?",
-        ['idx_pending_sms_status_date'],
+      await db.get<{ local_time: string | null; transaction_datetime: string | null }>(
+        'SELECT local_time, transaction_datetime FROM transactions WHERE merchant = ?',
+        ['Store'],
       ),
     ).toEqual({
-      name: 'idx_pending_sms_status_date',
-      tbl_name: 'migration_index_conflict',
-    });
-
-    expect(
-      await db.get<{ version: number }>('SELECT version FROM schema_migrations WHERE version = 7'),
-    ).toBeUndefined();
-
-    // Remove the artificial conflict and retry migration.
-    await db.exec('DROP INDEX idx_pending_sms_status_date');
-    await db.exec('DROP TABLE migration_index_conflict');
-
-    await migrate(db);
-
-    // Verify original pending data survives successful recovery.
-    expect(
-      await db.get<{ id: string }>('SELECT id FROM pending_sms_transactions WHERE id = ?', [
-        'recovery-pending',
-      ]),
-    ).toEqual({ id: 'recovery-pending' });
-
-    expect(
-      await db.get<{ version: number }>('SELECT version FROM schema_migrations WHERE version = 7'),
-    ).toEqual({ version: 7 });
-
-    // Verify the correct index was recreated on the correct table.
-    expect(
-      await db.get<{ name: string; tbl_name: string }>(
-        "SELECT name, tbl_name FROM sqlite_master WHERE type = 'index' AND name = ?",
-        ['idx_pending_sms_status_date'],
-      ),
-    ).toEqual({
-      name: 'idx_pending_sms_status_date',
-      tbl_name: 'pending_sms_transactions',
+      local_time: '18:42:17',
+      transaction_datetime: '2026-09-29T18:42:17',
     });
   });
 

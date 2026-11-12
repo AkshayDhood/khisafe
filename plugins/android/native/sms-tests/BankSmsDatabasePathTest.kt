@@ -1,4 +1,4 @@
-package com.paisa.app.sms
+package __PACKAGE__.sms
 
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -7,7 +7,7 @@ import org.junit.Test
 class BankSmsDatabasePathTest {
   @Test
   fun usesExpoSqliteDefaultDatabaseDirectory() {
-    val filesDirectory = File("/data/user/0/com.paisa.app/files")
+    val filesDirectory = File("/data/user/0/__PACKAGE__/files")
 
     assertEquals(
             File(filesDirectory, "SQLite/paisa.db"),

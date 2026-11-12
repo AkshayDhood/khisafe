@@ -1,0 +1,301 @@
+import { describe, expect, it } from '@jest/globals';
+import { createSqlJsClient } from '../src/core/database/sqljs';
+import type { DbClient } from '../src/core/database/adapter';
+import { CURRENT_SCHEMA_VERSION, migrate } from '../src/core/database/migrate';
+import { createBackup } from '../src/services/backup/backup';
+import { initializeWithReadiness } from '../src/core/database/databaseReadiness';
+
+const EXPECTED_COLUMNS: Record<string, string[]> = {
+  accounts: [
+    'id',
+    'name',
+    'type',
+    'opening_balance_paise',
+    'credit_limit_paise',
+    'is_archived',
+    'created_at',
+    'updated_at',
+  ],
+  categories: [
+    'id',
+    'name',
+    'kind',
+    'icon',
+    'color',
+    'is_archived',
+    'sort_order',
+    'created_at',
+    'updated_at',
+  ],
+  app_settings: ['key', 'value'],
+  transactions: [
+    'id',
+    'type',
+    'amount_paise',
+    'category_id',
+    'account_id',
+    'counterparty_account_id',
+    'payment_method',
+    'local_date',
+    'note',
+    'merchant',
+    'loan_id',
+    'linked_transaction_id',
+    'created_at',
+    'updated_at',
+    'local_time',
+    'transaction_datetime',
+  ],
+  pending_sms_transactions: [
+    'id',
+    'fingerprint',
+    'reference_id',
+    'masked_account',
+    'suggested_type',
+    'amount_paise',
+    'local_date',
+    'local_time',
+    'transaction_datetime',
+    'merchant',
+    'payment_method',
+    'confidence',
+    'category_id',
+    'account_id',
+    'counterparty_account_id',
+    'linked_transaction_id',
+    'status',
+    'transaction_id',
+    'created_at',
+    'updated_at',
+  ],
+  loans: [
+    'id',
+    'direction',
+    'person_name',
+    'principal_paise',
+    'local_date',
+    'due_date',
+    'account_id',
+    'notes',
+    'created_at',
+    'updated_at',
+    'is_settled',
+  ],
+  loan_repayments: [
+    'id',
+    'loan_id',
+    'amount_paise',
+    'local_date',
+    'account_id',
+    'note',
+    'transaction_id',
+    'created_at',
+  ],
+  monthly_budgets: ['id', 'category_id', 'year_month', 'amount_paise', 'created_at', 'updated_at'],
+  recurring_transactions: [
+    'id',
+    'type',
+    'amount_paise',
+    'category_id',
+    'account_id',
+    'payment_method',
+    'frequency',
+    'next_due_date',
+    'notes',
+    'is_active',
+    'last_notified_date',
+    'created_at',
+    'updated_at',
+  ],
+  fixed_deposits: [
+    'id',
+    'bank_name',
+    'principal_paise',
+    'interest_rate',
+    'start_date',
+    'tenure_years',
+    'tenure_months',
+    'tenure_days',
+    'maturity_date',
+    'payout_type',
+    'compounding_frequency',
+    'created_at',
+    'updated_at',
+    'closure_date',
+    'closure_interest_rate',
+    'closure_penalty_paise',
+    'closure_actual_amount_paise',
+    'closure_estimated_amount_paise',
+    'closure_accrued_interest_paise',
+    'closure_paid_interest_paise',
+    'closure_notes',
+    'reinvested_to_id',
+    'reinvested_from_id',
+    'reinvested_amount_paise',
+    'retained_proceeds_paise',
+    'notes',
+  ],
+};
+
+const EXPECTED_INDEX_COLUMNS: Record<string, string[]> = {
+  idx_transactions_date: ['local_date'],
+  idx_transactions_type: ['type'],
+  idx_transactions_account: ['account_id'],
+  idx_transactions_category: ['category_id'],
+  idx_transactions_loan: ['loan_id'],
+  idx_transactions_linked: ['linked_transaction_id'],
+  idx_transactions_account_date: ['account_id', 'local_date'],
+  idx_transactions_date_created: ['local_date', 'created_at'],
+  idx_transactions_datetime: ['transaction_datetime', 'created_at'],
+  idx_pending_sms_status_date: ['status', 'local_date'],
+  idx_pending_sms_review_order: ['status', 'local_date', 'created_at'],
+  idx_pending_sms_datetime: ['status', 'transaction_datetime', 'created_at'],
+  idx_loan_repayments_loan: ['loan_id'],
+  idx_repayments_date: ['local_date'],
+  idx_budgets_month: ['year_month'],
+  idx_recurring_due: ['is_active', 'next_due_date'],
+  idx_fixed_deposits_maturity: ['maturity_date', 'created_at'],
+};
+
+async function tableExists(db: DbClient, table: string): Promise<boolean> {
+  const row = await db.get<{ name: string }>(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+    [table],
+  );
+  return Boolean(row);
+}
+
+describe('consolidated SQLite migrations', () => {
+  it('creates every table and all current schema columns on a fresh database', async () => {
+    const db = await createSqlJsClient();
+    await migrate(db);
+
+    expect(CURRENT_SCHEMA_VERSION).toBe(5);
+    const tables = await db.all<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'table'",
+    );
+    const tableNames = new Set(tables.map(({ name }) => name));
+    expect(tableNames).toEqual(new Set(['schema_migrations', ...Object.keys(EXPECTED_COLUMNS)]));
+
+    for (const [table, expectedColumns] of Object.entries(EXPECTED_COLUMNS)) {
+      const columns = await db.all<{ name: string }>(`PRAGMA table_info(${table})`);
+      expect(columns.map(({ name }) => name)).toEqual(expectedColumns);
+    }
+
+    const fixedDepositColumns = new Set(
+      (await db.all<{ name: string }>('PRAGMA table_info(fixed_deposits)')).map(({ name }) => name),
+    );
+    for (const column of [
+      'closure_date',
+      'closure_interest_rate',
+      'closure_penalty_paise',
+      'closure_actual_amount_paise',
+      'closure_estimated_amount_paise',
+      'closure_accrued_interest_paise',
+      'closure_paid_interest_paise',
+      'closure_notes',
+      'reinvested_to_id',
+      'reinvested_from_id',
+      'reinvested_amount_paise',
+      'retained_proceeds_paise',
+      'notes',
+    ]) {
+      expect(fixedDepositColumns).toContain(column);
+    }
+
+    expect(await db.get<{ foreign_keys: number }>('PRAGMA foreign_keys')).toEqual({
+      foreign_keys: 1,
+    });
+    const transactionForeignKeys = await db.all<{ from: string }>(
+      'PRAGMA foreign_key_list(transactions)',
+    );
+    expect(transactionForeignKeys.map(({ from }) => from)).toEqual(
+      expect.arrayContaining(['category_id', 'account_id', 'counterparty_account_id', 'loan_id']),
+    );
+  });
+
+  it('creates each existing index with its original column order', async () => {
+    const db = await createSqlJsClient();
+    await migrate(db);
+
+    const indexRows = await db.all<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL",
+    );
+    const indexNames = new Set(indexRows.map(({ name }) => name));
+    expect(indexNames).toEqual(new Set(Object.keys(EXPECTED_INDEX_COLUMNS)));
+
+    for (const [index, expectedColumns] of Object.entries(EXPECTED_INDEX_COLUMNS)) {
+      const columns = await db.all<{ name: string }>(`PRAGMA index_info(${index})`);
+      expect(columns.map(({ name }) => name)).toEqual(expectedColumns);
+    }
+  });
+
+  it('records migrations 1 through 5 and is idempotent on a second run', async () => {
+    const db = await createSqlJsClient();
+    await migrate(db);
+    const firstTables = await db.all<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
+    );
+    const firstIndexes = await db.all<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL ORDER BY name",
+    );
+
+    await migrate(db);
+
+    expect(
+      await db.all<{ version: number }>('SELECT version FROM schema_migrations ORDER BY version'),
+    ).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }]);
+    expect(
+      await db.all<{ name: string }>(
+        "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
+      ),
+    ).toEqual(firstTables);
+    expect(
+      await db.all<{ name: string }>(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL ORDER BY name",
+      ),
+    ).toEqual(firstIndexes);
+  });
+
+  it('serializes concurrent migration attempts without duplicate version records', async () => {
+    const db = await createSqlJsClient();
+
+    await Promise.all([migrate(db), migrate(db)]);
+
+    expect(
+      await db.all<{ version: number }>('SELECT version FROM schema_migrations ORDER BY version'),
+    ).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }]);
+    expect(await tableExists(db, 'fixed_deposits')).toBe(true);
+  });
+
+  it('rolls back a migration schema change if its version record cannot be inserted', async () => {
+    const db = await createSqlJsClient();
+    await db.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY NOT NULL)');
+
+    await expect(migrate(db)).rejects.toThrow();
+
+    expect(await tableExists(db, 'accounts')).toBe(false);
+    expect(
+      await db.get<{ version: number }>('SELECT version FROM schema_migrations WHERE version = 1'),
+    ).toBeUndefined();
+  });
+
+  it('reports the current version to readiness and exports it in backups', async () => {
+    const db = await createSqlJsClient();
+    await migrate(db);
+    const readyVersions: number[] = [];
+
+    await initializeWithReadiness(
+      async () => undefined,
+      async () => CURRENT_SCHEMA_VERSION,
+      async (version) => {
+        readyVersions.push(version);
+      },
+    );
+    const backup = await createBackup(db);
+
+    expect(CURRENT_SCHEMA_VERSION).toBe(5);
+    expect(readyVersions).toEqual([5]);
+    expect(backup.schemaVersion).toBe(5);
+  });
+});

@@ -1,4 +1,4 @@
-package com.paisa.app.sms
+package __PACKAGE__.sms
 
 import java.text.SimpleDateFormat
 import java.util.Locale

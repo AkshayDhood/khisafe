@@ -1,4 +1,4 @@
-package com.paisa.app.sms
+package __PACKAGE__.sms
 
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -9,6 +9,7 @@ import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.bridge.Promise
 
 class PaisaSmsModule(private val reactContext: ReactApplicationContext) :
         ReactContextBaseJavaModule(reactContext) {
@@ -37,6 +38,32 @@ class PaisaSmsModule(private val reactContext: ReactApplicationContext) :
           }
 
   override fun getName(): String = "PaisaSmsModule"
+
+  @ReactMethod
+  fun markDatabaseNotReady(promise: Promise) {
+    resolvePreferenceOperation(promise) { SmsDatabaseReadiness.markNotReady(reactContext) }
+  }
+
+  @ReactMethod
+  fun markDatabaseReady(schemaVersion: Int, smsDetectionEnabled: Boolean, promise: Promise) {
+    val updated = resolvePreferenceOperation(promise) {
+      SmsDatabaseReadiness.markReady(reactContext, schemaVersion, smsDetectionEnabled)
+    }
+    if (updated) BankSmsReceiver.replayDeferredSms(reactContext)
+  }
+
+  @ReactMethod
+  fun setSmsDetectionEnabled(enabled: Boolean, promise: Promise) {
+    resolvePreferenceOperation(promise) {
+      SmsDatabaseReadiness.setSmsDetectionEnabled(reactContext, enabled)
+    }
+  }
+
+  @ReactMethod
+  fun replayDeferredSms(promise: Promise) {
+    BankSmsReceiver.replayDeferredSms(reactContext)
+    promise.resolve(null)
+  }
 
   @ReactMethod
   fun addListener(eventName: String) {
@@ -79,10 +106,20 @@ class PaisaSmsModule(private val reactContext: ReactApplicationContext) :
     }
     receiverRegistered = false
   }
+
+  private fun resolvePreferenceOperation(promise: Promise, operation: () -> Boolean): Boolean {
+    if (operation()) {
+      promise.resolve(null)
+      return true
+    } else {
+      promise.reject("SMS_RUNTIME_STORAGE_FAILED", "Could not update SMS database readiness")
+      return false
+    }
+  }
 }
 
 object PendingSmsChange {
-  const val ACTION = "com.paisa.app.PENDING_SMS_CHANGED"
+  const val ACTION = "__PACKAGE__.PENDING_SMS_CHANGED"
   const val EVENT_NAME = "paisaPendingSmsChanged"
   const val EXTRA_PENDING_ID = "pendingId"
 }

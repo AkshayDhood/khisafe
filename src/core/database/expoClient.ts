@@ -1,10 +1,15 @@
 import * as SQLite from 'expo-sqlite';
 import { Platform } from 'react-native';
 import type { DbClient, SqlValue } from './adapter';
-import { migrate } from './migrate';
+import { CURRENT_SCHEMA_VERSION, migrate } from './migrate';
 import { seedIfEmpty } from './seed';
 import { sqliteOperationName } from './sqliteTransaction';
 import { serializeSqliteWrite, withSqliteBusyRetry } from './sqliteBusy';
+import {
+  initializeWithReadiness,
+  markSmsDatabaseNotReady,
+  markSmsDatabaseReady,
+} from './databaseReadiness';
 import { ValidationError } from '../../shared/utils/validation';
 
 const SQLITE_BUSY_TIMEOUT_MS = 5000;
@@ -113,19 +118,37 @@ let activeConnection: SQLite.SQLiteDatabase | null = null;
 let activeDatabase: Promise<DbClient> | null = null;
 
 async function openDatabaseConnection(): Promise<DbClient> {
-  const sqlite = await SQLite.openDatabaseAsync(DATABASE_NAME);
+  const sqliteRef: { current: SQLite.SQLiteDatabase | null } = { current: null };
   try {
-    const client = new ExpoSqliteClient(sqlite);
-    await client.exec(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS};`);
-    await migrate(client, Platform.OS !== 'web');
-    await seedIfEmpty(client);
-    activeConnection = sqlite;
-    return client;
+    const initialized = await initializeWithReadiness(
+      markSmsDatabaseNotReady,
+      async () => {
+        const connection = await SQLite.openDatabaseAsync(DATABASE_NAME);
+        sqliteRef.current = connection;
+        const client = new ExpoSqliteClient(connection);
+        await client.exec(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS};`);
+        await migrate(client, Platform.OS !== 'web');
+        await seedIfEmpty(client);
+        const smsDetectionSetting = await client.get<{ value: string }>(
+          "SELECT value FROM app_settings WHERE key = 'sms_detection_enabled'",
+        );
+        return { client, smsDetectionEnabled: smsDetectionSetting?.value === '1' };
+      },
+      async ({ smsDetectionEnabled }) =>
+        markSmsDatabaseReady(CURRENT_SCHEMA_VERSION, smsDetectionEnabled),
+    );
+    const connection = sqliteRef.current;
+    if (!connection) throw new Error('SQLite connection initialization did not complete');
+    activeConnection = connection;
+    return initialized.client;
   } catch (error) {
-    try {
-      await sqlite.closeAsync();
-    } catch {
-      console.error('[paisa-sqlite] stage=initialization_close result=failure');
+    const connection = sqliteRef.current;
+    if (connection) {
+      try {
+        await connection.closeAsync();
+      } catch {
+        console.error('[paisa-sqlite] stage=initialization_close result=failure');
+      }
     }
     throw error;
   }

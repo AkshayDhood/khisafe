@@ -1,6 +1,7 @@
 import type { AppSettings, ThemeMode } from '../../../shared/types/domain';
 import type { DbClient } from '../adapter';
 import { notifyDataChanged } from '../notify';
+import { updateNativeSmsDetectionEnabled } from '../databaseReadiness';
 
 const KEYS = {
   hideAmounts: 'hide_amounts',
@@ -57,6 +58,7 @@ export async function setDefaultExpenseAccount(
 
 export async function setSmsDetectionEnabled(db: DbClient, enabled: boolean): Promise<void> {
   await setSetting(db, KEYS.smsDetectionEnabled, enabled ? '1' : '0');
+  await updateNativeSmsDetectionEnabled(enabled);
 }
 
 export async function setLoanDueNotificationsEnabled(

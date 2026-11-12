@@ -320,31 +320,6 @@ describe('financial accounting', () => {
     await db.exec('DROP TRIGGER reject_test_repayment');
   });
 
-  it('auto-settles legacy loans whose recorded repayments already cover principal', async () => {
-    const cash = (await listAccounts(db)).find((item) => item.type === 'cash')!;
-    const loan = await createLoan(db, {
-      direction: 'lent',
-      personName: 'Legacy loan',
-      principalPaise: parseRupeeInput('50'),
-      localDate: '2026-02-02',
-      dueDate: null,
-      accountId: cash.id,
-      notes: null,
-    });
-    await addRepayment(db, {
-      loanId: loan.id,
-      amountPaise: parseRupeeInput('50'),
-      localDate: '2026-02-03',
-      accountId: cash.id,
-      note: null,
-    });
-    await db.run('UPDATE loans SET is_settled = 0 WHERE id = ?', [loan.id]);
-    await db.run('DELETE FROM schema_migrations WHERE version = 6');
-    await migrate(db);
-    expect((await listLoans(db)).find((item) => item.id === loan.id)?.isSettled).toBe(true);
-    expect(await listRepayments(db, loan.id)).toHaveLength(1);
-  });
-
   it('deletes a confirmed transaction from the ledger and recalculates totals', async () => {
     const account = (await listAccounts(db)).find((item) => item.type === 'cash')!;
     const category = (await listCategories(db)).find((item) => item.kind === 'expense')!;

@@ -1,4 +1,4 @@
-package com.paisa.app.sms
+package __PACKAGE__.sms
 
 import java.math.BigDecimal
 import java.math.RoundingMode

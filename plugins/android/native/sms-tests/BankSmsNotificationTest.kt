@@ -1,4 +1,4 @@
-package com.paisa.app.sms
+package __PACKAGE__.sms
 
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
