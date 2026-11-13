@@ -52,56 +52,61 @@ export async function updateFixedDeposit(
   input: FixedDepositInput,
 ): Promise<FixedDeposit> {
   requireValidFixedDeposit(input);
-  const existing = await getFixedDeposit(db, id);
-  if (!existing) throw new Error('Fixed deposit not found.');
-  if (existing.closureDate || existing.reinvestedToId) {
-    throw new ValidationError('A closed or reinvested fixed deposit cannot be edited.');
-  }
-  const existingStatus = calculateFixedDeposit(existing, toLocalDateString()).status;
-  if (existingStatus === 'matured') {
-    throw new ValidationError('A matured fixed deposit cannot be edited.');
-  }
-  const deposit: FixedDeposit = {
-    ...existing,
-    ...input,
-    bankName: input.bankName.trim(),
-    id,
-    createdAt: existing.createdAt,
-    updatedAt: nowIso(),
-  };
-  await db.run(
-    `UPDATE fixed_deposits SET
-      bank_name = ?, principal_paise = ?, interest_rate = ?, start_date = ?,
-      tenure_years = ?, tenure_months = ?, tenure_days = ?, maturity_date = ?,
-      payout_type = ?, compounding_frequency = ?, notes = ?, updated_at = ?
-     WHERE id = ?`,
-    [
-      deposit.bankName,
-      deposit.principalPaise,
-      deposit.interestRate,
-      deposit.startDate,
-      deposit.tenure.years,
-      deposit.tenure.months,
-      deposit.tenure.days,
-      deposit.maturityDate,
-      deposit.payoutType,
-      deposit.compoundingFrequency,
-      deposit.notes?.trim() || null,
-      deposit.updatedAt,
+  const deposit = await db.withExclusiveTransaction(async (transactionDb) => {
+    const existing = await getFixedDeposit(transactionDb, id);
+    if (!existing) throw new Error('Fixed deposit not found.');
+    if (existing.closureDate || existing.reinvestedToId) {
+      throw new ValidationError('A closed or reinvested fixed deposit cannot be edited.');
+    }
+    const existingStatus = calculateFixedDeposit(existing, toLocalDateString()).status;
+    if (existingStatus === 'matured') {
+      throw new ValidationError('A matured fixed deposit cannot be edited.');
+    }
+    const updatedDeposit: FixedDeposit = {
+      ...existing,
+      ...input,
+      bankName: input.bankName.trim(),
       id,
-    ],
-  );
+      createdAt: existing.createdAt,
+      updatedAt: nowIso(),
+    };
+    await transactionDb.run(
+      `UPDATE fixed_deposits SET
+        bank_name = ?, principal_paise = ?, interest_rate = ?, start_date = ?,
+        tenure_years = ?, tenure_months = ?, tenure_days = ?, maturity_date = ?,
+        payout_type = ?, compounding_frequency = ?, notes = ?, updated_at = ?
+       WHERE id = ?`,
+      [
+        updatedDeposit.bankName,
+        updatedDeposit.principalPaise,
+        updatedDeposit.interestRate,
+        updatedDeposit.startDate,
+        updatedDeposit.tenure.years,
+        updatedDeposit.tenure.months,
+        updatedDeposit.tenure.days,
+        updatedDeposit.maturityDate,
+        updatedDeposit.payoutType,
+        updatedDeposit.compoundingFrequency,
+        updatedDeposit.notes?.trim() || null,
+        updatedDeposit.updatedAt,
+        id,
+      ],
+    );
+    return updatedDeposit;
+  });
   await notifyDataChanged();
   return deposit;
 }
 
 export async function deleteFixedDeposit(db: DbClient, id: string): Promise<void> {
-  const existing = await getFixedDeposit(db, id);
-  if (!existing) throw new Error('Fixed deposit not found.');
-  if (existing.closureDate || existing.reinvestedToId || existing.reinvestedFromId) {
-    throw new ValidationError('Closed or reinvested fixed deposits must remain in your history.');
-  }
-  await db.run('DELETE FROM fixed_deposits WHERE id = ?', [id]);
+  await db.withExclusiveTransaction(async (transactionDb) => {
+    const existing = await getFixedDeposit(transactionDb, id);
+    if (!existing) throw new Error('Fixed deposit not found.');
+    if (existing.closureDate || existing.reinvestedToId || existing.reinvestedFromId) {
+      throw new ValidationError('Closed or reinvested fixed deposits must remain in your history.');
+    }
+    await transactionDb.run('DELETE FROM fixed_deposits WHERE id = ?', [id]);
+  });
   await notifyDataChanged();
 }
 
