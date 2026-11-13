@@ -128,7 +128,7 @@ async function openDatabaseConnection(): Promise<DbClient> {
         const client = new ExpoSqliteClient(connection);
         await client.exec(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS};`);
         await migrate(client, Platform.OS !== 'web');
-        await seedIfEmpty(client);
+        await client.withExclusiveTransaction((transactionDb) => seedIfEmpty(transactionDb));
         const smsDetectionSetting = await client.get<{ value: string }>(
           "SELECT value FROM app_settings WHERE key = 'sms_detection_enabled'",
         );
