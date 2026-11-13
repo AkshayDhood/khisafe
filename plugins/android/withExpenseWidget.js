@@ -522,6 +522,7 @@ function withExpenseWidget(config) {
         ["parser", "BankSmsParserTest.kt"],
         ["receiver", "BankSmsDatabasePathTest.kt"],
         ["receiver", "BankSmsNotificationTest.kt"],
+        ["receiver", "IncomingSmsDecisionTest.kt"],
         ["processing", "DeferredSmsQueueTest.kt"],
         ["processing", "CustomSmsRuleMatcherTest.kt"],
       ]) {

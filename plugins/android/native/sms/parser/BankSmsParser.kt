@@ -24,31 +24,23 @@ data class ParsedBankTransaction(
 object BankSmsParser {
   private val amountPattern =
           Regex(
-                  """(?:INR|Rs\.?|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""",
+                  """(?<![A-Za-z])(?:INR|Rs\.?|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""",
                   RegexOption.IGNORE_CASE,
           )
 
-  // Reject OTP, verification, security-code and code-authorisation messages.
+  // Reject actual OTP/code deliveries. Incidental "never share OTP" footers are not rejected.
   private val otpPattern =
           Regex(
-                  """\b(?:otp|one[\s-]?time\s+password|verification\s+code|authentication\s+code|login\s+code|security\s+code|upi\s+pin)\b|\b(?:do\s+not|don't|never)\s+share\s+(?:this\s+)?(?:code|otp|password)\b|\b(?:use|enter|provide)\s+(?:the\s+)?(?:code|otp)\b.{0,60}\b(?:authorize|authorise|verify|validate|confirm|complete|approve)\b""",
+                  """\b(?:otp|one[\s-]?time\s+password|verification\s+code|authentication\s+code|login\s+code|security\s+code)\b[^.]{0,40}?\b\d{4,8}\b|\b\d{4,8}\b\s+(?:is|as)\s+(?:your|the)\s+(?:otp|one[\s-]?time\s+password|(?:verification|authentication|login|security)\s+code)\b|\b(?:do\s+not|don't|never)\s+share\s+(?:this\s+)?(?:code|otp|password)\b[^.]{0,20}\b\d{4,8}\b|\b(?:use|enter|provide)\s+(?:the\s+)?(?:code|otp)\b.{0,60}\b(?:authorize|authorise|verify|validate|confirm|complete|approve)\b|\benter\s+(?:your\s+)?(?:upi\s+)?pin\b""",
                   RegexOption.IGNORE_CASE,
           )
   private val refundPattern =
           Regex(
-                  """\b(?:refund(?:ed)?|reversal|reversed)\b""",
+                  """\b(?:refunded|reversal|reversed)\b""",
                   RegexOption.IGNORE_CASE,
           )
-  private val debitPattern =
-          Regex(
-                  """\b(?:debited|withdraw(?:al|n)|spent|purchase|paid|payment\s+of|charged|pos\s+(?:txn|transaction))\b""",
-                  RegexOption.IGNORE_CASE,
-          )
-  private val creditPattern =
-          Regex(
-                  """\b(?:credited|deposited|received)\b""",
-                  RegexOption.IGNORE_CASE,
-          )
+  private val refundWordPattern = Regex("""\brefund\b""", RegexOption.IGNORE_CASE)
+  private val transferredPattern = Regex("""\btransferred\b""", RegexOption.IGNORE_CASE)
   private val loanPattern = Regex("""\b(?:loan|emi)\b""", RegexOption.IGNORE_CASE)
   private val transferPattern =
           Regex("""\b(?:transfer(?:red)?|sent\s+to|NEFT|IMPS|RTGS)\b""", RegexOption.IGNORE_CASE)
@@ -74,7 +66,7 @@ object BankSmsParser {
           )
   private val datePattern =
           Regex(
-                  """\b(?:on|dated|date)?\s*(\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{1,2}[-/][A-Za-z]{3}[-/]\d{2,4}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{2,4})\b""",
+                  """\b(?:on|dated|date)?\s*(\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-](?:\d{4}|\d{2})|\d{1,2}[-/][A-Za-z]{3}[-/](?:\d{4}|\d{2})|\d{1,2}[A-Za-z]{3}(?:\d{4}|\d{2})|\d{1,2}\s+[A-Za-z]{3,9}\s+(?:\d{4}|\d{2}))\b""",
                   RegexOption.IGNORE_CASE,
           )
   private val timePattern =
@@ -83,12 +75,169 @@ object BankSmsParser {
                   RegexOption.IGNORE_CASE
           )
 
+  // Credentials and authentication material.
+  private val secretPattern =
+          Regex(
+                  """\b(?:cvv|cvc|pin|passcode|password|passwd)\b\s*(?:is|:|-)?\s*\d{3,8}\b|\b(?:login|logged\s+in|sign(?:ed)?\s*in)\b""",
+                  RegexOption.IGNORE_CASE,
+          )
+  // Promotions, coupons and marketing wording. Links alone are not promotional.
+  private val promoPattern =
+          Regex(
+                  """\b(?:offers?|coupons?|vouchers?|discounts?|promo(?:tion(?:al)?)?|pre[\s-]?approved|eligible|apply\s+now|avail\s+now|limited\s+period|congratulations|get\s+up\s*to|upto|instant\s+(?:credit|loan|cash)|worth|terms\s+apply|reward\s+points?|(?:get|earn|win)\s+(?:rs\.?|inr|₹)?\s*[\d,.]*\s*cashback|cashback\s+(?:offer|valid|on\s+(?:your\s+)?next))\b|\b\d+\s*%\s*(?:off|cashback)|\boff\s*\*|\bt\s*&\s*cs?\b""",
+                  RegexOption.IGNORE_CASE,
+          )
+  // Statements and balance enquiries are summaries, not transactions.
+  private val summaryPattern =
+          Regex(
+                  """\bmini\s+statement\b|\blast\s+\d+\s+(?:txns?|transactions)\b|\bstatement\s+(?:for|of)\b""",
+                  RegexOption.IGNORE_CASE,
+          )
+  // Future or reminder wording; rejects even when a completed verb also appears.
+  private val futurePattern =
+          Regex(
+                  """\b(?:remind(?:er)?|(?:will|would|shall|to)\s+be\s+(?:debited|credited|deducted|charged|auto|processed)|scheduled\s+(?:on|for)|(?:is|are)\s+scheduled|upcoming|pay\s+(?:by|before|now)|please\s+(?:pay|maintain|ensure|keep)|maintain\s+(?:min|sufficient))\b""",
+                  RegexOption.IGNORE_CASE,
+          )
+  // Due/dues wording only rejects when no completed transaction verb exists.
+  private val dueWordPattern =
+          Regex("""\b(?:due|overdue|outstanding|renew(?:al)?)\b""", RegexOption.IGNORE_CASE)
+  // Unsuccessful or unconfirmed transactions.
+  private val nonFinalPattern =
+          Regex(
+                  """\b(?:fail(?:ed|ure)?|declined?|unsuccessful|not\s+successful|unable|could\s+not|couldn't|rejected|cancel(?:l)?ed)\b|\b(?:txn|transaction|payment|transfer|request|refund)\b.{0,40}\b(?:pending|in\s+process|processing|initiated)\b|\b(?:pending|in\s+process|processing)\s+(?:for|with|approval|confirmation)\b""",
+                  RegexOption.IGNORE_CASE,
+          )
+  // Payment/collect requests and mandate registrations.
+  private val requestPattern =
+          Regex(
+                  """\bcollect\s+request\b|\bpayment\s+request\b|\b(?:has\s+)?requested\s+(?:you\s+)?(?:money|rs\.?|inr|₹|payment|\d)|\brequests?\s+(?:you\s+)?(?:to\s+pay|money|rs\.?|inr|₹)|\bapprove\s+(?:the\s+|this\s+)?(?:request|collect)|\b(?:mandate|auto[\s-]?pay|e-?nach|standing\s+instruction)\b.{0,60}\b(?:regist\w*|creat\w*|set\s*up|activat\w*|approv\w*|authori[sz]\w*|request\w*|pending|cancel\w*|revok\w*|modif\w*|paus\w*)\b""",
+                  RegexOption.IGNORE_CASE,
+          )
+  // Past-tense or noun forms confirming money left the account.
+  private val completedDebitPattern =
+          Regex(
+                  """\b(?:debited|withdrawn|withdrawal|spent|paid|sent|deducted|charged|purchase\s+of|pos\s+(?:txn|transaction))\b""",
+                  RegexOption.IGNORE_CASE,
+          )
+  private val completedCreditPattern =
+          Regex(
+                  """\b(?:credited|deposited|received)\b""",
+                  RegexOption.IGNORE_CASE,
+          )
+  private val debitYourPattern =
+          Regex(
+                  """\bdebited\s+(?:(?:from|by|with|for)\s+)?(?:your|my)\s+(?:[a-z]+\s+){0,2}(?:a/?c|acc(?:ount|t)?|card)\b""",
+                  RegexOption.IGNORE_CASE,
+          )
+  private val creditYourPattern =
+          Regex(
+                  """\bcredited\s+(?:(?:to|in|into|with)\s+)?(?:your|my)\s+(?:[a-z]+\s+){0,2}(?:a/?c|acc(?:ount|t)?|card)\b""",
+                  RegexOption.IGNORE_CASE,
+          )
+  private val debitMaskedPattern =
+          Regex(
+                  """\bdebited\s+(?:from|by|with)\s+(?:a/c|acct?|account|card)?\s*(?:no\.?\s*)?[xX*•]+\s*\d{2,4}""",
+                  RegexOption.IGNORE_CASE,
+          )
+  private val creditMaskedPattern =
+          Regex(
+                  """\bcredited\s+(?:to|in|into)\s+(?:a/c|acct?|account|card)?\s*(?:no\.?\s*)?[xX*•]+\s*\d{2,4}""",
+                  RegexOption.IGNORE_CASE,
+          )
+  private val bankContextPattern =
+          Regex(
+                  """\b(?:a/c|acct?|account|ac|card|upi|vpa|imps|neft|rtgs|atm|pos|bank|utr|rrn|txn|ref(?:erence)?)\b|[xX*•]{2,}\d{2,4}""",
+                  RegexOption.IGNORE_CASE,
+          )
+  private val balancePrefixPattern =
+          Regex(
+                  """(?:avl|avail(?:able)?|bal(?:ance)?|limit|clr)\b[^0-9]{0,12}$""",
+                  RegexOption.IGNORE_CASE,
+          )
+  private val bareAmountPattern =
+          Regex(
+                  """\b(?:debited|credited)\s+(?:by|with|for|of)\s+([0-9][0-9,]*\.[0-9]{1,2})\b""",
+                  RegexOption.IGNORE_CASE,
+          )
+  private val senderShapePattern = Regex("""^[A-Z]{2}-[A-Z0-9]{3,8}(?:-[A-Z])?$""")
+  private val senderBankPattern =
+          Regex(
+                  """HDFC|ICICI|SBI|AXIS|KOTAK|IDFC|YES|PNB|BOB|BARODA|CANARA|UNION|INDIAN|INDUS|FEDERAL|AUSF|IDBI|BANK|BNK|UCO|CBI|SIB|RBL|CUB|KVB|DCB|PAYTM|PHONEPE|GPAY|UPI""",
+                  RegexOption.IGNORE_CASE,
+          )
+  private val whitespacePattern = Regex("""\s+""")
+  private val scoreVerbPattern =
+          Regex(
+                  """\b(?:debited|withdrawn|spent|purchase|credited|deposited|received|refund|reversed)\b""",
+                  RegexOption.IGNORE_CASE,
+          )
+  private val balanceWordPattern =
+          Regex("""\b(?:balance|available|limit)\b""", RegexOption.IGNORE_CASE)
+  private val compactDatePattern = Regex("""^(\d{1,2})([A-Za-z]{3})(\d{2}|\d{4})$""")
+  private const val MAX_BODY_LENGTH = 1600
+
   fun isLoanAlert(body: String): Boolean = loanPattern.containsMatchIn(body)
 
-  fun parse(sender: String, body: String, receivedAtMillis: Long): ParsedBankTransaction? {
-    if (body.isBlank() || otpPattern.containsMatchIn(body) || loanPattern.containsMatchIn(body))
-            return null
-    val amountText = amountPattern.find(body)?.groupValues?.getOrNull(1) ?: return null
+  private fun normalize(body: String): String =
+          java.text.Normalizer.normalize(body, java.text.Normalizer.Form.NFKC)
+                  .replace(whitespacePattern, " ")
+                  .trim()
+
+  /** Hard rejections that apply regardless of any other wording in the message. */
+  internal fun isRejected(body: String): Boolean =
+          otpPattern.containsMatchIn(body) ||
+                  secretPattern.containsMatchIn(body) ||
+                  promoPattern.containsMatchIn(body) ||
+                  summaryPattern.containsMatchIn(body) ||
+                  futurePattern.containsMatchIn(body) ||
+                  nonFinalPattern.containsMatchIn(body) ||
+                  requestPattern.containsMatchIn(body)
+
+  private fun isBankLikeSender(sender: String): Boolean {
+    val value = sender.trim().uppercase(Locale.ROOT)
+    return senderShapePattern.matches(value) || senderBankPattern.containsMatchIn(value)
+  }
+
+  /** Returns "expense", "income", or null when direction is not explicit. */
+  private fun resolveDirection(body: String, hasDebit: Boolean, hasCredit: Boolean): String? {
+    if (hasDebit && !hasCredit) return "expense"
+    if (hasCredit && !hasDebit) return "income"
+    if (!hasDebit) return null
+    val debitYour = debitYourPattern.containsMatchIn(body)
+    val creditYour = creditYourPattern.containsMatchIn(body)
+    if (debitYour != creditYour) return if (debitYour) "expense" else "income"
+    val debitMasked = debitMaskedPattern.find(body)
+    val creditMasked = creditMaskedPattern.find(body)
+    if (debitMasked != null && creditMasked == null) return "expense"
+    if (creditMasked != null && debitMasked == null) return "income"
+    return null
+  }
+
+  private fun findAmount(body: String): String? {
+    for (match in amountPattern.findAll(body)) {
+      val before = body.substring(maxOf(0, match.range.first - 20), match.range.first)
+      if (!balancePrefixPattern.containsMatchIn(before)) return match.groupValues[1]
+    }
+    return bareAmountPattern.find(body)?.groupValues?.getOrNull(1)
+  }
+
+  fun parse(sender: String, rawBody: String, receivedAtMillis: Long): ParsedBankTransaction? =
+          try {
+            parseNormalized(sender, rawBody, receivedAtMillis)
+          } catch (_: RuntimeException) {
+            null
+          }
+
+  private fun parseNormalized(
+          sender: String,
+          rawBody: String,
+          receivedAtMillis: Long,
+  ): ParsedBankTransaction? {
+    if (rawBody.isBlank() || rawBody.length > MAX_BODY_LENGTH) return null
+    val body = normalize(rawBody)
+    if (isRejected(body)) return null
+    val amountText = findAmount(body) ?: return null
     if (!isValidGrouping(amountText)) return null
     val amountPaise =
             try {
@@ -104,36 +253,39 @@ object BankSmsParser {
 
     if (amountPaise <= 0) return null
 
-    val hasRefundSignal = refundPattern.containsMatchIn(body)
-    val hasDebitSignal = debitPattern.containsMatchIn(body)
-    val hasCreditSignal = creditPattern.containsMatchIn(body)
+    val hasDebitSignal = completedDebitPattern.containsMatchIn(body)
+    val hasCreditSignal = completedCreditPattern.containsMatchIn(body)
+    val hasRefundSignal =
+            refundPattern.containsMatchIn(body) ||
+                    (hasCreditSignal && refundWordPattern.containsMatchIn(body))
     val isTransfer = transferPattern.containsMatchIn(body)
     val isCreditCardPayment = creditCardPaymentPattern.containsMatchIn(body)
-    val hasTransactionSignal =
-            Regex(
-                            """\b(?:transaction|txn|received|credited|debited|transfer(?:red)?|sent|paid|payment|purchase|withdraw(?:al|n)|refund(?:ed)?|reversal|reversed)\b""",
-                            RegexOption.IGNORE_CASE,
-                    )
-                    .containsMatchIn(body)
+    val referenceId = referencePattern.find(body)?.groupValues?.getOrNull(1)?.trimEnd('-', ':')
+    val hasCompletedVerb =
+            hasDebitSignal || hasCreditSignal || hasRefundSignal ||
+                    transferredPattern.containsMatchIn(body)
+    // Transfer wording alone is accepted only with a reference proving it completed.
+    if (!hasCompletedVerb && !(isTransfer && referenceId != null)) return null
+    if (!hasCompletedVerb && dueWordPattern.containsMatchIn(body)) return null
+    // Sender is supporting evidence; body context or a bank-like sender is enough.
+    if (!bankContextPattern.containsMatchIn(body) && !isBankLikeSender(sender)) return null
+
+    val direction = resolveDirection(body, hasDebitSignal, hasCreditSignal)
+    // A debit-only message that also says "reversed" has no knowable direction.
+    if ((hasRefundSignal || refundWordPattern.containsMatchIn(body)) &&
+            hasDebitSignal && !hasCreditSignal)
+            return null
+    if (direction == null && hasDebitSignal && hasCreditSignal && !hasRefundSignal && !isTransfer)
+            return null
     val type =
             when {
               isCreditCardPayment -> "credit_card_payment"
-              isTransfer -> "transfer"
               hasRefundSignal -> "refund"
-              hasDebitSignal && !hasCreditSignal -> "expense"
-              hasCreditSignal && !hasDebitSignal -> "income"
-              hasDebitSignal || hasCreditSignal -> "expense"
-              hasTransactionSignal -> "expense"
+              direction != null -> direction
+              isTransfer || transferredPattern.containsMatchIn(body) -> "transfer"
               else -> return null
             }
-    val ambiguousType =
-            !hasRefundSignal &&
-                    !isTransfer &&
-                    !isCreditCardPayment &&
-                    hasDebitSignal &&
-                    hasCreditSignal
 
-    val referenceId = referencePattern.find(body)?.groupValues?.getOrNull(1)?.trimEnd('-', ':')
     val maskedDigits =
             maskedAccountPattern.find(body)?.groupValues?.drop(1)?.firstOrNull {
               !it.isNullOrBlank()
@@ -183,7 +335,6 @@ object BankSmsParser {
                     referenceId != null,
                     maskedAccount != null,
                     merchant != null,
-                    ambiguousType,
             )
     val fingerprintInput =
             if (referenceId != null) {
@@ -229,32 +380,17 @@ object BankSmsParser {
           hasReference: Boolean,
           hasMaskedAccount: Boolean,
           hasMerchant: Boolean,
-          ambiguousType: Boolean,
   ): Int {
     var score = 45
-    if (Regex(
-                            """\b(?:kotak|hdfc|icici|sbi|axis|yesbank|pnb|idbi|bank)\b""",
-                            RegexOption.IGNORE_CASE
-                    )
-                    .containsMatchIn(sender)
-    )
-            score += 12
-    if (Regex(
-                            """\b(?:debited|withdrawn|spent|purchase|credited|deposited|received|refund|reversed)\b""",
-                            RegexOption.IGNORE_CASE
-                    )
-                    .containsMatchIn(body)
-    )
-            score += 20
+    if (senderBankPattern.containsMatchIn(sender.uppercase(Locale.ROOT))) score += 8
+    if (scoreVerbPattern.containsMatchIn(body)) score += 20
     if (type == "refund") score += 4
     if (hasExplicitDate) score += 6
     if (hasMalformedDate) score -= 20
     if (hasReference) score += 8
     if (hasMaskedAccount) score += 3
     if (hasMerchant) score += 2
-    if (ambiguousType) score -= 25
-    if (Regex("""\b(?:balance|available|limit)\b""", RegexOption.IGNORE_CASE).containsMatchIn(body))
-            score -= 8
+    if (balanceWordPattern.containsMatchIn(body)) score -= 8
     return score.coerceIn(0, 100)
   }
 
@@ -277,6 +413,15 @@ object BankSmsParser {
               numericDate.groupValues[2].toInt(),
               numericDate.groupValues[1].toInt(),
       )
+    }
+
+    val compactDate = compactDatePattern.matchEntire(value)
+    if (compactDate != null) {
+      val yearText = compactDate.groupValues[3]
+      val normalized =
+              "${compactDate.groupValues[1]}-${compactDate.groupValues[2]}-" +
+                      if (yearText.length == 2) "20$yearText" else yearText
+      return parseDate(normalized)
     }
 
     val formats =
@@ -310,6 +455,7 @@ object BankSmsParser {
   }
 
   private fun formatNumericDate(year: Int, month: Int, day: Int): String? =
+          if (year !in 2000..2100) null else
           try {
             val calendar =
                     java.util.GregorianCalendar().apply {

@@ -92,8 +92,7 @@ class BankSmsParserTest {
 
     assertEquals("transfer", transfer?.type)
     assertEquals("credit_card_payment", cardPayment?.type)
-    assertEquals("expense", uncertain?.type)
-    assertTrue(requireNotNull(uncertain).confidence < 75)
+    assertNull(uncertain)
     assertTrue(BankSmsParser.isLoanAlert("Loan EMI Rs.500 debited"))
     assertEquals(
             "18:42:17",
@@ -121,7 +120,7 @@ class BankSmsParserTest {
   fun usesExplicitDateOrReceivedDateAndPenalizesMalformedDate() {
     val explicit = BankSmsParser.parse("VM-HDFCBK", "Rs 10 debited on 11-Oct-2026.", fixtureTime())
     val fallback = BankSmsParser.parse("VM-HDFCBK", "Rs 10 debited.", fixtureTime())
-    val malformed = BankSmsParser.parse("X", "Rs 10 debited on 45/19/2026.", fixtureTime())
+    val malformed = BankSmsParser.parse("VM-HDFCBK", "Rs 10 debited on 45/19/2026.", fixtureTime())
 
     assertEquals("2026-10-11", explicit?.localDate)
     assertEquals("2026-10-12", fallback?.localDate)
@@ -158,7 +157,7 @@ class BankSmsParserTest {
                     "Rs 500 debited on 12/10/2026. Ref ABC123456.",
                     fixtureTime(),
             )
-    val uncertain = BankSmsParser.parse("X", "Rs 10 debited.", fixtureTime())
+    val uncertain = BankSmsParser.parse("VM-HDFCBK", "Rs 10 debited.", fixtureTime())
 
     assertTrue(requireNotNull(certain).confidence >= 75)
     assertTrue(requireNotNull(uncertain).confidence < 75)
@@ -184,7 +183,7 @@ class BankSmsParserTest {
                     )
                     ?.type,
     )
-    assertNull(BankSmsParser.parse("VM-SBIINB", "Rs 3500 debited for loan EMI.", fixtureTime()))
+    assertEquals("expense", BankSmsParser.parse("VM-SBIINB", "Rs 3500 debited for loan EMI.", fixtureTime())?.type)
 
     // OTP and security-code messages must never become transactions.
     assertNull(
@@ -246,10 +245,121 @@ class BankSmsParserTest {
 
     assertNull(BankSmsParser.parse("VM-HDFCBK", "Rs 1,2,3 debited.", fixtureTime()))
     assertNull(BankSmsParser.parse("VM-HDFCBK", "Rs 0.00 credited.", fixtureTime()))
-    val ambiguous = BankSmsParser.parse("VM-HDFCBK", "Rs 10 debited and credited.", fixtureTime())
-    assertEquals("expense", ambiguous?.type)
-    assertTrue(requireNotNull(ambiguous).confidence < 75)
+    assertNull(BankSmsParser.parse("VM-HDFCBK", "Rs 10 debited and credited.", fixtureTime()))
     assertNull(BankSmsParser.parse("VM-HDFCBK", "Money debited.", fixtureTime()))
+  }
+
+  @Test
+  fun acceptsCommonBankFormats() {
+    fun t(s: String, b: String) = BankSmsParser.parse(s, b, fixtureTime())
+    assertEquals("expense", t("AX-SBIUPI", "Dear UPI user A/C X1234 debited by Rs 250.0 on date 12Oct26 trf to SHOP Refno 123456789012")?.type)
+    assertEquals("expense", t("VM-ICICIB", "Rs 1,500.00 debited from your ICICI Bank Acct XX123 on 12-Oct-26; SHOP credited. UPI:123456789012")?.type)
+    assertEquals("expense", t("VM-AXISBK", "INR 900.00 spent on Axis Bank Card no. XX4321 at AMAZON on 12-10-26")?.type)
+    assertEquals("expense", t("VM-SBIINB", "Rs.2000 withdrawn from A/c XX1234 at ATM on 12/10/26. Ref 556677")?.type)
+    assertEquals("income", t("VM-HDFCBK", "Rs.50000.00 credited to a/c XX1234 on 12-10-26 salary. Ref 998877")?.type)
+    assertEquals("income", t("VM-YESBNK", "Interest of Rs 120.50 credited to your A/c XX9876 on 12-10-26")?.type)
+    assertEquals("income", t("VM-IDFCFB", "Rs 3000 deposited in your account XX1111 on 12-10-26")?.type)
+    assertEquals("expense", t("VM-PNBSMS", "RTGS of Rs 100000 sent. UTR: RTGS1234567")?.type)
+    assertEquals("refund", t("VM-FEDBNK", "Refund of Rs 499 credited to your account XX2222")?.type)
+  }
+
+  @Test
+  fun rejectsNonTransactionalAndPromotionalMessages() {
+    val rejected =
+            listOf(
+                    "Your Ola account has been credited with Rs 90 off* coupon valid for the next 3 rides. Your coupon will be auto applied in the Ola app. Check now: https://shrtsms.in/OLACBS/dtfA3",
+                    "Get Rs 500 cashback offer on your next payment",
+                    "Get up to Rs 10,000 instant credit now",
+                    "Your shopping voucher is worth Rs 1,000",
+                    "Special EMI offer available on Rs 20,000",
+                    "Your account is eligible for a pre-approved loan of Rs 5,00,000",
+                    "Reminder: Rs 1,200 EMI due on 15-10-26 for account XX1234",
+                    "Your SIP of Rs 5,000 is scheduled for tomorrow",
+                    "SIP of Rs 5000 registered in your mutual fund folio",
+                    "Rs 500 will be debited from your account on 15-10-26",
+                    "Transaction of Rs 500 failed on your card XX1234",
+                    "Txn of Rs 500 declined due to insufficient funds in a/c XX1234",
+                    "Payment of Rs 500 is pending for your account XX1234",
+                    "Rahul has requested Rs 500 via UPI collect request",
+                    "Autopay mandate of Rs 999 created on your account XX1234",
+                    "Netflix subscription renewal of Rs 649 due, a/c XX1234",
+                    "Mini statement for A/c XX1234: Rs 500 debited",
+                    "Avl bal in A/c XX1234 is Rs 10,500.00",
+                    "Login alert: your account XX1234 was accessed, Rs 500 limit",
+                    "Your OTP is 123456 for Rs 500 debit from account XX1234",
+                    "Your EMI of Rs 5,000 for loan XX1234 is due on 15-10-26",
+                    "Refund of Rs 499 initiated for your account XX1234",
+                    "Your SIP of Rs 5,000 is registered. Mandate created for account XX1234",
+            )
+    rejected.forEach { assertNull(it, BankSmsParser.parse("VM-HDFCBK", it, fixtureTime())) }
+  }
+
+  @Test
+  fun acceptsCompletedEmiLoanSipAndLinkedMessagesWithoutSender() {
+    fun t(b: String) = BankSmsParser.parse("MYBANK", b, fixtureTime())
+    assertEquals("expense", t("Rs 5,000 debited from A/c XX1234 towards loan EMI. Ref ABC123456")?.type)
+    assertEquals("income", t("Loan of Rs 5,00,000 disbursed and credited to your A/c XX1234")?.type)
+    assertEquals("expense", t("Rs 5000 debited from your A/c XX1234 for SIP. Ref SIP998877")?.type)
+    assertEquals("expense", BankSmsParser.parse("+919800000000", "Rs 250 debited from A/c XX1234 via UPI. Details: https://bank.example/t/1", fixtureTime())?.type)
+    assertEquals("income", t("Rs 5000 credited to your A/c XX1234 by NEFT. UTR: N123456789")?.type)
+    assertEquals("2026-10-12", t("Rs 10 debited from A/c XX1234 on 12Oct26")?.localDate)
+    assertEquals(50_000L, t("Avl Bal Rs 9,999.00. Rs 500 debited from A/c XX1234")?.amountPaise)
+    assertNull(BankSmsParser.parse("MYBANK", "Rs 10 debited from A/c XX1234 ".repeat(200), fixtureTime()))
+  }
+
+  @Test
+  fun doesNotGuessAmbiguousDirection() {
+    assertNull(BankSmsParser.parse("VM-HDFCBK", "Rs 10 debited and credited.", fixtureTime()))
+    assertNull(BankSmsParser.parse("VM-HDFCBK", "Rs 100 debited. Txn reversed", fixtureTime()))
+    assertNull(BankSmsParser.parse("VM-HDFCBK", "Refund of Rs 100 sent to merchant", fixtureTime()))
+    assertNull(BankSmsParser.parse("VM-HDFCBK", "Rs 10 debited and credited for credit card bill", fixtureTime()))
+    // "your" only counts when it modifies an account, not a third party.
+    assertNull(
+            BankSmsParser.parse("VM-HDFCBK", "Rs 25 debited and credited to your friend", fixtureTime())
+    )
+    assertEquals(
+            "income",
+            BankSmsParser.parse("VM-HDFCBK", "Rs 25 credited to your A/c XX1234, debited from A/c XX9999", fixtureTime())?.type,
+    )
+  }
+
+  @Test
+  fun keepsGenuineMessagesWithDueWordsAndBlockFooters() {
+    assertEquals(
+            "expense",
+            BankSmsParser.parse("VM-HDFCBK", "Rs 500 debited from A/c XX1234 on 12-10-26. Ref ABC123456. Never share OTP, PIN or CVV with anyone.", fixtureTime())?.type,
+    )
+    assertEquals(
+            "transfer",
+            BankSmsParser.parse("VM-HDFCBK", "IMPS: Rs 500 debited from A/c XX1234 and credited to A/c XX5678. Ref 123456789", fixtureTime())?.type,
+    )
+    assertNull(BankSmsParser.parse("VM-HDFCBK", "482913 is your OTP for Rs 500 payment", fixtureTime()))
+    assertNull(BankSmsParser.parse("VM-HDFCBK", "Enter UPI PIN to pay Rs 500 to SHOP", fixtureTime()))
+    assertEquals(
+            "credit_card_payment",
+            BankSmsParser.parse("VM-HDFCBK", "Rs 5000 received towards credit card bill. Total due Rs 200, due on 05-11-26", fixtureTime())?.type,
+    )
+    assertEquals(
+            "expense",
+            BankSmsParser.parse("VM-SBIINB", "Rs 295 debited from A/c XX1234 as charges for insufficient balance. To block card call 1800", fixtureTime())?.type,
+    )
+    assertNull(BankSmsParser.parse("VM-HDFCBK", "Mars 500 credited to your account", fixtureTime()))
+    assertNull(BankSmsParser.parse("VM-HDFCBK", "Rs 25 amount in account XX1234", fixtureTime()))
+    assertEquals(
+            "expense",
+            BankSmsParser.parse("VM-HDFCBK", "Rs 25 debited from your A/c XX1234 and credited to SHOP", fixtureTime())?.type,
+    )
+  }
+
+  @Test
+  fun keepsOnlyLastDigitsOfAccount() {
+    val result =
+            BankSmsParser.parse(
+                    "VM-HDFCBK",
+                    "Rs 100 debited from A/c XXXXXX1234 on 12-10-26. Ref ABC123456",
+                    fixtureTime(),
+            )
+    assertEquals("XXXX1234", result?.maskedAccount)
   }
 
   private fun fixtureTime(): Long {

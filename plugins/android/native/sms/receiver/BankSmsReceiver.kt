@@ -41,6 +41,26 @@ internal fun expoSqliteDatabaseFile(filesDirectory: File, databaseName: String):
 internal fun joinSmsMessageParts(parts: Iterable<String>): String =
         parts.joinToString(separator = "")
 
+internal sealed class IncomingSmsDecision {
+  class Accept(val parsed: ParsedBankTransaction) : IncomingSmsDecision()
+
+  // Carries only a fixed status code, never any message content.
+  class Reject(val code: String) : IncomingSmsDecision()
+}
+
+internal fun decideIncomingSms(
+        sender: String,
+        body: String,
+        receivedAtMillis: Long,
+): IncomingSmsDecision {
+  val parsed = BankSmsParser.parse(sender, body, receivedAtMillis)
+  if (parsed != null) return IncomingSmsDecision.Accept(parsed)
+  return IncomingSmsDecision.Reject(
+          if (BankSmsParser.isLoanAlert(body)) "loan_sms_not_imported"
+          else "unsupported_or_non_transaction",
+  )
+}
+
 private enum class SmsProcessingDisposition {
   INSERTED,
   DUPLICATE,
@@ -109,22 +129,22 @@ class BankSmsReceiver : BroadcastReceiver() {
         val body = joinSmsMessageParts(messages.map { it.messageBody.orEmpty() })
         val sender = messages.firstOrNull()?.originatingAddress.orEmpty()
         stage("parser_started", true)
-        val parsed =
+        val decision =
                 try {
-                  BankSmsParser.parse(sender, body, receivedAt)
+                  decideIncomingSms(sender, body, receivedAt)
                 } catch (_: RuntimeException) {
                   stage("parse", false, "parser_failed")
                   return@execute
                 }
-        if (parsed == null) {
-          stage(
-                  "parse",
-                  false,
-                  if (BankSmsParser.isLoanAlert(body)) "loan_sms_not_imported"
-                  else "unsupported_or_non_transaction",
-          )
-          return@execute
-        }
+        // Rejected messages stop here: nothing is stored, deferred or retried.
+        val parsed =
+                when (decision) {
+                  is IncomingSmsDecision.Reject -> {
+                    stage("parse", false, decision.code)
+                    return@execute
+                  }
+                  is IncomingSmsDecision.Accept -> decision.parsed
+                }
         stage("parsed", true)
         stage("classified", true)
         val today = java.time.LocalDate.now().toString()
