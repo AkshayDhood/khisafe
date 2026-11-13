@@ -21,8 +21,8 @@ CREATE TABLE IF NOT EXISTS fixed_deposits (
   closure_accrued_interest_paise INTEGER,
   closure_paid_interest_paise INTEGER,
   closure_notes TEXT,
-  reinvested_to_id TEXT,
-  reinvested_from_id TEXT,
+  reinvested_to_id TEXT REFERENCES fixed_deposits(id) DEFERRABLE INITIALLY DEFERRED,
+  reinvested_from_id TEXT REFERENCES fixed_deposits(id) DEFERRABLE INITIALLY DEFERRED,
   reinvested_amount_paise INTEGER,
   retained_proceeds_paise INTEGER,
   notes TEXT
