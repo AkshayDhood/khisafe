@@ -183,7 +183,6 @@ export default function SettingsScreen({
         ) : null}
         <Button
           label={`Review pending transactions (${snapshot.pendingSmsTransactions.length})`}
-          secondary
           onPress={onOpenSmsReview}
           styles={styles}
           colors={colors}
