@@ -2,9 +2,9 @@ import { nowIso, yearMonthOf, toLocalDateString } from '../../../shared/utils/da
 import { createId } from '../../../shared/utils/ids';
 import { requirePositivePaise, requireLocalDate } from '../../../shared/utils/validation';
 import type { MonthlyBudget } from '../../../shared/types/domain';
-import type { DbClient } from '../adapter';
+import type { DbClient } from '../connection/adapter';
 import { mapBudget, type BudgetRow } from '../mappers';
-import { notifyDataChanged } from '../notify';
+import { notifyDataChanged } from '../initialization/notify';
 
 export async function listBudgets(db: DbClient, yearMonth?: string): Promise<MonthlyBudget[]> {
   const month = yearMonth ?? yearMonthOf(toLocalDateString());

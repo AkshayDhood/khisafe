@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from '@jest/globals';
-import { createSqlJsClient } from '../src/core/database/sqljs';
-import type { DbClient, SqlValue } from '../src/core/database/adapter';
-import { migrate } from '../src/core/database/migrate';
-import { seedIfEmpty } from '../src/core/database/seed';
+import { createSqlJsClient } from '../src/core/database/transactions/sqljs';
+import type { DbClient, SqlValue } from '../src/core/database/connection/adapter';
+import { migrate } from '../src/core/database/initialization/migrate';
+import { seedIfEmpty } from '../src/core/database/initialization/seed';
 import {
   addRepayment,
   clearFinancialData,
@@ -35,7 +35,7 @@ import {
   monthlyBudgetPreview,
   shouldShowOverallBudget,
 } from '../src/features/budgets/helpers/budgetPresentation';
-import { isSqliteBusyError, withSqliteBusyRetry } from '../src/core/database/sqliteBusy';
+import { isSqliteBusyError, withSqliteBusyRetry } from '../src/core/database/connection/sqliteBusy';
 import { shouldShowLoadingFeedback } from '../src/shared/utils/loadingState';
 import {
   createPendingSmsRefreshCoordinator,
@@ -45,7 +45,7 @@ import {
   shouldBlockForLoading,
   subscribePendingSmsChanges,
 } from '../src/features/sms-import/utils/smsReviewNavigation';
-import { createResettableInitializer } from '../src/core/database/resettableInitializer';
+import { createResettableInitializer } from '../src/core/database/initialization/resettableInitializer';
 import {
   buildReminderWindowSchedules,
   buildLoanDueSchedules,
@@ -68,7 +68,7 @@ import type {
   RecurringTransaction,
 } from '../src/shared/types/domain';
 import { parseBankSms } from '../src/features/sms-import/services/smsParser';
-import { withSerializedSqliteTransaction } from '../src/core/database/sqliteTransaction';
+import { withSerializedSqliteTransaction } from '../src/core/database/transactions/sqliteTransaction';
 import {
   validateLoanSettlementForm,
   validateRepaymentForm,

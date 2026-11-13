@@ -1,5 +1,5 @@
 import type { Loan, LoanRepayment } from '../../../shared/types/domain';
-import type { DbClient } from '../adapter';
+import type { DbClient } from '../connection/adapter';
 import { mapLoan, mapRepayment, type LoanRepaymentRow, type LoanRow } from '../mappers';
 
 export async function listLoans(db: DbClient): Promise<Loan[]> {

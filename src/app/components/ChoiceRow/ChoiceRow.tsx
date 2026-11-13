@@ -1,7 +1,7 @@
 import { ScrollView } from 'react-native';
 import type { Choice } from '../../../shared/types/appTypes';
-import { makeStyles } from '../../../theme/makeStyles';
-import Chip from '../Chip/Chip';
+import { makeStyles } from '../../../shared/theme/makeStyles';
+import Chip from '../../../shared/components/Chip/Chip';
 
 export default function ChoiceRow({
   choices,

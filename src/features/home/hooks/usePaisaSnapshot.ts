@@ -3,8 +3,8 @@ import { AppState, PermissionsAndroid, Platform } from 'react-native';
 import {
   getDatabase as openDatabase,
   resetDatabaseConnection,
-} from '../../../core/database/expoClient';
-import { onDataChanged as subscribeToData } from '../../../core/database/notify';
+} from '../../../core/database/connection/expoClient';
+import { onDataChanged as subscribeToData } from '../../../core/database/initialization/notify';
 import {
   getAppSettings,
   getOverallMonthlyBudget,
@@ -22,7 +22,7 @@ import { toLocalDateString, yearMonthOf } from '../../../shared/utils/dates';
 import { shouldShowLoadingFeedback } from '../../../shared/utils/loadingState';
 import { createPendingSmsRefreshCoordinator } from '../../sms-import/utils/smsReviewNavigation';
 import { subscribeToPendingSmsChanges } from '../../../services/pendingSmsEvents';
-import { requestDeferredSmsReplay } from '../../../core/database/databaseReadiness';
+import { requestDeferredSmsReplay } from '../../../core/database/connection/databaseReadiness';
 import type { PaisaSnapshot } from '../../../shared/types/appTypes';
 
 let cachedSnapshot: PaisaSnapshot | null = null;

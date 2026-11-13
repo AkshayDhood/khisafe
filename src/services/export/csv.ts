@@ -1,4 +1,4 @@
-import type { DbClient } from '../../core/database/adapter';
+import type { DbClient } from '../../core/database/connection/adapter';
 import { listAccounts } from '../../core/database/repositories/accounts';
 import { listCategories } from '../../core/database/repositories/categories';
 import { listTransactions } from '../../core/database/repositories/transactions';

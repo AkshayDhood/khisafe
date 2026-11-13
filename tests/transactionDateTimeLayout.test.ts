@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
-import { DARK, LIGHT, makeStyles } from '../src/theme/makeStyles';
+import { DARK, LIGHT, makeStyles } from '../src/shared/theme/makeStyles';
 
 describe('shared transaction date and time field layout', () => {
   it.each([LIGHT, DARK])(

@@ -1,0 +1,59 @@
+import { nowIso } from '../../../shared/utils/dates';
+import type { DbClient } from '../connection/adapter';
+import { MIGRATION_001_CORE_TABLES } from '../migrations/001_core_tables';
+import { MIGRATION_002_TRANSACTION_TABLES } from '../migrations/002_transaction_tables';
+import { MIGRATION_003_LOAN_TABLES } from '../migrations/003_loan_tables';
+import { MIGRATION_004_BUDGET_AND_RECURRING_TABLES } from '../migrations/004_budget_and_recurring_tables';
+import { MIGRATION_005_INVESTMENT_TABLES } from '../migrations/005_investment_tables';
+
+const MIGRATIONS: { version: number; sql: string }[] = [
+  { version: 1, sql: MIGRATION_001_CORE_TABLES },
+  { version: 2, sql: MIGRATION_002_TRANSACTION_TABLES },
+  { version: 3, sql: MIGRATION_003_LOAN_TABLES },
+  { version: 4, sql: MIGRATION_004_BUDGET_AND_RECURRING_TABLES },
+  { version: 5, sql: MIGRATION_005_INVESTMENT_TABLES },
+];
+
+export async function migrate(db: DbClient, requireWal = false): Promise<void> {
+  await db.exec('PRAGMA foreign_keys = ON;');
+  await db.exec('PRAGMA busy_timeout = 5000;');
+  const currentJournalMode = await db.get<{ journal_mode: string }>('PRAGMA journal_mode');
+  if (currentJournalMode?.journal_mode.toLowerCase() !== 'wal') {
+    const configuredJournalMode = await db.get<{ journal_mode: string }>(
+      'PRAGMA journal_mode = WAL',
+    );
+    if (requireWal && configuredJournalMode?.journal_mode.toLowerCase() !== 'wal') {
+      throw new Error(
+        `SQLite requires WAL journal mode; found ${configuredJournalMode?.journal_mode ?? 'unknown'}`,
+      );
+    }
+  }
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      version INTEGER PRIMARY KEY NOT NULL,
+      applied_at TEXT NOT NULL
+    );
+  `);
+
+  for (const migration of MIGRATIONS) {
+    await db.withExclusiveTransaction(async (transactionDb) => {
+      const alreadyApplied = await transactionDb.get<{ version: number }>(
+        'SELECT version FROM schema_migrations WHERE version = ?',
+        [migration.version],
+      );
+
+      if (alreadyApplied) {
+        return;
+      }
+
+      await transactionDb.exec(migration.sql);
+
+      await transactionDb.run('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)', [
+        migration.version,
+        nowIso(),
+      ]);
+    });
+  }
+}
+
+export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;

@@ -1,0 +1,231 @@
+package __PACKAGE__.sms.processing
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import __PACKAGE__.sms.parser.ParsedBankTransaction
+import __PACKAGE__.sms.receiver.SmsDatabaseReadiness
+import __PACKAGE__.sms.receiver.buildTransactionDatetime
+
+class DeferredSmsQueueTest {
+  @Test
+  fun persistsOnlyParsedFieldsAndDeduplicatesByFingerprint() {
+    val persistence = InMemoryDeferredSmsPersistence()
+    val queue = DeferredSmsQueue(persistence)
+    val transaction = deferredSms(2_000L, "fingerprint-1", merchant = "Coffee shop")
+
+    assertEquals(DeferredSmsEnqueueResult.ENQUEUED, queue.enqueue(transaction))
+    assertEquals(
+        DeferredSmsEnqueueResult.DUPLICATE,
+        queue.enqueue(transaction.copy(receivedAt = 3_000L)),
+    )
+    assertEquals(1, queue.entries().size)
+    assertFalse(persistence.values.values.any { it.contains("raw SMS message") })
+    assertEquals(transaction, queue.entries().single().transaction)
+  }
+
+  @Test
+  fun masksReferencesBeforePersistenceAndClearsAllDeferredItems() {
+    val persistence = InMemoryDeferredSmsPersistence()
+    val queue = DeferredSmsQueue(persistence)
+    val transaction =
+            deferredSms(2_000L, "fingerprint-reference").copy(
+                    parsed =
+                            deferredSms(2_000L, "fingerprint-reference").parsed.copy(
+                                    referenceId = "ABC123456"
+                            )
+            )
+
+    assertEquals(DeferredSmsEnqueueResult.ENQUEUED, queue.enqueue(transaction))
+    assertTrue(persistence.values.values.none { it.contains("ABC123456") })
+    assertEquals("XXXX3456", queue.entries().single().transaction?.parsed?.referenceId)
+
+    assertTrue(queue.clear())
+    assertTrue(queue.entries().isEmpty())
+  }
+
+  @Test
+  fun recoversMultipleEntriesAndRetriesFailuresWithoutBlockingOthers() {
+    val persistence = InMemoryDeferredSmsPersistence()
+    val originalQueue = DeferredSmsQueue(persistence)
+    val failed = deferredSms(1_000L, "fingerprint-failed")
+    val succeeding = deferredSms(2_000L, "fingerprint-succeeding")
+    originalQueue.enqueue(failed)
+    originalQueue.enqueue(succeeding)
+
+    val recoveredQueue = DeferredSmsQueue(persistence)
+    val firstPass =
+            recoveredQueue.replay { transaction ->
+              if (transaction == failed) DeferredSmsReplayResult.KEEP
+              else DeferredSmsReplayResult.PROCESSED
+            }
+
+    assertEquals(1, firstPass.processed)
+    assertEquals(1, firstPass.retained)
+    assertEquals(listOf(failed), recoveredQueue.entries().mapNotNull { it.transaction })
+
+    val retryPass =
+            recoveredQueue.replay { DeferredSmsReplayResult.PROCESSED }
+    assertEquals(1, retryPass.processed)
+    assertTrue(recoveredQueue.entries().isEmpty())
+  }
+
+  @Test
+  fun confirmedDuplicatesAreRemovedAndReadinessRequiresExactSchemaVersion() {
+    val persistence = InMemoryDeferredSmsPersistence()
+    val queue = DeferredSmsQueue(persistence)
+    queue.enqueue(deferredSms(1_000L, "fingerprint-duplicate"))
+
+    val summary = queue.replay { DeferredSmsReplayResult.DUPLICATE }
+
+    assertEquals(1, summary.duplicates)
+    assertTrue(queue.entries().isEmpty())
+    assertTrue(SmsDatabaseReadiness.isSchemaVersionReady(5, 5, 5))
+    assertFalse(SmsDatabaseReadiness.isSchemaVersionReady(6, 5, 5))
+    assertFalse(SmsDatabaseReadiness.isSchemaVersionReady(5, 5, 4))
+    assertFalse(SmsDatabaseReadiness.isSchemaVersionReady(5, 5, null))
+  }
+
+  @Test
+  fun leavesAllItemsQueuedWhenDatabaseIsNotReady() {
+    val persistence = InMemoryDeferredSmsPersistence()
+    val queue = DeferredSmsQueue(persistence)
+    queue.enqueue(deferredSms(1_000L, "fingerprint-1"))
+    queue.enqueue(deferredSms(2_000L, "fingerprint-2"))
+
+    val summary = queue.replay { DeferredSmsReplayResult.NOT_READY }
+
+    assertEquals(2, summary.retained)
+    assertEquals(2, queue.entries().size)
+  }
+
+  @Test
+  fun limitsQueueToOneHundredTransactions() {
+      val queue = DeferredSmsQueue(InMemoryDeferredSmsPersistence())
+
+      repeat(100) { index ->
+          assertEquals(
+              DeferredSmsEnqueueResult.ENQUEUED,
+              queue.enqueue(deferredSms(index.toLong(), "fingerprint-$index")),
+          )
+      }
+
+      assertEquals(
+          DeferredSmsEnqueueResult.QUEUE_FULL,
+          queue.enqueue(deferredSms(101L, "fingerprint-101")),
+      )
+
+      assertEquals(100, queue.entries().size)
+  }
+
+  @Test
+  fun recognizesDuplicateEvenWhenQueueIsFull() {
+      val queue = DeferredSmsQueue(InMemoryDeferredSmsPersistence())
+
+      repeat(100) { index ->
+          queue.enqueue(deferredSms(index.toLong(), "fingerprint-$index"))
+      }
+
+      assertEquals(
+          DeferredSmsEnqueueResult.DUPLICATE,
+          queue.enqueue(deferredSms(200L, "fingerprint-0")),
+      )
+  }
+
+  @Test
+  fun removesMalformedRecordsAndProcessesValidRecords() {
+      val persistence = InMemoryDeferredSmsPersistence()
+      val queue = DeferredSmsQueue(persistence)
+
+      persistence.values["deferred_sms:malformed"] = "invalid-record"
+      queue.enqueue(deferredSms(1_000L, "fingerprint-valid"))
+
+      val summary = queue.replay { DeferredSmsReplayResult.PROCESSED }
+
+      assertEquals(1, summary.processed)
+      assertEquals(0, summary.malformedRemoveFailures)
+      assertEquals(0, summary.retained)
+      assertTrue(queue.entries().isEmpty())
+  }
+
+  @Test
+  fun retainsMalformedRecordWhenRemovalFails() {
+      val persistence = InMemoryDeferredSmsPersistence()
+      val queue = DeferredSmsQueue(persistence)
+      val malformedKey = "deferred_sms:malformed"
+
+      persistence.values[malformedKey] = "invalid-record"
+      persistence.failedRemovals.add(malformedKey)
+
+      val summary = queue.replay { DeferredSmsReplayResult.PROCESSED }
+
+      assertEquals(1, summary.malformedRemoveFailures)
+      assertEquals(1, summary.retained)
+      assertEquals("invalid-record", persistence.values[malformedKey])
+  }
+
+  @Test
+  fun buildsTransactionDatetimeWithSeconds() {
+      assertEquals(
+          "2026-03-10T10:30:00",
+          buildTransactionDatetime("2026-03-10", "10:30"),
+      )
+  }
+
+  @Test
+  fun preservesTransactionDatetimeWhenSecondsArePresent() {
+      assertEquals(
+          "2026-03-10T10:30:45",
+          buildTransactionDatetime("2026-03-10", "10:30:45"),
+      )
+  }
+
+  @Test
+  fun defaultsMissingTransactionTimeToMidnight() {
+      assertEquals(
+          "2026-03-10T00:00:00",
+          buildTransactionDatetime("2026-03-10", ""),
+      )
+  }
+
+  private fun deferredSms(
+          receivedAt: Long,
+          fingerprint: String,
+          merchant: String? = null,
+  ): DeferredSmsTransaction =
+          DeferredSmsTransaction(
+                  receivedAt,
+                  ParsedBankTransaction(
+                          type = "expense",
+                          amountPaise = 12_500L,
+                          localDate = "2026-03-10",
+                          localTime = "10:20:30",
+                          merchant = merchant,
+                          paymentMethod = "upi",
+                          maskedAccount = null,
+                          referenceId = null,
+                          confidence = 85,
+                          fingerprint = fingerprint,
+                  ),
+          )
+
+  private class InMemoryDeferredSmsPersistence : DeferredSmsPersistence {
+    val values = linkedMapOf<String, String>()
+    val failedRemovals = mutableSetOf<String>()
+
+    override fun get(key: String): String? = values[key]
+
+    override fun put(key: String, value: String): Boolean {
+      values[key] = value
+      return true
+    }
+
+    override fun remove(key: String): Boolean {
+        if (key in failedRemovals) return false
+        return values.remove(key) != null
+    }
+
+    override fun keys(prefix: String): List<String> = values.keys.filter { it.startsWith(prefix) }
+  }
+}

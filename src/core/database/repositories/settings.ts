@@ -1,7 +1,7 @@
 import type { AppSettings, ThemeMode } from '../../../shared/types/domain';
-import type { DbClient } from '../adapter';
-import { notifyDataChanged } from '../notify';
-import { updateNativeSmsDetectionEnabled } from '../databaseReadiness';
+import type { DbClient } from '../connection/adapter';
+import { notifyDataChanged } from '../initialization/notify';
+import { updateNativeSmsDetectionEnabled } from '../connection/databaseReadiness';
 
 const KEYS = {
   hideAmounts: 'hide_amounts',

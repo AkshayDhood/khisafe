@@ -1,9 +1,9 @@
 import { describe, expect, it } from '@jest/globals';
-import { createSqlJsClient } from '../src/core/database/sqljs';
-import type { DbClient } from '../src/core/database/adapter';
-import { CURRENT_SCHEMA_VERSION, migrate } from '../src/core/database/migrate';
+import { createSqlJsClient } from '../src/core/database/transactions/sqljs';
+import type { DbClient } from '../src/core/database/connection/adapter';
+import { CURRENT_SCHEMA_VERSION, migrate } from '../src/core/database/initialization/migrate';
 import { createBackup } from '../src/services/backup/backup';
-import { initializeWithReadiness } from '../src/core/database/databaseReadiness';
+import { initializeWithReadiness } from '../src/core/database/connection/databaseReadiness';
 
 const EXPECTED_COLUMNS: Record<string, string[]> = {
   accounts: [

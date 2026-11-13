@@ -8,10 +8,10 @@ import {
   repaymentsWithRemainingBalance,
   monthlyBalance,
 } from '../src/features/home/services/accounting';
-import { createSqlJsClient } from '../src/core/database/sqljs';
-import type { DbClient } from '../src/core/database/adapter';
-import { migrate } from '../src/core/database/migrate';
-import { seedIfEmpty } from '../src/core/database/seed';
+import { createSqlJsClient } from '../src/core/database/transactions/sqljs';
+import type { DbClient } from '../src/core/database/connection/adapter';
+import { migrate } from '../src/core/database/initialization/migrate';
+import { seedIfEmpty } from '../src/core/database/initialization/seed';
 import {
   addRepayment,
   createLoan,

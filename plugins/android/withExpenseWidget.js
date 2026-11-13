@@ -7,10 +7,20 @@ const {
 } = require("@expo/config-plugins");
 
 const COMPONENTS = {
-  receiver: "widget.ExpenseWidgetProvider",
-  addReceiver: "widget.PaisaAddWidgetProvider",
-  activity: "widget.ExpenseQuickAddActivity",
+  receiver: "widget.providers.ExpenseWidgetProvider",
+  addReceiver: "widget.providers.PaisaAddWidgetProvider",
+  activity: "widget.activities.ExpenseQuickAddActivity",
 };
+
+function updateComponentName(entries, targetName, previousSuffix) {
+  const component = entries.find((entry) => {
+    const name = entry.$["android:name"];
+    return name === targetName || name?.endsWith(previousSuffix);
+  });
+  if (!component) return false;
+  component.$["android:name"] = targetName;
+  return true;
+}
 
 const DEBUG_ONLY_PERMISSIONS = [
   "android.permission.INTERNET",
@@ -172,8 +182,10 @@ function withExpenseWidget(config) {
     application.receiver ??= [];
 
     if (
-      !application.receiver.some(
-        (entry) => entry.$["android:name"] === receiverName,
+      !updateComponentName(
+        application.receiver,
+        receiverName,
+        ".widget.ExpenseWidgetProvider",
       )
     ) {
       application.receiver.push({
@@ -208,8 +220,10 @@ function withExpenseWidget(config) {
     const addReceiverName = `${packageName}.${COMPONENTS.addReceiver}`;
 
     if (
-      !application.receiver.some(
-        (entry) => entry.$["android:name"] === addReceiverName,
+      !updateComponentName(
+        application.receiver,
+        addReceiverName,
+        ".widget.PaisaAddWidgetProvider",
       )
     ) {
       application.receiver.push({
@@ -246,8 +260,10 @@ function withExpenseWidget(config) {
     application.activity ??= [];
 
     if (
-      !application.activity.some(
-        (entry) => entry.$["android:name"] === activityName,
+      !updateComponentName(
+        application.activity,
+        activityName,
+        ".widget.ExpenseQuickAddActivity",
       )
     ) {
       application.activity.push({
@@ -262,11 +278,13 @@ function withExpenseWidget(config) {
     }
 
     // Bank SMS Receiver.
-    const smsReceiverName = `${packageName}.sms.BankSmsReceiver`;
+    const smsReceiverName = `${packageName}.sms.receiver.BankSmsReceiver`;
 
     if (
-      !application.receiver.some(
-        (entry) => entry.$["android:name"] === smsReceiverName,
+      !updateComponentName(
+        application.receiver,
+        smsReceiverName,
+        ".sms.BankSmsReceiver",
       )
     ) {
       application.receiver.push({
@@ -439,7 +457,7 @@ function withExpenseWidget(config) {
       const databaseRoot = path.join(mainRoot, "java", packagePath, "database");
       fs.mkdirSync(databaseRoot, { recursive: true });
       const sqliteBusyRetrySource = fs.readFileSync(
-        path.join(sourceRoot, "SqliteBusyRetry.kt"),
+        path.join(sourceRoot, "database", "SqliteBusyRetry.kt"),
         "utf8",
       );
       fs.writeFileSync(
@@ -448,20 +466,23 @@ function withExpenseWidget(config) {
         "utf8",
       );
 
-      for (const filename of [
-        "BankSmsParser.kt",
-        "BankSmsReceiver.kt",
-        "DeferredSmsQueue.kt",
-        "PaisaSmsModule.kt",
-        "PaisaSmsPackage.kt",
+      for (const [folder, filename] of [
+        ["bridge", "PendingSmsChange.kt"],
+        ["parser", "BankSmsParser.kt"],
+        ["receiver", "BankSmsReceiver.kt"],
+        ["processing", "DeferredSmsQueue.kt"],
+        ["module", "PaisaSmsModule.kt"],
+        ["module", "PaisaSmsPackage.kt"],
       ]) {
         const source = fs.readFileSync(
-          path.join(sourceRoot, "sms", filename),
+          path.join(sourceRoot, "sms", folder, filename),
           "utf8",
         );
+        const destination = path.join(smsRoot, folder, filename);
+        fs.mkdirSync(path.dirname(destination), { recursive: true });
 
         fs.writeFileSync(
-          path.join(smsRoot, filename),
+          destination,
           source.replaceAll("__PACKAGE__", packageName),
           "utf8",
         );
@@ -469,13 +490,13 @@ function withExpenseWidget(config) {
 
       const readinessSource = fs
         .readFileSync(
-          path.join(sourceRoot, "sms", "SmsDatabaseReadiness.kt"),
+          path.join(sourceRoot, "sms", "receiver", "SmsDatabaseReadiness.kt"),
           "utf8",
         )
         .replaceAll("__PACKAGE__", packageName)
         .replaceAll("__SCHEMA_VERSION__", String(currentSchemaVersion));
       fs.writeFileSync(
-        path.join(smsRoot, "SmsDatabaseReadiness.kt"),
+        path.join(smsRoot, "receiver", "SmsDatabaseReadiness.kt"),
         readinessSource,
         "utf8",
       );
@@ -496,19 +517,21 @@ function withExpenseWidget(config) {
 
       fs.mkdirSync(smsTestRoot, { recursive: true });
 
-      for (const filename of [
-        "BankSmsParserTest.kt",
-        "BankSmsDatabasePathTest.kt",
-        "BankSmsNotificationTest.kt",
-        "DeferredSmsQueueTest.kt",
+      for (const [folder, filename] of [
+        ["parser", "BankSmsParserTest.kt"],
+        ["receiver", "BankSmsDatabasePathTest.kt"],
+        ["receiver", "BankSmsNotificationTest.kt"],
+        ["processing", "DeferredSmsQueueTest.kt"],
       ]) {
         const source = fs.readFileSync(
-          path.join(sourceRoot, "sms-tests", filename),
+          path.join(sourceRoot, "sms-tests", folder, filename),
           "utf8",
         );
+        const destination = path.join(smsTestRoot, folder, filename);
+        fs.mkdirSync(path.dirname(destination), { recursive: true });
 
         fs.writeFileSync(
-          path.join(smsTestRoot, filename),
+          destination,
           source.replaceAll("__PACKAGE__", packageName),
           "utf8",
         );
@@ -527,12 +550,20 @@ function withExpenseWidget(config) {
 
       let mainApplication = fs.readFileSync(mainApplicationPath, "utf8");
 
-      if (!mainApplication.includes(`${packageName}.sms.PaisaSmsPackage`)) {
+      mainApplication = mainApplication.replace(
+        /^import [^\r\n]*\.sms(?:\.module)?\.PaisaSmsPackage\r?\n/gm,
+        "",
+      );
+
+      const smsPackageImport = `import ${packageName}.sms.module.PaisaSmsPackage`;
+      if (!mainApplication.includes(smsPackageImport)) {
         mainApplication = mainApplication.replace(
           "import expo.modules.ExpoReactHostFactory\n",
-          `import expo.modules.ExpoReactHostFactory\nimport ${packageName}.sms.PaisaSmsPackage\n`,
+          `import expo.modules.ExpoReactHostFactory\n${smsPackageImport}\n`,
         );
+      }
 
+      if (!mainApplication.includes("add(PaisaSmsPackage())")) {
         mainApplication = mainApplication.replace(
           "PackageList(this).packages.apply {\n",
           "PackageList(this).packages.apply {\n          add(PaisaSmsPackage())\n",
@@ -568,16 +599,21 @@ function withExpenseWidget(config) {
       // Widget Kotlin Files
       // --------------------------------------------------
 
-      for (const filename of [
-        "ExpenseWidgetProvider.kt",
-        "PaisaAddWidgetProvider.kt",
-        "ExpenseQuickAddActivity.kt",
-        "WidgetModule.kt",
+      for (const relativePath of [
+        path.join("providers", "ExpenseWidgetProvider.kt"),
+        path.join("providers", "PaisaAddWidgetProvider.kt"),
+        path.join("activities", "ExpenseQuickAddActivity.kt"),
+        path.join("module", "WidgetModule.kt"),
       ]) {
-        const source = fs.readFileSync(path.join(sourceRoot, filename), "utf8");
+        const source = fs.readFileSync(
+          path.join(sourceRoot, "widget", relativePath),
+          "utf8",
+        );
+        const destination = path.join(kotlinRoot, relativePath);
+        fs.mkdirSync(path.dirname(destination), { recursive: true });
 
         fs.writeFileSync(
-          path.join(kotlinRoot, filename),
+          destination,
           source
             .replaceAll("__PACKAGE__", packageName)
             .replaceAll("__WIDGET_SCHEME__", WIDGET_URL_SCHEME),
@@ -617,6 +653,7 @@ function readCurrentSchemaVersion() {
     "src",
     "core",
     "database",
+    "initialization",
     "migrate.ts",
   );
   const migrationSource = fs.readFileSync(migrationFile, "utf8");

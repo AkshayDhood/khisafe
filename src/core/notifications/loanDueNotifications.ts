@@ -4,7 +4,7 @@ import { Platform } from 'react-native';
 import { toLocalDateString } from '../../shared/utils/dates';
 import { buildReminderWindowSchedules } from '../../features/loans/services/loanDueReminders';
 import type { Loan, LoanRepayment, RecurringTransaction } from '../../shared/types/domain';
-import type { DbClient } from '../database/adapter';
+import type { DbClient } from '../database/connection/adapter';
 
 const CHANNEL_ID = 'loan-due-reminders';
 const SETTING_PREFIX = 'loan_due_notified_';

@@ -1,5 +1,5 @@
-import type { DbClient } from '../../core/database/adapter';
-import { CURRENT_SCHEMA_VERSION } from '../../core/database/migrate';
+import type { DbClient } from '../../core/database/connection/adapter';
+import { CURRENT_SCHEMA_VERSION } from '../../core/database/initialization/migrate';
 import type {
   AccountRow,
   BudgetRow,
@@ -10,11 +10,11 @@ import type {
   RecurringRow,
   TransactionRow,
 } from '../../core/database/mappers';
-import { notifyDataChanged } from '../../core/database/notify';
+import { notifyDataChanged } from '../../core/database/initialization/notify';
 import { getAllSettingsMap } from '../../core/database/repositories/settings';
 import { nowIso } from '../../shared/utils/dates';
 import { ValidationError } from '../../shared/utils/validation';
-import { clearDeferredSmsQueue } from '../../core/database/databaseReadiness';
+import { clearDeferredSmsQueue } from '../../core/database/connection/databaseReadiness';
 
 export const BACKUP_FORMAT = 'paisa-backup';
 export const BACKUP_VERSION = 1;

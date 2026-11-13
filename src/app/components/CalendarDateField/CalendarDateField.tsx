@@ -1,9 +1,9 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useState } from 'react';
 import { Modal, Pressable, Text, View } from 'react-native';
-import type { Palette } from '../../../theme/makeStyles';
-import { makeStyles } from '../../../theme/makeStyles';
-import Button from '../Button/Button';
+import type { Palette } from '../../../shared/theme/makeStyles';
+import { makeStyles } from '../../../shared/theme/makeStyles';
+import Button from '../../../shared/components/Button/Button';
 import {
   formatDisplayDate,
   parseDateInput,

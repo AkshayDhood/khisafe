@@ -10,9 +10,9 @@ import type {
   RecurringFrequency,
   RecurringTransaction,
 } from '../../../shared/types/domain';
-import type { DbClient } from '../adapter';
+import type { DbClient } from '../connection/adapter';
 import { mapRecurring, type RecurringRow } from '../mappers';
-import { notifyDataChanged } from '../notify';
+import { notifyDataChanged } from '../initialization/notify';
 import { insertTransaction, refreshWidgetAfterCommit } from './transactions';
 import { getAccount } from './accounts';
 import { getCategory } from './categories';

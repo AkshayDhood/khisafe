@@ -1,6 +1,6 @@
 import { Text, View } from 'react-native';
-import { makeStyles } from '../../../theme/makeStyles';
-import MoneyAmount from '../MoneyAmount/MoneyAmount';
+import { makeStyles } from '../../../shared/theme/makeStyles';
+import MoneyAmount from '../../../shared/components/MoneyAmount/MoneyAmount';
 
 export default function ReportRow({
   label,

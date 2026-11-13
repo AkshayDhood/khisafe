@@ -20,10 +20,10 @@ import {
   assertCanDeleteTransaction,
   validateTransactionInput,
 } from '../../../shared/utils/validation';
-import type { DbClient } from '../adapter';
+import type { DbClient } from '../connection/adapter';
 import { mapTransaction, type TransactionRow } from '../mappers';
-import { notifyDataChanged } from '../notify';
-import { withSqliteBusyRetry } from '../sqliteBusy';
+import { notifyDataChanged } from '../initialization/notify';
+import { withSqliteBusyRetry } from '../connection/sqliteBusy';
 import { listAccounts } from './accounts';
 import { listLoans } from './loansRead';
 

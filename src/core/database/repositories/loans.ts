@@ -9,9 +9,9 @@ import {
   requireNotFutureTransactionDate,
   requirePositivePaise,
 } from '../../../shared/utils/validation';
-import type { DbClient } from '../adapter';
+import type { DbClient } from '../connection/adapter';
 import type { LoanRepaymentRow } from '../mappers';
-import { notifyDataChanged } from '../notify';
+import { notifyDataChanged } from '../initialization/notify';
 import { getAccount } from './accounts';
 import { getLoan, listRepayments } from './loansRead';
 import { insertTransaction, refreshWidgetAfterCommit } from './transactions';

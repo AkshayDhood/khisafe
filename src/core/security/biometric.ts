@@ -1,7 +1,7 @@
 import * as LocalAuthentication from 'expo-local-authentication';
 import * as SecureStore from 'expo-secure-store';
 import { setSetting } from '../database/repositories/settings';
-import { getDatabase } from '../database/expoClient';
+import { getDatabase } from '../database/connection/expoClient';
 
 const LOCK_KEY = 'biometric_lock_enabled';
 

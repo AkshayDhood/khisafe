@@ -3,9 +3,9 @@ import { resolveIconId } from '../../../shared/utils/icons';
 import { createId } from '../../../shared/utils/ids';
 import { ValidationError } from '../../../shared/utils/validation';
 import type { Category, CategoryKind } from '../../../shared/types/domain';
-import type { DbClient } from '../adapter';
+import type { DbClient } from '../connection/adapter';
 import { mapCategory, type CategoryRow } from '../mappers';
-import { notifyDataChanged } from '../notify';
+import { notifyDataChanged } from '../initialization/notify';
 
 const DEFAULT_OTHER_SORT_ORDER: Record<CategoryKind, number> = {
   expense: 20,

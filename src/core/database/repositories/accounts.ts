@@ -3,9 +3,9 @@ import { createId } from '../../../shared/utils/ids';
 import { ValidationError } from '../../../shared/utils/validation';
 import type { Account, AccountType } from '../../../shared/types/domain';
 import { assertPaise } from '../../../shared/utils/money';
-import type { DbClient } from '../adapter';
+import type { DbClient } from '../connection/adapter';
 import { mapAccount, type AccountRow } from '../mappers';
-import { notifyDataChanged } from '../notify';
+import { notifyDataChanged } from '../initialization/notify';
 
 export async function listAccounts(db: DbClient, includeArchived = true): Promise<Account[]> {
   const sql = includeArchived

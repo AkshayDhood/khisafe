@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 
-import { getDatabase as openDatabase } from '../core/database/expoClient';
+import { getDatabase as openDatabase } from '../core/database/connection/expoClient';
 import { syncLoanDueNotifications } from '../core/notifications/loanDueNotifications';
 import type { PaisaSnapshot } from '../shared/types/appTypes';
 

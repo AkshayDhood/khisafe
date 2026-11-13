@@ -1,5 +1,5 @@
 import { describe, expect, it, jest } from '@jest/globals';
-import { initializeWithReadiness } from '../src/core/database/databaseReadiness';
+import { initializeWithReadiness } from '../src/core/database/connection/databaseReadiness';
 
 describe('SQLite migration readiness', () => {
   it('marks the database unavailable before initialization and ready only afterward', async () => {

@@ -1,7 +1,7 @@
-import type { DbClient } from '../adapter';
-import { notifyDataChanged } from '../notify';
-import { seedIfEmpty } from '../seed';
-import { clearDeferredSmsQueue } from '../databaseReadiness';
+import type { DbClient } from '../connection/adapter';
+import { notifyDataChanged } from '../initialization/notify';
+import { seedIfEmpty } from '../initialization/seed';
+import { clearDeferredSmsQueue } from '../connection/databaseReadiness';
 
 export async function clearFinancialData(db: DbClient): Promise<void> {
   await db.withExclusiveTransaction(async (transactionDb) => {

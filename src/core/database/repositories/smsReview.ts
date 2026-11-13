@@ -7,9 +7,9 @@ import {
   requireNotFutureTransactionDate,
   requirePositivePaise,
 } from '../../../shared/utils/validation';
-import type { DbClient } from '../adapter';
-import { notifyDataChanged } from '../notify';
-import { withSqliteBusyRetry } from '../sqliteBusy';
+import type { DbClient } from '../connection/adapter';
+import { notifyDataChanged } from '../initialization/notify';
+import { withSqliteBusyRetry } from '../connection/sqliteBusy';
 import { insertTransaction, refreshWidgetAfterCommit } from './transactions';
 
 export type SmsTransactionType = Exclude<

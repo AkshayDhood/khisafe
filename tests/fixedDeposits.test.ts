@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from '@jest/globals';
-import { createSqlJsClient } from '../src/core/database/sqljs';
-import type { DbClient } from '../src/core/database/adapter';
+import { createSqlJsClient } from '../src/core/database/transactions/sqljs';
+import type { DbClient } from '../src/core/database/connection/adapter';
 import {
   createFixedDeposit,
   closeFixedDepositEarly,
@@ -9,7 +9,7 @@ import {
   listFixedDeposits,
   updateFixedDeposit,
 } from '../src/core/database/repositories/fixedDeposits';
-import { migrate } from '../src/core/database/migrate';
+import { migrate } from '../src/core/database/initialization/migrate';
 import {
   createLoan,
   createTransaction,
@@ -37,7 +37,7 @@ import type {
   FixedDepositInput,
 } from '../src/shared/types/domain';
 import { getAppRouteState } from '../src/navigation/routeState';
-import { seedIfEmpty } from '../src/core/database/seed';
+import { seedIfEmpty } from '../src/core/database/initialization/seed';
 import { createBackup, parseAndValidateBackup, restoreBackup } from '../src/services/backup/backup';
 
 const baseInput: FixedDepositInput = {

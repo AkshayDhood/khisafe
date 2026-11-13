@@ -60,9 +60,9 @@ import {
   updateFixedDeposit,
   reinvestFixedDeposit,
 } from '../core/database/repositories';
-import type { DbClient } from '../core/database/adapter';
-import { getDatabase as openDatabase } from '../core/database/expoClient';
-import { isSqliteBusyError } from '../core/database/sqliteBusy';
+import type { DbClient } from '../core/database/connection/adapter';
+import { getDatabase as openDatabase } from '../core/database/connection/expoClient';
+import { isSqliteBusyError } from '../core/database/connection/sqliteBusy';
 import {
   budgetProgress,
   categoryExpenseTotals,
@@ -164,24 +164,24 @@ import {
 import { getAppRouteState } from '../navigation/routeState';
 import { useApplicationNotifications } from '../initialization/useApplicationNotifications';
 import { useFilteredTransactions } from '../features/transactions/hooks/useFilteredTransactions';
-import { DARK, LIGHT, makeStyles } from '../theme/makeStyles';
-import Button from './components/Button/Button';
-import Card from './components/Card/Card';
+import { DARK, LIGHT, makeStyles } from '../shared/theme/makeStyles';
+import Button from '../shared/components/Button/Button';
+import Card from '../shared/components/Card/Card';
 import CalendarDateField from './components/CalendarDateField/CalendarDateField';
-import Chip from './components/Chip/Chip';
+import Chip from '../shared/components/Chip/Chip';
 import ChoiceRow from './components/ChoiceRow/ChoiceRow';
-import EmptyState from './components/EmptyState/EmptyState';
+import EmptyState from '../shared/components/EmptyState/EmptyState';
 import FormSheet from './components/FormSheet/FormSheet';
-import MetricCard from './components/MetricCard/MetricCard';
-import MoneyAmount from './components/MoneyAmount/MoneyAmount';
+import MetricCard from '../shared/components/MetricCard/MetricCard';
+import MoneyAmount from '../shared/components/MoneyAmount/MoneyAmount';
 import OverallBudgetRow from './components/OverallBudgetRow/OverallBudgetRow';
 import ReportRow from './components/ReportRow/ReportRow';
 import ReportStat from './components/ReportStat/ReportStat';
-import SectionHeading from './components/SectionHeading/SectionHeading';
+import SectionHeading from '../shared/components/SectionHeading/SectionHeading';
 import SettingRow from './components/SettingRow/SettingRow';
-import SummaryItem from './components/SummaryItem/SummaryItem';
-import TabButton from './components/TabButton/TabButton';
-import InvestmentsScreen from './components/Investments/InvestmentsScreen';
+import SummaryItem from '../shared/components/SummaryItem/SummaryItem';
+import TabButton from '../shared/components/TabButton/TabButton';
+import InvestmentsScreen from '../features/investments/screens/InvestmentsScreen';
 
 const PAYMENT_OPTIONS: Choice[] = [
   { label: 'Cash', value: 'cash' },

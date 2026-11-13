@@ -2,8 +2,8 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useState } from 'react';
 import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import { formatLocalTime12, parseLocalTime12 } from '../../../shared/utils/dates';
-import type { Palette } from '../../../theme/makeStyles';
-import { makeStyles } from '../../../theme/makeStyles';
+import type { Palette } from '../../../shared/theme/makeStyles';
+import { makeStyles } from '../../../shared/theme/makeStyles';
 import CalendarDateField from '../CalendarDateField/CalendarDateField';
 
 type TimePart = 'hour' | 'minute' | 'period';

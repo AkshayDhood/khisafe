@@ -10,9 +10,9 @@ import type {
   FixedDepositForeclosureInput,
   FixedDepositInput,
 } from '../../../shared/types/domain';
-import type { DbClient } from '../adapter';
+import type { DbClient } from '../connection/adapter';
 import { mapFixedDeposit, type FixedDepositRow } from '../mappers';
-import { notifyDataChanged } from '../notify';
+import { notifyDataChanged } from '../initialization/notify';
 import { ValidationError } from '../../../shared/utils/validation';
 
 export async function listFixedDeposits(db: DbClient): Promise<FixedDeposit[]> {

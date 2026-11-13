@@ -1,5 +1,5 @@
 import { View, Text } from 'react-native';
-import { makeStyles } from '../../../theme/makeStyles';
+import { makeStyles } from '../../../shared/theme/makeStyles';
 
 export default function SettingRow({
   label,

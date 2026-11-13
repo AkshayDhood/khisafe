@@ -2,10 +2,10 @@ import { beforeEach, describe, expect, it } from '@jest/globals';
 import { incomeExpenseTotals } from '../src/features/home/services/accounting';
 import { parseRupeeInput } from '../src/shared/utils/money';
 import { formatDisplayDate, parseDateInput } from '../src/shared/utils/dates';
-import { createSqlJsClient } from '../src/core/database/sqljs';
-import type { DbClient } from '../src/core/database/adapter';
-import { migrate } from '../src/core/database/migrate';
-import { seedIfEmpty } from '../src/core/database/seed';
+import { createSqlJsClient } from '../src/core/database/transactions/sqljs';
+import type { DbClient } from '../src/core/database/connection/adapter';
+import { migrate } from '../src/core/database/initialization/migrate';
+import { seedIfEmpty } from '../src/core/database/initialization/seed';
 import {
   confirmPendingSmsTransaction,
   deletePendingSmsTransaction,
@@ -29,10 +29,10 @@ import {
   detectSmsPaymentMethod,
   suggestSmsAccountId,
 } from '../src/features/sms-import/services/smsAccountSuggestion';
-import { serializeSqliteWrite } from '../src/core/database/sqliteBusy';
-import { withSerializedSqliteTransaction } from '../src/core/database/sqliteTransaction';
+import { serializeSqliteWrite } from '../src/core/database/connection/sqliteBusy';
+import { withSerializedSqliteTransaction } from '../src/core/database/transactions/sqliteTransaction';
 import { parseBankSms } from '../src/features/sms-import/services/smsParser';
-import { onDataChanged } from '../src/core/database/notify';
+import { onDataChanged } from '../src/core/database/initialization/notify';
 
 describe('local SMS transaction review', () => {
   let db: DbClient;
