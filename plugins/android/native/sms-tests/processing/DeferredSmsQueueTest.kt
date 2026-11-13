@@ -81,10 +81,10 @@ class DeferredSmsQueueTest {
 
     assertEquals(1, summary.duplicates)
     assertTrue(queue.entries().isEmpty())
-    assertTrue(SmsDatabaseReadiness.isSchemaVersionReady(5, 5, 5))
+    assertTrue(SmsDatabaseReadiness.isSchemaVersionReady(6, 6, 6))
     assertFalse(SmsDatabaseReadiness.isSchemaVersionReady(6, 5, 5))
-    assertFalse(SmsDatabaseReadiness.isSchemaVersionReady(5, 5, 4))
-    assertFalse(SmsDatabaseReadiness.isSchemaVersionReady(5, 5, null))
+    assertFalse(SmsDatabaseReadiness.isSchemaVersionReady(6, 6, 5))
+    assertFalse(SmsDatabaseReadiness.isSchemaVersionReady(6, 6, null))
   }
 
   @Test

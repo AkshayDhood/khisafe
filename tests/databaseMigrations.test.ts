@@ -68,6 +68,18 @@ const EXPECTED_COLUMNS: Record<string, string[]> = {
     'created_at',
     'updated_at',
   ],
+  custom_sms_rules: [
+    'id',
+    'name',
+    'keyword',
+    'match_type',
+    'category_id',
+    'transaction_type',
+    'priority',
+    'is_enabled',
+    'created_at',
+    'updated_at',
+  ],
   loans: [
     'id',
     'direction',
@@ -150,6 +162,7 @@ const EXPECTED_INDEX_COLUMNS: Record<string, string[]> = {
   idx_pending_sms_status_date: ['status', 'local_date'],
   idx_pending_sms_review_order: ['status', 'local_date', 'created_at'],
   idx_pending_sms_datetime: ['status', 'transaction_datetime', 'created_at'],
+  idx_custom_sms_rules_enabled_priority: ['is_enabled', 'priority'],
   idx_loan_repayments_loan: ['loan_id'],
   idx_repayments_date: ['local_date'],
   idx_budgets_month: ['year_month'],
@@ -170,7 +183,7 @@ describe('consolidated SQLite migrations', () => {
     const db = await createSqlJsClient();
     await migrate(db);
 
-    expect(CURRENT_SCHEMA_VERSION).toBe(5);
+    expect(CURRENT_SCHEMA_VERSION).toBe(6);
     const tables = await db.all<{ name: string }>(
       "SELECT name FROM sqlite_master WHERE type = 'table'",
     );
@@ -230,7 +243,7 @@ describe('consolidated SQLite migrations', () => {
     }
   });
 
-  it('records migrations 1 through 5 and is idempotent on a second run', async () => {
+  it('records migrations 1 through 6 and is idempotent on a second run', async () => {
     const db = await createSqlJsClient();
     await migrate(db);
     const firstTables = await db.all<{ name: string }>(
@@ -244,7 +257,14 @@ describe('consolidated SQLite migrations', () => {
 
     expect(
       await db.all<{ version: number }>('SELECT version FROM schema_migrations ORDER BY version'),
-    ).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }]);
+    ).toEqual([
+      { version: 1 },
+      { version: 2 },
+      { version: 3 },
+      { version: 4 },
+      { version: 5 },
+      { version: 6 },
+    ]);
     expect(
       await db.all<{ name: string }>(
         "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
@@ -264,7 +284,14 @@ describe('consolidated SQLite migrations', () => {
 
     expect(
       await db.all<{ version: number }>('SELECT version FROM schema_migrations ORDER BY version'),
-    ).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }]);
+    ).toEqual([
+      { version: 1 },
+      { version: 2 },
+      { version: 3 },
+      { version: 4 },
+      { version: 5 },
+      { version: 6 },
+    ]);
     expect(await tableExists(db, 'fixed_deposits')).toBe(true);
   });
 
@@ -294,8 +321,8 @@ describe('consolidated SQLite migrations', () => {
     );
     const backup = await createBackup(db);
 
-    expect(CURRENT_SCHEMA_VERSION).toBe(5);
-    expect(readyVersions).toEqual([5]);
-    expect(backup.schemaVersion).toBe(5);
+    expect(CURRENT_SCHEMA_VERSION).toBe(6);
+    expect(readyVersions).toEqual([6]);
+    expect(backup.schemaVersion).toBe(6);
   });
 });

@@ -9,6 +9,7 @@ const KEYS = {
   defaultExpenseAccountId: 'default_expense_account_id',
   defaultIncomeAccountId: 'default_income_account_id',
   smsDetectionEnabled: 'sms_detection_enabled',
+  customSmsRulesEnabled: 'custom_sms_rules_enabled',
   loanDueNotificationsEnabled: 'loan_due_notifications_enabled',
   loanDueReminderTime: 'loan_due_reminder_time',
 } as const;
@@ -73,6 +74,17 @@ export async function setLoanDueReminderTime(db: DbClient, time: string): Promis
     throw new Error('Enter a time in 24-hour HH:mm format');
   }
   await setSetting(db, KEYS.loanDueReminderTime, time);
+}
+
+export async function setCustomSmsRulesEnabled(db: DbClient, enabled: boolean): Promise<void> {
+  await setSetting(db, KEYS.customSmsRulesEnabled, enabled ? '1' : '0');
+}
+
+export async function getCustomSmsRulesEnabled(db: DbClient): Promise<boolean> {
+  const result = await db.get<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', [
+    KEYS.customSmsRulesEnabled,
+  ]);
+  return result?.value === '1';
 }
 
 function emptyToNull(value: string | undefined): string | null {

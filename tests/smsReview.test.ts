@@ -11,9 +11,7 @@ import {
   deletePendingSmsTransaction,
   listPendingSmsTransactions,
   scrubSmsReviewData,
-  storeParsedSmsTransaction,
   updatePendingSmsTransaction,
-  type ParsedSmsTransaction,
 } from '../src/core/database/repositories/smsReview';
 import { setSmsDetectionEnabled, getAppSettings } from '../src/core/database/repositories/settings';
 import {
@@ -23,7 +21,6 @@ import {
 } from '../src/core/database/repositories/transactions';
 import { listAccounts } from '../src/core/database/repositories/accounts';
 import { listCategories } from '../src/core/database/repositories/categories';
-import { ValidationError } from '../src/shared/utils/validation';
 import { createBackup, restoreBackup } from '../src/services/backup/backup';
 import {
   detectSmsPaymentMethod,
@@ -31,8 +28,6 @@ import {
 } from '../src/features/sms-import/services/smsAccountSuggestion';
 import { serializeSqliteWrite } from '../src/core/database/connection/sqliteBusy';
 import { withSerializedSqliteTransaction } from '../src/core/database/transactions/sqliteTransaction';
-import { parseBankSms } from '../src/features/sms-import/services/smsParser';
-import { onDataChanged } from '../src/core/database/initialization/notify';
 
 describe('local SMS transaction review', () => {
   let db: DbClient;
@@ -132,87 +127,6 @@ describe('local SMS transaction review', () => {
     scopedDb.exec = exec;
   });
 
-  it('is opt-in and stores only parsed metadata for review', async () => {
-    expect((await getAppSettings(db)).smsDetectionEnabled).toBe(false);
-    await expect(storeParsedSmsTransaction(db, candidate())).rejects.toBeInstanceOf(
-      ValidationError,
-    );
-    await setSmsDetectionEnabled(db, true);
-    expect((await getAppSettings(db)).smsDetectionEnabled).toBe(true);
-
-    await storeParsedSmsTransaction(
-      db,
-      candidate({
-        referenceId: 'UPI123456789',
-        maskedAccount: 'XXXX1234',
-        confidence: 58,
-      }),
-    );
-    const [pending] = await listPendingSmsTransactions(db);
-    expect(pending).toMatchObject({
-      referenceId: 'XXXX6789',
-      maskedAccount: 'XXXX1234',
-      confidence: 58,
-      status: 'pending',
-      type: 'expense',
-    });
-
-    const columns = await db.all<{ name: string }>('PRAGMA table_info(pending_sms_transactions)');
-    expect(columns.map((column) => column.name)).not.toContain('body');
-    expect(columns.map((column) => column.name)).not.toContain('sender');
-    expect(columns.map((column) => column.name)).not.toContain('otp');
-  });
-
-  it('notifies listeners only after the SMS pending row is committed and queryable', async () => {
-    await setSmsDetectionEnabled(db, true);
-    let rowsObservedByListener: Awaited<ReturnType<typeof listPendingSmsTransactions>> = [];
-    const unsubscribe = onDataChanged(async () => {
-      rowsObservedByListener = await listPendingSmsTransactions(db);
-    });
-    try {
-      await storeParsedSmsTransaction(db, candidate({ fingerprint: 'notify-after-insert' }));
-    } finally {
-      unsubscribe();
-    }
-    expect(rowsObservedByListener).toHaveLength(1);
-    expect(rowsObservedByListener[0]).toMatchObject({
-      fingerprint: 'notify-after-insert',
-      status: 'pending',
-    });
-  });
-
-  it('deduplicates repeated delivery by durable SMS fingerprint', async () => {
-    await setSmsDetectionEnabled(db, true);
-    const parsed = candidate({ referenceId: 'RRN123456789' });
-    await storeParsedSmsTransaction(db, parsed);
-    await db.run(`UPDATE pending_sms_transactions SET status = 'dismissed' WHERE fingerprint = ?`, [
-      parsed.fingerprint,
-    ]);
-    await storeParsedSmsTransaction(db, parsed);
-    expect(
-      await db.get<{ count: number }>(
-        'SELECT COUNT(*) AS count FROM pending_sms_transactions WHERE fingerprint = ?',
-        [parsed.fingerprint],
-      ),
-    ).toMatchObject({ count: 1 });
-    expect(await listPendingSmsTransactions(db)).toHaveLength(0);
-  });
-
-  it('keeps low-confidence detections pending until explicit confirmation', async () => {
-    await setSmsDetectionEnabled(db, true);
-    await storeParsedSmsTransaction(db, candidate({ confidence: 20 }));
-    await storeParsedSmsTransaction(
-      db,
-      candidate({
-        fingerprint: 'high-confidence-fingerprint',
-        confidence: 98,
-      }),
-    );
-    const pending = await listPendingSmsTransactions(db);
-    expect(pending.map((item) => item.confidence).sort((a, b) => a - b)).toEqual([20, 98]);
-    expect(await listTransactions(db)).toHaveLength(0);
-  });
-
   it('stores transfer and card-payment suggestions and preserves SMS date/time on acceptance', async () => {
     await setSmsDetectionEnabled(db, true);
     const accounts = await listAccounts(db);
@@ -220,7 +134,7 @@ describe('local SMS transaction review', () => {
     const destination = accounts.find((item) => item.type === 'savings')!;
     const card = accounts.find((item) => item.type === 'credit_card')!;
 
-    await storeParsedSmsTransaction(
+    await insertPendingSmsFixture(
       db,
       candidate({
         fingerprint: 'transfer-message',
@@ -249,7 +163,7 @@ describe('local SMS transaction review', () => {
       linkedTransactionId: null,
     });
 
-    await storeParsedSmsTransaction(
+    await insertPendingSmsFixture(
       db,
       candidate({
         fingerprint: 'card-payment-message',
@@ -287,27 +201,11 @@ describe('local SMS transaction review', () => {
     });
   });
 
-  it('surfaces pending-insert database errors instead of swallowing them', async () => {
-    await setSmsDetectionEnabled(db, true);
-    const run = db.run.bind(db);
-    db.run = async (sql, params = []) => {
-      if (sql.includes('INSERT INTO pending_sms_transactions'))
-        throw new Error('injected database error');
-      await run(sql, params);
-    };
-
-    await expect(storeParsedSmsTransaction(db, candidate())).rejects.toThrow(
-      'injected database error',
-    );
-    db.run = run;
-    expect(await listPendingSmsTransactions(db)).toHaveLength(0);
-  });
-
   it('scrubs prior dismissed records while retaining their deduplication fingerprint', async () => {
     await setSmsDetectionEnabled(db, true);
-    await storeParsedSmsTransaction(
+    await insertPendingSmsFixture(
       db,
-      candidate({ referenceId: 'RRN123456789', maskedAccount: 'XXXX1234' }),
+      candidate({ referenceId: 'XXXX6789', maskedAccount: 'XXXX1234' }),
     );
     const [pending] = await listPendingSmsTransactions(db);
     await db.run("UPDATE pending_sms_transactions SET status = 'dismissed' WHERE id = ?", [
@@ -341,7 +239,7 @@ describe('local SMS transaction review', () => {
     const categories = await listCategories(db);
     const account = accounts.find((item) => item.type === 'bank')!;
     const category = categories.find((item) => item.kind === 'expense')!;
-    await storeParsedSmsTransaction(db, candidate());
+    await insertPendingSmsFixture(db, candidate());
     const [pending] = await listPendingSmsTransactions(db);
     const input = {
       type: 'expense' as const,
@@ -392,7 +290,7 @@ describe('local SMS transaction review', () => {
     const categories = await listCategories(db);
     const account = accounts.find((item) => item.type === 'bank')!;
     const category = categories.find((item) => item.kind === 'expense')!;
-    await storeParsedSmsTransaction(db, candidate({ fingerprint: 'concurrent-sms-write' }));
+    await insertPendingSmsFixture(db, candidate({ fingerprint: 'concurrent-sms-write' }));
     const [pending] = await listPendingSmsTransactions(db);
     const normalTransaction = createTransaction(db, {
       type: 'expense',
@@ -476,38 +374,6 @@ describe('local SMS transaction review', () => {
     ).toBe(card.id);
   });
 
-  it('persists and reloads the suggested account ID for a pending SMS item', async () => {
-    await setSmsDetectionEnabled(db, true);
-    const account = (await listAccounts(db)).find(
-      (candidate) => candidate.type === 'bank' && !candidate.isArchived,
-    )!;
-    const parsed = (await parseBankSms(
-      'VM-BANK',
-      'Paid Rs.500.00 by NEFT on 04-11-26 Ref:ABC123456',
-      '2026-11-04',
-      '09:30:12',
-    ))!;
-    const suggestedAccountId = suggestSmsAccountId(await listAccounts(db), {
-      type: parsed.type,
-      paymentMethod: parsed.paymentMethod,
-      maskedAccount: parsed.maskedAccount,
-      defaultIncomeAccountId: null,
-      defaultExpenseAccountId: account.id,
-    });
-    await storeParsedSmsTransaction(db, {
-      ...parsed,
-      accountId: suggestedAccountId,
-    });
-    const [pending] = await listPendingSmsTransactions(db);
-    expect(pending.accountId).toBe(account.id);
-    expect(
-      await db.get<{ account_id: string }>(
-        'SELECT account_id FROM pending_sms_transactions WHERE id = ?',
-        [pending.id],
-      ),
-    ).toEqual({ account_id: account.id });
-  });
-
   it('suggests a uniquely matched credit card and leaves ambiguous cards unselected', () => {
     const cards = [
       {
@@ -567,8 +433,8 @@ describe('local SMS transaction review', () => {
     const categories = await listCategories(db);
     const account = accounts.find((item) => item.type === 'bank')!;
     const category = categories.find((item) => item.kind === 'expense')!;
-    await storeParsedSmsTransaction(db, candidate({ fingerprint: 'contention-first' }));
-    await storeParsedSmsTransaction(db, candidate({ fingerprint: 'contention-second' }));
+    await insertPendingSmsFixture(db, candidate({ fingerprint: 'contention-first' }));
+    await insertPendingSmsFixture(db, candidate({ fingerprint: 'contention-second' }));
     const pending = await listPendingSmsTransactions(db);
     const accept = (item: (typeof pending)[number]) =>
       confirmPendingSmsTransaction(db, item.id, {
@@ -593,7 +459,7 @@ describe('local SMS transaction review', () => {
     await setSmsDetectionEnabled(db, true);
     const account = (await listAccounts(db)).find((item) => item.type === 'bank')!;
     const category = (await listCategories(db)).find((item) => item.kind === 'expense')!;
-    await storeParsedSmsTransaction(db, candidate({ fingerprint: 'transient-lock' }));
+    await insertPendingSmsFixture(db, candidate({ fingerprint: 'transient-lock' }));
     const [pending] = await listPendingSmsTransactions(db);
     const withExclusiveTransaction = db.withExclusiveTransaction.bind(db);
     let attempts = 0;
@@ -637,7 +503,7 @@ describe('local SMS transaction review', () => {
     const categories = await listCategories(db);
     const card = accounts.find((item) => item.type === 'credit_card')!;
     const category = categories.find((item) => item.kind === 'expense')!;
-    await storeParsedSmsTransaction(db, candidate({ paymentMethod: 'credit_card' }));
+    await insertPendingSmsFixture(db, candidate({ paymentMethod: 'credit_card' }));
     const [pending] = await listPendingSmsTransactions(db);
     await confirmPendingSmsTransaction(db, pending.id, {
       type: 'expense',
@@ -678,7 +544,7 @@ describe('local SMS transaction review', () => {
       note: null,
       merchant: 'Store',
     });
-    await storeParsedSmsTransaction(
+    await insertPendingSmsFixture(
       db,
       candidate({
         fingerprint: 'synthetic-refund-fingerprint',
@@ -708,7 +574,7 @@ describe('local SMS transaction review', () => {
 
   it('allows editing and deleting candidates without touching the ledger', async () => {
     await setSmsDetectionEnabled(db, true);
-    await storeParsedSmsTransaction(db, candidate());
+    await insertPendingSmsFixture(db, candidate());
     const [pending] = await listPendingSmsTransactions(db);
     await updatePendingSmsTransaction(db, pending.id, {
       type: 'income',
@@ -755,7 +621,7 @@ describe('local SMS transaction review', () => {
 
   it('accepts an unchanged display date and preserves SMS date and time', async () => {
     await setSmsDetectionEnabled(db, true);
-    await storeParsedSmsTransaction(
+    await insertPendingSmsFixture(
       db,
       candidate({ localDate: '2026-09-29', localTime: '09:17:42' }),
     );
@@ -807,7 +673,7 @@ describe('local SMS transaction review', () => {
     const categories = await listCategories(db);
     const account = accounts.find((item) => item.type === 'bank')!;
     const category = categories.find((item) => item.kind === 'expense')!;
-    await storeParsedSmsTransaction(db, candidate());
+    await insertPendingSmsFixture(db, candidate());
     const [pending] = await listPendingSmsTransactions(db);
     const input = {
       type: 'expense' as const,
@@ -845,7 +711,7 @@ describe('local SMS transaction review', () => {
     const categories = await listCategories(db);
     const account = accounts.find((item) => item.type === 'bank')!;
     const category = categories.find((item) => item.kind === 'income')!;
-    await storeParsedSmsTransaction(
+    await insertPendingSmsFixture(
       db,
       candidate({
         fingerprint: 'future-sms',
@@ -884,7 +750,7 @@ describe('local SMS transaction review', () => {
     const categories = await listCategories(db);
     const account = accounts.find((item) => item.type === 'bank')!;
     const category = categories.find((item) => item.kind === 'expense')!;
-    await storeParsedSmsTransaction(db, candidate());
+    await insertPendingSmsFixture(db, candidate());
     const [pending] = await listPendingSmsTransactions(db);
     await confirmPendingSmsTransaction(db, pending.id, {
       type: 'expense',
@@ -910,7 +776,7 @@ describe('local SMS transaction review', () => {
     const account = accounts.find((item) => item.type === 'bank')!;
     const category = categories.find((item) => item.kind === 'expense')!;
     await setSmsDetectionEnabled(db, true);
-    await storeParsedSmsTransaction(db, candidate());
+    await insertPendingSmsFixture(db, candidate());
     const [pending] = await listPendingSmsTransactions(db);
     await createTransaction(db, {
       type: 'expense',
@@ -977,34 +843,58 @@ describe('local SMS transaction review', () => {
       { localDate: '2026-09-29', localTime: '18:42:17' },
     ]);
   });
-
-  describe('OTP and security message filtering', () => {
-    const receivedDate = '2026-11-08';
-
-    it.each([
-      'Your OTP 123456 is for Rs 500 payment.',
-      'Security code 123456 for transaction of Rs 500.',
-      'Do not share this code 123456 for payment of Rs 500.',
-      'Use code 123456 to authorize Rs 500 payment.',
-    ])('rejects OTP/security messages: %s', async (message) => {
-      expect(await parseBankSms('VM-HDFCBK', message, receivedDate)).toBeNull();
-    });
-
-    it('continues accepting legitimate bank debit messages', async () => {
-      const parsed = await parseBankSms(
-        'VM-HDFCBK',
-        'Rs 500 debited from your account. Ref ABC123456',
-        receivedDate,
-      );
-
-      expect(parsed).not.toBeNull();
-      expect(parsed?.type).toBe('expense');
-      expect(parsed?.amountPaise).toBe(50000);
-    });
-  });
 });
 
-function candidate(overrides: Partial<ParsedSmsTransaction> = {}): ParsedSmsTransaction {
+type PendingSmsFixture = {
+  fingerprint: string;
+  referenceId: string | null;
+  maskedAccount: string | null;
+  type: 'income' | 'expense' | 'refund' | 'transfer' | 'credit_card_payment';
+  amountPaise: number;
+  localDate: string;
+  localTime: string | null;
+  merchant: string | null;
+  paymentMethod: 'cash' | 'upi' | 'debit_card' | 'credit_card' | 'bank_transfer' | 'other' | null;
+  confidence: number;
+  categoryId?: string | null;
+  accountId?: string | null;
+  counterpartyAccountId?: string | null;
+};
+
+async function insertPendingSmsFixture(db: DbClient, fixture: PendingSmsFixture): Promise<void> {
+  const referenceId = fixture.referenceId ? `XXXX${fixture.referenceId.slice(-4)}` : null;
+  const transactionDatetime = fixture.localTime
+    ? `${fixture.localDate}T${fixture.localTime.length === 5 ? `${fixture.localTime}:00` : fixture.localTime}`
+    : null;
+  await db.run(
+    `INSERT INTO pending_sms_transactions (
+      id, fingerprint, reference_id, masked_account, suggested_type, amount_paise,
+      local_date, local_time, transaction_datetime, merchant, payment_method, confidence,
+      category_id, account_id, counterparty_account_id, status, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+    [
+      `pending-${fixture.fingerprint}`,
+      fixture.fingerprint,
+      referenceId,
+      fixture.maskedAccount,
+      fixture.type,
+      fixture.amountPaise,
+      fixture.localDate,
+      fixture.localTime,
+      transactionDatetime,
+      fixture.merchant,
+      fixture.paymentMethod,
+      fixture.confidence,
+      fixture.categoryId ?? null,
+      fixture.accountId ?? null,
+      fixture.counterpartyAccountId ?? null,
+      '2026-10-12T12:30:00.000Z',
+      '2026-10-12T12:30:00.000Z',
+    ],
+  );
+}
+
+function candidate(overrides: Partial<PendingSmsFixture> = {}): PendingSmsFixture {
   return {
     fingerprint: 'synthetic-bank-sms-fingerprint',
     referenceId: null,

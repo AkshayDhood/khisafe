@@ -471,6 +471,7 @@ function withExpenseWidget(config) {
         ["parser", "BankSmsParser.kt"],
         ["receiver", "BankSmsReceiver.kt"],
         ["processing", "DeferredSmsQueue.kt"],
+        ["processing", "CustomSmsRuleMatcher.kt"],
         ["module", "PaisaSmsModule.kt"],
         ["module", "PaisaSmsPackage.kt"],
       ]) {
@@ -522,6 +523,7 @@ function withExpenseWidget(config) {
         ["receiver", "BankSmsDatabasePathTest.kt"],
         ["receiver", "BankSmsNotificationTest.kt"],
         ["processing", "DeferredSmsQueueTest.kt"],
+        ["processing", "CustomSmsRuleMatcherTest.kt"],
       ]) {
         const source = fs.readFileSync(
           path.join(sourceRoot, "sms-tests", folder, filename),

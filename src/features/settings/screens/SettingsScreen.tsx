@@ -38,6 +38,7 @@ type Props = {
   currentDate: string;
   confirmClearFinancialData: () => void;
   onOpenSmsReview: () => void;
+  onOpenCustomSmsRules: () => void;
   onOpenRecurringReminders: () => void;
   onOpenTransactions: () => void;
 };
@@ -66,6 +67,7 @@ export default function SettingsScreen({
   currentDate,
   confirmClearFinancialData,
   onOpenSmsReview,
+  onOpenCustomSmsRules,
   onOpenRecurringReminders,
   onOpenTransactions,
 }: Props) {
@@ -183,6 +185,13 @@ export default function SettingsScreen({
           label={`Review pending transactions (${snapshot.pendingSmsTransactions.length})`}
           secondary
           onPress={onOpenSmsReview}
+          styles={styles}
+          colors={colors}
+        />
+        <Button
+          label="Custom SMS Rules"
+          secondary
+          onPress={onOpenCustomSmsRules}
           styles={styles}
           colors={colors}
         />

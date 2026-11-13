@@ -1,5 +1,4 @@
 import { nowIso, safeLocalDate, transactionDatetime } from '../../../shared/utils/dates';
-import { createId } from '../../../shared/utils/ids';
 import type { PaymentMethod, TransactionType } from '../../../shared/types/domain';
 import {
   ValidationError,
@@ -17,7 +16,8 @@ export type SmsTransactionType = Exclude<
   'loan_given' | 'loan_received' | 'loan_repayment'
 >;
 
-export type ParsedSmsTransaction = {
+export type PendingSmsTransaction = {
+  id: string;
   fingerprint: string;
   referenceId: string | null;
   maskedAccount: string | null;
@@ -28,13 +28,6 @@ export type ParsedSmsTransaction = {
   merchant: string | null;
   paymentMethod: PaymentMethod | null;
   confidence: number;
-  categoryId?: string | null;
-  accountId?: string | null;
-  counterpartyAccountId?: string | null;
-};
-
-export type PendingSmsTransaction = ParsedSmsTransaction & {
-  id: string;
   categoryId: string | null;
   accountId: string | null;
   counterpartyAccountId: string | null;
@@ -125,57 +118,6 @@ function mapPendingSms(row: PendingSmsRow): PendingSmsTransaction {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
-}
-
-export async function storeParsedSmsTransaction(
-  db: DbClient,
-  parsed: ParsedSmsTransaction,
-): Promise<void> {
-  const enabled = await db.get<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', [
-    'sms_detection_enabled',
-  ]);
-  if (enabled?.value !== '1') {
-    throw new ValidationError('SMS transaction detection is disabled');
-  }
-  requirePositivePaise(parsed.amountPaise);
-  requireLocalDate(parsed.localDate);
-  requireSmsTime(parsed.localTime);
-  if (!Number.isInteger(parsed.confidence) || parsed.confidence < 0 || parsed.confidence > 100) {
-    throw new ValidationError('SMS confidence must be between 0 and 100');
-  }
-  const maskedReferenceId = maskSmsReferenceId(parsed.referenceId);
-  await withSqliteBusyRetry(() =>
-    db.withExclusiveTransaction(async (transactionDb) => {
-      await transactionDb.run(
-        `INSERT INTO pending_sms_transactions (
-      id, fingerprint, reference_id, masked_account, suggested_type, amount_paise,
-      local_date, local_time, transaction_datetime, merchant, payment_method, confidence, category_id, account_id,
-      counterparty_account_id, status, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
-    ON CONFLICT(fingerprint) DO NOTHING`,
-        [
-          createId(),
-          parsed.fingerprint,
-          maskedReferenceId,
-          parsed.maskedAccount,
-          parsed.type,
-          parsed.amountPaise,
-          parsed.localDate,
-          parsed.localTime,
-          transactionDatetime(parsed.localDate, parsed.localTime),
-          parsed.merchant,
-          parsed.paymentMethod,
-          parsed.confidence,
-          parsed.categoryId ?? null,
-          parsed.accountId ?? null,
-          parsed.counterpartyAccountId ?? null,
-          nowIso(),
-          nowIso(),
-        ],
-      );
-    }),
-  );
-  await notifyDataChanged();
 }
 
 export async function listPendingSmsTransactions(db: DbClient): Promise<PendingSmsTransaction[]> {
@@ -341,8 +283,4 @@ function requireSmsTime(value: string | null): void {
   if (value !== null && !/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(value)) {
     throw new ValidationError('SMS transaction time must be HH:mm or HH:mm:ss');
   }
-}
-
-function maskSmsReferenceId(value: string | null): string | null {
-  return value ? `XXXX${value.slice(-4)}` : null;
 }

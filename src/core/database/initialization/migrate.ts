@@ -5,6 +5,7 @@ import { MIGRATION_002_TRANSACTION_TABLES } from '../migrations/002_transaction_
 import { MIGRATION_003_LOAN_TABLES } from '../migrations/003_loan_tables';
 import { MIGRATION_004_BUDGET_AND_RECURRING_TABLES } from '../migrations/004_budget_and_recurring_tables';
 import { MIGRATION_005_INVESTMENT_TABLES } from '../migrations/005_investment_tables';
+import { MIGRATION_006_SMS_RULES_TABLE } from '../migrations/006_sms_rules_table';
 
 const MIGRATIONS: { version: number; sql: string }[] = [
   { version: 1, sql: MIGRATION_001_CORE_TABLES },
@@ -12,6 +13,7 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   { version: 3, sql: MIGRATION_003_LOAN_TABLES },
   { version: 4, sql: MIGRATION_004_BUDGET_AND_RECURRING_TABLES },
   { version: 5, sql: MIGRATION_005_INVESTMENT_TABLES },
+  { version: 6, sql: MIGRATION_006_SMS_RULES_TABLE },
 ];
 
 export async function migrate(db: DbClient, requireWal = false): Promise<void> {

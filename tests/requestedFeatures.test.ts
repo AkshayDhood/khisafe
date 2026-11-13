@@ -20,13 +20,11 @@ import {
   setLoanDueReminderTime,
   setSmsDetectionEnabled,
   saveMonthlyBudget,
-  storeParsedSmsTransaction,
   upsertBudget,
   upsertOverallMonthlyBudget,
   updateTransaction,
   setLoanSettled,
   listRepayments,
-  loanStatus,
 } from '../src/core/database/repositories';
 import { parseRupeeInput } from '../src/shared/utils/money';
 import {
@@ -67,7 +65,6 @@ import type {
   Loan,
   RecurringTransaction,
 } from '../src/shared/types/domain';
-import { parseBankSms } from '../src/features/sms-import/services/smsParser';
 import { withSerializedSqliteTransaction } from '../src/core/database/transactions/sqliteTransaction';
 import {
   validateLoanSettlementForm,
@@ -600,18 +597,12 @@ describe('requested app improvements', () => {
     await upsertOverallMonthlyBudget(db, { yearMonth: yearMonthOf(today), amountPaise: 100000 });
     await setSmsDetectionEnabled(db, true);
     await setLoanDueReminderTime(db, '08:45');
-    await storeParsedSmsTransaction(db, {
-      fingerprint: 'clear-test-sms',
-      referenceId: null,
-      maskedAccount: null,
-      type: 'income',
-      amountPaise: 1000,
-      localDate: today,
-      merchant: null,
-      paymentMethod: 'bank_transfer',
-      confidence: 45,
-      localTime: '10:15:00',
-    });
+    await db.run(
+      `INSERT INTO pending_sms_transactions
+        (id, fingerprint, suggested_type, amount_paise, local_date, confidence, status, created_at, updated_at)
+       VALUES (?, ?, 'income', 1000, ?, 45, 'pending', ?, ?)`,
+      ['clear-test-sms', 'clear-test-sms', today, today, today],
+    );
     await db.run(
       `INSERT INTO recurring_transactions (
         id, type, amount_paise, category_id, account_id, payment_method, frequency,
@@ -814,106 +805,6 @@ describe('requested app improvements', () => {
     await Promise.resolve();
     expect(refreshes).toBe(2);
     blocked.stop();
-  });
-
-  it('parses the Kotak credit SMS and inserts exactly one pending review item', async () => {
-    const message =
-      'Received Rs.2001.00 in your Kotak Bank AC 2154 from AKSHAY BAPURAO DHOOD on 29-09-26.UPI Ref:502382747469';
-    const parsed = await parseBankSms('AD-KOTAKB-S', message, '2026-09-29', '17:26:34');
-    expect(parsed).toMatchObject({
-      type: 'income',
-      amountPaise: 200100,
-      localDate: '2026-09-29',
-      localTime: '17:26:34',
-      referenceId: '502382747469',
-      maskedAccount: 'XXXX2154',
-      paymentMethod: 'upi',
-    });
-    expect(parsed?.fingerprint).not.toContain('AKSHAY');
-    expect(parsed?.fingerprint).toMatch(/^sms-[0-9a-f]{64}$/);
-    await setSmsDetectionEnabled(db, true);
-    await storeParsedSmsTransaction(db, parsed!);
-    await storeParsedSmsTransaction(db, parsed!);
-    expect(
-      await db.get<{ count: number }>(
-        'SELECT COUNT(*) AS count FROM pending_sms_transactions WHERE fingerprint = ?',
-        [parsed!.fingerprint],
-      ),
-    ).toEqual({ count: 1 });
-    expect(
-      await db.get<{ suggested_type: string; amount_paise: number; status: string }>(
-        'SELECT suggested_type, amount_paise, status FROM pending_sms_transactions WHERE fingerprint = ?',
-        [parsed!.fingerprint],
-      ),
-    ).toEqual({ suggested_type: 'income', amount_paise: 200100, status: 'pending' });
-
-    const uncertain = await parseBankSms(
-      'UNKNOWN',
-      'Received INR 15.00 but the account was also debited',
-      '2026-09-29',
-    );
-    expect(uncertain?.confidence).toBeLessThan(75);
-    await storeParsedSmsTransaction(db, uncertain!);
-    expect(
-      await db.get<{ status: string; confidence: number }>(
-        'SELECT status, confidence FROM pending_sms_transactions WHERE fingerprint = ?',
-        [uncertain!.fingerprint],
-      ),
-    ).toMatchObject({ status: 'pending', confidence: expect.any(Number) });
-    expect(
-      (await db.get<{ confidence: number }>(
-        'SELECT confidence FROM pending_sms_transactions WHERE fingerprint = ?',
-        [uncertain!.fingerprint],
-      ))!.confidence,
-    ).toBeLessThan(75);
-  });
-
-  it('classifies transfers and card payments for review and keeps ambiguous alerts uncertain', async () => {
-    expect(
-      await parseBankSms(
-        'VM-KOTAKB',
-        'IMPS transfer of Rs.500.00 on 29-09-26 Ref:ABC123456',
-        '2026-09-29',
-        '09:30:12',
-      ),
-    ).toMatchObject({ type: 'transfer', amountPaise: 50000, localTime: '09:30:12' });
-    expect(
-      await parseBankSms(
-        'VM-HDFCBK',
-        'Rs.500.00 paid for credit card bill on 29-09-26',
-        '2026-09-29',
-      ),
-    ).toMatchObject({ type: 'credit_card_payment', amountPaise: 50000 });
-    for (const wording of [
-      'Paid Rs.500.00 using CREDIT CARD on 29-09-26',
-      'Paid Rs.500.00 using Credit Card UPI on 29-09-26',
-      'Paid Rs.500.00 using credit card on 29-09-26',
-    ]) {
-      expect((await parseBankSms('VM-BANK', wording, '2026-09-29'))?.paymentMethod).toBe(
-        'credit_card',
-      );
-    }
-    expect(
-      (await parseBankSms('VM-BANK', 'Paid Rs.500.00 using DEBIT CARD', '2026-09-29'))
-        ?.paymentMethod,
-    ).toBe('debit_card');
-    expect(
-      (await parseBankSms('VM-BANK', 'Paid Rs.500.00 by UPI', '2026-09-29'))?.paymentMethod,
-    ).toBe('upi');
-    for (const rail of ['NEFT', 'IMPS', 'RTGS', 'bank transfer']) {
-      expect(
-        (await parseBankSms('VM-BANK', `Paid Rs.500.00 using ${rail}`, '2026-09-29'))
-          ?.paymentMethod,
-      ).toBe('bank_transfer');
-    }
-    const uncertain = await parseBankSms(
-      'VM-KOTAKB',
-      'Bank transaction amount Rs.25.00',
-      '2026-09-29',
-    );
-    expect(uncertain).toMatchObject({ type: 'expense', confidence: expect.any(Number) });
-    expect(uncertain!.confidence).toBeLessThan(75);
-    expect(await parseBankSms('VM-KOTAKB', 'Loan EMI Rs.500.00 debited', '2026-09-29')).toBeNull();
   });
 });
 

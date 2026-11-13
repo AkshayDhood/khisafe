@@ -20,6 +20,8 @@ import __PACKAGE__.database.withSqliteBusyRetry
 import __PACKAGE__.sms.bridge.PendingSmsChange
 import __PACKAGE__.sms.parser.BankSmsParser
 import __PACKAGE__.sms.parser.ParsedBankTransaction
+import __PACKAGE__.sms.processing.CustomSmsRule
+import __PACKAGE__.sms.processing.CustomSmsRuleMatcher
 import __PACKAGE__.sms.processing.DeferredSmsEnqueueResult
 import __PACKAGE__.sms.processing.DeferredSmsQueue
 import __PACKAGE__.sms.processing.DeferredSmsReplayResult
@@ -133,7 +135,7 @@ class BankSmsReceiver : BroadcastReceiver() {
 
         val result =
                 try {
-                  processParsedSms(context, parsed)
+                  processParsedSms(context, parsed, body)
                 } catch (error: RuntimeException) {
                   Log.e(TAG, "SMS transaction processing failed", error)
                   if (deferParsedSms(context, receivedAt, parsed)) {
@@ -188,6 +190,7 @@ class BankSmsReceiver : BroadcastReceiver() {
   private fun processParsedSms(
           context: Context,
           parsed: ParsedBankTransaction,
+          matchText: String = parsed.merchant.orEmpty(),
   ): SmsProcessingResult {
     val dbFile = expoSqliteDatabaseFile(context.filesDir, DATABASE_NAME)
     if (!isDatabaseReady(context, dbFile)) {
@@ -246,7 +249,9 @@ class BankSmsReceiver : BroadcastReceiver() {
                                   parsed.paymentMethod,
                                   parsed.maskedAccount,
                           )
-                  val categoryId = suggestCategoryId(writeDb, parsed.type, parsed.merchant)
+                  val categoryId =
+                          suggestCustomSmsCategoryId(writeDb, parsed.type, matchText)
+                                  ?: suggestCategoryId(writeDb, parsed.type, parsed.merchant)
                   val counterpartyAccountId =
                           suggestCounterpartyAccountId(
                                   writeDb,
@@ -456,6 +461,53 @@ class BankSmsReceiver : BroadcastReceiver() {
             .use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
   }
 
+  private fun suggestCustomSmsCategoryId(
+          db: SQLiteDatabase,
+          type: String,
+          matchText: String,
+  ): String? {
+    val categoryKind =
+            when (type) {
+              "income" -> "income"
+              "expense", "refund" -> "expense"
+              else -> return null
+            }
+    val enabled =
+            db.rawQuery(
+                    "SELECT value FROM app_settings WHERE key = ?",
+                    arrayOf(CUSTOM_SMS_RULES_SETTING_KEY),
+            )
+            .use { cursor -> cursor.moveToFirst() && cursor.getString(0) == "1" }
+    if (!enabled) return null
+
+    val rules = mutableListOf<CustomSmsRule>()
+    db.rawQuery(
+            """SELECT r.id, r.keyword, r.match_type, r.category_id, c.kind,
+                      r.transaction_type, r.priority, r.is_enabled
+               FROM custom_sms_rules r
+               JOIN categories c ON c.id = r.category_id
+               WHERE r.is_enabled = 1 AND c.is_archived = 0
+               ORDER BY r.priority DESC, r.id ASC""",
+            null,
+            )
+            .use { cursor ->
+              while (cursor.moveToNext()) {
+                rules +=
+                CustomSmsRule(
+                        id = cursor.getString(0),
+                        keyword = cursor.getString(1),
+                        matchType = cursor.getString(2),
+                        categoryId = cursor.getString(3),
+                        categoryKind = cursor.getString(4),
+                        transactionType = cursor.getString(5),
+                        priority = cursor.getInt(6),
+                        isEnabled = cursor.getInt(7) == 1,
+                )
+              }
+            }
+    return CustomSmsRuleMatcher.findCategoryId(rules, matchText, type, categoryKind)
+  }
+
   private fun suggestCounterpartyAccountId(
           db: SQLiteDatabase,
           type: String,
@@ -555,6 +607,7 @@ class BankSmsReceiver : BroadcastReceiver() {
     }
   }
 
+  @Suppress("DEPRECATION")
   private fun notifyTransactionReady(context: Context, notificationId: Int, pendingId: String) {
     try {
       val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -633,6 +686,7 @@ class BankSmsReceiver : BroadcastReceiver() {
     private const val DATABASE_NAME = "paisa.db"
     private const val PENDING_TABLE = "pending_sms_transactions"
     private const val SMS_SETTING_KEY = "sms_detection_enabled"
+    private const val CUSTOM_SMS_RULES_SETTING_KEY = "custom_sms_rules_enabled"
     private const val NOTIFICATION_CHANNEL_ID = "sms_transaction_review"
     private const val URL_SCHEME_METADATA = "__PACKAGE__.url_scheme"
     private val executor = Executors.newSingleThreadExecutor()

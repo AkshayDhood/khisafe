@@ -7,4 +7,5 @@ export * from './loans';
 export * from './recurring';
 export * from './settings';
 export * from './smsReview';
+export * from './smsRules';
 export * from './transactions';

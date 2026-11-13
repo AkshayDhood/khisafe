@@ -91,6 +91,7 @@ import {
   resolvePendingSmsReviewTarget,
   shouldBlockForLoading,
 } from '../features/sms-import/utils/smsReviewNavigation';
+import SmsPageHeader from '../features/sms-import/screens/SmsPageHeader';
 import { getTransactionDefaults } from '../features/transactions/utils/transactionDefaults';
 import {
   suggestCreditCardAccountId,
@@ -1238,16 +1239,12 @@ export default function App() {
     const targetWasRemoved = Boolean(pendingSmsId && !target);
     return (
       <View style={styles.flex}>
-        <View style={styles.transactionHeader}>
-          <Pressable
-            style={styles.headerIcon}
-            onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
-            accessibilityLabel="Back to settings"
-          >
-            <MaterialCommunityIcons name="arrow-left" size={22} color={colors.text} />
-          </Pressable>
-          <Text style={styles.pageTitle}>Bank SMS Review</Text>
-        </View>
+        <SmsPageHeader
+          title="Bank SMS Review"
+          backLabel="Back to settings"
+          styles={styles}
+          colors={colors}
+        />
         <ScrollView contentContainerStyle={styles.content}>
           <Text style={styles.bodyText}>
             Confirm each parsed alert before it enters your ledger. Message text and OTPs are not
@@ -2306,6 +2303,7 @@ export default function App() {
                 currentDate={currentDate}
                 confirmClearFinancialData={confirmClearFinancialData}
                 onOpenSmsReview={() => router.push('/sms-review')}
+                onOpenCustomSmsRules={() => router.push('/custom-sms-rules')}
                 onOpenRecurringReminders={() => router.push('/recurring-reminders')}
                 onOpenTransactions={() => router.push('/transactions')}
               />
