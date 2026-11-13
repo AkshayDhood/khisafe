@@ -79,8 +79,11 @@ class ExpoSqliteClient implements DbClient {
       });
       return result;
     }
-    return serializeSqliteWrite(() =>
-      withSqliteBusyRetry(async () => {
+    return serializeSqliteWrite(() => {
+      let rollbackFailed = false;
+      let originalFailure: unknown;
+      return withSqliteBusyRetry(async () => {
+        if (rollbackFailed) throw originalFailure;
         let transactionStarted = false;
         let stage = 'begin_immediate';
         try {
@@ -102,13 +105,16 @@ class ExpoSqliteClient implements DbClient {
               await this.db.execAsync('ROLLBACK');
               transactionStarted = false;
             } catch {
+              rollbackFailed = true;
+              originalFailure = error;
               console.error('[paisa-sqlite] stage=rollback result=failure');
+              await invalidateFailedConnection(this.db);
             }
           }
           throw error;
         }
-      }),
-    );
+      });
+    });
   }
 }
 
@@ -116,6 +122,32 @@ const DATABASE_NAME = 'paisa.db';
 
 let activeConnection: SQLite.SQLiteDatabase | null = null;
 let activeDatabase: Promise<DbClient> | null = null;
+let connectionRecovery: Promise<void> | null = null;
+
+function invalidateFailedConnection(connection: SQLite.SQLiteDatabase): Promise<void> {
+  const isCachedConnection = activeConnection === connection;
+  if (isCachedConnection) {
+    activeConnection = null;
+    activeDatabase = null;
+  }
+
+  const closePromise = Promise.resolve()
+    .then(() => connection.closeAsync())
+    .then(
+      () => undefined,
+      () => undefined,
+    );
+  if (!isCachedConnection) return closePromise;
+
+  let recovery: Promise<void>;
+  recovery = closePromise
+    .then(() => serializeSqliteWrite(() => Promise.resolve()))
+    .finally(() => {
+      if (connectionRecovery === recovery) connectionRecovery = null;
+    });
+  connectionRecovery = recovery;
+  return closePromise;
+}
 
 async function openDatabaseConnection(): Promise<DbClient> {
   const sqliteRef: { current: SQLite.SQLiteDatabase | null } = { current: null };
@@ -155,6 +187,9 @@ async function openDatabaseConnection(): Promise<DbClient> {
 }
 
 export function getDatabase(): Promise<DbClient> {
+  if (connectionRecovery) {
+    return connectionRecovery.then(() => getDatabase());
+  }
   if (!activeDatabase) {
     let attempt: Promise<DbClient>;
     attempt = openDatabaseConnection().catch((cause) => {
