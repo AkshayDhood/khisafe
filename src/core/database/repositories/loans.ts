@@ -14,7 +14,7 @@ import type { LoanRepaymentRow } from '../mappers';
 import { notifyDataChanged } from '../notify';
 import { getAccount } from './accounts';
 import { getLoan, listRepayments } from './loansRead';
-import { insertTransaction } from './transactions';
+import { insertTransaction, refreshWidgetAfterCommit } from './transactions';
 
 export { getLoan, listLoans, listRepayments } from './loansRead';
 
@@ -99,6 +99,7 @@ export async function createLoan(
       txId,
     );
   });
+  refreshWidgetAfterCommit();
   await notifyDataChanged();
   return loan;
 }
@@ -119,6 +120,7 @@ export async function addRepayment(
   const repayment = await db.withExclusiveTransaction((transactionDb) =>
     createRepaymentInTransaction(transactionDb, input),
   );
+  refreshWidgetAfterCommit();
   await notifyDataChanged();
   return repayment;
 }
@@ -168,6 +170,7 @@ export async function addLoanAmount(
       createId(),
     );
   });
+  refreshWidgetAfterCommit();
   await notifyDataChanged();
 }
 
@@ -196,6 +199,9 @@ export async function settleLoan(
       note: input.note?.trim() || 'Loan settlement',
     });
   });
+  if (repayment !== null) {
+    refreshWidgetAfterCommit();
+  }
   await notifyDataChanged();
   return repayment;
 }

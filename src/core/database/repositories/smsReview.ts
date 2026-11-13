@@ -10,7 +10,7 @@ import {
 import type { DbClient } from '../adapter';
 import { notifyDataChanged } from '../notify';
 import { withSqliteBusyRetry } from '../sqliteBusy';
-import { insertTransaction } from './transactions';
+import { insertTransaction, refreshWidgetAfterCommit } from './transactions';
 
 export type SmsTransactionType = Exclude<
   TransactionType,
@@ -277,6 +277,7 @@ export async function confirmPendingSmsTransaction(
         await requirePendingRowChange(transactionDb);
       }),
     );
+    refreshWidgetAfterCommit();
     await notifyDataChanged();
   });
   confirmationQueue = operation.then(

@@ -131,6 +131,10 @@ export type UpsertTransactionInput = {
   linkedTransactionId?: string | null;
 };
 
+export function refreshWidgetAfterCommit(): void {
+  NativeModules?.WidgetModule?.refreshWidget();
+}
+
 export async function createTransaction(
   db: DbClient,
   input: UpsertTransactionInput,
@@ -138,6 +142,7 @@ export async function createTransaction(
   const created = await withSqliteBusyRetry(() =>
     db.withExclusiveTransaction((transactionDb) => insertTransaction(transactionDb, input)),
   );
+  refreshWidgetAfterCommit();
   await notifyDataChanged();
   return created;
 }
@@ -210,9 +215,6 @@ export async function insertTransaction(
   if (!created) {
     throw new Error('Failed to create transaction');
   }
-
-  // Notify the widget module to refresh the widget after a transaction is created
-  NativeModules?.WidgetModule?.refreshWidget();
 
   return created;
 }
@@ -307,8 +309,7 @@ export async function updateTransaction(
     }),
   );
 
-  // Notify the widget module to refresh the widget after a transaction is created
-  NativeModules?.WidgetModule?.refreshWidget();
+  refreshWidgetAfterCommit();
 
   await notifyDataChanged();
 }
@@ -368,8 +369,7 @@ export async function deleteTransaction(db: DbClient, id: string): Promise<void>
     await transactionDb.run('DELETE FROM transactions WHERE id = ?', [id]);
   });
 
-  // Notify the widget module to refresh the widget after a transaction is created
-  NativeModules?.WidgetModule?.refreshWidget();
+  refreshWidgetAfterCommit();
 
   await notifyDataChanged();
 }

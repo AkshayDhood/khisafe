@@ -13,7 +13,7 @@ import type {
 import type { DbClient } from '../adapter';
 import { mapRecurring, type RecurringRow } from '../mappers';
 import { notifyDataChanged } from '../notify';
-import { insertTransaction } from './transactions';
+import { insertTransaction, refreshWidgetAfterCommit } from './transactions';
 import { getAccount } from './accounts';
 import { getCategory } from './categories';
 
@@ -132,5 +132,6 @@ export async function recordRecurringOccurrence(
       [advanceDueDate(item.nextDueDate, item.frequency), nowIso(), id],
     );
   });
+  refreshWidgetAfterCommit();
   await notifyDataChanged();
 }
