@@ -1,0 +1,303 @@
+import { Alert, ScrollView, Switch, Text, View } from 'react-native';
+import { setHideAmounts, setThemeMode } from '../../../core/database/repositories';
+import type { DbClient } from '../../../core/database/connection/adapter';
+import { setBiometricLockEnabled } from '../../../core/security/biometric';
+import { exportTransactionsCsv } from '../../../services/export/csv';
+import Button from '../../../shared/components/Button/Button';
+import Card from '../../../shared/components/Card/Card';
+import ChoiceRow from '../../../app/components/ChoiceRow/ChoiceRow';
+import SectionHeading from '../../../shared/components/SectionHeading/SectionHeading';
+import SettingRow from '../../../app/components/SettingRow/SettingRow';
+import { AccountsSettingsCard, CategoriesSettingsCard } from './SettingsManagementCards';
+import type { PaisaSnapshot } from '../../../shared/types/appTypes';
+import type { Account, Category, ThemeMode } from '../../../shared/types/domain';
+import { smsFailureMessage, smsStatusMessage } from '../../../shared/presentation';
+import { type Palette, makeStyles } from '../../../shared/theme/makeStyles';
+
+type Props = {
+  snapshot: PaisaSnapshot;
+  colors: Palette;
+  styles: ReturnType<typeof makeStyles>;
+  accountBalances: { account: Account; balance: number }[];
+  biometricEnabled: boolean;
+  setBiometricEnabled: (enabled: boolean) => void;
+  smsPermissionGranted: boolean;
+  dbAction: (action: (db: DbClient) => Promise<void>) => Promise<boolean>;
+  toggleSmsDetection: (enabled: boolean) => void;
+  toggleLoanDueNotifications: (enabled: boolean) => void;
+  editLoanDueReminderTime: () => void;
+  addBudget: () => void;
+  addAccount: () => void;
+  editAccount: (account: Account) => void;
+  addCategory: () => void;
+  editCategory: (category: Category) => void;
+  exportBackup: () => Promise<void>;
+  importBackup: () => Promise<void>;
+  exportFile: (filename: string, content: string, mimeType: string) => Promise<void>;
+  openDatabase: () => Promise<DbClient>;
+  currentDate: string;
+  confirmClearFinancialData: () => void;
+  onOpenSmsReview: () => void;
+  onOpenRecurringReminders: () => void;
+  onOpenTransactions: () => void;
+};
+
+export default function SettingsScreen({
+  snapshot,
+  colors,
+  styles,
+  accountBalances,
+  biometricEnabled,
+  setBiometricEnabled,
+  smsPermissionGranted,
+  dbAction,
+  toggleSmsDetection,
+  toggleLoanDueNotifications,
+  editLoanDueReminderTime,
+  addBudget,
+  addAccount,
+  editAccount,
+  addCategory,
+  editCategory,
+  exportBackup,
+  importBackup,
+  exportFile,
+  openDatabase,
+  currentDate,
+  confirmClearFinancialData,
+  onOpenSmsReview,
+  onOpenRecurringReminders,
+  onOpenTransactions,
+}: Props) {
+  const changeBiometricLock = (enabled: boolean) => {
+    void setBiometricLockEnabled(enabled)
+      .then(() => setBiometricEnabled(enabled))
+      .catch((cause: unknown) =>
+        Alert.alert(
+          'Biometric lock',
+          cause instanceof Error ? cause.message : 'Could not update lock',
+        ),
+      );
+  };
+
+  return (
+    <ScrollView contentContainerStyle={styles.content}>
+      <View style={styles.header}>
+        <View>
+          <Text style={styles.eyebrow}>PREFERENCES</Text>
+          <Text style={styles.pageTitle}>Settings</Text>
+        </View>
+      </View>
+      <Card styles={styles}>
+        <SectionHeading title="Privacy & appearance" styles={styles} />
+        <SettingRow
+          label="Hide monetary amounts"
+          detail="Mask balances across the app"
+          styles={styles}
+        >
+          <Switch
+            value={snapshot.hideAmounts}
+            onValueChange={(value) => void dbAction((db) => setHideAmounts(db, value))}
+            trackColor={{ true: colors.accent }}
+          />
+        </SettingRow>
+        <Text style={styles.formLabel}>Theme</Text>
+        <ChoiceRow
+          choices={['system', 'light', 'dark'].map((value) => ({
+            label: value[0].toUpperCase() + value.slice(1),
+            value,
+          }))}
+          selected={snapshot.themeMode}
+          onSelect={(value) => void dbAction((db) => setThemeMode(db, value as ThemeMode))}
+          styles={styles}
+        />
+        <SettingRow
+          label="Biometric app lock"
+          detail={
+            biometricEnabled
+              ? 'Require authentication to open the app'
+              : 'Secure the app with your device biometrics'
+          }
+          styles={styles}
+        >
+          <Switch
+            value={biometricEnabled}
+            onValueChange={changeBiometricLock}
+            trackColor={{ true: colors.accent }}
+          />
+        </SettingRow>
+      </Card>
+
+      <Card styles={styles}>
+        <SectionHeading title="Bank transaction SMS" styles={styles} />
+        <Text style={styles.bodyText}>
+          Detection runs only on this Android phone. Paisa parses incoming transaction alerts
+          locally, never reads your inbox, and does not save SMS text, OTPs, or sender numbers.
+        </Text>
+        <SettingRow
+          label="Detect transaction alerts"
+          detail={
+            smsPermissionGranted
+              ? 'Permission granted; every match waits for your review'
+              : snapshot.smsDetectionEnabled
+                ? 'Permission is missing or revoked; detection is paused'
+                : 'Enable to request Android SMS permission'
+          }
+          styles={styles}
+        >
+          <Switch
+            value={snapshot.smsDetectionEnabled && smsPermissionGranted}
+            onValueChange={toggleSmsDetection}
+            trackColor={{ true: colors.accent }}
+          />
+        </SettingRow>
+        <Text style={styles.formLabel}>SMS Detection Status</Text>
+        <Text style={styles.smallMuted}>
+          Receiver: Declared for SMS_RECEIVED in the Android manifest; delivery requires
+          installed-build verification.
+        </Text>
+        <Text style={styles.smallMuted}>
+          Permission: {smsPermissionGranted ? 'Granted' : 'Missing'}
+        </Text>
+        <Text style={styles.smallMuted}>
+          Last SMS received:{' '}
+          {snapshot.smsLastReceivedAt
+            ? new Date(Number(snapshot.smsLastReceivedAt)).toLocaleString()
+            : 'No SMS event has reached Paisa yet'}
+        </Text>
+        <Text style={styles.rowTitle}>{smsStatusMessage(snapshot.smsLastProcessingStatus)}</Text>
+        {snapshot.smsLastFailureReason ? (
+          <Text style={styles.errorText}>{smsFailureMessage(snapshot.smsLastFailureReason)}</Text>
+        ) : null}
+        {!smsPermissionGranted ? (
+          <Text style={styles.errorText}>
+            Grant Android SMS permission to receive transaction alerts.
+          </Text>
+        ) : snapshot.smsDetectionEnabled && !snapshot.smsLastReceivedAt ? (
+          <Text style={styles.smallMuted}>
+            If SMS Detection Status remains unchanged after a bank alert, verify that Android
+            delivered SMS_RECEIVED to Paisa.
+          </Text>
+        ) : null}
+        <Button
+          label={`Review pending transactions (${snapshot.pendingSmsTransactions.length})`}
+          secondary
+          onPress={onOpenSmsReview}
+          styles={styles}
+          colors={colors}
+        />
+      </Card>
+
+      <Card styles={styles}>
+        <SectionHeading title="Loan & recurring reminders" styles={styles} />
+        <SettingRow
+          label="Notify for loan and recurring reminders"
+          detail={
+            snapshot.loanDueNotificationsEnabled
+              ? 'Due loans and recurring reminders are scheduled at the selected time'
+              : 'Notifications are off'
+          }
+          styles={styles}
+        >
+          <Switch
+            value={snapshot.loanDueNotificationsEnabled}
+            onValueChange={toggleLoanDueNotifications}
+            trackColor={{ true: colors.accent }}
+          />
+        </SettingRow>
+        <Button
+          label={`Daily reminder time · ${snapshot.loanDueReminderTime}`}
+          secondary
+          onPress={editLoanDueReminderTime}
+          styles={styles}
+          colors={colors}
+        />
+      </Card>
+
+      <Card styles={styles}>
+        <SectionHeading title="Budgets & Recurring Reminders" styles={styles} />
+        <Button label="Set a monthly budget" onPress={addBudget} styles={styles} colors={colors} />
+        <Button
+          label="Manage Recurring Reminders"
+          secondary
+          onPress={onOpenRecurringReminders}
+          styles={styles}
+          colors={colors}
+        />
+      </Card>
+
+      <AccountsSettingsCard
+        snapshot={snapshot}
+        styles={styles}
+        colors={colors}
+        accountBalances={accountBalances}
+        dbAction={dbAction}
+        addAccount={addAccount}
+        editAccount={editAccount}
+        onOpenTransactions={onOpenTransactions}
+      />
+
+      <CategoriesSettingsCard
+        snapshot={snapshot}
+        styles={styles}
+        colors={colors}
+        dbAction={dbAction}
+        addCategory={addCategory}
+        editCategory={editCategory}
+      />
+
+      <Card styles={styles}>
+        <SectionHeading title="Backup & export" styles={styles} />
+        <Button
+          label="Create full backup"
+          onPress={() => void exportBackup()}
+          styles={styles}
+          colors={colors}
+        />
+        <Button
+          label="Restore from backup"
+          secondary
+          styles={styles}
+          colors={colors}
+          onPress={() =>
+            Alert.alert(
+              'Restore local data?',
+              'Choose a backup file. Restoring replaces the current ledger.',
+              [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Choose file', onPress: () => void importBackup() },
+              ],
+            )
+          }
+        />
+        <Button
+          label="Export transactions as CSV"
+          secondary
+          styles={styles}
+          colors={colors}
+          onPress={() =>
+            void openDatabase()
+              .then(exportTransactionsCsv)
+              .then((csv) => exportFile(`expense-transactions-${currentDate}.csv`, csv, 'text/csv'))
+              .catch((cause: unknown) =>
+                Alert.alert(
+                  'CSV export failed',
+                  cause instanceof Error ? cause.message : 'Could not export transactions',
+                ),
+              )
+          }
+        />
+        <Button
+          label="Clear all financial data"
+          secondary
+          onPress={confirmClearFinancialData}
+          styles={styles}
+          colors={colors}
+        />
+        <Text style={styles.smallMuted}>
+          Backups and exports are created locally and shared only when you choose an app.
+        </Text>
+      </Card>
+    </ScrollView>
+  );
+}

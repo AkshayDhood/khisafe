@@ -1,0 +1,255 @@
+import { ScrollView, Text, View } from 'react-native';
+import type { Category, DateRange, LedgerTransaction } from '../../../shared/types/domain';
+import type { Palette, makeStyles } from '../../../shared/theme/makeStyles';
+import {
+  categoryExpenseTotals,
+  incomeExpenseTotals,
+  paymentMethodBreakdown,
+} from '../../home/services/accounting';
+import {
+  addMonths,
+  endOfMonth,
+  formatDisplayDate,
+  parseDateInput,
+  parseLocalDate,
+  startOfMonth,
+} from '../../../shared/utils/dates';
+import { methodLabel } from '../../../shared/presentation';
+import Card from '../../../shared/components/Card/Card';
+import ChoiceRow from '../../../app/components/ChoiceRow/ChoiceRow';
+import CalendarDateField from '../../../app/components/CalendarDateField/CalendarDateField';
+import EmptyState from '../../../shared/components/EmptyState/EmptyState';
+import MoneyAmount from '../../../shared/components/MoneyAmount/MoneyAmount';
+import ReportRow from '../../../app/components/ReportRow/ReportRow';
+import ReportStat from '../../../app/components/ReportStat/ReportStat';
+import SectionHeading from '../../../shared/components/SectionHeading/SectionHeading';
+
+type ReportPeriod = 'day' | 'week' | 'month' | 'year' | 'custom';
+type Styles = ReturnType<typeof makeStyles>;
+
+type Props = {
+  transactions: LedgerTransaction[];
+  hideAmounts: boolean;
+  styles: Styles;
+  colors: Palette;
+  reportPeriod: ReportPeriod;
+  setReportPeriod: (period: ReportPeriod) => void;
+  customStart: string;
+  setCustomStart: (value: string) => void;
+  customEnd: string;
+  setCustomEnd: (value: string) => void;
+  currentDate: string;
+  range: DateRange;
+  categoryMap: ReadonlyMap<string, Category>;
+  lentAndBorrowed: { lentPaise: number; borrowedPaise: number };
+  dues: number;
+};
+
+export default function ReportsScreen({
+  transactions,
+  hideAmounts,
+  styles,
+  colors,
+  reportPeriod,
+  setReportPeriod,
+  customStart,
+  setCustomStart,
+  customEnd,
+  setCustomEnd,
+  currentDate,
+  range,
+  categoryMap,
+  lentAndBorrowed,
+  dues,
+}: Props) {
+  const reportTotals = incomeExpenseTotals(transactions, range);
+  const categories = [...categoryExpenseTotals(transactions, range).entries()]
+    .filter(([, amount]) => amount !== 0)
+    .sort((left, right) => right[1] - left[1]);
+  const methods = [...paymentMethodBreakdown(transactions, range).entries()].sort(
+    (left, right) => right[1] - left[1],
+  );
+  const periodLabels: Record<ReportPeriod, string> = {
+    day: 'Today',
+    week: 'This week',
+    month: 'This month',
+    year: 'This year',
+    custom: 'Custom period',
+  };
+  const customValid = (() => {
+    try {
+      const start = parseDateInput(customStart);
+      const end = parseDateInput(customEnd);
+      return start <= end && start <= currentDate && end <= currentDate;
+    } catch {
+      return false;
+    }
+  })();
+  const trend = Array.from({ length: 6 }, (_, index) => {
+    const monthStart = addMonths(startOfMonth(currentDate), index - 5);
+    const monthEnd = endOfMonth(monthStart);
+    const monthTotal = incomeExpenseTotals(transactions, {
+      start: monthStart,
+      end: monthEnd,
+    }).expensePaise;
+    return {
+      label: new Intl.DateTimeFormat('en-IN', { month: 'short' }).format(
+        parseLocalDate(monthStart),
+      ),
+      amount: monthTotal,
+    };
+  });
+  const trendMaximum = Math.max(1, ...trend.map((item) => item.amount));
+
+  return (
+    <ScrollView contentContainerStyle={styles.content}>
+      <View style={styles.header}>
+        <View>
+          <Text style={styles.eyebrow}>INSIGHTS</Text>
+          <Text style={styles.pageTitle}>Reports</Text>
+        </View>
+      </View>
+      <ChoiceRow
+        choices={['day', 'week', 'month', 'year', 'custom'].map((value) => ({
+          label: value[0].toUpperCase() + value.slice(1),
+          value,
+        }))}
+        selected={reportPeriod}
+        onSelect={(value) => setReportPeriod(value as ReportPeriod)}
+        styles={styles}
+      />
+      {reportPeriod === 'custom' && (
+        <View style={styles.customDates}>
+          <CalendarDateField
+            value={customStart}
+            onChange={setCustomStart}
+            label="Start date"
+            allowClear={false}
+            colors={colors}
+            styles={styles}
+          />
+          <CalendarDateField
+            value={customEnd}
+            onChange={setCustomEnd}
+            label="End date"
+            allowClear={false}
+            colors={colors}
+            styles={styles}
+          />
+          {!customValid && (
+            <Text style={styles.errorText}>Enter a valid date range using DD MMM YYYY.</Text>
+          )}
+        </View>
+      )}
+      <Card styles={styles}>
+        <Text style={styles.cardKicker}>
+          {periodLabels[reportPeriod]} · {formatDisplayDate(range.start)} –{' '}
+          {formatDisplayDate(range.end)}
+        </Text>
+        <View style={styles.reportStats}>
+          <ReportStat
+            label="Income"
+            amountPaise={reportTotals.incomePaise}
+            hideAmounts={hideAmounts}
+            color={colors.positive}
+            styles={styles}
+          />
+          <ReportStat
+            label="Expenses"
+            amountPaise={reportTotals.expensePaise}
+            hideAmounts={hideAmounts}
+            color={colors.danger}
+            styles={styles}
+          />
+          <ReportStat
+            label="Net cash flow"
+            amountPaise={reportTotals.netPaise}
+            hideAmounts={hideAmounts}
+            color={reportTotals.netPaise < 0 ? colors.danger : colors.positive}
+            styles={styles}
+          />
+        </View>
+      </Card>
+      <Card styles={styles}>
+        <SectionHeading title="Category breakdown" styles={styles} />
+        {categories.length === 0 ? (
+          <EmptyState
+            title="No activity in this period"
+            body="Your category report will show up when you add transactions."
+          />
+        ) : (
+          categories.map(([id, amount]) => (
+            <View key={id} style={styles.reportRow}>
+              <View style={styles.transactionDescription}>
+                <Text style={styles.rowTitle}>{categoryMap.get(id)?.name ?? 'Other'}</Text>
+                <Text style={styles.smallMuted}>
+                  {amount < 0 ? 'Net refunds' : 'Expenses after refunds'}
+                </Text>
+              </View>
+              <MoneyAmount amountPaise={amount} hideAmounts={hideAmounts} style={styles.amount} />
+            </View>
+          ))
+        )}
+      </Card>
+      <Card styles={styles}>
+        <SectionHeading title="Six-month spending trend" styles={styles} />
+        {trend.map((item, index) => (
+          <View key={`${item.label}-${index}`} style={styles.trendRow}>
+            <Text style={styles.smallMuted}>{item.label}</Text>
+            <View style={styles.trendBarTrack}>
+              <View
+                style={[
+                  styles.trendBar,
+                  { width: `${Math.max(2, (Math.max(0, item.amount) / trendMaximum) * 100)}%` },
+                ]}
+              />
+            </View>
+            <MoneyAmount
+              amountPaise={item.amount}
+              hideAmounts={hideAmounts}
+              compact
+              style={styles.trendAmount}
+            />
+          </View>
+        ))}
+      </Card>
+      <Card styles={styles}>
+        <SectionHeading title="Payment methods" styles={styles} />
+        {methods.length === 0 ? (
+          <EmptyState
+            title="No payments to report"
+            body="Payment breakdowns are based on recorded expenses."
+          />
+        ) : (
+          methods.map(([method, amount]) => (
+            <View key={method} style={styles.reportRow}>
+              <Text style={styles.rowTitle}>{methodLabel(method)}</Text>
+              <MoneyAmount amountPaise={amount} hideAmounts={hideAmounts} style={styles.amount} />
+            </View>
+          ))
+        )}
+      </Card>
+      <Card styles={styles}>
+        <SectionHeading title="Loans and cards" styles={styles} />
+        <ReportRow
+          label="Outstanding lent"
+          amountPaise={lentAndBorrowed.lentPaise}
+          hideAmounts={hideAmounts}
+          styles={styles}
+        />
+        <ReportRow
+          label="Outstanding borrowed"
+          amountPaise={lentAndBorrowed.borrowedPaise}
+          hideAmounts={hideAmounts}
+          styles={styles}
+        />
+        <ReportRow
+          label="Credit card dues"
+          amountPaise={dues}
+          hideAmounts={hideAmounts}
+          styles={styles}
+        />
+      </Card>
+    </ScrollView>
+  );
+}

@@ -13,7 +13,6 @@ import {
   Platform,
   Pressable,
   ScrollView,
-  Switch,
   Text,
   TextInput,
   useColorScheme,
@@ -23,15 +22,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   addRepayment,
   addLoanAmount,
-  archiveAccount,
-  archiveCategory,
   createAccount,
   createCategory,
   createLoan,
   createRecurring,
   createTransaction,
   createFixedDeposit,
-  deleteCategory,
   closeFixedDepositEarly,
   clearFinancialData,
   deleteLoan,
@@ -40,8 +36,6 @@ import {
   deleteTransaction,
   deleteFixedDeposit,
   recordRecurringOccurrence,
-  setDefaultExpenseAccount,
-  setHideAmounts,
   setLoanSettled,
   LoanDeletionValidationError,
   settleLoan,
@@ -49,8 +43,6 @@ import {
   setLoanDueReminderTime,
   setSmsDetectionEnabled,
   deletePendingSmsTransaction,
-  setThemeMode,
-  isProtectedDefaultCategory,
   saveMonthlyBudget,
   confirmPendingSmsTransaction,
   updatePendingSmsTransaction,
@@ -64,15 +56,12 @@ import type { DbClient } from '../core/database/connection/adapter';
 import { getDatabase as openDatabase } from '../core/database/connection/expoClient';
 import { isSqliteBusyError } from '../core/database/connection/sqliteBusy';
 import {
-  budgetProgress,
-  categoryExpenseTotals,
   computeAccountBalance,
   creditCardDues,
   incomeExpenseTotals,
   inYearMonth,
   loanOutstanding,
   loanTotals,
-  paymentMethodBreakdown,
   remainingRefundable,
   repaymentsWithRemainingBalance,
 } from '../features/home/services/accounting';
@@ -82,8 +71,6 @@ import {
   endOfYear,
   formatDisplayDate,
   parseDateInput,
-  parseLocalDate,
-  addMonths,
   startOfIsoWeek,
   startOfMonth,
   startOfYear,
@@ -99,13 +86,8 @@ import {
 } from '../features/transactions/utils/transactionFilters';
 import { CATEGORY_COLORS, ICON_IDS } from '../shared/utils/icons';
 import { parseRupeeInput, paiseToRupeeInput } from '../shared/utils/money';
+import { monthlyBudgetFormValues } from '../features/budgets/helpers/budgetPresentation';
 import {
-  monthlyBudgetFormValues,
-  monthlyBudgetPreview,
-  shouldShowOverallBudget,
-} from '../features/budgets/helpers/budgetPresentation';
-import {
-  pendingSmsReviewCount,
   resolvePendingSmsReviewTarget,
   shouldBlockForLoading,
 } from '../features/sms-import/utils/smsReviewNavigation';
@@ -127,7 +109,6 @@ import type {
   PaymentMethod,
   RecurringFrequency,
   RecurringTransaction,
-  ThemeMode,
   TransactionType,
 } from '../shared/types/domain';
 import type {
@@ -135,9 +116,7 @@ import type {
   PendingSmsTransaction,
   SmsTransactionType,
 } from '../core/database/repositories/smsReview';
-import { setBiometricLockEnabled } from '../core/security/biometric';
 import { createBackup, parseAndValidateBackup, restoreBackup } from '../services/backup/backup';
-import { exportTransactionsCsv } from '../services/export/csv';
 import { requestLoanDueNotificationPermission } from '../core/notifications/loanDueNotifications';
 import { requireNotFutureTransactionDate, ValidationError } from '../shared/utils/validation';
 import {
@@ -149,18 +128,8 @@ import {
 } from '../features/transactions/validation/formValidation';
 import type { Choice, FormField, FormRequest } from '../shared/types/appTypes';
 import { usePaisaSnapshot } from '../features/home/hooks/usePaisaSnapshot';
-import {
-  getHomeRecurringReminderPreview,
-  hasHomeRecurringReminders,
-} from '../features/home/services/recurringReminderPresentation';
 import { useBiometricLock } from '../core/security/hooks/useBiometricLock';
-import {
-  iconForCategory,
-  labelForType,
-  methodLabel,
-  smsFailureMessage,
-  smsStatusMessage,
-} from '../shared/presentation';
+import { iconForCategory, labelForType } from '../shared/presentation';
 import { getAppRouteState } from '../navigation/routeState';
 import { useApplicationNotifications } from '../initialization/useApplicationNotifications';
 import { useFilteredTransactions } from '../features/transactions/hooks/useFilteredTransactions';
@@ -169,19 +138,16 @@ import Button from '../shared/components/Button/Button';
 import Card from '../shared/components/Card/Card';
 import CalendarDateField from './components/CalendarDateField/CalendarDateField';
 import Chip from '../shared/components/Chip/Chip';
-import ChoiceRow from './components/ChoiceRow/ChoiceRow';
 import EmptyState from '../shared/components/EmptyState/EmptyState';
 import FormSheet from './components/FormSheet/FormSheet';
 import MetricCard from '../shared/components/MetricCard/MetricCard';
 import MoneyAmount from '../shared/components/MoneyAmount/MoneyAmount';
-import OverallBudgetRow from './components/OverallBudgetRow/OverallBudgetRow';
-import ReportRow from './components/ReportRow/ReportRow';
-import ReportStat from './components/ReportStat/ReportStat';
 import SectionHeading from '../shared/components/SectionHeading/SectionHeading';
-import SettingRow from './components/SettingRow/SettingRow';
-import SummaryItem from '../shared/components/SummaryItem/SummaryItem';
 import TabButton from '../shared/components/TabButton/TabButton';
+import HomeScreen from '../features/home/screens/HomeScreen';
 import InvestmentsScreen from '../features/investments/screens/InvestmentsScreen';
+import ReportsScreen from '../features/reports/screens/ReportsScreen';
+import SettingsScreen from '../features/settings/screens/SettingsScreen';
 
 const PAYMENT_OPTIONS: Choice[] = [
   { label: 'Cash', value: 'cash' },
@@ -1682,298 +1648,6 @@ export default function App() {
     </View>
   );
 
-  const renderHome = () => {
-    const categoryTotals = categoryExpenseTotals(snapshot.transactions, monthRange);
-    const topCategories = [...categoryTotals.entries()]
-      .filter(([, amount]) => amount > 0)
-      .sort((left, right) => right[1] - left[1]);
-    const shownCategories = showAllCategories ? topCategories : topCategories.slice(0, 3);
-    const budgetPreview = monthlyBudgetPreview(
-      snapshot.budgets,
-      snapshot.overallMonthlyBudgetPaise,
-      showAllBudgets,
-    );
-    const recurringPreview = getHomeRecurringReminderPreview(snapshot.recurring);
-    const pendingSmsCount = pendingSmsReviewCount(snapshot.pendingSmsTransactions);
-    return (
-      <View style={styles.flex}>
-        <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-          <View style={styles.header}>
-            <View>
-              <Text style={styles.eyebrow}>YOUR MONEY, IN ONE PLACE</Text>
-              <Text style={styles.pageTitle}>Overview</Text>
-            </View>
-            <View style={{ flexDirection: 'row', gap: 8 }}>
-              <Pressable
-                style={styles.headerIcon}
-                onPress={() => router.push('/transactions')}
-                accessibilityLabel="All transactions"
-              >
-                <MaterialCommunityIcons name="magnify" size={23} color={colors.text} />
-              </Pressable>
-              <Pressable
-                style={styles.headerIcon}
-                onPress={() => router.push('/settings')}
-                accessibilityLabel="Settings"
-              >
-                <MaterialCommunityIcons name="cog-outline" size={22} color={colors.text} />
-              </Pressable>
-            </View>
-          </View>
-
-          <View style={styles.balanceCard}>
-            <Text style={styles.balanceLabel}>Available balance</Text>
-            <Pressable onPress={() => setShowFullBalance((prev) => !prev)}>
-              <MoneyAmount
-                amountPaise={accountBalances
-                  .filter(({ account }) => account.type !== 'credit_card' && !account.isArchived)
-                  .reduce((sum, item) => sum + item.balance, 0)}
-                hideAmounts={snapshot.hideAmounts}
-                compact={!showFullBalance}
-                style={styles.balanceValue}
-              />
-            </Pressable>
-            <View style={styles.summaryLine}>
-              <SummaryItem
-                label="Income this month"
-                amountPaise={totals?.incomePaise ?? 0}
-                hideAmounts={snapshot.hideAmounts}
-                color="#B6F1DF"
-              />
-              <SummaryItem
-                label="Expenses this month"
-                amountPaise={totals?.expensePaise ?? 0}
-                hideAmounts={snapshot.hideAmounts}
-                color="#FFD0C7"
-              />
-            </View>
-          </View>
-
-          <View style={styles.metricGrid}>
-            <MetricCard
-              title="Today's spending"
-              amountPaise={dailyTotals?.expensePaise ?? 0}
-              hideAmounts={snapshot.hideAmounts}
-              icon="calendar-today"
-              styles={styles}
-              onPress={() => navigateToTransactionPreset('today-spending')}
-            />
-            <MetricCard
-              title="Credit card dues"
-              amountPaise={dues}
-              hideAmounts={snapshot.hideAmounts}
-              icon="credit-card-outline"
-              styles={styles}
-              onPress={() => navigateToTransactionPreset('credit-card-dues')}
-            />
-            <MetricCard
-              title="Money lent"
-              amountPaise={lentAndBorrowed.lentPaise}
-              hideAmounts={snapshot.hideAmounts}
-              icon="arrow-up-right"
-              styles={styles}
-            />
-            <MetricCard
-              title="Money borrowed"
-              amountPaise={lentAndBorrowed.borrowedPaise}
-              hideAmounts={snapshot.hideAmounts}
-              icon="arrow-down-left"
-              styles={styles}
-            />
-          </View>
-
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`Bank SMS Pending Review, ${pendingSmsCount} pending`}
-            onPress={() => router.push('/sms-review')}
-          >
-            <View style={[styles.card, styles.smsReviewHomeCard]}>
-              <View style={styles.transactionDescription}>
-                <Text style={styles.rowTitle}>Bank SMS Pending Review</Text>
-                <Text style={styles.smallMuted}>
-                  {pendingSmsCount} {pendingSmsCount === 1 ? 'transaction' : 'transactions'} to
-                  review
-                </Text>
-              </View>
-              <MaterialCommunityIcons name="chevron-right" size={22} color={colors.accent} />
-            </View>
-          </Pressable>
-
-          {hasHomeRecurringReminders(snapshot.recurring) && (
-            <Card styles={styles}>
-              <SectionHeading
-                title="Recurring Reminders"
-                actionLabel="Manage"
-                onAction={() => router.push('/recurring-reminders')}
-                styles={styles}
-              />
-              {recurringPreview.map((item) => (
-                <Pressable
-                  key={item.id}
-                  style={styles.reminderRow}
-                  onPress={() =>
-                    item.isActive && item.nextDueDate <= currentDate && confirmRecurring(item)
-                  }
-                >
-                  <View style={styles.transactionDescription}>
-                    <Text style={styles.rowTitle}>
-                      {item.notes ||
-                        categoryMap.get(item.categoryId)?.name ||
-                        'Recurring transaction'}
-                    </Text>
-                    <Text style={styles.smallMuted}>
-                      {item.isActive ? `Next ${formatDisplayDate(item.nextDueDate)}` : 'Inactive'}
-                      {item.isActive && item.nextDueDate <= currentDate
-                        ? ' · Tap to review and create'
-                        : ''}
-                    </Text>
-                  </View>
-                  <MoneyAmount
-                    amountPaise={item.amountPaise}
-                    hideAmounts={snapshot.hideAmounts}
-                    style={styles.amount}
-                  />
-                </Pressable>
-              ))}
-            </Card>
-          )}
-
-          <Card styles={styles}>
-            <SectionHeading
-              title="Monthly Budget"
-              actionLabel="Edit budget"
-              onAction={addBudget}
-              styles={styles}
-            />
-            {shouldShowOverallBudget(snapshot.overallMonthlyBudgetPaise) && (
-              <OverallBudgetRow
-                title="Monthly Budget"
-                spentPaise={Math.max(0, totals?.expensePaise ?? 0)}
-                amountPaise={snapshot.overallMonthlyBudgetPaise!}
-                hideAmounts={snapshot.hideAmounts}
-                styles={styles}
-                colors={colors}
-              />
-            )}
-            {budgetPreview.visibleBudgets.length > 0
-              ? budgetPreview.visibleBudgets.map((budget) => {
-                  const progress = budgetProgress(budget, snapshot.transactions);
-                  const category = categoryMap.get(budget.categoryId);
-                  const ratio = Math.min(1, Math.max(0, progress.percentUsed / 100));
-                  return (
-                    <View key={budget.id} style={styles.budgetRow}>
-                      <View style={styles.rowBetween}>
-                        <Text style={styles.rowTitle}>{category?.name ?? 'Category'}</Text>
-                        <Text style={[styles.smallMuted, progress.exceeded && styles.negative]}>
-                          {progress.percentUsed}% {progress.exceeded ? '· Over budget' : ''}
-                        </Text>
-                      </View>
-                      <View style={styles.progressTrack}>
-                        <View
-                          style={[
-                            styles.progressFill,
-                            {
-                              width: `${ratio * 100}%`,
-                              backgroundColor: progress.exceeded ? colors.danger : colors.accent,
-                            },
-                          ]}
-                        />
-                      </View>
-                      <View style={styles.budgetAmountLine}>
-                        <MoneyAmount
-                          amountPaise={progress.spentPaise}
-                          hideAmounts={snapshot.hideAmounts}
-                          style={styles.smallMuted}
-                        />
-                        <Text style={styles.smallMuted}>spent of</Text>
-                        <MoneyAmount
-                          amountPaise={budget.amountPaise}
-                          hideAmounts={snapshot.hideAmounts}
-                          style={styles.smallMuted}
-                        />
-                        <Text style={styles.smallMuted}>·</Text>
-                        <MoneyAmount
-                          amountPaise={progress.remainingPaise}
-                          hideAmounts={snapshot.hideAmounts}
-                          style={styles.smallMuted}
-                        />
-                        <Text style={styles.smallMuted}>left</Text>
-                      </View>
-                    </View>
-                  );
-                })
-              : null}
-            {budgetPreview.hasMoreBudgets && (
-              <Pressable
-                onPress={() => setShowAllBudgets((shown) => !shown)}
-                accessibilityRole="button"
-              >
-                <Text style={styles.sectionAction}>
-                  {showAllBudgets ? 'Show less' : 'See all budgets'}
-                </Text>
-              </Pressable>
-            )}
-          </Card>
-
-          <Card styles={styles}>
-            <SectionHeading
-              title="Spending by category"
-              actionLabel={
-                topCategories.length > 3 ? (showAllCategories ? 'Show less' : 'See all') : undefined
-              }
-              onAction={() => setShowAllCategories((shown) => !shown)}
-              styles={styles}
-            />
-            {topCategories.length === 0 ? (
-              <EmptyState
-                title="Nothing spent this month"
-                body="Add an expense to see your category breakdown."
-              />
-            ) : (
-              shownCategories.map(([id, amount]) => {
-                const category = categoryMap.get(id);
-                const max = topCategories[0]?.[1] ?? amount;
-                return (
-                  <View key={id} style={styles.budgetRow}>
-                    <View style={styles.rowBetween}>
-                      <Text style={styles.rowTitle}>{category?.name ?? 'Other'}</Text>
-                      <MoneyAmount
-                        amountPaise={amount}
-                        hideAmounts={snapshot.hideAmounts}
-                        style={styles.smallMuted}
-                      />
-                    </View>
-                    <View style={styles.progressTrack}>
-                      <View
-                        style={[
-                          styles.progressFill,
-                          {
-                            width: `${Math.max(3, (amount / max) * 100)}%`,
-                            backgroundColor: category?.color ?? colors.accent,
-                          },
-                        ]}
-                      />
-                    </View>
-                  </View>
-                );
-              })
-            )}
-          </Card>
-
-          <Card styles={styles}>
-            <SectionHeading
-              title="Recent transactions"
-              actionLabel="See all"
-              onAction={() => router.push('/transactions')}
-              styles={styles}
-            />
-            {renderTransactionList(snapshot.transactions.slice(0, 6), true)}
-          </Card>
-        </ScrollView>
-      </View>
-    );
-  };
-
   const rangeForReport = (): DateRange => {
     if (reportPeriod === 'day') return { start: currentDate, end: currentDate };
     if (reportPeriod === 'week')
@@ -1992,207 +1666,6 @@ export default function App() {
       }
     }
     return monthRange;
-  };
-
-  const renderReports = () => {
-    const range = rangeForReport();
-    const reportTotals = incomeExpenseTotals(snapshot.transactions, range);
-    const categories = [...categoryExpenseTotals(snapshot.transactions, range).entries()]
-      .filter(([, amount]) => amount !== 0)
-      .sort((left, right) => right[1] - left[1]);
-    const methods = [...paymentMethodBreakdown(snapshot.transactions, range).entries()].sort(
-      (a, b) => b[1] - a[1],
-    );
-    const periodLabels = {
-      day: 'Today',
-      week: 'This week',
-      month: 'This month',
-      year: 'This year',
-      custom: 'Custom period',
-    };
-    const customValid = (() => {
-      try {
-        const start = parseDateInput(customStart);
-        const end = parseDateInput(customEnd);
-        return start <= end && start <= currentDate && end <= currentDate;
-      } catch {
-        return false;
-      }
-    })();
-    const trend = Array.from({ length: 6 }, (_, index) => {
-      const monthStart = addMonths(startOfMonth(currentDate), index - 5);
-      const monthEnd = endOfMonth(monthStart);
-      const monthTotal = incomeExpenseTotals(snapshot.transactions, {
-        start: monthStart,
-        end: monthEnd,
-      }).expensePaise;
-      return {
-        label: new Intl.DateTimeFormat('en-IN', { month: 'short' }).format(
-          parseLocalDate(monthStart),
-        ),
-        amount: monthTotal,
-      };
-    });
-    const trendMaximum = Math.max(1, ...trend.map((item) => item.amount));
-    return (
-      <ScrollView contentContainerStyle={styles.content}>
-        <View style={styles.header}>
-          <View>
-            <Text style={styles.eyebrow}>INSIGHTS</Text>
-            <Text style={styles.pageTitle}>Reports</Text>
-          </View>
-        </View>
-        <ChoiceRow
-          choices={['day', 'week', 'month', 'year', 'custom'].map((value) => ({
-            label: value[0].toUpperCase() + value.slice(1),
-            value,
-          }))}
-          selected={reportPeriod}
-          onSelect={(value) => setReportPeriod(value as typeof reportPeriod)}
-          styles={styles}
-        />
-        {reportPeriod === 'custom' && (
-          <View style={styles.customDates}>
-            <CalendarDateField
-              value={customStart}
-              onChange={setCustomStart}
-              label="Start date"
-              allowClear={false}
-              colors={colors}
-              styles={styles}
-            />
-            <CalendarDateField
-              value={customEnd}
-              onChange={setCustomEnd}
-              label="End date"
-              allowClear={false}
-              colors={colors}
-              styles={styles}
-            />
-            {!customValid && (
-              <Text style={styles.errorText}>Enter a valid date range using DD MMM YYYY.</Text>
-            )}
-          </View>
-        )}
-        <Card styles={styles}>
-          <Text style={styles.cardKicker}>
-            {periodLabels[reportPeriod]} · {formatDisplayDate(range.start)} –{' '}
-            {formatDisplayDate(range.end)}
-          </Text>
-          <View style={styles.reportStats}>
-            <ReportStat
-              label="Income"
-              amountPaise={reportTotals.incomePaise}
-              hideAmounts={snapshot.hideAmounts}
-              color={colors.positive}
-              styles={styles}
-            />
-            <ReportStat
-              label="Expenses"
-              amountPaise={reportTotals.expensePaise}
-              hideAmounts={snapshot.hideAmounts}
-              color={colors.danger}
-              styles={styles}
-            />
-            <ReportStat
-              label="Net cash flow"
-              amountPaise={reportTotals.netPaise}
-              hideAmounts={snapshot.hideAmounts}
-              color={reportTotals.netPaise < 0 ? colors.danger : colors.positive}
-              styles={styles}
-            />
-          </View>
-        </Card>
-        <Card styles={styles}>
-          <SectionHeading title="Category breakdown" styles={styles} />
-          {categories.length === 0 ? (
-            <EmptyState
-              title="No activity in this period"
-              body="Your category report will show up when you add transactions."
-            />
-          ) : (
-            categories.map(([id, amount]) => (
-              <View key={id} style={styles.reportRow}>
-                <View style={styles.transactionDescription}>
-                  <Text style={styles.rowTitle}>{categoryMap.get(id)?.name ?? 'Other'}</Text>
-                  <Text style={styles.smallMuted}>
-                    {amount < 0 ? 'Net refunds' : 'Expenses after refunds'}
-                  </Text>
-                </View>
-                <MoneyAmount
-                  amountPaise={amount}
-                  hideAmounts={snapshot.hideAmounts}
-                  style={styles.amount}
-                />
-              </View>
-            ))
-          )}
-        </Card>
-        <Card styles={styles}>
-          <SectionHeading title="Six-month spending trend" styles={styles} />
-          {trend.map((item, index) => (
-            <View key={`${item.label}-${index}`} style={styles.trendRow}>
-              <Text style={styles.smallMuted}>{item.label}</Text>
-              <View style={styles.trendBarTrack}>
-                <View
-                  style={[
-                    styles.trendBar,
-                    { width: `${Math.max(2, (Math.max(0, item.amount) / trendMaximum) * 100)}%` },
-                  ]}
-                />
-              </View>
-              <MoneyAmount
-                amountPaise={item.amount}
-                hideAmounts={snapshot.hideAmounts}
-                compact
-                style={styles.trendAmount}
-              />
-            </View>
-          ))}
-        </Card>
-        <Card styles={styles}>
-          <SectionHeading title="Payment methods" styles={styles} />
-          {methods.length === 0 ? (
-            <EmptyState
-              title="No payments to report"
-              body="Payment breakdowns are based on recorded expenses."
-            />
-          ) : (
-            methods.map(([method, amount]) => (
-              <View key={method} style={styles.reportRow}>
-                <Text style={styles.rowTitle}>{methodLabel(method)}</Text>
-                <MoneyAmount
-                  amountPaise={amount}
-                  hideAmounts={snapshot.hideAmounts}
-                  style={styles.amount}
-                />
-              </View>
-            ))
-          )}
-        </Card>
-        <Card styles={styles}>
-          <SectionHeading title="Loans and cards" styles={styles} />
-          <ReportRow
-            label="Outstanding lent"
-            amountPaise={lentAndBorrowed.lentPaise}
-            hideAmounts={snapshot.hideAmounts}
-            styles={styles}
-          />
-          <ReportRow
-            label="Outstanding borrowed"
-            amountPaise={lentAndBorrowed.borrowedPaise}
-            hideAmounts={snapshot.hideAmounts}
-            styles={styles}
-          />
-          <ReportRow
-            label="Credit card dues"
-            amountPaise={dues}
-            hideAmounts={snapshot.hideAmounts}
-            styles={styles}
-          />
-        </Card>
-      </ScrollView>
-    );
   };
 
   const renderLoans = () => {
@@ -2602,386 +2075,6 @@ export default function App() {
     </View>
   );
 
-  const renderSettings = () => {
-    const displayedAccounts = snapshot.accounts;
-    const expenseCategories = snapshot.categories.filter((item) => item.kind === 'expense');
-    const incomeCategories = snapshot.categories.filter((item) => item.kind === 'income');
-    return (
-      <ScrollView contentContainerStyle={styles.content}>
-        <View style={styles.header}>
-          <View>
-            <Text style={styles.eyebrow}>PREFERENCES</Text>
-            <Text style={styles.pageTitle}>Settings</Text>
-          </View>
-        </View>
-        <Card styles={styles}>
-          <SectionHeading title="Privacy & appearance" styles={styles} />
-          <SettingRow
-            label="Hide monetary amounts"
-            detail="Mask balances across the app"
-            styles={styles}
-          >
-            <Switch
-              value={snapshot.hideAmounts}
-              onValueChange={(value) => void dbAction((db) => setHideAmounts(db, value))}
-              trackColor={{ true: colors.accent }}
-            />
-          </SettingRow>
-          <Text style={styles.formLabel}>Theme</Text>
-          <ChoiceRow
-            choices={['system', 'light', 'dark'].map((value) => ({
-              label: value[0].toUpperCase() + value.slice(1),
-              value,
-            }))}
-            selected={snapshot.themeMode}
-            onSelect={(value) => void dbAction((db) => setThemeMode(db, value as ThemeMode))}
-            styles={styles}
-          />
-          <SettingRow
-            label="Biometric app lock"
-            detail={
-              biometricEnabled
-                ? 'Require authentication to open the app'
-                : 'Secure the app with your device biometrics'
-            }
-            styles={styles}
-          >
-            <Switch
-              value={biometricEnabled}
-              onValueChange={(value) => {
-                void setBiometricLockEnabled(value)
-                  .then(() => setBiometricEnabled(value))
-                  .catch((cause: unknown) =>
-                    Alert.alert(
-                      'Biometric lock',
-                      cause instanceof Error ? cause.message : 'Could not update lock',
-                    ),
-                  );
-              }}
-              trackColor={{ true: colors.accent }}
-            />
-          </SettingRow>
-        </Card>
-
-        <Card styles={styles}>
-          <SectionHeading title="Bank transaction SMS" styles={styles} />
-          <Text style={styles.bodyText}>
-            Detection runs only on this Android phone. Paisa parses incoming transaction alerts
-            locally, never reads your inbox, and does not save SMS text, OTPs, or sender numbers.
-          </Text>
-          <SettingRow
-            label="Detect transaction alerts"
-            detail={
-              smsPermissionGranted
-                ? 'Permission granted; every match waits for your review'
-                : snapshot.smsDetectionEnabled
-                  ? 'Permission is missing or revoked; detection is paused'
-                  : 'Enable to request Android SMS permission'
-            }
-            styles={styles}
-          >
-            <Switch
-              value={snapshot.smsDetectionEnabled && smsPermissionGranted}
-              onValueChange={(value) => void toggleSmsDetection(value)}
-              trackColor={{ true: colors.accent }}
-            />
-          </SettingRow>
-          <Text style={styles.formLabel}>SMS Detection Status</Text>
-          <Text style={styles.smallMuted}>
-            Receiver: Declared for SMS_RECEIVED in the Android manifest; delivery requires
-            installed-build verification.
-          </Text>
-          <Text style={styles.smallMuted}>
-            Permission: {smsPermissionGranted ? 'Granted' : 'Missing'}
-          </Text>
-          <Text style={styles.smallMuted}>
-            Last SMS received:{' '}
-            {snapshot.smsLastReceivedAt
-              ? new Date(Number(snapshot.smsLastReceivedAt)).toLocaleString()
-              : 'No SMS event has reached Paisa yet'}
-          </Text>
-          <Text style={styles.rowTitle}>{smsStatusMessage(snapshot.smsLastProcessingStatus)}</Text>
-          {snapshot.smsLastFailureReason ? (
-            <Text style={styles.errorText}>{smsFailureMessage(snapshot.smsLastFailureReason)}</Text>
-          ) : null}
-          {!smsPermissionGranted ? (
-            <Text style={styles.errorText}>
-              Grant Android SMS permission to receive transaction alerts.
-            </Text>
-          ) : snapshot.smsDetectionEnabled && !snapshot.smsLastReceivedAt ? (
-            <Text style={styles.smallMuted}>
-              If SMS Detection Status remains unchanged after a bank alert, verify that Android
-              delivered SMS_RECEIVED to Paisa.
-            </Text>
-          ) : null}
-          <Button
-            label={`Review pending transactions (${snapshot.pendingSmsTransactions.length})`}
-            secondary
-            onPress={() => router.push('/sms-review')}
-            styles={styles}
-            colors={colors}
-          />
-        </Card>
-
-        <Card styles={styles}>
-          <SectionHeading title="Loan & recurring reminders" styles={styles} />
-          <SettingRow
-            label="Notify for loan and recurring reminders"
-            detail={
-              snapshot.loanDueNotificationsEnabled
-                ? 'Due loans and recurring reminders are scheduled at the selected time'
-                : 'Notifications are off'
-            }
-            styles={styles}
-          >
-            <Switch
-              value={snapshot.loanDueNotificationsEnabled}
-              onValueChange={(value) => void toggleLoanDueNotifications(value)}
-              trackColor={{ true: colors.accent }}
-            />
-          </SettingRow>
-          <Button
-            label={`Daily reminder time · ${snapshot.loanDueReminderTime}`}
-            secondary
-            onPress={editLoanDueReminderTime}
-            styles={styles}
-            colors={colors}
-          />
-        </Card>
-
-        <Card styles={styles}>
-          <SectionHeading title="Budgets & Recurring Reminders" styles={styles} />
-          <Button
-            label="Set a monthly budget"
-            onPress={addBudget}
-            styles={styles}
-            colors={colors}
-          />
-          <Button
-            label="Manage Recurring Reminders"
-            secondary
-            onPress={() => router.push('/recurring-reminders')}
-            styles={styles}
-            colors={colors}
-          />
-        </Card>
-
-        <Card styles={styles}>
-          <SectionHeading
-            title="Accounts"
-            actionLabel="Add"
-            onAction={addAccount}
-            styles={styles}
-          />
-          {displayedAccounts.length === 0 ? (
-            <EmptyState
-              title="No accounts"
-              body="Add a cash or bank account to record transactions."
-            />
-          ) : (
-            displayedAccounts.map((account) => {
-              const balance =
-                accountBalances.find((item) => item.account.id === account.id)?.balance ?? 0;
-              return (
-                <View key={account.id} style={styles.manageRow}>
-                  <Pressable
-                    style={styles.transactionDescription}
-                    onPress={() => {
-                      router.push('/transactions');
-                    }}
-                  >
-                    <Text style={styles.rowTitle}>
-                      {account.name}
-                      {account.isArchived ? ' · Archived' : ''}
-                    </Text>
-                    <Text style={styles.smallMuted}>{account.type.replace('_', ' ')}</Text>
-                  </Pressable>
-                  <MoneyAmount
-                    amountPaise={balance}
-                    hideAmounts={snapshot.hideAmounts}
-                    style={styles.amount}
-                  />
-                  <Pressable
-                    onPress={() => editAccount(account)}
-                    style={styles.iconButton}
-                    accessibilityLabel={`Edit ${account.name}`}
-                  >
-                    <MaterialCommunityIcons name="pencil-outline" size={19} color={colors.accent} />
-                  </Pressable>
-                  <Pressable
-                    onPress={() =>
-                      Alert.alert(
-                        `${account.isArchived ? 'Restore' : 'Archive'} account?`,
-                        'Existing transactions remain unchanged.',
-                        [
-                          { text: 'Cancel', style: 'cancel' },
-                          {
-                            text: account.isArchived ? 'Restore' : 'Archive',
-                            onPress: () =>
-                              void dbAction((db) =>
-                                archiveAccount(db, account.id, !account.isArchived),
-                              ),
-                          },
-                        ],
-                      )
-                    }
-                    style={styles.iconButton}
-                    accessibilityLabel={`${account.isArchived ? 'Restore' : 'Archive'} ${account.name}`}
-                  >
-                    <MaterialCommunityIcons
-                      name={account.isArchived ? 'archive-arrow-up-outline' : 'archive-outline'}
-                      size={19}
-                      color={colors.muted}
-                    />
-                  </Pressable>
-                </View>
-              );
-            })
-          )}
-          <Text style={styles.formLabel}>Default expense account</Text>
-          <ChoiceRow
-            choices={snapshot.accounts
-              .filter((item) => !item.isArchived && item.type !== 'credit_card')
-              .map((item) => ({ label: item.name, value: item.id }))}
-            selected={snapshot.defaultExpenseAccountId ?? ''}
-            onSelect={(value) => void dbAction((db) => setDefaultExpenseAccount(db, value))}
-            styles={styles}
-          />
-        </Card>
-
-        <Card styles={styles}>
-          <SectionHeading
-            title="Categories"
-            actionLabel="Add"
-            onAction={addCategory}
-            styles={styles}
-          />
-          {[...expenseCategories, ...incomeCategories].map((category) => (
-            <View key={category.id} style={styles.manageRow}>
-              <View style={styles.transactionDescription}>
-                <Text style={styles.rowTitle}>
-                  {category.name}
-                  {category.isArchived ? ' · Archived' : ''}
-                </Text>
-                <Text style={styles.smallMuted}>{category.kind}</Text>
-              </View>
-              <Pressable
-                onPress={() => editCategory(category)}
-                style={styles.iconButton}
-                accessibilityLabel={`Edit ${category.name}`}
-              >
-                <MaterialCommunityIcons name="pencil-outline" size={19} color={colors.accent} />
-              </Pressable>
-              <Pressable
-                onPress={() =>
-                  Alert.alert(
-                    `${category.isArchived ? 'Restore' : 'Archive'} category?`,
-                    'Historical transactions will keep this category.',
-                    [
-                      { text: 'Cancel', style: 'cancel' },
-                      {
-                        text: category.isArchived ? 'Restore' : 'Archive',
-                        onPress: () =>
-                          void dbAction((db) =>
-                            archiveCategory(db, category.id, !category.isArchived),
-                          ),
-                      },
-                    ],
-                  )
-                }
-                style={styles.iconButton}
-                accessibilityLabel={`${category.isArchived ? 'Restore' : 'Archive'} ${category.name}`}
-              >
-                <MaterialCommunityIcons
-                  name={category.isArchived ? 'archive-arrow-up-outline' : 'archive-outline'}
-                  size={19}
-                  color={colors.muted}
-                />
-              </Pressable>
-              {!isProtectedDefaultCategory(category) ? (
-                <Pressable
-                  onPress={() =>
-                    Alert.alert(
-                      'Delete category?',
-                      'Transactions in this category will be reassigned to Other.',
-                      [
-                        { text: 'Cancel', style: 'cancel' },
-                        {
-                          text: 'Delete',
-                          style: 'destructive',
-                          onPress: () => void dbAction((db) => deleteCategory(db, category.id)),
-                        },
-                      ],
-                    )
-                  }
-                  style={styles.iconButton}
-                  accessibilityLabel={`Delete ${category.name}`}
-                >
-                  <MaterialCommunityIcons name="delete-outline" size={19} color={colors.danger} />
-                </Pressable>
-              ) : null}
-            </View>
-          ))}
-        </Card>
-
-        <Card styles={styles}>
-          <SectionHeading title="Backup & export" styles={styles} />
-          <Button
-            label="Create full backup"
-            onPress={() => void exportBackup()}
-            styles={styles}
-            colors={colors}
-          />
-          <Button
-            label="Restore from backup"
-            secondary
-            styles={styles}
-            colors={colors}
-            onPress={() =>
-              Alert.alert(
-                'Restore local data?',
-                'Choose a backup file. Restoring replaces the current ledger.',
-                [
-                  { text: 'Cancel', style: 'cancel' },
-                  { text: 'Choose file', onPress: () => void importBackup() },
-                ],
-              )
-            }
-          />
-          <Button
-            label="Export transactions as CSV"
-            secondary
-            styles={styles}
-            colors={colors}
-            onPress={() =>
-              void openDatabase()
-                .then(exportTransactionsCsv)
-                .then((csv) =>
-                  exportFile(`expense-transactions-${currentDate}.csv`, csv, 'text/csv'),
-                )
-                .catch((cause: unknown) =>
-                  Alert.alert(
-                    'CSV export failed',
-                    cause instanceof Error ? cause.message : 'Could not export transactions',
-                  ),
-                )
-            }
-          />
-          <Button
-            label="Clear all financial data"
-            secondary
-            onPress={confirmClearFinancialData}
-            styles={styles}
-            colors={colors}
-          />
-          <Text style={styles.smallMuted}>
-            Backups and exports are created locally and shared only when you choose an app.
-          </Text>
-        </Card>
-      </ScrollView>
-    );
-  };
-
   return (
     <SafeAreaView style={styles.appRoot} edges={['top', 'left', 'right']}>
       <StatusBar style={isDark ? 'light' : 'dark'} />
@@ -3138,15 +2231,85 @@ export default function App() {
           </View>
         ) : (
           <View style={styles.flex}>
-            {tab === 'home'
-              ? renderHome()
-              : tab === 'reports'
-                ? renderReports()
-                : tab === 'loans'
-                  ? renderLoans()
-                  : tab === 'investments'
-                    ? renderInvestments()
-                    : renderSettings()}
+            {tab === 'home' ? (
+              <HomeScreen
+                snapshot={snapshot}
+                styles={styles}
+                colors={colors}
+                accountBalances={accountBalances}
+                totals={totals}
+                dailyTotals={dailyTotals}
+                dues={dues}
+                lentAndBorrowed={lentAndBorrowed}
+                monthRange={monthRange}
+                currentDate={currentDate}
+                categoryMap={categoryMap}
+                showAllCategories={showAllCategories}
+                showAllBudgets={showAllBudgets}
+                showFullBalance={showFullBalance}
+                toggleShowAllCategories={() => setShowAllCategories((shown) => !shown)}
+                toggleShowAllBudgets={() => setShowAllBudgets((shown) => !shown)}
+                toggleShowFullBalance={() => setShowFullBalance((shown) => !shown)}
+                navigateToTransactionPreset={navigateToTransactionPreset}
+                confirmRecurring={confirmRecurring}
+                addBudget={addBudget}
+                onOpenTransactions={() => router.push('/transactions')}
+                onOpenSettings={() => router.push('/settings')}
+                onOpenSmsReview={() => router.push('/sms-review')}
+                onManageRecurring={() => router.push('/recurring-reminders')}
+                renderTransactionList={renderTransactionList}
+              />
+            ) : tab === 'reports' ? (
+              <ReportsScreen
+                transactions={snapshot.transactions}
+                hideAmounts={snapshot.hideAmounts}
+                styles={styles}
+                colors={colors}
+                reportPeriod={reportPeriod}
+                setReportPeriod={setReportPeriod}
+                customStart={customStart}
+                setCustomStart={setCustomStart}
+                customEnd={customEnd}
+                setCustomEnd={setCustomEnd}
+                currentDate={currentDate}
+                range={rangeForReport()}
+                categoryMap={categoryMap}
+                lentAndBorrowed={lentAndBorrowed}
+                dues={dues}
+              />
+            ) : tab === 'loans' ? (
+              renderLoans()
+            ) : tab === 'investments' ? (
+              renderInvestments()
+            ) : (
+              <SettingsScreen
+                snapshot={snapshot}
+                colors={colors}
+                styles={styles}
+                accountBalances={accountBalances}
+                biometricEnabled={biometricEnabled}
+                setBiometricEnabled={setBiometricEnabled}
+                smsPermissionGranted={smsPermissionGranted}
+                dbAction={dbAction}
+                toggleSmsDetection={toggleSmsDetection}
+                toggleLoanDueNotifications={toggleLoanDueNotifications}
+                editLoanDueReminderTime={editLoanDueReminderTime}
+                addBudget={addBudget}
+                addAccount={addAccount}
+                editAccount={editAccount}
+                addCategory={addCategory}
+                editCategory={editCategory}
+                exportBackup={exportBackup}
+                importBackup={importBackup}
+                exportFile={exportFile}
+                openDatabase={openDatabase}
+                currentDate={currentDate}
+                confirmClearFinancialData={confirmClearFinancialData}
+                onOpenSmsReview={() => router.push('/sms-review')}
+                onOpenRecurringReminders={() => router.push('/recurring-reminders')}
+                onOpenTransactions={() => router.push('/transactions')}
+              />
+            )}
           </View>
         )}
       </View>
