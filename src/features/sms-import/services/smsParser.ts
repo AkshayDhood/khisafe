@@ -1,3 +1,4 @@
+import * as Crypto from 'expo-crypto';
 import { parseDateInput, parseLocalDate } from '../../../shared/utils/dates';
 import { parseRupeeInput } from '../../../shared/utils/money';
 import type {
@@ -10,7 +11,7 @@ const amountPattern = /(?:INR|Rs\.?|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i;
 const referencePattern =
   /\b(?:UTR|RRN|reference|ref|txn(?:\s*id)?|UPI\s*(?:ref|ID))\s*[:#-]?\s*([A-Z0-9-]{6,30})\b/i;
 const accountPattern =
-  /\b(?:a\/c|account|acct|ac|card)\b.{0,18}?(?:[xX*•]*\s*(\d{2,4})|(\d{2,4})\s*[xX*•]{2,})/i;
+  /\b(?:a\/c|account|acct|ac|card)\b(?:\s*[:#-]?\s*(\d{2,4})\b|.{0,18}?(?:[xX*•]{1,4}\s*(\d{2,4})|(\d{2,4})\s*[xX*•]{2,}))/i;
 const datePattern =
   /\b(?:on|dated|date)?\s*(\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{1,2}[-/][A-Za-z]{3}[-/]\d{2,4}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{2,4})\b/i;
 const timePattern = /\b(?:at\s+)?([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?\b/i;
@@ -36,23 +37,20 @@ function validAmountGrouping(value: string): boolean {
   );
 }
 
-function fingerprintFor(text: string, referenceId: string | null): string {
+async function fingerprintFor(text: string, referenceId: string | null): Promise<string> {
   const source = referenceId
     ? `REF|${referenceId.toUpperCase()}`
     : text.trim().replace(/\s+/g, ' ').toLowerCase();
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < source.length; index += 1) {
-    hash = Math.imul(hash ^ source.charCodeAt(index), 0x01000193);
-  }
-  return `sms-${(hash >>> 0).toString(16).padStart(8, '0')}`;
+  const digest = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, source);
+  return `sms-${digest}`;
 }
 
-export function parseBankSms(
+export async function parseBankSms(
   sender: string,
   body: string,
   receivedDate: string,
   receivedTime = '00:00',
-): ParsedSmsTransaction | null {
+): Promise<ParsedSmsTransaction | null> {
   const text = body.trim();
 
   if (!text || otpOrSecurityMessagePattern.test(text)) {
@@ -135,7 +133,7 @@ export function parseBankSms(
       (!debit && !credit && !refund && !transfer && !creditCardPayment ? 20 : 0),
   );
   return {
-    fingerprint: fingerprintFor(text, referenceId),
+    fingerprint: await fingerprintFor(text, referenceId),
     referenceId,
     maskedAccount: accountDigits ? `XXXX${accountDigits}` : null,
     type,

@@ -1,6 +1,7 @@
 import type { DbClient } from '../adapter';
 import { notifyDataChanged } from '../notify';
 import { seedIfEmpty } from '../seed';
+import { clearDeferredSmsQueue } from '../databaseReadiness';
 
 export async function clearFinancialData(db: DbClient): Promise<void> {
   await db.withExclusiveTransaction(async (transactionDb) => {
@@ -21,5 +22,9 @@ export async function clearFinancialData(db: DbClient): Promise<void> {
     await transactionDb.run('DELETE FROM categories');
     await seedIfEmpty(transactionDb);
   });
+  await clearDeferredSmsQueue();
+  await db.withExclusiveTransaction((transactionDb) =>
+    transactionDb.run("DELETE FROM pending_sms_transactions WHERE status = 'pending'"),
+  );
   await notifyDataChanged();
 }

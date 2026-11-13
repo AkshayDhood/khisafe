@@ -23,6 +23,26 @@ class DeferredSmsQueueTest {
   }
 
   @Test
+  fun masksReferencesBeforePersistenceAndClearsAllDeferredItems() {
+    val persistence = InMemoryDeferredSmsPersistence()
+    val queue = DeferredSmsQueue(persistence)
+    val transaction =
+            deferredSms(2_000L, "fingerprint-reference").copy(
+                    parsed =
+                            deferredSms(2_000L, "fingerprint-reference").parsed.copy(
+                                    referenceId = "ABC123456"
+                            )
+            )
+
+    assertEquals(DeferredSmsEnqueueResult.ENQUEUED, queue.enqueue(transaction))
+    assertTrue(persistence.values.values.none { it.contains("ABC123456") })
+    assertEquals("XXXX3456", queue.entries().single().transaction?.parsed?.referenceId)
+
+    assertTrue(queue.clear())
+    assertTrue(queue.entries().isEmpty())
+  }
+
+  @Test
   fun recoversMultipleEntriesAndRetriesFailuresWithoutBlockingOthers() {
     val persistence = InMemoryDeferredSmsPersistence()
     val originalQueue = DeferredSmsQueue(persistence)

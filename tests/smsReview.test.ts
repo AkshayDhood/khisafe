@@ -10,6 +10,7 @@ import {
   confirmPendingSmsTransaction,
   deletePendingSmsTransaction,
   listPendingSmsTransactions,
+  scrubSmsReviewData,
   storeParsedSmsTransaction,
   updatePendingSmsTransaction,
   type ParsedSmsTransaction,
@@ -149,7 +150,7 @@ describe('local SMS transaction review', () => {
     );
     const [pending] = await listPendingSmsTransactions(db);
     expect(pending).toMatchObject({
-      referenceId: 'UPI123456789',
+      referenceId: 'XXXX6789',
       maskedAccount: 'XXXX1234',
       confidence: 58,
       status: 'pending',
@@ -302,6 +303,38 @@ describe('local SMS transaction review', () => {
     expect(await listPendingSmsTransactions(db)).toHaveLength(0);
   });
 
+  it('scrubs prior dismissed records while retaining their deduplication fingerprint', async () => {
+    await setSmsDetectionEnabled(db, true);
+    await storeParsedSmsTransaction(
+      db,
+      candidate({ referenceId: 'RRN123456789', maskedAccount: 'XXXX1234' }),
+    );
+    const [pending] = await listPendingSmsTransactions(db);
+    await db.run("UPDATE pending_sms_transactions SET status = 'dismissed' WHERE id = ?", [
+      pending.id,
+    ]);
+
+    await scrubSmsReviewData(db);
+
+    expect(
+      await db.get<{
+        fingerprint: string;
+        status: string;
+        reference_id: string | null;
+        masked_account: string | null;
+        merchant: string | null;
+        amount_paise: number;
+      }>('SELECT * FROM pending_sms_transactions WHERE id = ?', [pending.id]),
+    ).toMatchObject({
+      fingerprint: pending.fingerprint,
+      status: 'dismissed',
+      reference_id: null,
+      masked_account: null,
+      merchant: null,
+      amount_paise: 1,
+    });
+  });
+
   it('confirms one expense once and never creates transfer/card-bill/loan entries', async () => {
     await setSmsDetectionEnabled(db, true);
     const accounts = await listAccounts(db);
@@ -448,12 +481,12 @@ describe('local SMS transaction review', () => {
     const account = (await listAccounts(db)).find(
       (candidate) => candidate.type === 'bank' && !candidate.isArchived,
     )!;
-    const parsed = parseBankSms(
+    const parsed = (await parseBankSms(
       'VM-BANK',
       'Paid Rs.500.00 by NEFT on 04-11-26 Ref:ABC123456',
       '2026-11-04',
       '09:30:12',
-    )!;
+    ))!;
     const suggestedAccountId = suggestSmsAccountId(await listAccounts(db), {
       type: parsed.type,
       paymentMethod: parsed.paymentMethod,
@@ -699,6 +732,25 @@ describe('local SMS transaction review', () => {
     await deletePendingSmsTransaction(db, pending.id);
     expect(await listPendingSmsTransactions(db)).toHaveLength(0);
     expect(await listTransactions(db)).toHaveLength(0);
+    expect(
+      await db.get<{
+        status: string;
+        fingerprint: string;
+        reference_id: string | null;
+        masked_account: string | null;
+        merchant: string | null;
+        amount_paise: number;
+        local_date: string;
+      }>('SELECT * FROM pending_sms_transactions WHERE id = ?', [pending.id]),
+    ).toMatchObject({
+      status: 'dismissed',
+      fingerprint: pending.fingerprint,
+      reference_id: null,
+      masked_account: null,
+      merchant: null,
+      amount_paise: 1,
+      local_date: '1970-01-01',
+    });
   });
 
   it('accepts an unchanged display date and preserves SMS date and time', async () => {
@@ -934,12 +986,12 @@ describe('local SMS transaction review', () => {
       'Security code 123456 for transaction of Rs 500.',
       'Do not share this code 123456 for payment of Rs 500.',
       'Use code 123456 to authorize Rs 500 payment.',
-    ])('rejects OTP/security messages: %s', (message) => {
-      expect(parseBankSms('VM-HDFCBK', message, receivedDate)).toBeNull();
+    ])('rejects OTP/security messages: %s', async (message) => {
+      expect(await parseBankSms('VM-HDFCBK', message, receivedDate)).toBeNull();
     });
 
-    it('continues accepting legitimate bank debit messages', () => {
-      const parsed = parseBankSms(
+    it('continues accepting legitimate bank debit messages', async () => {
+      const parsed = await parseBankSms(
         'VM-HDFCBK',
         'Rs 500 debited from your account. Ref ABC123456',
         receivedDate,

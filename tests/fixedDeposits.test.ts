@@ -420,6 +420,14 @@ describe('fixed deposit persistence', () => {
 
   it('includes deposits in backup and restores them while accepting legacy backups', async () => {
     const saved = await createFixedDeposit(db, baseInput);
+    const reinvestedTo = await createFixedDeposit(db, {
+      ...baseInput,
+      bankName: 'Reinvested To Bank',
+    });
+    const reinvestedFrom = await createFixedDeposit(db, {
+      ...baseInput,
+      bankName: 'Reinvested From Bank',
+    });
     await db.run(
       `UPDATE fixed_deposits SET
         closure_date = ?, closure_interest_rate = ?, closure_penalty_paise = ?,
@@ -437,8 +445,8 @@ describe('fixed deposit persistence', () => {
         5_000,
         4_000,
         'Closed early',
-        'reinvested-to',
-        'reinvested-from',
+        reinvestedTo.id,
+        reinvestedFrom.id,
         90_000,
         14_900,
         'Deposit notes',
@@ -447,8 +455,8 @@ describe('fixed deposit persistence', () => {
     );
     const backup = await createBackup(db);
     expect(backup.schemaVersion).toBe(5);
-    expect(backup.data.fixed_deposits).toHaveLength(1);
-    expect(backup.data.fixed_deposits?.[0]).toMatchObject({
+    expect(backup.data.fixed_deposits).toHaveLength(3);
+    expect(backup.data.fixed_deposits?.find(({ id }) => id === saved.id)).toMatchObject({
       closure_date: '2024-06-01',
       closure_interest_rate: 4.5,
       closure_penalty_paise: 100,
@@ -457,8 +465,8 @@ describe('fixed deposit persistence', () => {
       closure_accrued_interest_paise: 5_000,
       closure_paid_interest_paise: 4_000,
       closure_notes: 'Closed early',
-      reinvested_to_id: 'reinvested-to',
-      reinvested_from_id: 'reinvested-from',
+      reinvested_to_id: reinvestedTo.id,
+      reinvested_from_id: reinvestedFrom.id,
       reinvested_amount_paise: 90_000,
       retained_proceeds_paise: 14_900,
       notes: 'Deposit notes',
@@ -481,8 +489,8 @@ describe('fixed deposit persistence', () => {
       closureAccruedInterestPaise: 5_000,
       closurePaidInterestPaise: 4_000,
       closureNotes: 'Closed early',
-      reinvestedToId: 'reinvested-to',
-      reinvestedFromId: 'reinvested-from',
+      reinvestedToId: reinvestedTo.id,
+      reinvestedFromId: reinvestedFrom.id,
       reinvestedAmountPaise: 90_000,
       retainedProceedsPaise: 14_900,
       notes: 'Deposit notes',

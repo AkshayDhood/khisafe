@@ -819,7 +819,7 @@ describe('requested app improvements', () => {
   it('parses the Kotak credit SMS and inserts exactly one pending review item', async () => {
     const message =
       'Received Rs.2001.00 in your Kotak Bank AC 2154 from AKSHAY BAPURAO DHOOD on 29-09-26.UPI Ref:502382747469';
-    const parsed = parseBankSms('AD-KOTAKB-S', message, '2026-09-29', '17:26:34');
+    const parsed = await parseBankSms('AD-KOTAKB-S', message, '2026-09-29', '17:26:34');
     expect(parsed).toMatchObject({
       type: 'income',
       amountPaise: 200100,
@@ -830,6 +830,7 @@ describe('requested app improvements', () => {
       paymentMethod: 'upi',
     });
     expect(parsed?.fingerprint).not.toContain('AKSHAY');
+    expect(parsed?.fingerprint).toMatch(/^sms-[0-9a-f]{64}$/);
     await setSmsDetectionEnabled(db, true);
     await storeParsedSmsTransaction(db, parsed!);
     await storeParsedSmsTransaction(db, parsed!);
@@ -846,7 +847,7 @@ describe('requested app improvements', () => {
       ),
     ).toEqual({ suggested_type: 'income', amount_paise: 200100, status: 'pending' });
 
-    const uncertain = parseBankSms(
+    const uncertain = await parseBankSms(
       'UNKNOWN',
       'Received INR 15.00 but the account was also debited',
       '2026-09-29',
@@ -867,9 +868,9 @@ describe('requested app improvements', () => {
     ).toBeLessThan(75);
   });
 
-  it('classifies transfers and card payments for review and keeps ambiguous alerts uncertain', () => {
+  it('classifies transfers and card payments for review and keeps ambiguous alerts uncertain', async () => {
     expect(
-      parseBankSms(
+      await parseBankSms(
         'VM-KOTAKB',
         'IMPS transfer of Rs.500.00 on 29-09-26 Ref:ABC123456',
         '2026-09-29',
@@ -877,30 +878,42 @@ describe('requested app improvements', () => {
       ),
     ).toMatchObject({ type: 'transfer', amountPaise: 50000, localTime: '09:30:12' });
     expect(
-      parseBankSms('VM-HDFCBK', 'Rs.500.00 paid for credit card bill on 29-09-26', '2026-09-29'),
+      await parseBankSms(
+        'VM-HDFCBK',
+        'Rs.500.00 paid for credit card bill on 29-09-26',
+        '2026-09-29',
+      ),
     ).toMatchObject({ type: 'credit_card_payment', amountPaise: 50000 });
     for (const wording of [
       'Paid Rs.500.00 using CREDIT CARD on 29-09-26',
       'Paid Rs.500.00 using Credit Card UPI on 29-09-26',
       'Paid Rs.500.00 using credit card on 29-09-26',
     ]) {
-      expect(parseBankSms('VM-BANK', wording, '2026-09-29')?.paymentMethod).toBe('credit_card');
+      expect((await parseBankSms('VM-BANK', wording, '2026-09-29'))?.paymentMethod).toBe(
+        'credit_card',
+      );
     }
     expect(
-      parseBankSms('VM-BANK', 'Paid Rs.500.00 using DEBIT CARD', '2026-09-29')?.paymentMethod,
+      (await parseBankSms('VM-BANK', 'Paid Rs.500.00 using DEBIT CARD', '2026-09-29'))
+        ?.paymentMethod,
     ).toBe('debit_card');
-    expect(parseBankSms('VM-BANK', 'Paid Rs.500.00 by UPI', '2026-09-29')?.paymentMethod).toBe(
-      'upi',
-    );
+    expect(
+      (await parseBankSms('VM-BANK', 'Paid Rs.500.00 by UPI', '2026-09-29'))?.paymentMethod,
+    ).toBe('upi');
     for (const rail of ['NEFT', 'IMPS', 'RTGS', 'bank transfer']) {
       expect(
-        parseBankSms('VM-BANK', `Paid Rs.500.00 using ${rail}`, '2026-09-29')?.paymentMethod,
+        (await parseBankSms('VM-BANK', `Paid Rs.500.00 using ${rail}`, '2026-09-29'))
+          ?.paymentMethod,
       ).toBe('bank_transfer');
     }
-    const uncertain = parseBankSms('VM-KOTAKB', 'Bank transaction amount Rs.25.00', '2026-09-29');
+    const uncertain = await parseBankSms(
+      'VM-KOTAKB',
+      'Bank transaction amount Rs.25.00',
+      '2026-09-29',
+    );
     expect(uncertain).toMatchObject({ type: 'expense', confidence: expect.any(Number) });
     expect(uncertain!.confidence).toBeLessThan(75);
-    expect(parseBankSms('VM-KOTAKB', 'Loan EMI Rs.500.00 debited', '2026-09-29')).toBeNull();
+    expect(await parseBankSms('VM-KOTAKB', 'Loan EMI Rs.500.00 debited', '2026-09-29')).toBeNull();
   });
 });
 

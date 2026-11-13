@@ -14,6 +14,7 @@ import { notifyDataChanged } from '../../core/database/notify';
 import { getAllSettingsMap } from '../../core/database/repositories/settings';
 import { nowIso } from '../../shared/utils/dates';
 import { ValidationError } from '../../shared/utils/validation';
+import { clearDeferredSmsQueue } from '../../core/database/databaseReadiness';
 
 export const BACKUP_FORMAT = 'paisa-backup';
 export const BACKUP_VERSION = 1;
@@ -298,5 +299,9 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
       ]);
     }
   });
+  await clearDeferredSmsQueue();
+  await db.withExclusiveTransaction((transactionDb) =>
+    transactionDb.run("DELETE FROM pending_sms_transactions WHERE status = 'pending'"),
+  );
   await notifyDataChanged();
 }

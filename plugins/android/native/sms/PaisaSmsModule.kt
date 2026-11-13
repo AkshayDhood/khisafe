@@ -66,6 +66,17 @@ class PaisaSmsModule(private val reactContext: ReactApplicationContext) :
   }
 
   @ReactMethod
+  fun clearDeferredSmsQueue(promise: Promise) {
+    BankSmsReceiver.clearDeferredSms(reactContext) { cleared ->
+      if (cleared) {
+        promise.resolve(null)
+      } else {
+        promise.reject("SMS_QUEUE_CLEAR_FAILED", "Could not clear deferred SMS transactions")
+      }
+    }
+  }
+
+  @ReactMethod
   fun addListener(eventName: String) {
     if (eventName != PendingSmsChange.EVENT_NAME || listenerCount > 0) {
       listenerCount += 1

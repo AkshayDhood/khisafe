@@ -2,6 +2,7 @@ package __PACKAGE__.sms
 
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.security.MessageDigest
 import java.text.ParsePosition
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -68,7 +69,7 @@ object BankSmsParser {
           )
   private val maskedAccountPattern =
           Regex(
-                  """(?:\b(?:a/c|account|acct|ac|card)\b.{0,18}?(?:[xX*•]{0,4}\s*(\d{2,4})|(\d{2,4})\s*[xX*•]{2,})|\bending\s*(?:in\s*)?(\d{2,4})\b|[xX*•]{2,}(\d{2,4})\b)""",
+                  """(?:\b(?:a/c|account|acct|ac|card)\b.{0,18}?(?:[xX*•]{1,4}\s*(\d{2,4})|(\d{2,4})\s*[xX*•]{2,}|(\d{4})\b)|\bending\s*(?:in\s*)?(\d{2,4})\b|[xX*•]{2,}(\d{2,4})\b)""",
                   RegexOption.IGNORE_CASE,
           )
   private val datePattern =
@@ -190,7 +191,7 @@ object BankSmsParser {
             } else {
               body.trim().replace(Regex("""\s+"""), " ").lowercase(Locale.ROOT)
             }
-    val fingerprint = fingerprintFnv1a(fingerprintInput)
+    val fingerprint = fingerprintSha256(fingerprintInput)
 
     return ParsedBankTransaction(
             type,
@@ -213,13 +214,11 @@ object BankSmsParser {
             Regex("""^\d{1,2}(,\d{2})*,\d{3}$""").matches(whole)
   }
 
-  private fun fingerprintFnv1a(source: String): String {
-    var hash = -2128831035
-    for (codeUnit in source) {
-      hash = (hash xor codeUnit.code) * 16777619
-    }
-    return "sms-${hash.toUInt().toString(16).padStart(8, '0')}"
-  }
+  private fun fingerprintSha256(source: String): String =
+          "sms-" +
+                  MessageDigest.getInstance("SHA-256")
+                          .digest(source.toByteArray(Charsets.UTF_8))
+                          .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
 
   private fun confidenceScore(
           sender: String,

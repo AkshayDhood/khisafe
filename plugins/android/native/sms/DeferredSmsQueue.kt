@@ -46,6 +46,9 @@ internal data class DeferredSmsReplaySummary(
     val malformedRemoveFailures: Int,
 )
 
+internal fun maskSmsReferenceId(value: String?): String? =
+        value?.let { "XXXX${it.takeLast(4)}" }
+
 internal class DeferredSmsQueue(private val persistence: DeferredSmsPersistence) {
   fun enqueue(transaction: DeferredSmsTransaction): DeferredSmsEnqueueResult =
     synchronized(LOCK) {
@@ -53,8 +56,12 @@ internal class DeferredSmsQueue(private val persistence: DeferredSmsPersistence)
 
         try {
             val existing = persistence.get(key)
-            if (existing != null && decodeOrNull(existing) != null) {
-                return@synchronized DeferredSmsEnqueueResult.DUPLICATE
+            if (existing != null) {
+                val decoded = decodeOrNull(existing)
+                if (decoded != null) {
+                    sanitize(key, decoded)
+                    return@synchronized DeferredSmsEnqueueResult.DUPLICATE
+                }
             }
 
             val validCount = persistence.keys(KEY_PREFIX).count { queueKey ->
@@ -81,7 +88,8 @@ internal class DeferredSmsQueue(private val persistence: DeferredSmsPersistence)
             .map { key ->
               val encoded = persistence.get(key)
               val transaction = encoded?.let(::decodeOrNull)
-              DeferredSmsQueueEntry(key, transaction)
+              val sanitized = transaction?.let { sanitize(key, it) }
+              DeferredSmsQueueEntry(key, sanitized)
             }
             .sortedWith(
                     compareBy<DeferredSmsQueueEntry> {
@@ -92,6 +100,22 @@ internal class DeferredSmsQueue(private val persistence: DeferredSmsPersistence)
 
   fun remove(entry: DeferredSmsQueueEntry): Boolean = synchronized(LOCK) {
     persistence.remove(entry.key)
+  }
+
+  fun clear(): Boolean = synchronized(LOCK) {
+    try {
+      var succeeded = true
+      persistence.keys(KEY_PREFIX).forEach { key ->
+        try {
+          if (!persistence.remove(key)) succeeded = false
+        } catch (_: RuntimeException) {
+          succeeded = false
+        }
+      }
+      succeeded
+    } catch (_: RuntimeException) {
+      false
+    }
   }
 
   fun replay(
@@ -157,10 +181,24 @@ internal class DeferredSmsQueue(private val persistence: DeferredSmsPersistence)
                     encodeNullable(parsed.merchant),
                     encodeNullable(parsed.paymentMethod),
                     encodeNullable(parsed.maskedAccount),
-                    encodeNullable(parsed.referenceId),
+                    encodeNullable(maskSmsReferenceId(parsed.referenceId)),
                     parsed.confidence.toString(),
             )
             .joinToString(FIELD_SEPARATOR)
+  }
+
+  private fun sanitize(
+          key: String,
+          transaction: DeferredSmsTransaction,
+  ): DeferredSmsTransaction {
+    val referenceId = maskSmsReferenceId(transaction.parsed.referenceId)
+    if (referenceId == transaction.parsed.referenceId) return transaction
+    val sanitized =
+            transaction.copy(parsed = transaction.parsed.copy(referenceId = referenceId))
+    check(persistence.put(key, encode(sanitized))) {
+      "Could not sanitize deferred SMS reference data"
+    }
+    return sanitized
   }
 
   private fun decode(encoded: String): DeferredSmsTransaction {

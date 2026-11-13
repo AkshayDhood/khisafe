@@ -250,7 +250,7 @@ class BankSmsReceiver : BroadcastReceiver() {
                           ContentValues().apply {
                             put("id", pendingSmsId)
                             put("fingerprint", parsed.fingerprint)
-                            put("reference_id", parsed.referenceId)
+                            put("reference_id", maskSmsReferenceId(parsed.referenceId))
                             put("masked_account", parsed.maskedAccount)
                             put("suggested_type", parsed.type)
                             put("amount_paise", parsed.amountPaise)
@@ -694,6 +694,19 @@ class BankSmsReceiver : BroadcastReceiver() {
         } catch (error: RuntimeException) {
           Log.e(TAG, "Deferred SMS replay failed", error)
         }
+      }
+    }
+
+    internal fun clearDeferredSms(context: Context, onComplete: (Boolean) -> Unit) {
+      val appContext = context.applicationContext
+      executor.execute {
+        val cleared =
+                try {
+                  SmsDatabaseReadiness.deferredQueue(appContext).clear()
+                } catch (_: RuntimeException) {
+                  false
+                }
+        onComplete(cleared)
       }
     }
 

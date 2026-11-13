@@ -65,6 +65,8 @@ internal object SmsDatabaseReadiness {
                   ),
           )
 
+  fun clearDeferredSms(context: Context): Boolean = deferredQueue(context).clear()
+
   private fun preferences(context: Context): SharedPreferences =
           context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
 }

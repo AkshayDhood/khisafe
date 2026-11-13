@@ -82,6 +82,27 @@ type PendingSmsRow = {
 
 let confirmationQueue: Promise<void> = Promise.resolve();
 
+const SMS_TOMBSTONE_ASSIGNMENTS = `
+  status = 'dismissed',
+  suggested_type = 'expense',
+  amount_paise = 1,
+  local_date = '1970-01-01',
+  local_time = NULL,
+  transaction_datetime = NULL,
+  merchant = NULL,
+  reference_id = NULL,
+  masked_account = NULL,
+  payment_method = NULL,
+  confidence = 0,
+  category_id = NULL,
+  account_id = NULL,
+  counterparty_account_id = NULL,
+  linked_transaction_id = NULL,
+  transaction_id = NULL,
+  created_at = '1970-01-01T00:00:00.000Z',
+  updated_at = '1970-01-01T00:00:00.000Z'
+`;
+
 function mapPendingSms(row: PendingSmsRow): PendingSmsTransaction {
   return {
     id: row.id,
@@ -122,6 +143,7 @@ export async function storeParsedSmsTransaction(
   if (!Number.isInteger(parsed.confidence) || parsed.confidence < 0 || parsed.confidence > 100) {
     throw new ValidationError('SMS confidence must be between 0 and 100');
   }
+  const maskedReferenceId = maskSmsReferenceId(parsed.referenceId);
   await withSqliteBusyRetry(() =>
     db.withExclusiveTransaction(async (transactionDb) => {
       await transactionDb.run(
@@ -134,7 +156,7 @@ export async function storeParsedSmsTransaction(
         [
           createId(),
           parsed.fingerprint,
-          parsed.referenceId,
+          maskedReferenceId,
           parsed.maskedAccount,
           parsed.type,
           parsed.amountPaise,
@@ -209,14 +231,35 @@ export async function deletePendingSmsTransaction(db: DbClient, id: string): Pro
   await withSqliteBusyRetry(() =>
     db.withExclusiveTransaction(async (transactionDb) => {
       await transactionDb.run(
-        `UPDATE pending_sms_transactions SET status = 'dismissed', updated_at = ?
+        `UPDATE pending_sms_transactions SET ${SMS_TOMBSTONE_ASSIGNMENTS}
        WHERE id = ? AND status = 'pending'`,
-        [nowIso(), id],
+        [id],
       );
       await requirePendingRowChange(transactionDb);
     }),
   );
   await notifyDataChanged();
+}
+
+export async function scrubSmsReviewData(db: DbClient): Promise<void> {
+  await db.run(
+    `UPDATE pending_sms_transactions
+     SET reference_id = 'XXXX' || substr(reference_id, -4)
+     WHERE reference_id IS NOT NULL
+       AND reference_id != ('XXXX' || substr(reference_id, -4))`,
+  );
+  await db.run(
+    `UPDATE pending_sms_transactions SET ${SMS_TOMBSTONE_ASSIGNMENTS}
+     WHERE status = 'dismissed' AND (
+       suggested_type != 'expense' OR amount_paise != 1 OR local_date != '1970-01-01' OR
+       local_time IS NOT NULL OR transaction_datetime IS NOT NULL OR merchant IS NOT NULL OR
+       reference_id IS NOT NULL OR masked_account IS NOT NULL OR payment_method IS NOT NULL OR
+       confidence != 0 OR category_id IS NOT NULL OR account_id IS NOT NULL OR
+       counterparty_account_id IS NOT NULL OR linked_transaction_id IS NOT NULL OR
+       transaction_id IS NOT NULL OR created_at != '1970-01-01T00:00:00.000Z' OR
+       updated_at != '1970-01-01T00:00:00.000Z'
+     )`,
+  );
 }
 
 export async function confirmPendingSmsTransaction(
@@ -298,4 +341,8 @@ function requireSmsTime(value: string | null): void {
   if (value !== null && !/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(value)) {
     throw new ValidationError('SMS transaction time must be HH:mm or HH:mm:ss');
   }
+}
+
+function maskSmsReferenceId(value: string | null): string | null {
+  return value ? `XXXX${value.slice(-4)}` : null;
 }
