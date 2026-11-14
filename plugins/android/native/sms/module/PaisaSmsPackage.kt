@@ -9,7 +9,7 @@ import __PACKAGE__.widget.module.WidgetModule
 
 class PaisaSmsPackage : ReactPackage {
   override fun createNativeModules(reactContext: ReactApplicationContext): List<NativeModule> =
-          listOf(PaisaSmsModule(reactContext), WidgetModule(reactContext))
+          listOf(PaisaSmsModule(reactContext), WidgetModule(reactContext), PaisaExportModule(reactContext))
 
   override fun createViewManagers(
           reactContext: ReactApplicationContext

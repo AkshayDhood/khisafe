@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   ActivityIndicator,
   Alert,
+  Animated,
   Modal,
   Pressable,
   ScrollView,
@@ -35,6 +36,7 @@ import type { Palette, makeStyles } from '../../../shared/theme/makeStyles';
 import { DARK } from '../../../shared/theme/makeStyles';
 import { ValidationError } from '../../../shared/utils/validation';
 import SmsPageHeader from './SmsPageHeader';
+import { useSheetSwipe } from '../../../app/components/FormSheet/useSheetSwipe';
 
 type Props = {
   styles: ReturnType<typeof makeStyles>;
@@ -294,21 +296,24 @@ export function CustomSmsCategoryPicker({
   onClose: () => void;
   onSelect: (id: string) => void;
 }) {
+  const swipe = useSheetSwipe(onClose, visible);
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.modalBackdrop}>
-        <View style={styles.formSheet}>
-          <View style={styles.modalHandle} />
-          <View style={styles.modalHeader}>
-            <Text style={styles.modalTitle}>Select Category</Text>
-            <Pressable
-              style={styles.iconButton}
-              onPress={onClose}
-              accessibilityRole="button"
-              accessibilityLabel="Close"
-            >
-              <MaterialCommunityIcons name="close" size={23} color={colors.muted} />
-            </Pressable>
+        <Animated.View style={[styles.formSheet, swipe.sheetStyle]}>
+          <View {...swipe.panHandlers}>
+            <View style={styles.modalHandle} />
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Select Category</Text>
+              <Pressable
+                style={styles.iconButton}
+                onPress={onClose}
+                accessibilityRole="button"
+                accessibilityLabel="Close"
+              >
+                <MaterialCommunityIcons name="close" size={23} color={colors.muted} />
+              </Pressable>
+            </View>
           </View>
           <ScrollView contentContainerStyle={styles.formContent}>
             {categories.map((category) => (
@@ -347,7 +352,7 @@ export function CustomSmsCategoryPicker({
               <Text style={styles.smallMuted}>No categories available.</Text>
             ) : null}
           </ScrollView>
-        </View>
+        </Animated.View>
       </View>
     </Modal>
   );

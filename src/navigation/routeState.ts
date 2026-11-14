@@ -8,6 +8,16 @@ export type AppRouteState = {
   tab: AppTab;
 };
 
+export function shouldOpenWidgetAdd(
+  widgetScreen: boolean,
+  focused: boolean,
+  loaded: boolean,
+  locked: boolean,
+  handled: boolean,
+): boolean {
+  return widgetScreen && focused && loaded && !locked && !handled;
+}
+
 export function getAppRouteState(pathname: string): AppRouteState {
   const showTransactions = pathname === '/transactions';
   const showSmsReview = pathname === '/sms-review';

@@ -1,8 +1,7 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { File, Paths } from 'expo-file-system';
 import * as DocumentPicker from 'expo-document-picker';
-import * as Sharing from 'expo-sharing';
-import { useLocalSearchParams, usePathname, useRouter } from 'expo-router';
+import { useIsFocused, useLocalSearchParams, usePathname, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -118,6 +117,7 @@ import type {
   SmsTransactionType,
 } from '../core/database/repositories/smsReview';
 import { createBackup, parseAndValidateBackup, restoreBackup } from '../services/backup/backup';
+import { saveExport } from '../services/export/saveExport';
 import { requestLoanDueNotificationPermission } from '../core/notifications/loanDueNotifications';
 import { requireNotFutureTransactionDate, ValidationError } from '../shared/utils/validation';
 import {
@@ -131,7 +131,8 @@ import type { Choice, FormField, FormRequest } from '../shared/types/appTypes';
 import { usePaisaSnapshot } from '../features/home/hooks/usePaisaSnapshot';
 import { useBiometricLock } from '../core/security/hooks/useBiometricLock';
 import { iconForCategory, labelForType } from '../shared/presentation';
-import { getAppRouteState } from '../navigation/routeState';
+import { getAppRouteState, shouldOpenWidgetAdd } from '../navigation/routeState';
+import { visibleLoanHistory } from '../features/loans/services/loanHistory';
 import { useApplicationNotifications } from '../initialization/useApplicationNotifications';
 import { useFilteredTransactions } from '../features/transactions/hooks/useFilteredTransactions';
 import { DARK, LIGHT, makeStyles } from '../shared/theme/makeStyles';
@@ -181,10 +182,12 @@ const SMS_TRANSACTION_OPTIONS: Choice[] = [
   { label: 'Refund', value: 'refund' },
 ];
 
-export default function App() {
+export default function App({ widgetAddScreen = false }: { widgetAddScreen?: boolean }) {
   const systemScheme = useColorScheme();
   const pathname = usePathname();
   const router = useRouter();
+  const isFocused = useIsFocused();
+  const widgetRequestHandled = useRef(false);
   const {
     id: pendingSmsId,
     filter: transactionRouteFilter,
@@ -234,6 +237,9 @@ export default function App() {
   const [showAllGivenLoans, setShowAllGivenLoans] = useState(false);
   const [showAllTakenLoans, setShowAllTakenLoans] = useState(false);
   const [expandedRepaymentLoans, setExpandedRepaymentLoans] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [expandedAdditionalLoans, setExpandedAdditionalLoans] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
   const [reportPeriod, setReportPeriod] = useState<'day' | 'week' | 'month' | 'year' | 'custom'>(
@@ -553,7 +559,6 @@ export default function App() {
     );
   }
 
-  // startTransactionForm captures the current snapshot and is intentionally opened once per route state.
   useEffect(() => {
     try {
       for (const entry of Paths.cache.list()) {
@@ -571,11 +576,22 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (isWidgetAddRoute && snapshot && !form) {
-      queueMicrotask(() => startTransactionForm());
+    if (!isWidgetAddRoute) {
+      widgetRequestHandled.current = false;
+    } else if (
+      shouldOpenWidgetAdd(
+        widgetAddScreen,
+        isFocused,
+        !!snapshot,
+        locked,
+        widgetRequestHandled.current,
+      )
+    ) {
+      widgetRequestHandled.current = true;
+      startTransactionForm();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isWidgetAddRoute, snapshot, form]);
+  }, [widgetAddScreen, isWidgetAddRoute, isFocused, snapshot, locked]);
 
   const navigateToTransactionPreset = (preset: 'today-spending' | 'credit-card-dues') => {
     const params = homeTransactionRouteParams(preset, currentDate);
@@ -634,36 +650,34 @@ export default function App() {
   );
 
   async function exportFile(filename: string, content: string, mimeType: string): Promise<void> {
-    let file: File | undefined;
     try {
-      file = new File(Paths.cache, filename);
-      await file.write(content);
-      if (!(await Sharing.isAvailableAsync())) {
-        throw new Error('Sharing is not available on this device');
+      const saved = await saveExport(filename, content, mimeType);
+      if (saved && Platform.OS === 'android') {
+        Alert.alert('Export saved', 'The file was saved to your selected location.');
       }
-      await Sharing.shareAsync(file.uri, { mimeType, dialogTitle: `Share ${filename}` });
     } catch (cause) {
       Alert.alert(
         'Export failed',
         cause instanceof Error ? cause.message : 'Could not create the export file',
       );
-    } finally {
-      try {
-        if (file?.exists) file.delete();
-      } catch {
-        console.warn('[paisa-export] temporary_file_cleanup_failed');
-      }
     }
   }
 
   async function exportBackup(): Promise<void> {
-    const db = await openDatabase();
-    const payload = await createBackup(db);
-    await exportFile(
-      `paisa-${currentDate}.json`,
-      JSON.stringify(payload, null, 2),
-      'application/json',
-    );
+    try {
+      const db = await openDatabase();
+      const payload = await createBackup(db);
+      await exportFile(
+        `paisa-${currentDate}.json`,
+        JSON.stringify(payload, null, 2),
+        'application/json',
+      );
+    } catch (cause) {
+      Alert.alert(
+        'Backup failed',
+        cause instanceof Error ? cause.message : 'Could not create backup',
+      );
+    }
   }
 
   async function importBackup(): Promise<void> {
@@ -1751,9 +1765,12 @@ export default function App() {
               const overdue = loan.dueDate && loan.dueDate < currentDate && outstanding > 0;
               const settled = loan.isSettled;
               const historyExpanded = expandedRepaymentLoans.has(loan.id);
-              const shownRepayments = historyExpanded
-                ? repaymentsWithBalance
-                : repaymentsWithBalance.slice(0, 2);
+              const additionalExpanded = expandedAdditionalLoans.has(loan.id);
+              const shownAdditional = visibleLoanHistory(
+                addedAmountTransactions,
+                additionalExpanded,
+              );
+              const shownRepayments = visibleLoanHistory(repaymentsWithBalance, historyExpanded);
               const settledAmount = repayments.reduce(
                 (total, repayment) => total + repayment.amountPaise,
                 0,
@@ -1840,7 +1857,7 @@ export default function App() {
                           ? 'Additional borrowed history'
                           : 'Additional amount history'}
                       </Text>
-                      {addedAmountTransactions.map((transaction) => (
+                      {shownAdditional.map((transaction) => (
                         <View key={transaction.id} style={styles.repaymentRow}>
                           <View style={styles.transactionDescription}>
                             <Text style={styles.rowTitle}>
@@ -1859,6 +1876,24 @@ export default function App() {
                           />
                         </View>
                       ))}
+                      {addedAmountTransactions.length > 2 ? (
+                        <Pressable
+                          style={styles.cancelButton}
+                          onPress={() =>
+                            setExpandedAdditionalLoans((current) => {
+                              const next = new Set(current);
+                              if (next.has(loan.id)) next.delete(loan.id);
+                              else next.add(loan.id);
+                              return next;
+                            })
+                          }
+                          accessibilityRole="button"
+                        >
+                          <Text style={styles.cancelText}>
+                            {additionalExpanded ? 'Show less' : 'See All'}
+                          </Text>
+                        </Pressable>
+                      ) : null}
                     </View>
                   ) : null}
                   {repayments.length > 0 && (
@@ -2393,7 +2428,10 @@ export default function App() {
           styles={styles}
           onClose={() => {
             setForm(null);
-            if (isWidgetAddRoute) router.replace('/');
+            if (widgetAddScreen && isWidgetAddRoute) {
+              if (router.canDismiss()) router.dismissAll();
+              router.replace('/');
+            }
           }}
         />
       )}

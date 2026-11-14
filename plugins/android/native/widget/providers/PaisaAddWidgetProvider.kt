@@ -16,7 +16,7 @@ class PaisaAddWidgetProvider : AppWidgetProvider() {
       val addIntent =
               Intent(
                               Intent.ACTION_VIEW,
-                              Uri.parse("paisa://add"),
+                              Uri.parse("__WIDGET_SCHEME__://add"),
                       )
                       .setClassName(context, "${context.packageName}.MainActivity")
                       .apply {

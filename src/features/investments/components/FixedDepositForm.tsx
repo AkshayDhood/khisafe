@@ -1,6 +1,7 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRef, useState } from 'react';
 import {
+  Animated,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -30,6 +31,7 @@ import ChoiceRow from '../../../app/components/ChoiceRow/ChoiceRow';
 import type { Palette } from '../../../shared/theme/makeStyles';
 import { makeStyles } from '../../../shared/theme/makeStyles';
 import { makeInvestmentStyles } from '../utils/investmentStyles';
+import { useSheetSwipe } from '../../../app/components/FormSheet/useSheetSwipe';
 
 const PAYOUT_CHOICES = [
   { label: 'Cumulative', value: 'cumulative' },
@@ -191,34 +193,37 @@ export default function FixedDepositForm({
       ).expectedMaturityAmountPaise
     : 0;
 
+  const swipe = useSheetSwipe(onClose, visible);
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <KeyboardAvoidingView
         style={styles.modalBackdrop}
         behavior={Platform.OS === 'android' ? undefined : 'padding'}
       >
-        <View style={styles.formSheet}>
-          <View style={styles.modalHandle} />
-          <View style={styles.modalHeader}>
-            <View style={styles.flex}>
-              <Text style={styles.modalTitle}>
-                {isReinvestment
-                  ? reviewInput
-                    ? 'Confirm reinvestment'
-                    : 'Reinvest maturity proceeds'
-                  : deposit
-                    ? 'Edit Fixed Deposit'
-                    : 'Add Fixed Deposit'}
-              </Text>
-              <Text style={styles.smallMuted}>
-                {isReinvestment
-                  ? 'Review and adjust all details before confirming.'
-                  : 'Values are stored privately on this device.'}
-              </Text>
+        <Animated.View style={[styles.formSheet, swipe.sheetStyle]}>
+          <View {...swipe.panHandlers}>
+            <View style={styles.modalHandle} />
+            <View style={styles.modalHeader}>
+              <View style={styles.flex}>
+                <Text style={styles.modalTitle}>
+                  {isReinvestment
+                    ? reviewInput
+                      ? 'Confirm reinvestment'
+                      : 'Reinvest maturity proceeds'
+                    : deposit
+                      ? 'Edit Fixed Deposit'
+                      : 'Add Fixed Deposit'}
+                </Text>
+                <Text style={styles.smallMuted}>
+                  {isReinvestment
+                    ? 'Review and adjust all details before confirming.'
+                    : 'Values are stored privately on this device.'}
+                </Text>
+              </View>
+              <Pressable style={styles.iconButton} onPress={onClose} accessibilityLabel="Close">
+                <MaterialCommunityIcons name="close" size={22} color={colors.muted} />
+              </Pressable>
             </View>
-            <Pressable style={styles.iconButton} onPress={onClose} accessibilityLabel="Close">
-              <MaterialCommunityIcons name="close" size={22} color={colors.muted} />
-            </Pressable>
           </View>
           <ScrollView
             keyboardShouldPersistTaps="handled"
@@ -422,7 +427,7 @@ export default function FixedDepositForm({
               />
             )}
           </ScrollView>
-        </View>
+        </Animated.View>
       </KeyboardAvoidingView>
     </Modal>
   );

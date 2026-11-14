@@ -303,7 +303,8 @@ export default function SettingsScreen({
           colors={colors}
         />
         <Text style={styles.smallMuted}>
-          Backups and exports are created locally and shared only when you choose an app.
+          Backups and exports are saved locally to the location you choose. Backups contain readable
+          financial data.
         </Text>
       </Card>
     </ScrollView>

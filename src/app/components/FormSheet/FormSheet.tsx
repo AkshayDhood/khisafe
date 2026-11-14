@@ -2,6 +2,7 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRef, useState } from 'react';
 import {
   Alert,
+  Animated,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -19,6 +20,7 @@ import Button from '../../../shared/components/Button/Button';
 import CalendarDateField from '../CalendarDateField/CalendarDateField';
 import Chip from '../../../shared/components/Chip/Chip';
 import TransactionDateTimeField from '../TransactionDateTimeField/TransactionDateTimeField';
+import { useSheetSwipe } from './useSheetSwipe';
 
 export default function FormSheet({
   request,
@@ -35,6 +37,7 @@ export default function FormSheet({
   const [saving, setSaving] = useState(false);
   const [hasEdited, setHasEdited] = useState(false);
   const submissionInProgress = useRef(false);
+  const swipe = useSheetSwipe(onClose);
   const selectedType = values.type ?? request.initialValues?.type ?? 'expense';
   const validationError = request.validate?.(values) ?? null;
   const secondaryValidationError = request.validateSecondary?.(values) ?? null;
@@ -155,18 +158,20 @@ export default function FormSheet({
         style={styles.modalBackdrop}
         behavior={Platform.OS === 'android' ? undefined : 'padding'}
       >
-        <View style={styles.formSheet}>
-          <View style={styles.modalHandle} />
-          <View style={styles.modalHeader}>
-            <View style={styles.flex}>
-              <Text style={styles.modalTitle}>{request.title}</Text>
-              {request.description ? (
-                <Text style={styles.smallMuted}>{request.description}</Text>
-              ) : null}
+        <Animated.View style={[styles.formSheet, swipe.sheetStyle]}>
+          <View {...swipe.panHandlers}>
+            <View style={styles.modalHandle} />
+            <View style={styles.modalHeader}>
+              <View style={styles.flex}>
+                <Text style={styles.modalTitle}>{request.title}</Text>
+                {request.description ? (
+                  <Text style={styles.smallMuted}>{request.description}</Text>
+                ) : null}
+              </View>
+              <Pressable style={styles.iconButton} onPress={onClose} accessibilityLabel="Close">
+                <MaterialCommunityIcons name="close" size={23} color={colors.muted} />
+              </Pressable>
             </View>
-            <Pressable style={styles.iconButton} onPress={onClose} accessibilityLabel="Close">
-              <MaterialCommunityIcons name="close" size={23} color={colors.muted} />
-            </Pressable>
           </View>
           <ScrollView
             keyboardShouldPersistTaps="handled"
@@ -293,7 +298,7 @@ export default function FormSheet({
               <Text style={styles.cancelText}>Cancel</Text>
             </Pressable>
           </ScrollView>
-        </View>
+        </Animated.View>
       </KeyboardAvoidingView>
     </Modal>
   );

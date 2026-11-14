@@ -1,10 +1,10 @@
 import { AppProviders } from '../providers/AppProviders';
 import PaisaApplication from './PaisaApplication';
 
-export default function App() {
+export default function App({ widgetAddScreen = false }: { widgetAddScreen?: boolean }) {
   return (
     <AppProviders>
-      <PaisaApplication />
+      <PaisaApplication widgetAddScreen={widgetAddScreen} />
     </AppProviders>
   );
 }

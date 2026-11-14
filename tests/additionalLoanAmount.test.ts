@@ -21,6 +21,8 @@ import { addDays, toLocalDateString } from '../src/shared/utils/dates';
 import { parseRupeeInput } from '../src/shared/utils/money';
 import { ValidationError } from '../src/shared/utils/validation';
 import { validateAdditionalLoanAmountForm } from '../src/features/transactions/validation/formValidation';
+import { exportTransactionsCsv } from '../src/services/export/csv';
+import { createBackup, parseAndValidateBackup } from '../src/services/backup/backup';
 
 describe('adding amounts to existing loans', () => {
   let db: DbClient;
@@ -44,6 +46,24 @@ describe('adding amounts to existing loans', () => {
       notes: null,
     });
   }
+
+  it('exports readable CSV and a restorable backup without changing the ledger', async () => {
+    const loan = await makeLoan('borrowed');
+    await addLoanAmount(db, {
+      loanId: loan.id,
+      amountPaise: parseRupeeInput('35.50'),
+      localDate: toLocalDateString(),
+      accountId,
+      note: 'Extra, "quoted"',
+    });
+    const before = await listTransactions(db);
+    const csv = await exportTransactionsCsv(db);
+    expect(csv).toContain('Date,Type,AmountINR,Category,Account');
+    expect(csv).toContain('"Additional amount: Extra, ""quoted"""');
+    const backup = parseAndValidateBackup(JSON.stringify(await createBackup(db)));
+    expect(backup.data.transactions).toHaveLength(before.length);
+    expect(await listTransactions(db)).toEqual(before);
+  });
 
   it('adds more money to an existing lent loan, records a related transaction, and preserves history', async () => {
     const loan = await makeLoan('lent');

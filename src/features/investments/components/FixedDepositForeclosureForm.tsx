@@ -1,6 +1,7 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useState } from 'react';
 import {
+  Animated,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -23,6 +24,7 @@ import CalendarDateField from '../../../app/components/CalendarDateField/Calenda
 import type { Palette } from '../../../shared/theme/makeStyles';
 import { makeStyles } from '../../../shared/theme/makeStyles';
 import { makeInvestmentStyles } from '../utils/investmentStyles';
+import { useSheetSwipe } from '../../../app/components/FormSheet/useSheetSwipe';
 
 export default function FixedDepositForeclosureForm({
   visible,
@@ -97,26 +99,29 @@ export default function FixedDepositForeclosureForm({
     }
   };
 
+  const swipe = useSheetSwipe(onClose, visible);
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <KeyboardAvoidingView
         style={styles.modalBackdrop}
         behavior={Platform.OS === 'android' ? undefined : 'padding'}
       >
-        <View style={styles.formSheet}>
-          <View style={styles.modalHandle} />
-          <View style={styles.modalHeader}>
-            <View style={featureStyles.flex}>
-              <Text style={styles.modalTitle}>
-                {review ? 'Review early closure' : 'Close FD early'}
-              </Text>
-              <Text style={styles.smallMuted}>
-                Premature payout is an estimate unless confirmed by your bank.
-              </Text>
+        <Animated.View style={[styles.formSheet, swipe.sheetStyle]}>
+          <View {...swipe.panHandlers}>
+            <View style={styles.modalHandle} />
+            <View style={styles.modalHeader}>
+              <View style={featureStyles.flex}>
+                <Text style={styles.modalTitle}>
+                  {review ? 'Review early closure' : 'Close FD early'}
+                </Text>
+                <Text style={styles.smallMuted}>
+                  Premature payout is an estimate unless confirmed by your bank.
+                </Text>
+              </View>
+              <Pressable style={styles.iconButton} onPress={onClose} accessibilityLabel="Close">
+                <MaterialCommunityIcons name="close" size={22} color={colors.muted} />
+              </Pressable>
             </View>
-            <Pressable style={styles.iconButton} onPress={onClose} accessibilityLabel="Close">
-              <MaterialCommunityIcons name="close" size={22} color={colors.muted} />
-            </Pressable>
           </View>
           <ScrollView
             keyboardShouldPersistTaps="handled"
@@ -292,7 +297,7 @@ export default function FixedDepositForeclosureForm({
               <Button label="Review closure" onPress={showReview} styles={styles} colors={colors} />
             )}
           </ScrollView>
-        </View>
+        </Animated.View>
       </KeyboardAvoidingView>
     </Modal>
   );

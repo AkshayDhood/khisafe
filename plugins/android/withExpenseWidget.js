@@ -461,6 +461,7 @@ function withExpenseWidget(config) {
         ["processing", "DeferredSmsQueue.kt"],
         ["processing", "CustomSmsRuleMatcher.kt"],
         ["module", "PaisaSmsModule.kt"],
+        ["module", "PaisaExportModule.kt"],
         ["module", "PaisaSmsPackage.kt"],
       ]) {
         const source = fs.readFileSync(
