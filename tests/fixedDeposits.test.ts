@@ -519,7 +519,7 @@ describe('fixed deposit persistence', () => {
       all: async () => {
         throw failure;
       },
-      withTransaction: async (operation) => operation(),
+      withTransaction: async (operation) => operation(failingDb),
       withExclusiveTransaction: async (operation) => operation(failingDb),
     };
     await expect(listFixedDeposits(failingDb)).rejects.toThrow('database unavailable');

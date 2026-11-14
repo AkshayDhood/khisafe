@@ -51,7 +51,7 @@ object BankSmsParser {
           )
   private val merchantPattern =
           Regex(
-                  """\bat\s+([A-Za-z][A-Za-z0-9&.' -]{1,32}?)(?=\s+(?:on|using|from|ref(?:erence)?|txn|upi|via|for)\b|[.,;]|$)""",
+                  """\bat\s+([A-Za-z][A-Za-z0-9&.' -]{1,32}?)(?=\s+(?:on|using|from|ref(?:erence)?|txn|upi|via|for)\b|[,;]|\.(?:\s|$)|$)""",
                   RegexOption.IGNORE_CASE,
           )
   private val referencePattern =
@@ -59,6 +59,8 @@ object BankSmsParser {
                   """\b(?:UTR|RRN|reference|ref|txn(?:\s*id)?|UPI\s*(?:ref|ID))\s*[:#-]?\s*([A-Z0-9-]{6,30})\b""",
                   RegexOption.IGNORE_CASE,
           )
+  private val numericUpiReferencePattern =
+          Regex("""\bUPI(?:\s*[:#]\s*|\s+)(\d{6,30})(?![A-Za-z0-9@_-]|\.[A-Za-z0-9])""", RegexOption.IGNORE_CASE)
   private val maskedAccountPattern =
           Regex(
                   """(?:\b(?:a/c|account|acct|ac|card)\b.{0,18}?(?:[xX*•]{1,4}\s*(\d{2,4})|(\d{2,4})\s*[xX*•]{2,}|(\d{4})\b)|\bending\s*(?:in\s*)?(\d{2,4})\b|[xX*•]{2,}(\d{2,4})\b)""",
@@ -120,6 +122,11 @@ object BankSmsParser {
                   """\b(?:debited|withdrawn|withdrawal|spent|paid|sent|deducted|charged|purchase\s+of|pos\s+(?:txn|transaction))\b""",
                   RegexOption.IGNORE_CASE,
           )
+  private val completedCardPurchasePattern =
+          Regex(
+                  """\btransaction\s+of\s+(?:INR|Rs\.?|₹)\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?\s+(?:was|has\s+been)\s+made\s+using\s+your\s+(?:[a-z][a-z0-9-]*\s+){0,8}credit\s+card\b""",
+                  RegexOption.IGNORE_CASE,
+          )
   private val completedCreditPattern =
           Regex(
                   """\b(?:credited|deposited|received)\b""",
@@ -143,6 +150,16 @@ object BankSmsParser {
   private val creditMaskedPattern =
           Regex(
                   """\bcredited\s+(?:to|in|into)\s+(?:a/c|acct?|account|card)?\s*(?:no\.?\s*)?[xX*•]+\s*\d{2,4}""",
+                  RegexOption.IGNORE_CASE,
+          )
+  private val maskedDebitSubjectPattern =
+          Regex(
+                  """\b(?:a/c|acct?|account|card)\s*(?:no\.?\s*)?[xX*•]+\s*\d{2,4}\s+(?:was\s+)?debited\b""",
+                  RegexOption.IGNORE_CASE,
+          )
+  private val maskedCreditSubjectPattern =
+          Regex(
+                  """\b(?:a/c|acct?|account|card)\s*(?:no\.?\s*)?[xX*•]+\s*\d{2,4}\s+(?:was\s+)?credited\b""",
                   RegexOption.IGNORE_CASE,
           )
   private val bankContextPattern =
@@ -207,10 +224,11 @@ object BankSmsParser {
     val debitYour = debitYourPattern.containsMatchIn(body)
     val creditYour = creditYourPattern.containsMatchIn(body)
     if (debitYour != creditYour) return if (debitYour) "expense" else "income"
-    val debitMasked = debitMaskedPattern.find(body)
-    val creditMasked = creditMaskedPattern.find(body)
-    if (debitMasked != null && creditMasked == null) return "expense"
-    if (creditMasked != null && debitMasked == null) return "income"
+    val debitMasked =
+            debitMaskedPattern.containsMatchIn(body) || maskedDebitSubjectPattern.containsMatchIn(body)
+    val creditMasked =
+            creditMaskedPattern.containsMatchIn(body) || maskedCreditSubjectPattern.containsMatchIn(body)
+    if (debitMasked != creditMasked) return if (debitMasked) "expense" else "income"
     return null
   }
 
@@ -253,14 +271,17 @@ object BankSmsParser {
 
     if (amountPaise <= 0) return null
 
-    val hasDebitSignal = completedDebitPattern.containsMatchIn(body)
+    val hasDebitSignal =
+            completedDebitPattern.containsMatchIn(body) || completedCardPurchasePattern.containsMatchIn(body)
     val hasCreditSignal = completedCreditPattern.containsMatchIn(body)
     val hasRefundSignal =
             refundPattern.containsMatchIn(body) ||
                     (hasCreditSignal && refundWordPattern.containsMatchIn(body))
     val isTransfer = transferPattern.containsMatchIn(body)
     val isCreditCardPayment = creditCardPaymentPattern.containsMatchIn(body)
-    val referenceId = referencePattern.find(body)?.groupValues?.getOrNull(1)?.trimEnd('-', ':')
+    val explicitReferenceId = referencePattern.find(body)?.groupValues?.getOrNull(1)?.trimEnd('-', ':')
+    val referenceId =
+            explicitReferenceId ?: numericUpiReferencePattern.find(body)?.groupValues?.getOrNull(1)
     val hasCompletedVerb =
             hasDebitSignal || hasCreditSignal || hasRefundSignal ||
                     transferredPattern.containsMatchIn(body)
@@ -336,9 +357,10 @@ object BankSmsParser {
                     maskedAccount != null,
                     merchant != null,
             )
+    // Keep existing fingerprints stable when an unlabeled UPI number is newly recognized.
     val fingerprintInput =
-            if (referenceId != null) {
-              "REF|${referenceId.uppercase(Locale.ROOT)}"
+            if (explicitReferenceId != null) {
+              "REF|${explicitReferenceId.uppercase(Locale.ROOT)}"
             } else {
               body.trim().replace(Regex("""\s+"""), " ").lowercase(Locale.ROOT)
             }
@@ -383,7 +405,8 @@ object BankSmsParser {
   ): Int {
     var score = 45
     if (senderBankPattern.containsMatchIn(sender.uppercase(Locale.ROOT))) score += 8
-    if (scoreVerbPattern.containsMatchIn(body)) score += 20
+    if (scoreVerbPattern.containsMatchIn(body) || completedCardPurchasePattern.containsMatchIn(body))
+            score += 20
     if (type == "refund") score += 4
     if (hasExplicitDate) score += 6
     if (hasMalformedDate) score -= 20

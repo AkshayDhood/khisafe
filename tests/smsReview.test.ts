@@ -687,17 +687,25 @@ describe('local SMS transaction review', () => {
       counterpartyAccountId: null,
       linkedTransactionId: null,
     };
-    const run = db.run.bind(db);
-    db.run = async (sql, params = []) => {
-      if (sql.includes('SET suggested_type = ?') && sql.includes('transaction_id = ?')) {
-        throw new Error('injected final review update failure');
-      }
-      await run(sql, params);
-    };
-    await expect(confirmPendingSmsTransaction(db, pending.id, input)).rejects.toThrow(
-      'injected final review update failure',
-    );
-    db.run = run;
+    const failure = new Error('injected final review update failure');
+    const failingClient = (client: DbClient): DbClient => ({
+      exec: (sql) => client.exec(sql),
+      run: async (sql, params) => {
+        if (sql.includes('SET suggested_type = ?') && sql.includes('transaction_id = ?')) {
+          throw failure;
+        }
+        await client.run(sql, params);
+      },
+      get: (sql, params) => client.get(sql, params),
+      all: (sql, params) => client.all(sql, params),
+      withTransaction: (operation) =>
+        client.withTransaction((transactionDb) => operation(failingClient(transactionDb))),
+      withExclusiveTransaction: (operation) =>
+        client.withExclusiveTransaction((transactionDb) => operation(failingClient(transactionDb))),
+    });
+    await expect(
+      confirmPendingSmsTransaction(failingClient(db), pending.id, input),
+    ).rejects.toThrow('injected final review update failure');
     expect(await listPendingSmsTransactions(db)).toHaveLength(1);
     expect(await listTransactions(db)).toHaveLength(0);
     expect(await db.get<{ integrity_check: string }>('PRAGMA integrity_check')).toEqual({

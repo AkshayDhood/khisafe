@@ -555,6 +555,22 @@ export default function App() {
 
   // startTransactionForm captures the current snapshot and is intentionally opened once per route state.
   useEffect(() => {
+    try {
+      for (const entry of Paths.cache.list()) {
+        if (
+          entry instanceof File &&
+          (/^paisa-\d{4}-\d{2}-\d{2}\.json$/.test(entry.name) ||
+            /^expense-transactions-\d{4}-\d{2}-\d{2}\.csv$/.test(entry.name))
+        ) {
+          entry.delete();
+        }
+      }
+    } catch {
+      console.warn('[paisa-export] stale_file_cleanup_failed');
+    }
+  }, []);
+
+  useEffect(() => {
     if (isWidgetAddRoute && snapshot && !form) {
       queueMicrotask(() => startTransactionForm());
     }
@@ -618,8 +634,9 @@ export default function App() {
   );
 
   async function exportFile(filename: string, content: string, mimeType: string): Promise<void> {
+    let file: File | undefined;
     try {
-      const file = new File(Paths.cache, filename);
+      file = new File(Paths.cache, filename);
       await file.write(content);
       if (!(await Sharing.isAvailableAsync())) {
         throw new Error('Sharing is not available on this device');
@@ -630,6 +647,12 @@ export default function App() {
         'Export failed',
         cause instanceof Error ? cause.message : 'Could not create the export file',
       );
+    } finally {
+      try {
+        if (file?.exists) file.delete();
+      } catch {
+        console.warn('[paisa-export] temporary_file_cleanup_failed');
+      }
     }
   }
 
@@ -651,7 +674,18 @@ export default function App() {
       });
       if (result.canceled) return;
       const selectedFile = new File(result.assets[0].uri);
-      const backup = parseAndValidateBackup(selectedFile.textSync());
+      let backup: ReturnType<typeof parseAndValidateBackup>;
+      try {
+        backup = parseAndValidateBackup(selectedFile.textSync());
+      } finally {
+        try {
+          if (selectedFile.uri.startsWith(Paths.cache.uri) && selectedFile.exists) {
+            selectedFile.delete();
+          }
+        } catch {
+          console.warn('[paisa-import] temporary_file_cleanup_failed');
+        }
+      }
       Alert.alert(
         'Replace local data?',
         'Restoring replaces all current accounts and transactions.',

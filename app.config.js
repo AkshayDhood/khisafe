@@ -57,7 +57,6 @@ module.exports = {
 
     plugins: [
       'expo-router',
-      'expo-sqlite',
       'expo-secure-store',
       'expo-sharing',
       'expo-font',
@@ -78,6 +77,7 @@ module.exports = {
         },
       ],
       './plugins/android/withExpenseWidget',
+      './plugins/android/withPaisaSqlCipher',
       './plugins/android/withPaisaSecurity',
     ],
 

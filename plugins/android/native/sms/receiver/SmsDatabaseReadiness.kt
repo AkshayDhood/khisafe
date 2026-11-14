@@ -2,16 +2,21 @@ package __PACKAGE__.sms.receiver
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
+import __PACKAGE__.database.AndroidKeyStoreValueCipher
+import __PACKAGE__.database.PaisaDatabaseException
 import __PACKAGE__.sms.processing.DeferredSmsPersistence
 import __PACKAGE__.sms.processing.DeferredSmsQueue
+import java.security.GeneralSecurityException
+import javax.crypto.AEADBadTagException
+import net.zetetic.database.sqlcipher.SQLiteDatabase
 
 internal object SmsDatabaseReadiness {
   private const val REQUIRED_SCHEMA_VERSION = __SCHEMA_VERSION__
   private const val PREFERENCES_NAME = "paisa_sms_runtime"
   private const val READY_SCHEMA_VERSION_KEY = "ready_schema_version"
   private const val SMS_DETECTION_ENABLED_KEY = "sms_detection_enabled"
+  private const val DEFERRED_QUEUE_KEY_ALIAS = "paisa.deferred.sms.aesgcm.v1"
 
   fun markNotReady(context: Context): Boolean =
           preferences(context).edit().remove(READY_SCHEMA_VERSION_KEY).commit()
@@ -62,8 +67,12 @@ internal object SmsDatabaseReadiness {
 
   internal fun deferredQueue(context: Context): DeferredSmsQueue =
           DeferredSmsQueue(
-                  SharedPreferencesDeferredSmsPersistence(
+                  EncryptedDeferredSmsPersistence(
                           preferences(context),
+                          AndroidKeyStoreValueCipher(
+                                  DEFERRED_QUEUE_KEY_ALIAS,
+                                  "paisa-deferred-sms",
+                          ),
                   ),
           )
 
@@ -73,13 +82,33 @@ internal object SmsDatabaseReadiness {
           context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
 }
 
-private class SharedPreferencesDeferredSmsPersistence(
+internal class EncryptedDeferredSmsPersistence(
         private val preferences: SharedPreferences,
+        private val cipher: AndroidKeyStoreValueCipher,
 ) : DeferredSmsPersistence {
-  override fun get(key: String): String? = preferences.getString(key, null)
+  override fun get(key: String): String? {
+    val value = preferences.getString(key, null) ?: return null
+    if (!value.startsWith(AndroidKeyStoreValueCipher.ENVELOPE_PREFIX)) {
+      if (!put(key, value)) {
+        throw IllegalStateException("Could not encrypt a deferred SMS record")
+      }
+      return value
+    }
+    return try {
+      cipher.decrypt(key, value)
+    } catch (_: AEADBadTagException) {
+      null
+    } catch (_: IllegalArgumentException) {
+      null
+    } catch (error: PaisaDatabaseException) {
+      throw error
+    } catch (error: GeneralSecurityException) {
+      throw IllegalStateException("Could not decrypt a deferred SMS record", error)
+    }
+  }
 
   override fun put(key: String, value: String): Boolean =
-          preferences.edit().putString(key, value).commit()
+          preferences.edit().putString(key, cipher.encrypt(key, value)).commit()
 
   override fun remove(key: String): Boolean = preferences.edit().remove(key).commit()
 

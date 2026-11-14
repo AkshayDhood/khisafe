@@ -17,8 +17,8 @@ const MIGRATIONS: { version: number; sql: string }[] = [
 ];
 
 export async function migrate(db: DbClient, requireWal = false): Promise<void> {
-  await db.exec('PRAGMA foreign_keys = ON;');
-  await db.exec('PRAGMA busy_timeout = 5000;');
+  await db.exec('PRAGMA foreign_keys = ON;', 'migration_foreign_keys');
+  await db.exec('PRAGMA busy_timeout = 5000;', 'migration_busy_timeout');
   const currentJournalMode = await db.get<{ journal_mode: string }>('PRAGMA journal_mode');
   if (currentJournalMode?.journal_mode.toLowerCase() !== 'wal') {
     const configuredJournalMode = await db.get<{ journal_mode: string }>(
@@ -30,12 +30,15 @@ export async function migrate(db: DbClient, requireWal = false): Promise<void> {
       );
     }
   }
-  await db.exec(`
+  await db.exec(
+    `
     CREATE TABLE IF NOT EXISTS schema_migrations (
       version INTEGER PRIMARY KEY NOT NULL,
       applied_at TEXT NOT NULL
     );
-  `);
+  `,
+    'migration_tracking',
+  );
 
   for (const migration of MIGRATIONS) {
     await db.withExclusiveTransaction(async (transactionDb) => {
@@ -48,7 +51,7 @@ export async function migrate(db: DbClient, requireWal = false): Promise<void> {
         return;
       }
 
-      await transactionDb.exec(migration.sql);
+      await transactionDb.exec(migration.sql, `migration_${migration.version}`);
 
       await transactionDb.run('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)', [
         migration.version,

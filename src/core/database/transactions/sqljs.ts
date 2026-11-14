@@ -15,11 +15,12 @@ type SqlJsDatabase = {
 };
 
 class SqlJsClient implements DbClient {
-  private depth = 0;
+  constructor(
+    private readonly db: SqlJsDatabase,
+    private readonly transactionState = { depth: 0 },
+  ) {}
 
-  constructor(private readonly db: SqlJsDatabase) {}
-
-  async exec(sql: string): Promise<void> {
+  async exec(sql: string, _context?: string): Promise<void> {
     this.db.exec(sql);
   }
 
@@ -46,17 +47,17 @@ class SqlJsClient implements DbClient {
     }
   }
 
-  async withTransaction<T>(fn: () => Promise<T>): Promise<T> {
-    const outermost = this.depth === 0;
+  async withTransaction<T>(fn: (transactionDb: DbClient) => Promise<T>): Promise<T> {
+    const outermost = this.transactionState.depth === 0;
     if (outermost) {
       this.db.run('BEGIN IMMEDIATE');
     }
-    this.depth += 1;
+    this.transactionState.depth += 1;
     let result: T;
     try {
-      result = await fn();
+      result = await fn(new SqlJsClient(this.db, this.transactionState));
     } catch (error) {
-      this.depth -= 1;
+      this.transactionState.depth -= 1;
       if (outermost) {
         try {
           this.db.run('ROLLBACK');
@@ -66,7 +67,7 @@ class SqlJsClient implements DbClient {
       }
       throw error;
     }
-    this.depth -= 1;
+    this.transactionState.depth -= 1;
     if (outermost) {
       try {
         this.db.run('COMMIT');
@@ -83,7 +84,7 @@ class SqlJsClient implements DbClient {
   }
 
   async withExclusiveTransaction<T>(fn: (transactionDb: DbClient) => Promise<T>): Promise<T> {
-    return serializeSqliteWrite(() => this.withTransaction(() => fn(this)));
+    return serializeSqliteWrite(() => this.withTransaction(fn));
   }
 }
 

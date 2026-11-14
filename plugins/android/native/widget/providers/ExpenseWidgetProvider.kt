@@ -7,10 +7,11 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
 import android.widget.RemoteViews
-import java.io.File
+import __PACKAGE__.database.PaisaDatabaseManager
+import __PACKAGE__.sms.receiver.SmsDatabaseReadiness
+import net.zetetic.database.sqlcipher.SQLiteDatabase
 import java.math.RoundingMode
 import java.text.DecimalFormat
 import java.text.NumberFormat
@@ -25,7 +26,6 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
 
   companion object {
     private const val TAG = "PaisaWidget"
-    private const val DATABASE_NAME = "paisa.db"
 
     fun refreshAll(context: Context) {
       val manager = AppWidgetManager.getInstance(context)
@@ -82,12 +82,9 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
       manager.updateAppWidget(widgetId, views)
     }
 
-    private fun readTotals(context: Context): WidgetTotals? {
-      val dbFile = File(File(context.filesDir, "SQLite"), DATABASE_NAME)
-      if (!dbFile.exists()) return null
-      val db = SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READONLY)
-      try {
-        db.rawQuery("PRAGMA busy_timeout=5000", null).use { cursor -> cursor.moveToFirst() }
+    private fun readTotals(context: Context): WidgetTotals? =
+            PaisaDatabaseManager.get(context).withDatabase { db ->
+        if (!SmsDatabaseReadiness.isReady(context, db)) return@withDatabase null
         val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         val month = today.substring(0, 7)
         val query =
@@ -109,11 +106,8 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
                                 null,
                         )
                         .use { cursor -> cursor.moveToFirst() && cursor.getString(0) == "1" }
-        return WidgetTotals(todayPaise, monthPaise, hidden)
-      } finally {
-        db.close()
+        WidgetTotals(todayPaise, monthPaise, hidden)
       }
-    }
 
     private fun queryTotal(db: SQLiteDatabase, query: String, date: String): Long =
             db.rawQuery(query, arrayOf(date)).use { cursor ->

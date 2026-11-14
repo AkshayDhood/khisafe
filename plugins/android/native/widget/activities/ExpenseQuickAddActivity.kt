@@ -4,7 +4,6 @@ import android.app.Activity
 import android.app.KeyguardManager
 import android.content.ContentValues
 import android.content.Intent
-import android.database.sqlite.SQLiteDatabase
 import android.graphics.Color
 import android.os.Bundle
 import android.text.InputType
@@ -16,9 +15,9 @@ import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
-import __PACKAGE__.database.withSqliteBusyRetry
+import __PACKAGE__.database.PaisaDatabaseManager
+import __PACKAGE__.sms.receiver.SmsDatabaseReadiness
 import __PACKAGE__.widget.providers.ExpenseWidgetProvider
-import java.io.File
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.SimpleDateFormat
@@ -74,10 +73,10 @@ class ExpenseQuickAddActivity : Activity() {
   }
 
   private fun readPickerItems() {
-    val dbFile = expoSqliteDatabaseFile(DATABASE_NAME)
-    if (!dbFile.exists()) throw IllegalStateException("Expense database has not been initialized")
-    val db = SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READONLY)
-    try {
+    PaisaDatabaseManager.get(this).withDatabase { db ->
+      if (!SmsDatabaseReadiness.isReady(this, db)) {
+        throw IllegalStateException("Expense database has not been initialized")
+      }
       db.rawQuery(
                       "SELECT id, name FROM categories WHERE kind = 'expense' AND is_archived = 0 ORDER BY sort_order, name",
                       null,
@@ -98,25 +97,18 @@ class ExpenseQuickAddActivity : Activity() {
               }
       if (categories.isEmpty()) throw IllegalStateException("No active expense categories")
       if (accounts.isEmpty()) throw IllegalStateException("No active accounts")
-    } finally {
-      db.close()
     }
   }
 
-  private fun biometricLockEnabled(): Boolean {
-    val dbFile = expoSqliteDatabaseFile(DATABASE_NAME)
-    if (!dbFile.exists()) return false
-    val db = SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READONLY)
-    return try {
+  private fun biometricLockEnabled(): Boolean =
+          PaisaDatabaseManager.get(this).withDatabase { db ->
+      if (!SmsDatabaseReadiness.isReady(this, db)) return@withDatabase false
       db.rawQuery(
                       "SELECT value FROM app_settings WHERE key = ?",
                       arrayOf("biometric_lock_enabled"),
               )
               .use { cursor -> cursor.moveToFirst() && cursor.getString(0) == "1" }
-    } finally {
-      db.close()
-    }
-  }
+          }
 
   private fun showForm() {
     val root =
@@ -229,21 +221,11 @@ class ExpenseQuickAddActivity : Activity() {
     val paymentMethod = if (account.type == "credit_card") "credit_card" else selectedPayment.id
 
     try {
-      val dbFile = expoSqliteDatabaseFile(DATABASE_NAME)
-      val db = SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READWRITE)
-      try {
-        db.execSQL("PRAGMA busy_timeout=5000")
-        db.execSQL("PRAGMA foreign_keys=ON")
+      PaisaDatabaseManager.get(this).withExclusiveTransaction { db ->
+        if (!SmsDatabaseReadiness.isReady(this, db)) {
+          throw IllegalStateException("Expense database has not been initialized")
+        }
         val transactionId = UUID.randomUUID().toString()
-        var commitAttempted = false
-        var transactionOpen = false
-        withSqliteBusyRetry(canRetry = { !commitAttempted && !transactionOpen }) {
-          commitAttempted = false
-          transactionOpen = false
-          db.beginTransaction()
-          transactionOpen = true
-          var transactionSuccessful = false
-          try {
             val activeCategory =
                     db.rawQuery(
                                     "SELECT 1 FROM categories WHERE id = ? AND kind = 'expense' AND is_archived = 0",
@@ -282,16 +264,6 @@ class ExpenseQuickAddActivity : Activity() {
                       put("updated_at", now)
                     }
             db.insertOrThrow("transactions", null, values)
-            db.setTransactionSuccessful()
-            transactionSuccessful = true
-          } finally {
-            if (transactionSuccessful) commitAttempted = true
-            db.endTransaction()
-            transactionOpen = false
-          }
-        }
-      } finally {
-        db.close()
       }
       ExpenseWidgetProvider.refreshAll(this)
       Toast.makeText(this, "Expense saved.", Toast.LENGTH_SHORT).show()
@@ -336,9 +308,6 @@ class ExpenseQuickAddActivity : Activity() {
 
   private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
-  private fun expoSqliteDatabaseFile(databaseName: String): File =
-          File(File(filesDir, "SQLite"), databaseName)
-
   private fun isoTimestamp(): String {
     val formatter = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
     formatter.timeZone = java.util.TimeZone.getTimeZone("UTC")
@@ -349,8 +318,6 @@ class ExpenseQuickAddActivity : Activity() {
   private data class AccountItem(val id: String, val name: String, val type: String)
 
   companion object {
-    private const val TAG = "ExpenseQuickAdd"
-    private const val DATABASE_NAME = "paisa.db"
     private const val MAX_SAFE_PAISE = 9007199254740991L
     private const val CONFIRM_CREDENTIAL_REQUEST = 7101
   }

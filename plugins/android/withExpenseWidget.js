@@ -454,18 +454,6 @@ function withExpenseWidget(config) {
 
       fs.mkdirSync(smsRoot, { recursive: true });
 
-      const databaseRoot = path.join(mainRoot, "java", packagePath, "database");
-      fs.mkdirSync(databaseRoot, { recursive: true });
-      const sqliteBusyRetrySource = fs.readFileSync(
-        path.join(sourceRoot, "database", "SqliteBusyRetry.kt"),
-        "utf8",
-      );
-      fs.writeFileSync(
-        path.join(databaseRoot, "SqliteBusyRetry.kt"),
-        sqliteBusyRetrySource.replaceAll("__PACKAGE__", packageName),
-        "utf8",
-      );
-
       for (const [folder, filename] of [
         ["bridge", "PendingSmsChange.kt"],
         ["parser", "BankSmsParser.kt"],

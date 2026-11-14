@@ -10,13 +10,12 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
 import android.util.Log
 import android.net.Uri
 import android.os.Build
 import android.provider.Telephony
-import __PACKAGE__.database.withSqliteBusyRetry
+import net.zetetic.database.sqlcipher.SQLiteDatabase
 import __PACKAGE__.sms.bridge.PendingSmsChange
 import __PACKAGE__.sms.parser.BankSmsParser
 import __PACKAGE__.sms.parser.ParsedBankTransaction
@@ -27,6 +26,7 @@ import __PACKAGE__.sms.processing.DeferredSmsQueue
 import __PACKAGE__.sms.processing.DeferredSmsReplayResult
 import __PACKAGE__.sms.processing.DeferredSmsTransaction
 import __PACKAGE__.sms.processing.maskSmsReferenceId
+import __PACKAGE__.database.PaisaDatabaseManager
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -114,11 +114,10 @@ class BankSmsReceiver : BroadcastReceiver() {
         }
         stage("permission", true)
 
-        val dbFile = expoSqliteDatabaseFile(context.filesDir, DATABASE_NAME)
         val enabled =
                 SmsDatabaseReadiness.isSmsDetectionEnabled(
                         context,
-                        readSmsDetectionSetting(dbFile),
+                        readSmsDetectionSetting(context),
                 )
         if (!enabled) {
           stage("settings_enabled", false, "detection_disabled")
@@ -212,45 +211,32 @@ class BankSmsReceiver : BroadcastReceiver() {
           parsed: ParsedBankTransaction,
           matchText: String = parsed.merchant.orEmpty(),
   ): SmsProcessingResult {
-    val dbFile = expoSqliteDatabaseFile(context.filesDir, DATABASE_NAME)
-    if (!isDatabaseReady(context, dbFile)) {
+    val manager = PaisaDatabaseManager.get(context)
+    if (!isDatabaseReady(context, manager)) {
       return SmsProcessingResult(SmsProcessingDisposition.NOT_READY)
     }
 
-    val writeDb =
-            try {
-              SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READWRITE)
-            } catch (error: SQLiteException) {
-              return SmsProcessingResult(
-                      SmsProcessingDisposition.FAILED,
-                      sqliteFailureCode(error),
-              )
-            }
     var pendingSmsId = UUID.randomUUID().toString()
     var insertedRowId = -1L
     var duplicate = false
-    var transactionOpen = false
     var disposition = SmsProcessingDisposition.FAILED
     var failureReason = "database_error"
 
     try {
-      configureSmsDatabase(writeDb)
       val transactionCompleted =
-              withSqliteBusyRetry(canRetry = { !transactionOpen }) {
+              manager.withExclusiveTransaction { writeDb ->
+                configureSmsDatabase(writeDb)
                 insertedRowId = -1L
                 duplicate = false
-                writeDb.beginTransactionNonExclusive()
-                transactionOpen = true
-                try {
                   if (context.checkSelfPermission(Manifest.permission.RECEIVE_SMS) !=
                                   PackageManager.PERMISSION_GRANTED
                   ) {
                     disposition = SmsProcessingDisposition.PERMISSION_DENIED
-                    return@withSqliteBusyRetry false
+                    return@withExclusiveTransaction false
                   }
                   if (!SmsDatabaseReadiness.isReady(context, writeDb)) {
                     disposition = SmsProcessingDisposition.NOT_READY
-                    return@withSqliteBusyRetry false
+                    return@withExclusiveTransaction false
                   }
                   val stillEnabled =
                           SmsDatabaseReadiness.isSmsDetectionEnabled(
@@ -259,7 +245,7 @@ class BankSmsReceiver : BroadcastReceiver() {
                           )
                   if (!stillEnabled) {
                     disposition = SmsProcessingDisposition.DISABLED
-                    return@withSqliteBusyRetry false
+                    return@withExclusiveTransaction false
                   }
 
                   val accountId =
@@ -320,18 +306,13 @@ class BankSmsReceiver : BroadcastReceiver() {
                     if (!duplicate) {
                       disposition = SmsProcessingDisposition.FAILED
                       failureReason = "database_conflict"
-                      return@withSqliteBusyRetry false
+                      return@withExclusiveTransaction false
                     }
                   }
-                  writeDb.setTransactionSuccessful()
                   disposition =
                           if (duplicate) SmsProcessingDisposition.DUPLICATE
                           else SmsProcessingDisposition.INSERTED
                   true
-                } finally {
-                  writeDb.endTransaction()
-                  transactionOpen = false
-                }
               }
       if (!transactionCompleted) {
         return SmsProcessingResult(disposition, failureReason)
@@ -343,7 +324,7 @@ class BankSmsReceiver : BroadcastReceiver() {
                 "database_conflict",
         )
       }
-      if (!hasCommittedPendingEntry(dbFile, pendingSmsId, parsed.fingerprint)) {
+      if (!hasCommittedPendingEntry(context, pendingSmsId, parsed.fingerprint)) {
         return SmsProcessingResult(
                 SmsProcessingDisposition.FAILED,
                 "pending_row_not_found",
@@ -362,22 +343,14 @@ class BankSmsReceiver : BroadcastReceiver() {
       return SmsProcessingResult(SmsProcessingDisposition.INSERTED)
     } catch (error: SQLiteException) {
       return SmsProcessingResult(SmsProcessingDisposition.FAILED, sqliteFailureCode(error))
-    } finally {
-      writeDb.close()
     }
   }
 
-  private fun readSmsDetectionSetting(dbFile: File): Boolean? {
-    if (!dbFile.exists()) return null
-    return try {
-      SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
-        configureSmsDatabase(db)
-        readSmsDetectionSetting(db)
-      }
-    } catch (_: SQLiteException) {
-      null
-    }
-  }
+  private fun readSmsDetectionSetting(context: Context): Boolean? =
+          PaisaDatabaseManager.get(context).withDatabase { db ->
+            configureSmsDatabase(db)
+            readSmsDetectionSetting(db)
+          }
 
   private fun readSmsDetectionSetting(db: SQLiteDatabase): Boolean =
           db.rawQuery(
@@ -386,10 +359,9 @@ class BankSmsReceiver : BroadcastReceiver() {
                   )
                   .use { cursor -> cursor.moveToFirst() && cursor.getString(0) == "1" }
 
-  private fun isDatabaseReady(context: Context, dbFile: File): Boolean {
-    if (!dbFile.exists()) return false
+  private fun isDatabaseReady(context: Context, manager: PaisaDatabaseManager): Boolean {
     return try {
-      SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+      manager.withDatabase { db ->
         configureSmsDatabase(db)
         SmsDatabaseReadiness.isReady(context, db)
       }
@@ -567,19 +539,18 @@ class BankSmsReceiver : BroadcastReceiver() {
   }
 
   private fun hasCommittedPendingEntry(
-          dbFile: File,
+          context: Context,
           pendingId: String,
           fingerprint: String
-  ): Boolean {
-    SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+  ): Boolean =
+          PaisaDatabaseManager.get(context).withDatabase { db ->
       configureSmsDatabase(db)
-      return db.rawQuery(
+      db.rawQuery(
                       "SELECT 1 FROM $PENDING_TABLE WHERE id = ? AND fingerprint = ? AND status = 'pending'",
                       arrayOf(pendingId, fingerprint),
               )
               .use { cursor -> cursor.moveToFirst() }
-    }
-  }
+          }
 
   private fun saveStatus(
           context: Context,
@@ -587,40 +558,25 @@ class BankSmsReceiver : BroadcastReceiver() {
           status: String,
           failureReason: String
   ) {
-    val dbFile = expoSqliteDatabaseFile(context.filesDir, DATABASE_NAME)
-    if (!dbFile.exists()) {
-      return
-    }
-    if (!isDatabaseReady(context, dbFile)) return
+    val manager = PaisaDatabaseManager.get(context)
+    if (!isDatabaseReady(context, manager)) return
     try {
-      SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+      manager.withExclusiveTransaction { db ->
         configureSmsDatabase(db)
-        var transactionOpen = false
-        withSqliteBusyRetry(canRetry = { !transactionOpen }) {
-          transactionOpen = false
-          db.beginTransactionNonExclusive()
-          transactionOpen = true
-          try {
-            if (!SmsDatabaseReadiness.isReady(context, db)) {
-              return@withSqliteBusyRetry
-            }
-            listOf(
-                            "sms_last_received_at" to receivedAt.toString(),
-                            "sms_last_processing_status" to status,
-                            "sms_last_failure_reason" to failureReason,
-                    )
-                    .forEach { (key, value) ->
-                      db.execSQL(
-                              "INSERT INTO app_settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                              arrayOf<Any?>(key, value),
-                      )
-                    }
-            db.setTransactionSuccessful()
-          } finally {
-            db.endTransaction()
-            transactionOpen = false
-          }
+        if (!SmsDatabaseReadiness.isReady(context, db)) {
+          return@withExclusiveTransaction
         }
+        listOf(
+                        "sms_last_received_at" to receivedAt.toString(),
+                        "sms_last_processing_status" to status,
+                        "sms_last_failure_reason" to failureReason,
+                )
+                .forEach { (key, value) ->
+                  db.execSQL(
+                          "INSERT INTO app_settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                          arrayOf<Any?>(key, value),
+                  )
+                }
       }
     } catch (error: SQLiteException) {
       Log.w(TAG, "Could not save SMS processing status: ${sqliteFailureCode(error)}")
@@ -703,7 +659,6 @@ class BankSmsReceiver : BroadcastReceiver() {
 
   companion object {
     private const val TAG = "PaisaSmsReceiver"
-    private const val DATABASE_NAME = "paisa.db"
     private const val PENDING_TABLE = "pending_sms_transactions"
     private const val SMS_SETTING_KEY = "sms_detection_enabled"
     private const val CUSTOM_SMS_RULES_SETTING_KEY = "custom_sms_rules_enabled"
@@ -717,14 +672,13 @@ class BankSmsReceiver : BroadcastReceiver() {
         try {
           val receiver = BankSmsReceiver()
           val queue = SmsDatabaseReadiness.deferredQueue(appContext)
-          val dbFile = expoSqliteDatabaseFile(appContext.filesDir, DATABASE_NAME)
           val summary =
                   queue.replay { deferred ->
                     try {
                       val enabled =
                               SmsDatabaseReadiness.isSmsDetectionEnabled(
                                       appContext,
-                                      receiver.readSmsDetectionSetting(dbFile),
+                                      receiver.readSmsDetectionSetting(appContext),
                               )
                       if (!enabled) {
                         DeferredSmsReplayResult.KEEP

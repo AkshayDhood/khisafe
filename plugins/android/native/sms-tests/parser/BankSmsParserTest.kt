@@ -12,6 +12,103 @@ import org.junit.Test
 
 class BankSmsParserTest {
   @Test
+  fun parsesCompletedUpiCreditCardPurchases() {
+    val examples =
+            listOf(
+                    Triple(
+                            "A transaction of Rs. 45.00 was made using your HDFC Bank Sample Credit Card at shop.example9 pty via UPI 1234567 on 03/11/26 at 20:15. Not you? Block your Card: https://bank.example/block or SMS BLOCKPCC 4321 to 8888888888",
+                            "shop.example9 pty",
+                            "1234567",
+                    ),
+                    Triple(
+                            "A transaction of Rs. 218.95 was made using your HDFC Bank Sample Credit Card at pizzashoponline ptybl via UPI 123456789012 on 22/09/26 at 21:21. Not you? Block your Card: https://bank.example/block",
+                            "pizzashoponline ptybl",
+                            "123456789012",
+                    ),
+            )
+    examples.forEachIndexed { index, (body, merchant, reference) ->
+      val result = BankSmsParser.parse("VM-HDFCBK", body, fixtureTime())
+      assertNotNull(result)
+      result!!
+      assertEquals("expense", result.type)
+      assertEquals(if (index == 0) 4_500L else 21_895L, result.amountPaise)
+      assertEquals(if (index == 0) "2026-11-03" else "2026-09-22", result.localDate)
+      assertEquals(if (index == 0) "20:15:00" else "21:21:00", result.localTime)
+      assertEquals("credit_card", result.paymentMethod)
+      assertEquals(merchant, result.merchant)
+      assertEquals(reference, result.referenceId)
+      assertNull(result.maskedAccount)
+    }
+  }
+
+  @Test
+  fun parsesMaskedAccountDebitFollowedByRecipientCredit() {
+    val result =
+            BankSmsParser.parse(
+                    "VM-ICICIB",
+                    "ICICI Bank Acct XX456 debited for Rs 680.00 on 21-Oct-26; SAMPLE PERSON credited. UPI:123456789012. Call 88888888 for dispute. SMS BLOCK 456 to 8888888888.",
+                    fixtureTime(),
+            )
+    assertNotNull(result)
+    result!!
+    assertEquals("expense", result.type)
+    assertEquals(68_000L, result.amountPaise)
+    assertEquals("2026-10-21", result.localDate)
+    assertEquals("XXXX456", result.maskedAccount)
+    assertEquals("123456789012", result.referenceId)
+    assertEquals("upi", result.paymentMethod)
+    assertEquals(
+            "income",
+            BankSmsParser.parse(
+                            "VM-ICICIB",
+                            "Bank Acct XX456 credited for Rs 680.00; SAMPLE PERSON debited.",
+                            fixtureTime(),
+                    )
+                    ?.type,
+    )
+  }
+
+  @Test
+  fun doesNotTreatNumericUpiAddressesAsReferences() {
+    val result =
+            BankSmsParser.parse(
+                    "VM-ICICIB",
+                    "Rs 25 debited from A/c XX123 via UPI 1234567@bank.",
+                    fixtureTime(),
+            )
+    assertNotNull(result)
+    assertNull(result!!.referenceId)
+  }
+
+  @Test
+  fun retainsExistingFingerprintsWhenExtractingNumericUpiReferences() {
+    val result =
+            BankSmsParser.parse(
+                    "VM-ICICIB",
+                    "Rs 25 debited from A/c XX123 via UPI 1234567.",
+                    fixtureTime(),
+            )
+    assertEquals("1234567", result?.referenceId)
+    assertEquals(
+            "sms-2f829bd35c926f5f4550e4bf41b22c77c5039696a72114e211108e19feeb48f8",
+            result?.fingerprint,
+    )
+  }
+
+  @Test
+  fun rejectsAmbiguousAndIncompleteVariantsOfNewFormats() {
+    val rejected =
+            listOf(
+                    "A transaction of Rs. 45.00 will be made using your HDFC Bank Sample Credit Card via UPI 1234567.",
+                    "A transaction of Rs. 45.00 was made using your HDFC Bank Sample Credit Card but was reversed.",
+                    "A transaction of Rs. 45.00 was made using your HDFC Bank Sample Credit Card but failed.",
+                    "A transaction of Rs. 45.00 was made using someone else's credit card.",
+                    "Bank Acct XX123 debited and Acct XX456 credited for Rs 25.",
+            )
+    rejected.forEach { assertNull(it, BankSmsParser.parse("VM-HDFCBK", it, fixtureTime())) }
+  }
+
+  @Test
   fun parsesIndianCurrencyAndDebitsWithMaskedAccountAndReference() {
     val result =
             BankSmsParser.parse(
