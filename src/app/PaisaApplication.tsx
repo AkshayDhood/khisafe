@@ -127,7 +127,7 @@ import {
   validateRepaymentForm,
   validateTransactionForm,
 } from '../features/transactions/validation/formValidation';
-import type { Choice, FormField, FormRequest } from '../shared/types/appTypes';
+import type { FormField, FormRequest } from '../shared/types/appTypes';
 import { usePaisaSnapshot } from '../features/home/hooks/usePaisaSnapshot';
 import { useBiometricLock } from '../core/security/hooks/useBiometricLock';
 import { iconForCategory, labelForType } from '../shared/presentation';
@@ -150,37 +150,7 @@ import HomeScreen from '../features/home/screens/HomeScreen';
 import InvestmentsScreen from '../features/investments/screens/InvestmentsScreen';
 import ReportsScreen from '../features/reports/screens/ReportsScreen';
 import SettingsScreen from '../features/settings/screens/SettingsScreen';
-
-const PAYMENT_OPTIONS: Choice[] = [
-  { label: 'Cash', value: 'cash' },
-  { label: 'UPI', value: 'upi' },
-  { label: 'Debit card', value: 'debit_card' },
-  { label: 'Credit card', value: 'credit_card' },
-  { label: 'Bank transfer', value: 'bank_transfer' },
-  { label: 'Other', value: 'other' },
-];
-
-const ACCOUNT_OPTIONS: Choice[] = [
-  { label: 'Cash', value: 'cash' },
-  { label: 'Bank', value: 'bank' },
-  { label: 'Savings', value: 'savings' },
-  { label: 'Credit card', value: 'credit_card' },
-];
-
-const TRANSACTION_OPTIONS: Choice[] = [
-  { label: 'Expense', value: 'expense' },
-  { label: 'Income', value: 'income' },
-  { label: 'Transfer', value: 'transfer' },
-  { label: 'Card payment', value: 'credit_card_payment' },
-  { label: 'Refund', value: 'refund' },
-];
-const SMS_TRANSACTION_OPTIONS: Choice[] = [
-  { label: 'Expense', value: 'expense' },
-  { label: 'Income', value: 'income' },
-  { label: 'Transfer', value: 'transfer' },
-  { label: 'Card payment', value: 'credit_card_payment' },
-  { label: 'Refund', value: 'refund' },
-];
+import { PAYMENT_OPTIONS, ACCOUNT_OPTIONS, TRANSACTION_OPTIONS } from '../shared/utils/constants';
 
 export default function App({ widgetAddScreen = false }: { widgetAddScreen?: boolean }) {
   const systemScheme = useColorScheme();
@@ -1039,7 +1009,7 @@ export default function App({ widgetAddScreen = false }: { widgetAddScreen?: boo
               (category) => category.kind === 'expense' && !category.isArchived,
             )?.id);
     const fields: FormField[] = [
-      { key: 'type', label: 'Transaction type', options: SMS_TRANSACTION_OPTIONS },
+      { key: 'type', label: 'Transaction type', options: TRANSACTION_OPTIONS },
       { key: 'amount', label: 'Amount (₹)', placeholder: '0.00', keyboardType: 'numeric' },
       {
         key: 'categoryId',
