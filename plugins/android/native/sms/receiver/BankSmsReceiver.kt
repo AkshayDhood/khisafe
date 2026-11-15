@@ -11,7 +11,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.database.sqlite.SQLiteException
-import android.util.Log
 import android.net.Uri
 import android.os.Build
 import android.provider.Telephony
@@ -156,7 +155,6 @@ class BankSmsReceiver : BroadcastReceiver() {
                 try {
                   processParsedSms(context, parsed, body)
                 } catch (error: RuntimeException) {
-                  Log.e(TAG, "SMS transaction processing failed", error)
                   if (deferParsedSms(context, receivedAt, parsed)) {
                     stage("database_deferred", true)
                   } else {
@@ -195,7 +193,6 @@ class BankSmsReceiver : BroadcastReceiver() {
         try {
           saveStatus(context, receivedAt, lastStatus, failureReason)
         } catch (error: RuntimeException) {
-          Log.w(TAG, "Could not save SMS processing status", error)
         }
         try {
           pendingResult.finish()
@@ -337,7 +334,6 @@ class BankSmsReceiver : BroadcastReceiver() {
                         .putExtra(PendingSmsChange.EXTRA_PENDING_ID, pendingSmsId),
         )
       } catch (error: RuntimeException) {
-        Log.w(TAG, "Could not broadcast SMS transaction change", error)
       }
       notifyTransactionReady(context, insertedRowId.toInt(), pendingSmsId)
       return SmsProcessingResult(SmsProcessingDisposition.INSERTED)
@@ -383,16 +379,13 @@ class BankSmsReceiver : BroadcastReceiver() {
               DeferredSmsEnqueueResult.ENQUEUED -> true
               DeferredSmsEnqueueResult.DUPLICATE -> true
               DeferredSmsEnqueueResult.QUEUE_FULL -> {
-                  Log.w(TAG, "Deferred SMS queue is full; transaction was not queued")
                   false
               }
               DeferredSmsEnqueueResult.FAILED -> {
-                  Log.e(TAG, "Could not persist deferred SMS transaction")
                   false
               }
           }
       } catch (error: RuntimeException) {
-          Log.e(TAG, "Could not persist deferred SMS transaction", error)
           false
       }
   }
@@ -579,7 +572,6 @@ class BankSmsReceiver : BroadcastReceiver() {
                 }
       }
     } catch (error: SQLiteException) {
-      Log.w(TAG, "Could not save SMS processing status: ${sqliteFailureCode(error)}")
     }
   }
 
@@ -708,27 +700,19 @@ class BankSmsReceiver : BroadcastReceiver() {
                           SmsProcessingDisposition.PERMISSION_DENIED ->
                                   DeferredSmsReplayResult.KEEP
                           SmsProcessingDisposition.FAILED -> {
-                            Log.w(
-                                    TAG,
-                                    "Deferred SMS replay failed: ${result.failureReason}",
-                            )
                             DeferredSmsReplayResult.KEEP
                           }
                         }
                       }
                     } catch (error: RuntimeException) {
-                      Log.e(TAG, "Deferred SMS replay item failed", error)
                       DeferredSmsReplayResult.KEEP
                     }
                   }
           if (summary.removeFailures > 0) {
-            Log.w(TAG, "Could not remove ${summary.removeFailures} processed deferred SMS records")
           }
           if (summary.retained > 0) {
-            Log.w(TAG, "${summary.retained} deferred SMS records remain pending")
           }
         } catch (error: RuntimeException) {
-          Log.e(TAG, "Deferred SMS replay failed", error)
         }
       }
     }

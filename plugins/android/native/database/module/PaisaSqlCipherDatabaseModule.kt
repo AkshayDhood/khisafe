@@ -2,7 +2,6 @@ package __PACKAGE__.database.module
 
 import android.database.sqlite.SQLiteDatabaseLockedException
 import android.database.sqlite.SQLiteException
-import android.util.Log
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -172,7 +171,6 @@ class PaisaSqlCipherDatabaseModule(context: ReactApplicationContext) :
         try {
           promise.resolve(map(value))
         } catch (_: RuntimeException) {
-          Log.e(MODULE_NAME, "Database result conversion failed operation=$operation")
           promise.reject("DATABASE_BRIDGE_FAILED", "The database result could not be returned.")
         }
       }
@@ -183,11 +181,6 @@ class PaisaSqlCipherDatabaseModule(context: ReactApplicationContext) :
     val causes = generateSequence(failure) { it.cause }.toList()
     val databaseError = causes.filterIsInstance<PaisaDatabaseException>().firstOrNull()
     if (databaseError != null) {
-      Log.e(
-              MODULE_NAME,
-              "Database operation failed operation=$operation code=${databaseError.code}" +
-                      " cause=${causes.last().javaClass.simpleName}",
-      )
       promise.reject(databaseError.code, databaseError.message)
       return
     }
@@ -205,10 +198,6 @@ class PaisaSqlCipherDatabaseModule(context: ReactApplicationContext) :
       return
     }
     val code = if (error is SQLiteException) "DATABASE_SQL_FAILED" else "DATABASE_OPERATION_FAILED"
-    Log.e(
-            MODULE_NAME,
-            "Database operation failed operation=$operation code=$code cause=${error.javaClass.simpleName}",
-    )
     promise.reject(code, "The database operation failed.")
   }
 
