@@ -73,18 +73,18 @@ class DeferredSmsQueueTest {
 
   @Test
   fun confirmedDuplicatesAreRemovedAndReadinessRequiresExactSchemaVersion() {
-    val persistence = InMemoryDeferredSmsPersistence()
-    val queue = DeferredSmsQueue(persistence)
-    queue.enqueue(deferredSms(1_000L, "fingerprint-duplicate"))
-
-    val summary = queue.replay { DeferredSmsReplayResult.DUPLICATE }
-
-    assertEquals(1, summary.duplicates)
-    assertTrue(queue.entries().isEmpty())
-    assertTrue(SmsDatabaseReadiness.isSchemaVersionReady(6, 6, 6))
-    assertFalse(SmsDatabaseReadiness.isSchemaVersionReady(6, 5, 5))
-    assertFalse(SmsDatabaseReadiness.isSchemaVersionReady(6, 6, 5))
-    assertFalse(SmsDatabaseReadiness.isSchemaVersionReady(6, 6, null))
+      val persistence = InMemoryDeferredSmsPersistence()
+      val queue = DeferredSmsQueue(persistence)
+      queue.enqueue(deferredSms(1_000L, "fingerprint-duplicate"))
+  
+      val summary = queue.replay { DeferredSmsReplayResult.DUPLICATE }
+  
+      assertEquals(1, summary.duplicates)
+      assertTrue(queue.entries().isEmpty())
+      assertTrue(SmsDatabaseReadiness.isSchemaVersionReady(7, 7, 7))
+      assertFalse(SmsDatabaseReadiness.isSchemaVersionReady(7, 6, 6))
+      assertFalse(SmsDatabaseReadiness.isSchemaVersionReady(7, 7, 6))
+      assertFalse(SmsDatabaseReadiness.isSchemaVersionReady(7, 7, null))
   }
 
   @Test

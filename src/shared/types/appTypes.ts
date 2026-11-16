@@ -2,10 +2,15 @@ import type {
   Account,
   Category,
   FixedDeposit,
+  InvestmentActivity,
+  InvestmentModuleType,
   LedgerTransaction,
   Loan,
   LoanRepayment,
   MonthlyBudget,
+  RecurringDeposit,
+  RecurringDepositPending,
+  RecurringDepositTransaction,
   RecurringTransaction,
   ThemeMode,
 } from './domain';
@@ -17,6 +22,11 @@ export type PaisaSnapshot = {
   transactions: LedgerTransaction[];
   loans: Loan[];
   fixedDeposits: FixedDeposit[];
+  recurringDeposits: RecurringDeposit[];
+  rdTransactions: RecurringDepositTransaction[];
+  rdPending: RecurringDepositPending[];
+  investmentModules: InvestmentModuleType[];
+  investmentActivities: InvestmentActivity[];
   repayments: LoanRepayment[];
   budgets: MonthlyBudget[];
   overallMonthlyBudgetPaise: number | null;
@@ -29,8 +39,8 @@ export type PaisaSnapshot = {
   smsLastReceivedAt: string | null;
   smsLastProcessingStatus: string | null;
   smsLastFailureReason: string | null;
-  loanDueNotificationsEnabled: boolean;
-  loanDueReminderTime: string;
+  notificationsEnabled: boolean;
+  notificationTime: string;
   pendingSmsTransactions: PendingSmsTransaction[];
 };
 

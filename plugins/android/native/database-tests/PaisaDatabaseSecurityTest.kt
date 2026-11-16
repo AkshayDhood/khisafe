@@ -259,11 +259,11 @@ class PaisaDatabaseSecurityTest {
       plaintext.execSQL("CREATE TABLE accounts (id TEXT PRIMARY KEY, balance INTEGER NOT NULL)")
       plaintext.execSQL("CREATE INDEX idx_accounts_balance ON accounts(balance)")
       plaintext.execSQL("INSERT INTO accounts(id, balance) VALUES('existing', 91325)")
-      plaintext.version = 6
+      plaintext.version = 7
     }
 
     manager.withDatabase { encrypted ->
-      assertEquals(6, encrypted.version)
+      assertEquals(7, encrypted.version)
       assertEquals("ok", pragma(encrypted, "PRAGMA integrity_check"))
       encrypted.rawQuery("SELECT balance FROM accounts WHERE id = 'existing'", null).use {
         assertTrue(it.moveToFirst())

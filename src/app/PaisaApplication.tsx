@@ -38,8 +38,8 @@ import {
   setLoanSettled,
   LoanDeletionValidationError,
   settleLoan,
-  setLoanDueNotificationsEnabled,
-  setLoanDueReminderTime,
+  setNotificationsEnabled,
+  setNotificationTime,
   setSmsDetectionEnabled,
   deletePendingSmsTransaction,
   saveMonthlyBudget,
@@ -50,6 +50,17 @@ import {
   updateTransaction,
   updateFixedDeposit,
   reinvestFixedDeposit,
+  addInvestmentModule,
+  createRecurringDeposit,
+  updateRecurringDeposit,
+  deleteRecurringDeposit,
+  closeRecurringDeposit,
+  setRecurringDepositNotificationsEnabled,
+  addRecurringDepositInstalment,
+  acceptRecurringDepositPending,
+  updateRecurringDepositPending,
+  skipRecurringDepositPending,
+  deleteRecurringDepositTransaction,
 } from '../core/database/repositories';
 import type { DbClient } from '../core/database/connection/adapter';
 import { getDatabase as openDatabase } from '../core/database/connection/expoClient';
@@ -104,9 +115,11 @@ import type {
   DateRange,
   FixedDepositInput,
   FixedDepositForeclosureInput,
+  InvestmentActivity,
   LedgerTransaction,
   Loan,
   PaymentMethod,
+  RecurringDepositInstalmentInput,
   RecurringFrequency,
   RecurringTransaction,
   TransactionType,
@@ -118,7 +131,7 @@ import type {
 } from '../core/database/repositories/smsReview';
 import { createBackup, parseAndValidateBackup, restoreBackup } from '../services/backup/backup';
 import { saveExport } from '../services/export/saveExport';
-import { requestLoanDueNotificationPermission } from '../core/notifications/loanDueNotifications';
+import { requestNotificationPermission } from '../core/notifications/loanDueNotifications';
 import { requireNotFutureTransactionDate, ValidationError } from '../shared/utils/validation';
 import {
   transactionFormOptionsFromFields,
@@ -148,6 +161,9 @@ import SectionHeading from '../shared/components/SectionHeading/SectionHeading';
 import TabButton from '../shared/components/TabButton/TabButton';
 import HomeScreen from '../features/home/screens/HomeScreen';
 import InvestmentsScreen from '../features/investments/screens/InvestmentsScreen';
+import RdPendingScreen from '../features/investments/screens/RdPendingScreen';
+import InvestmentActivityScreen from '../features/investments/screens/InvestmentActivityScreen';
+import { makeInvestmentStyles } from '../features/investments/utils/investmentStyles';
 import ReportsScreen from '../features/reports/screens/ReportsScreen';
 import SettingsScreen from '../features/settings/screens/SettingsScreen';
 import { PAYMENT_OPTIONS, ACCOUNT_OPTIONS, TRANSACTION_OPTIONS } from '../shared/utils/constants';
@@ -162,10 +178,12 @@ export default function App({ widgetAddScreen = false }: { widgetAddScreen?: boo
     id: pendingSmsId,
     filter: transactionRouteFilter,
     date: transactionRouteDate,
+    open: investmentOpen,
   } = useLocalSearchParams<{
     id?: string | string[];
     filter?: string | string[];
     date?: string | string[];
+    open?: string | string[];
   }>();
   const currentDate = toLocalDateString();
   const initialTransactionFilters = getInitialTransactionFilters(
@@ -222,8 +240,15 @@ export default function App({ widgetAddScreen = false }: { widgetAddScreen?: boo
   const [processingSmsIds, setProcessingSmsIds] = useState<ReadonlySet<string>>(() => new Set());
   const [showFullBalance, setShowFullBalance] = useState(false);
   const processingSmsIdsRef = useRef(new Set<string>());
-  const { showTransactions, showSmsReview, showRecurringReminders, isWidgetAddRoute, tab } =
-    getAppRouteState(pathname);
+  const {
+    showTransactions,
+    showSmsReview,
+    showRecurringReminders,
+    showRdPending,
+    showInvestmentActivity,
+    isWidgetAddRoute,
+    tab,
+  } = getAppRouteState(pathname);
 
   useApplicationNotifications(snapshot, setError);
 
@@ -231,6 +256,7 @@ export default function App({ widgetAddScreen = false }: { widgetAddScreen?: boo
     snapshot?.themeMode === 'dark' || (snapshot?.themeMode === 'system' && systemScheme === 'dark');
   const colors = isDark ? DARK : LIGHT;
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  const investmentFeatureStyles = useMemo(() => makeInvestmentStyles(colors), [colors]);
 
   const openForm = useCallback(
     (
@@ -331,20 +357,20 @@ export default function App({ widgetAddScreen = false }: { widgetAddScreen?: boo
     }
   };
 
-  const toggleLoanDueNotifications = async (enabled: boolean) => {
+  const toggleNotifications = async (enabled: boolean) => {
     if (!enabled) {
-      await dbAction((db) => setLoanDueNotificationsEnabled(db, false));
+      await dbAction((db) => setNotificationsEnabled(db, false));
       return;
     }
     try {
-      if (!(await requestLoanDueNotificationPermission())) {
+      if (!(await requestNotificationPermission())) {
         Alert.alert(
           'Notifications unavailable',
-          'Allow notifications in device settings to receive loan due reminders.',
+          'Allow notifications in device settings to receive reminders.',
         );
         return;
       }
-      await dbAction((db) => setLoanDueNotificationsEnabled(db, true));
+      await dbAction((db) => setNotificationsEnabled(db, true));
     } catch (cause) {
       Alert.alert(
         'Notifications unavailable',
@@ -353,17 +379,17 @@ export default function App({ widgetAddScreen = false }: { widgetAddScreen?: boo
     }
   };
 
-  const editLoanDueReminderTime = () => {
+  const editNotificationTime = () => {
     if (!snapshot) return;
     openForm(
-      'Loan reminder time',
+      'Notification time',
       [{ key: 'time', label: 'Daily time (24-hour HH:mm)', placeholder: '09:00' }],
       async (values) => {
-        await setLoanDueReminderTime(await openDatabase(), values.time?.trim() ?? '');
+        await setNotificationTime(await openDatabase(), values.time?.trim() ?? '');
       },
       {
         submitLabel: 'Save time',
-        initialValues: { time: snapshot.loanDueReminderTime },
+        initialValues: { time: snapshot.notificationTime },
       },
     );
   };
@@ -565,7 +591,7 @@ export default function App({ widgetAddScreen = false }: { widgetAddScreen?: boo
 
   const navigateToTransactionPreset = (preset: 'today-spending' | 'credit-card-dues') => {
     const params = homeTransactionRouteParams(preset, currentDate);
-    router.push({ pathname: '/transactions', params });
+    router.replace({ pathname: '/transactions', params });
   };
   const currentMonth = yearMonthOf(currentDate);
   const monthRange: DateRange = { start: startOfMonth(currentDate), end: endOfMonth(currentDate) };
@@ -1432,7 +1458,7 @@ export default function App({ widgetAddScreen = false }: { widgetAddScreen?: boo
       ],
       async (values) => {
         const db = await openDatabase();
-        if (!(await requestLoanDueNotificationPermission())) {
+        if (!(await requestNotificationPermission())) {
           throw new Error('Allow notifications to set a recurring reminder');
         }
         await createRecurring(db, {
@@ -1996,8 +2022,109 @@ export default function App({ widgetAddScreen = false }: { widgetAddScreen?: boo
     );
   };
 
+  const rdActions = {
+    onAcceptPending: async (id: string) => {
+      await acceptRecurringDepositPending(await openDatabase(), id);
+      await refresh();
+    },
+    onEditPending: async (id: string, input: RecurringDepositInstalmentInput) => {
+      await updateRecurringDepositPending(await openDatabase(), id, input);
+      await refresh();
+    },
+    onSkipPending: async (id: string) => {
+      await skipRecurringDepositPending(await openDatabase(), id);
+      await refresh();
+    },
+  };
+
+  const renderRdPending = () => {
+    if (!snapshot) return null;
+    const rdId = Array.isArray(pendingSmsId) ? pendingSmsId[0] : pendingSmsId;
+    return (
+      <RdPendingScreen
+        pending={
+          rdId ? snapshot.rdPending.filter((item) => item.rdId === rdId) : snapshot.rdPending
+        }
+        deposits={snapshot.recurringDeposits}
+        hideAmounts={snapshot.hideAmounts}
+        colors={colors}
+        styles={styles}
+        featureStyles={investmentFeatureStyles}
+        onAccept={rdActions.onAcceptPending}
+        onEdit={rdActions.onEditPending}
+        onSkip={rdActions.onSkipPending}
+      />
+    );
+  };
+
+  const openInvestment = (activity: InvestmentActivity) =>
+    router.replace({
+      pathname: '/investments',
+      params: { open: `${activity.module}:${activity.investmentId}` },
+    });
+
+  const renderInvestmentActivity = () => {
+    if (!snapshot) return null;
+    return (
+      <InvestmentActivityScreen
+        activities={snapshot.investmentActivities}
+        hideAmounts={snapshot.hideAmounts}
+        colors={colors}
+        styles={styles}
+        featureStyles={investmentFeatureStyles}
+        onSelect={openInvestment}
+      />
+    );
+  };
+
   const renderInvestments = () => (
     <InvestmentsScreen
+      key={Array.isArray(investmentOpen) ? investmentOpen[0] : (investmentOpen ?? 'home')}
+      openTarget={Array.isArray(investmentOpen) ? investmentOpen[0] : investmentOpen}
+      modules={snapshot.investmentModules}
+      activities={snapshot.investmentActivities}
+      recurringDeposits={snapshot.recurringDeposits}
+      rdTransactions={snapshot.rdTransactions}
+      rdPending={snapshot.rdPending}
+      globalNotificationsEnabled={snapshot.notificationsEnabled}
+      onAddModule={async (module) => {
+        await addInvestmentModule(await openDatabase(), module);
+        await refresh();
+      }}
+      onSeeAllActivity={() => router.replace('/investment-activity')}
+      onSelectActivity={openInvestment}
+      onCreateRd={async (input) => {
+        await createRecurringDeposit(await openDatabase(), input);
+        await refresh();
+      }}
+      onUpdateRd={async (id, input) => {
+        await updateRecurringDeposit(await openDatabase(), id, input);
+        await refresh();
+      }}
+      onDeleteRd={async (id) => {
+        await deleteRecurringDeposit(await openDatabase(), id);
+        await refresh();
+      }}
+      onCloseRd={async (id) => {
+        await closeRecurringDeposit(await openDatabase(), id);
+        await refresh();
+      }}
+      onAddInstalment={async (id, input) => {
+        await addRecurringDepositInstalment(await openDatabase(), id, input);
+        await refresh();
+      }}
+      onToggleNotifications={async (id, enabled) => {
+        await setRecurringDepositNotificationsEnabled(await openDatabase(), id, enabled);
+        await refresh();
+      }}
+      onDeleteTransaction={async (id) => {
+        await deleteRecurringDepositTransaction(await openDatabase(), id);
+        await refresh();
+      }}
+      onSeeAllPending={(rdId) =>
+        router.push(rdId ? { pathname: '/rd-pending', params: { id: rdId } } : '/rd-pending')
+      }
+      {...rdActions}
       deposits={snapshot.fixedDeposits}
       hideAmounts={snapshot.hideAmounts}
       colors={colors}
@@ -2055,7 +2182,10 @@ export default function App({ widgetAddScreen = false }: { widgetAddScreen?: boo
             {snapshot.recurring.map((item, index) => (
               <View
                 key={item.id}
-                style={{ ...styles.reminderRow, borderTopWidth: index === 0 ? 0 : 1 }}
+                style={{
+                  ...styles.reminderRow,
+                  borderTopWidth: index === 0 ? 0 : styles.reminderRow.borderTopWidth,
+                }}
               >
                 <Pressable
                   style={styles.transactionDescription}
@@ -2122,6 +2252,10 @@ export default function App({ widgetAddScreen = false }: { widgetAddScreen?: boo
       <View style={styles.screen}>
         {showRecurringReminders ? (
           renderRecurringReminders()
+        ) : showRdPending ? (
+          renderRdPending()
+        ) : showInvestmentActivity ? (
+          renderInvestmentActivity()
         ) : showSmsReview ? (
           renderSmsReview()
         ) : showTransactions ? (
@@ -2289,10 +2423,10 @@ export default function App({ widgetAddScreen = false }: { widgetAddScreen?: boo
                 navigateToTransactionPreset={navigateToTransactionPreset}
                 confirmRecurring={confirmRecurring}
                 addBudget={addBudget}
-                onOpenTransactions={() => router.push('/transactions')}
-                onOpenSettings={() => router.push('/settings')}
-                onOpenSmsReview={() => router.push('/sms-review')}
-                onManageRecurring={() => router.push('/recurring-reminders')}
+                onOpenTransactions={() => router.replace('/transactions')}
+                onOpenSettings={() => router.replace('/settings')}
+                onOpenSmsReview={() => router.replace('/sms-review')}
+                onManageRecurring={() => router.replace('/recurring-reminders')}
                 renderTransactionList={renderTransactionList}
               />
             ) : tab === 'reports' ? (
@@ -2328,8 +2462,8 @@ export default function App({ widgetAddScreen = false }: { widgetAddScreen?: boo
                 smsPermissionGranted={smsPermissionGranted}
                 dbAction={dbAction}
                 toggleSmsDetection={toggleSmsDetection}
-                toggleLoanDueNotifications={toggleLoanDueNotifications}
-                editLoanDueReminderTime={editLoanDueReminderTime}
+                toggleNotifications={toggleNotifications}
+                editNotificationTime={editNotificationTime}
                 addBudget={addBudget}
                 addAccount={addAccount}
                 editAccount={editAccount}
@@ -2350,46 +2484,50 @@ export default function App({ widgetAddScreen = false }: { widgetAddScreen?: boo
           </View>
         )}
       </View>
-      {!showTransactions && !showSmsReview && !showRecurringReminders && (
-        <View style={styles.bottomBar}>
-          <TabButton
-            label="Home"
-            icon="home-variant-outline"
-            selected={tab === 'home'}
-            onPress={() => router.replace('/')}
-            styles={styles}
-          />
-          <TabButton
-            label="Reports"
-            icon="chart-donut"
-            selected={tab === 'reports'}
-            onPress={() => router.replace('/reports')}
-            styles={styles}
-          />
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Add transaction"
-            style={styles.addButton}
-            onPress={() => startTransactionForm()}
-          >
-            <MaterialCommunityIcons name="plus" size={27} color="#FFFFFF" />
-          </Pressable>
-          <TabButton
-            label="Loans"
-            icon="swap-horizontal"
-            selected={tab === 'loans'}
-            onPress={() => router.replace('/loans')}
-            styles={styles}
-          />
-          <TabButton
-            label="Investments"
-            icon="chart-line"
-            selected={tab === 'investments'}
-            onPress={() => router.replace('/investments')}
-            styles={styles}
-          />
-        </View>
-      )}
+      {!showTransactions &&
+        !showSmsReview &&
+        !showRecurringReminders &&
+        !showRdPending &&
+        !showInvestmentActivity && (
+          <View style={styles.bottomBar}>
+            <TabButton
+              label="Home"
+              icon="home-variant-outline"
+              selected={tab === 'home'}
+              onPress={() => router.replace('/')}
+              styles={styles}
+            />
+            <TabButton
+              label="Reports"
+              icon="chart-donut"
+              selected={tab === 'reports'}
+              onPress={() => router.replace('/reports')}
+              styles={styles}
+            />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Add transaction"
+              style={styles.addButton}
+              onPress={() => startTransactionForm()}
+            >
+              <MaterialCommunityIcons name="plus" size={27} color="#FFFFFF" />
+            </Pressable>
+            <TabButton
+              label="Loans"
+              icon="swap-horizontal"
+              selected={tab === 'loans'}
+              onPress={() => router.replace('/loans')}
+              styles={styles}
+            />
+            <TabButton
+              label="Investments"
+              icon="chart-line"
+              selected={tab === 'investments'}
+              onPress={() => router.replace('/investments')}
+              styles={styles}
+            />
+          </View>
+        )}
       {form && (
         <FormSheet
           key={form.key}

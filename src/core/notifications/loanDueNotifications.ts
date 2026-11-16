@@ -2,7 +2,11 @@ import * as Notifications from 'expo-notifications';
 import { AndroidImportance } from 'expo-notifications';
 import { Platform } from 'react-native';
 import { toLocalDateString } from '../../shared/utils/dates';
-import { buildReminderWindowSchedules } from '../../features/loans/services/loanDueReminders';
+import {
+  buildReminderWindowSchedules,
+  type ReminderWindowSchedule,
+} from '../../features/loans/services/loanDueReminders';
+import type { RecurringDepositReminder } from '../../features/investments/services/recurringDeposits';
 import type { Loan, LoanRepayment, RecurringTransaction } from '../../shared/types/domain';
 import type { DbClient } from '../database/connection/adapter';
 
@@ -12,7 +16,12 @@ const WINDOW_SETTING_PREFIX = 'reminder_window_notified_';
 const TYPE_SETTING_PREFIX = 'reminder_notification_notified_';
 let syncQueue: Promise<void> = Promise.resolve();
 
-export async function requestLoanDueNotificationPermission(): Promise<boolean> {
+function planReminderIds(plan: ReminderWindowSchedule): string {
+  const base = `${plan.loanIds.join(',')}|${plan.recurringIds.join(',')}`;
+  return plan.rdIds.length ? `${base}|${plan.rdIds.join(',')}` : base;
+}
+
+export async function requestNotificationPermission(): Promise<boolean> {
   if (Platform.OS === 'android') {
     await Notifications.setNotificationChannelAsync(CHANNEL_ID, {
       name: 'Loan due reminders',
@@ -34,9 +43,19 @@ export function syncLoanDueNotifications(
   categoryNames: Map<string, string>,
   enabled: boolean,
   time: string,
+  rdReminders: RecurringDepositReminder[] = [],
 ): Promise<void> {
   const operation = syncQueue.then(() =>
-    syncLoanDueNotificationsNow(db, loans, repayments, recurring, categoryNames, enabled, time),
+    syncLoanDueNotificationsNow(
+      db,
+      loans,
+      repayments,
+      recurring,
+      categoryNames,
+      enabled,
+      time,
+      rdReminders,
+    ),
   );
   syncQueue = operation.catch(() => undefined);
   return operation;
@@ -50,6 +69,7 @@ async function syncLoanDueNotificationsNow(
   categoryNames: Map<string, string>,
   enabled: boolean,
   time: string,
+  rdReminders: RecurringDepositReminder[],
 ): Promise<void> {
   const scheduled = await Notifications.getAllScheduledNotificationsAsync();
   const existing = scheduled.filter(
@@ -73,7 +93,7 @@ async function syncLoanDueNotificationsNow(
 
   const permission = await Notifications.getPermissionsAsync();
   if (permission.status !== 'granted') {
-    throw new Error('Allow notifications in device settings to receive loan due reminders');
+    throw new Error('Allow notifications in device settings to receive reminders');
   }
 
   if (Platform.OS === 'android') {
@@ -88,6 +108,7 @@ async function syncLoanDueNotificationsNow(
     repayments,
     recurring,
     categoryNames,
+    rdReminders,
     time,
     today: toLocalDateString(),
     now: new Date(),
@@ -106,7 +127,7 @@ async function syncLoanDueNotificationsNow(
       await Notifications.cancelScheduledNotificationAsync(notification.identifier);
       continue;
     }
-    const reminderIds = `${plan.loanIds.join(',')}|${plan.recurringIds.join(',')}`;
+    const reminderIds = planReminderIds(plan);
     if (data?.time !== time || data?.reminderIds !== reminderIds) {
       await Notifications.cancelScheduledNotificationAsync(notification.identifier);
       reschedulePlans.add(key);
@@ -138,16 +159,24 @@ async function syncLoanDueNotificationsNow(
                 ? `A ${loans.find((loan) => loan.id === plan.loanIds[0])?.direction === 'lent' ? 'given' : 'taken'} loan is due.`
                 : `${plan.loanIds.length} loans are due.`,
           }
-        : {
-            title: singleRecurring
-              ? recurring.find((item) => item.id === plan.recurringIds[0])?.type === 'expense'
-                ? 'Recurring expense reminder'
-                : 'Recurring income reminder'
-              : 'Recurring reminders',
-            body: singleRecurring
-              ? `${plan.recurringCategoryNames[0]} · Review and confirm to record it.`
-              : `${plan.recurringIds.length} recurring reminders are due.`,
-          };
+        : plan.type === 'rd_instalment'
+          ? {
+              title: 'RD instalment due',
+              body:
+                plan.rdIds.length === 1
+                  ? `Instalment for ${plan.rdBankNames[0] ?? 'your RD'} is due.`
+                  : `Instalments for ${plan.rdIds.length} recurring deposits are due.`,
+            }
+          : {
+              title: singleRecurring
+                ? recurring.find((item) => item.id === plan.recurringIds[0])?.type === 'expense'
+                  ? 'Recurring expense reminder'
+                  : 'Recurring income reminder'
+                : 'Recurring reminders',
+              body: singleRecurring
+                ? `${plan.recurringCategoryNames[0]} · Review and confirm to record it.`
+                : `${plan.recurringIds.length} recurring reminders are due.`,
+            };
 
     await Notifications.scheduleNotificationAsync({
       content: {
@@ -155,7 +184,10 @@ async function syncLoanDueNotificationsNow(
         data: {
           reminderType: plan.type,
           reminderWindowKey: plan.key,
-          reminderIds: `${plan.loanIds.join(',')}|${plan.recurringIds.join(',')}`,
+          reminderIds: planReminderIds(plan),
+          ...(plan.type === 'rd_instalment' && plan.rdIds.length === 1
+            ? { rdId: plan.rdIds[0] }
+            : {}),
           time,
         },
         ...(Platform.OS === 'android' ? { channelId: CHANNEL_ID } : {}),

@@ -10,8 +10,8 @@ const KEYS = {
   defaultIncomeAccountId: 'default_income_account_id',
   smsDetectionEnabled: 'sms_detection_enabled',
   customSmsRulesEnabled: 'custom_sms_rules_enabled',
-  loanDueNotificationsEnabled: 'loan_due_notifications_enabled',
-  loanDueReminderTime: 'loan_due_reminder_time',
+  notificationsEnabled: 'notifications_enabled',
+  notificationTime: 'notification_time',
 } as const;
 
 export async function getAppSettings(db: DbClient): Promise<AppSettings> {
@@ -28,8 +28,8 @@ export async function getAppSettings(db: DbClient): Promise<AppSettings> {
     smsLastReceivedAt: map.get('sms_last_received_at') ?? null,
     smsLastProcessingStatus: map.get('sms_last_processing_status') ?? null,
     smsLastFailureReason: map.get('sms_last_failure_reason') ?? null,
-    loanDueNotificationsEnabled: map.get(KEYS.loanDueNotificationsEnabled) === '1',
-    loanDueReminderTime: map.get(KEYS.loanDueReminderTime) ?? '09:00',
+    notificationsEnabled: map.get(KEYS.notificationsEnabled) === '1',
+    notificationTime: map.get(KEYS.notificationTime) ?? '09:00',
   };
 }
 
@@ -62,18 +62,15 @@ export async function setSmsDetectionEnabled(db: DbClient, enabled: boolean): Pr
   await updateNativeSmsDetectionEnabled(enabled);
 }
 
-export async function setLoanDueNotificationsEnabled(
-  db: DbClient,
-  enabled: boolean,
-): Promise<void> {
-  await setSetting(db, KEYS.loanDueNotificationsEnabled, enabled ? '1' : '0');
+export async function setNotificationsEnabled(db: DbClient, enabled: boolean): Promise<void> {
+  await setSetting(db, KEYS.notificationsEnabled, enabled ? '1' : '0');
 }
 
-export async function setLoanDueReminderTime(db: DbClient, time: string): Promise<void> {
+export async function setNotificationTime(db: DbClient, time: string): Promise<void> {
   if (!/^([01]\d|2[0-3]):([0-5]\d)$/.test(time)) {
     throw new Error('Enter a time in 24-hour HH:mm format');
   }
-  await setSetting(db, KEYS.loanDueReminderTime, time);
+  await setSetting(db, KEYS.notificationTime, time);
 }
 
 export async function setCustomSmsRulesEnabled(db: DbClient, enabled: boolean): Promise<void> {

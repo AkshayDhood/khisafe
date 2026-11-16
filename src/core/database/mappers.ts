@@ -4,12 +4,16 @@ import type {
   Category,
   CategoryKind,
   FixedDeposit,
+  InvestmentActivity,
   LedgerTransaction,
   Loan,
   LoanDirection,
   LoanRepayment,
   MonthlyBudget,
   PaymentMethod,
+  RecurringDeposit,
+  RecurringDepositPending,
+  RecurringDepositTransaction,
   RecurringFrequency,
   RecurringTransaction,
   TransactionType,
@@ -109,6 +113,54 @@ export type FixedDepositRow = {
   notes?: string | null;
   created_at: string;
   updated_at: string;
+};
+
+export type RecurringDepositRow = {
+  id: string;
+  bank_name: string;
+  instalment_paise: number;
+  instalment_frequency: RecurringDeposit['instalmentFrequency'];
+  interest_rate: number;
+  start_date: string;
+  tenure_years: number;
+  tenure_months: number;
+  tenure_days: number;
+  maturity_date: string;
+  compounding_frequency: RecurringDeposit['compoundingFrequency'];
+  notifications_enabled: number;
+  closure_date: string | null;
+  schedule_generated_through: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type RecurringDepositTransactionRow = {
+  id: string;
+  rd_id: string;
+  amount_paise: number;
+  local_date: string;
+  scheduled_date: string | null;
+  created_at: string;
+};
+
+export type RecurringDepositPendingRow = {
+  id: string;
+  rd_id: string;
+  scheduled_date: string;
+  amount_paise: number;
+  created_at: string;
+};
+
+export type InvestmentActivityRow = {
+  id: string;
+  module: InvestmentActivity['module'];
+  investment_id: string;
+  ref_id: string | null;
+  action: InvestmentActivity['action'];
+  title: string;
+  amount_paise: number | null;
+  activity_date: string;
+  created_at: string;
 };
 
 export type BudgetRow = {
@@ -243,6 +295,64 @@ export function mapFixedDeposit(row: FixedDepositRow): FixedDeposit {
     notes: row.notes ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+  };
+}
+
+export function mapRecurringDeposit(row: RecurringDepositRow): RecurringDeposit {
+  return {
+    id: row.id,
+    bankName: row.bank_name,
+    instalmentPaise: row.instalment_paise,
+    instalmentFrequency: row.instalment_frequency,
+    interestRate: row.interest_rate,
+    startDate: row.start_date,
+    tenure: { years: row.tenure_years, months: row.tenure_months, days: row.tenure_days },
+    maturityDate: row.maturity_date,
+    compoundingFrequency: row.compounding_frequency,
+    notificationsEnabled: Boolean(row.notifications_enabled),
+    closureDate: row.closure_date,
+    scheduleGeneratedThrough: row.schedule_generated_through,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function mapRecurringDepositTransaction(
+  row: RecurringDepositTransactionRow,
+): RecurringDepositTransaction {
+  return {
+    id: row.id,
+    rdId: row.rd_id,
+    amountPaise: row.amount_paise,
+    localDate: row.local_date,
+    scheduledDate: row.scheduled_date,
+    createdAt: row.created_at,
+  };
+}
+
+export function mapRecurringDepositPending(
+  row: RecurringDepositPendingRow,
+): RecurringDepositPending {
+  return {
+    id: row.id,
+    rdId: row.rd_id,
+    scheduledDate: row.scheduled_date,
+    amountPaise: row.amount_paise,
+    createdAt: row.created_at,
+  };
+}
+
+export function mapInvestmentActivity(row: InvestmentActivityRow): InvestmentActivity {
+  return {
+    id: row.id,
+    module: row.module,
+    investmentId: row.investment_id,
+    refId: row.ref_id,
+    action: row.action,
+    title: row.title,
+    amountPaise: row.amount_paise,
+    activityDate: row.activity_date,
+    createdAt: row.created_at,
   };
 }
 

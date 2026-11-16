@@ -2,6 +2,8 @@ import { useEffect } from 'react';
 
 import { getDatabase as openDatabase } from '../core/database/connection/expoClient';
 import { syncLoanDueNotifications } from '../core/notifications/loanDueNotifications';
+import { buildRecurringDepositReminders } from '../features/investments/services/recurringDeposits';
+import { toLocalDateString } from '../shared/utils/dates';
 import type { PaisaSnapshot } from '../shared/types/appTypes';
 
 export function useApplicationNotifications(
@@ -21,8 +23,14 @@ export function useApplicationNotifications(
           snapshot.repayments,
           snapshot.recurring,
           categoryNames,
-          snapshot.loanDueNotificationsEnabled,
-          snapshot.loanDueReminderTime,
+          snapshot.notificationsEnabled,
+          snapshot.notificationTime,
+          buildRecurringDepositReminders({
+            deposits: snapshot.recurringDeposits,
+            pending: snapshot.rdPending,
+            today: toLocalDateString(),
+            globalEnabled: snapshot.notificationsEnabled,
+          }),
         ),
       )
       .catch((cause: unknown) =>

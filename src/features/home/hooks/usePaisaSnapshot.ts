@@ -11,7 +11,13 @@ import {
   listAccounts,
   listBudgets,
   listCategories,
+  generateDueRecurringDepositPending,
   listFixedDeposits,
+  listInvestmentActivities,
+  listInvestmentModules,
+  listRecurringDepositPending,
+  listRecurringDeposits,
+  listRecurringDepositTransactions,
   listLoans,
   listPendingSmsTransactions,
   listRecurring,
@@ -38,6 +44,7 @@ export function usePaisaSnapshot() {
     try {
       const db = await openDatabase();
       const currentMonth = yearMonthOf(toLocalDateString());
+      await generateDueRecurringDepositPending(db, toLocalDateString());
       const [
         accounts,
         categories,
@@ -50,6 +57,11 @@ export function usePaisaSnapshot() {
         recurring,
         settings,
         pendingSmsTransactions,
+        recurringDeposits,
+        rdTransactions,
+        rdPending,
+        investmentModules,
+        investmentActivities,
       ] = await Promise.all([
         listAccounts(db),
         listCategories(db),
@@ -62,6 +74,11 @@ export function usePaisaSnapshot() {
         listRecurring(db),
         getAppSettings(db),
         listPendingSmsTransactions(db),
+        listRecurringDeposits(db),
+        listRecurringDepositTransactions(db),
+        listRecurringDepositPending(db),
+        listInvestmentModules(db),
+        listInvestmentActivities(db),
       ]);
       const permissionGranted =
         Platform.OS === 'android' &&
@@ -85,9 +102,14 @@ export function usePaisaSnapshot() {
         smsLastReceivedAt: settings.smsLastReceivedAt ?? null,
         smsLastProcessingStatus: settings.smsLastProcessingStatus ?? null,
         smsLastFailureReason: settings.smsLastFailureReason ?? null,
-        loanDueNotificationsEnabled: settings.loanDueNotificationsEnabled,
-        loanDueReminderTime: settings.loanDueReminderTime,
+        notificationsEnabled: settings.notificationsEnabled,
+        notificationTime: settings.notificationTime,
         pendingSmsTransactions,
+        recurringDeposits,
+        rdTransactions,
+        rdPending,
+        investmentModules,
+        investmentActivities,
       };
       cachedSnapshot = nextSnapshot;
       setSnapshot(nextSnapshot);

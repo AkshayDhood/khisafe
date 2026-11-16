@@ -1,370 +1,264 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
-import { formatDisplayDate, toLocalDateString } from '../../../shared/utils/dates';
-import {
-  calculateFixedDeposit,
-  calculateMaturityDate,
-  summarizeFixedDeposits,
-} from '../services/fixedDeposits';
-import { formatPaise } from '../../../shared/utils/format';
-import type {
-  FixedDeposit,
-  FixedDepositForeclosureInput,
-  FixedDepositInput,
-} from '../../../shared/types/domain';
+import { useMemo, useState, type ComponentProps } from 'react';
+import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import Button from '../../../shared/components/Button/Button';
 import Card from '../../../shared/components/Card/Card';
 import SectionHeading from '../../../shared/components/SectionHeading/SectionHeading';
-import type { Palette } from '../../../shared/theme/makeStyles';
-import { makeStyles } from '../../../shared/theme/makeStyles';
-import FixedDepositDetails from '../components/FixedDepositDetails';
-import FixedDepositForeclosureForm from '../components/FixedDepositForeclosureForm';
-import FixedDepositForm from '../components/FixedDepositForm';
-import InvestmentStatusTag from '../components/InvestmentStatusTag';
+import type {
+  InvestmentActivity,
+  InvestmentModuleType,
+  RecurringDeposit,
+  RecurringDepositPending,
+  RecurringDepositTransaction,
+} from '../../../shared/types/domain';
+import { toLocalDateString } from '../../../shared/utils/dates';
+import { formatPaise } from '../../../shared/utils/format';
+import InvestmentActivityRow from '../components/InvestmentActivityRow';
+import { summarizeFixedDeposits } from '../services/fixedDeposits';
+import {
+  combineInvestmentSummaries,
+  summarizeRecurringDeposits,
+} from '../services/recurringDeposits';
 import { makeInvestmentStyles } from '../utils/investmentStyles';
+import FixedDepositScreen from './FixedDepositScreen';
+import RecurringDepositScreen from './RecurringDepositScreen';
 
-type Props = {
-  deposits: FixedDeposit[];
-  hideAmounts: boolean;
-  colors: Palette;
-  styles: ReturnType<typeof makeStyles>;
-  onCreate: (input: FixedDepositInput) => Promise<void>;
-  onUpdate: (id: string, input: FixedDepositInput) => Promise<void>;
-  onDelete: (id: string) => Promise<void>;
-  onCloseEarly: (id: string, input: FixedDepositForeclosureInput) => Promise<void>;
-  onReinvest: (id: string, input: FixedDepositInput) => Promise<void>;
+type FdProps = Omit<ComponentProps<typeof FixedDepositScreen>, 'onBack' | 'initialSelectedId'>;
+type RdProps = Omit<
+  ComponentProps<typeof RecurringDepositScreen>,
+  | 'onBack'
+  | 'initialSelectedId'
+  | 'deposits'
+  | 'transactions'
+  | 'pending'
+  | 'onCreate'
+  | 'onUpdate'
+  | 'onDelete'
+  | 'onClose'
+> & {
+  onCreateRd: ComponentProps<typeof RecurringDepositScreen>['onCreate'];
+  onUpdateRd: ComponentProps<typeof RecurringDepositScreen>['onUpdate'];
+  onDeleteRd: ComponentProps<typeof RecurringDepositScreen>['onDelete'];
+  onCloseRd: ComponentProps<typeof RecurringDepositScreen>['onClose'];
 };
 
-export default function InvestmentsScreen({
-  deposits,
-  hideAmounts,
-  colors,
-  styles,
-  onCreate,
-  onUpdate,
-  onDelete,
-  onCloseEarly,
-  onReinvest,
-}: Props) {
+type Props = FdProps &
+  RdProps & {
+    recurringDeposits: RecurringDeposit[];
+    rdTransactions: RecurringDepositTransaction[];
+    rdPending: RecurringDepositPending[];
+    modules: InvestmentModuleType[];
+    activities: InvestmentActivity[];
+    openTarget?: string | null;
+    onAddModule: (module: InvestmentModuleType) => Promise<void>;
+    onSeeAllActivity: () => void;
+    onSelectActivity: (activity: InvestmentActivity) => void;
+  };
+
+const MODULES: {
+  type: InvestmentModuleType;
+  title: string;
+  icon: 'bank-outline' | 'calendar-sync-outline';
+}[] = [
+  { type: 'fd', title: 'Fixed Deposits', icon: 'bank-outline' },
+  { type: 'rd', title: 'Recurring Deposits', icon: 'calendar-sync-outline' },
+];
+
+export default function InvestmentsScreen(props: Props) {
+  const { deposits, recurringDeposits, rdTransactions, rdPending, hideAmounts, colors, styles } =
+    props;
   const featureStyles = useMemo(() => makeInvestmentStyles(colors), [colors]);
   const today = toLocalDateString();
-  const summary = summarizeFixedDeposits(deposits, today);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [formVisible, setFormVisible] = useState(false);
-  const [formDeposit, setFormDeposit] = useState<FixedDeposit | null>(null);
-  const [formInitialInput, setFormInitialInput] = useState<FixedDepositInput | null>(null);
-  const [reinvestmentSource, setReinvestmentSource] = useState<FixedDeposit | null>(null);
-  const [reinvestmentProceeds, setReinvestmentProceeds] = useState<number | null>(null);
-  const [foreclosureVisible, setForeclosureVisible] = useState(false);
-  const selectedDeposit = deposits.find((deposit) => deposit.id === selectedId);
+  const [target, setTarget] = useState<string | null>(props.openTarget ?? null);
+  const [typeModal, setTypeModal] = useState(false);
+  const [view, selectedId] = (target ?? '').split(':');
+  const back = () => setTarget(null);
 
-  const openNewForm = () => {
-    setFormDeposit(null);
-    setFormInitialInput(null);
-    setReinvestmentSource(null);
-    setReinvestmentProceeds(null);
-    setFormVisible(true);
-  };
-  const openEditForm = (deposit: FixedDeposit) => {
-    setFormDeposit(deposit);
-    setFormInitialInput(null);
-    setReinvestmentSource(null);
-    setReinvestmentProceeds(null);
-    setFormVisible(true);
-  };
-  const openReinvestmentForm = (deposit: FixedDeposit) => {
-    const calculation = calculateFixedDeposit(deposit, today);
-    if (calculation.status !== 'matured') return;
-    const initialInput: FixedDepositInput = {
-      bankName: deposit.bankName,
-      principalPaise: calculation.expectedMaturityAmountPaise,
-      interestRate: deposit.interestRate,
-      startDate: deposit.maturityDate,
-      tenure: { ...deposit.tenure },
-      maturityDate: calculateMaturityDate(deposit.maturityDate, deposit.tenure),
-      payoutType: deposit.payoutType,
-      compoundingFrequency: deposit.compoundingFrequency,
-      notes: deposit.notes ?? null,
-    };
-    setFormDeposit(null);
-    setFormInitialInput(initialInput);
-    setReinvestmentSource(deposit);
-    setReinvestmentProceeds(calculation.expectedMaturityAmountPaise);
-    setFormVisible(true);
-  };
-  const closeForm = () => setFormVisible(false);
-
-  const deleteSelected = () => {
-    if (!selectedDeposit) return;
-    Alert.alert(
-      'Delete fixed deposit?',
-      `Delete the ${selectedDeposit.bankName} fixed deposit? This cannot be undone.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: () => {
-            void onDelete(selectedDeposit.id)
-              .then(() => setSelectedId(null))
-              .catch((cause: unknown) =>
-                Alert.alert(
-                  'Could not delete fixed deposit',
-                  cause instanceof Error ? cause.message : 'Please try again.',
-                ),
-              );
-          },
-        },
-      ],
-    );
-  };
-
-  if (selectedDeposit) {
-    const calculation = calculateFixedDeposit(selectedDeposit, today);
-    const relatedDeposit = selectedDeposit.reinvestedToId
-      ? deposits.find((deposit) => deposit.id === selectedDeposit.reinvestedToId)
-      : selectedDeposit.reinvestedFromId
-        ? deposits.find((deposit) => deposit.id === selectedDeposit.reinvestedFromId)
-        : undefined;
+  if (view === 'fd') {
+    return <FixedDepositScreen {...props} onBack={back} initialSelectedId={selectedId || null} />;
+  }
+  if (view === 'rd') {
     return (
-      <>
-        <FixedDepositDetails
-          deposit={selectedDeposit}
-          calculation={calculation}
-          hideAmounts={hideAmounts}
-          colors={colors}
-          styles={styles}
-          featureStyles={featureStyles}
-          onBack={() => setSelectedId(null)}
-          onEdit={() => openEditForm(selectedDeposit)}
-          onDelete={deleteSelected}
-          onCloseEarly={() => setForeclosureVisible(true)}
-          onReinvest={() => openReinvestmentForm(selectedDeposit)}
-          relatedDeposit={relatedDeposit}
-        />
-        {foreclosureVisible ? (
-          <FixedDepositForeclosureForm
-            visible={foreclosureVisible}
-            deposit={selectedDeposit}
-            maturityAmountPaise={calculation.expectedMaturityAmountPaise}
-            hideAmounts={hideAmounts}
-            colors={colors}
-            styles={styles}
-            featureStyles={featureStyles}
-            onClose={() => setForeclosureVisible(false)}
-            onConfirm={async (input) => {
-              await onCloseEarly(selectedDeposit.id, input);
-            }}
-          />
-        ) : null}
-        {formVisible ? (
-          <FixedDepositForm
-            key={formDeposit?.id ?? reinvestmentSource?.id ?? 'new'}
-            visible={formVisible}
-            deposit={formDeposit}
-            initialInput={formInitialInput}
-            isReinvestment={Boolean(reinvestmentSource)}
-            maturityProceedsPaise={reinvestmentProceeds}
-            hideAmounts={hideAmounts}
-            colors={colors}
-            styles={styles}
-            featureStyles={featureStyles}
-            onClose={closeForm}
-            onSave={async (input) => {
-              if (reinvestmentSource) await onReinvest(reinvestmentSource.id, input);
-              else if (formDeposit) await onUpdate(formDeposit.id, input);
-              else await onCreate(input);
-            }}
-          />
-        ) : null}
-      </>
+      <RecurringDepositScreen
+        {...props}
+        deposits={recurringDeposits}
+        transactions={rdTransactions}
+        pending={rdPending}
+        onCreate={props.onCreateRd}
+        onUpdate={props.onUpdateRd}
+        onDelete={props.onDeleteRd}
+        onClose={props.onCloseRd}
+        onBack={back}
+        initialSelectedId={selectedId || null}
+      />
     );
   }
+
+  const summary = combineInvestmentSummaries(
+    {
+      ...(() => {
+        const fd = summarizeFixedDeposits(deposits, today);
+        return {
+          portfolioValuePaise: fd.totalValuePaise,
+          investedPaise: fd.principalPaise,
+          interestPaise: fd.accumulatedInterestPaise,
+          activeCount: fd.activeCount,
+        };
+      })(),
+    },
+    summarizeRecurringDeposits(recurringDeposits, rdTransactions, today),
+  );
+  const added = MODULES.filter((item) => props.modules.includes(item.type));
+  const available = MODULES.filter((item) => !added.includes(item));
+  const moduleCount = (type: InvestmentModuleType) =>
+    type === 'fd' ? deposits.length : recurringDeposits.length;
+  const recent = props.activities.slice(0, 3);
+
+  const chooseModule = (type: InvestmentModuleType) => {
+    setTypeModal(false);
+    void props.onAddModule(type);
+  };
 
   return (
     <>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.header}>
           <View>
-            <Text style={styles.eyebrow}>YOUR MONEY, IN ONE PLACE</Text>
+            <Text style={styles.eyebrow}>WEALTH & GROWTH</Text>
             <Text style={styles.pageTitle}>Investments</Text>
           </View>
-          <Button label="＋ Add FD" small onPress={openNewForm} styles={styles} colors={colors} />
+          {available.length > 0 && added.length > 0 ? (
+            <Button
+              label="＋ Add"
+              small
+              onPress={() => setTypeModal(true)}
+              styles={styles}
+              colors={colors}
+            />
+          ) : null}
         </View>
 
         <View style={featureStyles.summaryCard}>
-          <Text style={featureStyles.summaryLabel}>Total investment value</Text>
+          <Text style={featureStyles.summaryLabel}>Portfolio value</Text>
           <Text style={featureStyles.summaryTotal}>
-            {formatPaise(summary.totalValuePaise, hideAmounts)}
+            {formatPaise(summary.portfolioValuePaise, hideAmounts)}
           </Text>
           <View style={featureStyles.summaryValues}>
             <View style={featureStyles.summaryColumn}>
-              <Text style={featureStyles.summarySubLabel}>Principal invested</Text>
+              <Text style={featureStyles.summarySubLabel}>Total invested</Text>
               <Text style={featureStyles.summarySubValue}>
-                {formatPaise(summary.principalPaise, hideAmounts)}
+                {formatPaise(summary.investedPaise, hideAmounts)}
               </Text>
             </View>
             <View style={[featureStyles.summaryColumn, featureStyles.summaryRight]}>
               <Text style={featureStyles.summarySubLabel}>Accumulated interest</Text>
               <Text style={featureStyles.summarySubValue}>
-                {formatPaise(summary.accumulatedInterestPaise, hideAmounts)}
+                {formatPaise(summary.interestPaise, hideAmounts)}
               </Text>
             </View>
           </View>
         </View>
 
-        <Card styles={styles}>
-          <SectionHeading title="Fixed Deposits" styles={styles} />
-          {deposits.length === 0 ? (
+        {added.length === 0 ? (
+          <Card styles={styles}>
             <View style={featureStyles.emptyState}>
               <View style={featureStyles.emptyIcon}>
-                <MaterialCommunityIcons name="bank-outline" size={27} color={colors.accent} />
+                <MaterialCommunityIcons name="chart-line" size={27} color={colors.accent} />
               </View>
-              <Text style={featureStyles.emptyTitle}>No fixed deposits added yet</Text>
+              <Text style={featureStyles.emptyTitle}>No investments added yet</Text>
               <Text style={featureStyles.emptyBody}>
                 Keep your deposits and estimated growth together in one place.
               </Text>
               <Button
-                label="Add Fixed Deposit"
-                onPress={openNewForm}
+                label="＋ Add Investment"
+                onPress={() => setTypeModal(true)}
                 styles={styles}
                 colors={colors}
               />
             </View>
-          ) : (
-            <View>
-              <Text style={featureStyles.activeCount}>{summary.activeCount} active</Text>
-              {deposits
-                .filter((deposit) => {
-                  const status = calculateFixedDeposit(deposit, today).status;
-                  return status === 'active' || status === 'upcoming';
-                })
-                .map((deposit) =>
-                  renderDepositCard(
-                    deposit,
-                    today,
-                    setSelectedId,
-                    hideAmounts,
-                    colors,
-                    styles,
-                    featureStyles,
-                  ),
-                )}
-            </View>
-          )}
-        </Card>
-        {deposits.some((deposit) => {
-          const status = calculateFixedDeposit(deposit, today).status;
-          return status === 'matured' || status === 'closed_early' || status === 'reinvested';
-        }) ? (
+          </Card>
+        ) : (
           <Card styles={styles}>
-            <SectionHeading title="Closed / Completed" styles={styles} />
-            {deposits
-              .filter((deposit) => {
-                const status = calculateFixedDeposit(deposit, today).status;
-                return status === 'matured' || status === 'closed_early' || status === 'reinvested';
-              })
-              .map((deposit) =>
-                renderDepositCard(
-                  deposit,
-                  today,
-                  setSelectedId,
-                  hideAmounts,
-                  colors,
-                  styles,
-                  featureStyles,
-                ),
-              )}
+            <SectionHeading title="Investment Breakdown" styles={styles} />
+            {added.map((item) => (
+              <Pressable
+                key={item.type}
+                accessibilityRole="button"
+                accessibilityLabel={`${item.title}. Tap for details.`}
+                style={featureStyles.depositCard}
+                onPress={() => setTarget(item.type)}
+              >
+                <View style={featureStyles.depositHeader}>
+                  <View style={featureStyles.bankIcon}>
+                    <MaterialCommunityIcons name={item.icon} size={24} color={colors.accent} />
+                  </View>
+                  <View style={featureStyles.depositName}>
+                    <Text style={styles.rowTitle}>{item.title}</Text>
+                    <Text style={styles.smallMuted}>{moduleCount(item.type)} added</Text>
+                  </View>
+                  <MaterialCommunityIcons name="chevron-right" size={22} color={colors.muted} />
+                </View>
+              </Pressable>
+            ))}
+          </Card>
+        )}
+
+        {recent.length > 0 ? (
+          <Card styles={styles}>
+            <SectionHeading
+              title="Recent Activity"
+              actionLabel={props.activities.length > recent.length ? 'See All' : undefined}
+              onAction={props.onSeeAllActivity}
+              styles={styles}
+            />
+            {recent.map((activity) => (
+              <InvestmentActivityRow
+                key={activity.id}
+                activity={activity}
+                hideAmounts={hideAmounts}
+                colors={colors}
+                styles={styles}
+                featureStyles={featureStyles}
+                onPress={props.onSelectActivity}
+              />
+            ))}
           </Card>
         ) : null}
       </ScrollView>
-      {formVisible ? (
-        <FixedDepositForm
-          key={formDeposit?.id ?? 'new'}
-          visible={formVisible}
-          deposit={formDeposit}
-          initialInput={formInitialInput}
-          isReinvestment={Boolean(reinvestmentSource)}
-          maturityProceedsPaise={reinvestmentProceeds}
-          hideAmounts={hideAmounts}
-          colors={colors}
-          styles={styles}
-          featureStyles={featureStyles}
-          onClose={closeForm}
-          onSave={async (input) => {
-            if (reinvestmentSource) await onReinvest(reinvestmentSource.id, input);
-            else if (formDeposit) await onUpdate(formDeposit.id, input);
-            else await onCreate(input);
-          }}
-        />
-      ) : null}
+      <Modal
+        visible={typeModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setTypeModal(false)}
+      >
+        <Pressable style={styles.modalBackdrop} onPress={() => setTypeModal(false)}>
+          <View style={styles.formSheet}>
+            <Text style={styles.modalTitle}>Add investment</Text>
+            {available.map((item) => (
+              <Pressable
+                key={item.type}
+                accessibilityRole="button"
+                style={featureStyles.depositCard}
+                onPress={() => chooseModule(item.type)}
+              >
+                <View style={featureStyles.depositHeader}>
+                  <View style={featureStyles.bankIcon}>
+                    <MaterialCommunityIcons name={item.icon} size={24} color={colors.accent} />
+                  </View>
+                  <Text style={[styles.rowTitle, featureStyles.depositName]}>{item.title}</Text>
+                </View>
+              </Pressable>
+            ))}
+            <Button
+              label="Cancel"
+              secondary
+              onPress={() => setTypeModal(false)}
+              styles={styles}
+              colors={colors}
+            />
+          </View>
+        </Pressable>
+      </Modal>
     </>
   );
-}
-
-function renderDepositCard(
-  deposit: FixedDeposit,
-  today: string,
-  selectDeposit: (id: string) => void,
-  hideAmounts: boolean,
-  colors: Palette,
-  styles: ReturnType<typeof makeStyles>,
-  featureStyles: ReturnType<typeof makeInvestmentStyles>,
-) {
-  const calculation = calculateFixedDeposit(deposit, today);
-  return (
-    <Pressable
-      key={deposit.id}
-      accessibilityRole="button"
-      accessibilityLabel={`${deposit.bankName} fixed deposit. ${calculation.status}. Tap for details.`}
-      style={featureStyles.depositCard}
-      onPress={() => selectDeposit(deposit.id)}
-    >
-      <View style={featureStyles.depositHeader}>
-        <View style={featureStyles.depositName}>
-          <Text numberOfLines={1} style={styles.rowTitle}>
-            {deposit.bankName}
-          </Text>
-          <Text style={styles.smallMuted}>
-            {formatDisplayDate(deposit.closureDate ?? deposit.maturityDate)}
-            {deposit.closureDate ? ' closed' : ' maturity'}
-          </Text>
-        </View>
-        <InvestmentStatusTag status={calculation.status} colors={colors} styles={featureStyles} />
-      </View>
-      <View style={featureStyles.depositValueRow}>
-        <View style={featureStyles.depositValueGroup}>
-          <Text style={featureStyles.depositMetricLabel}>
-            {calculation.status === 'closed_early' ? 'Closure amount' : 'Estimated value'}
-          </Text>
-          <Text style={featureStyles.depositValue}>
-            {formatPaise(calculation.currentValuePaise, hideAmounts)}
-          </Text>
-        </View>
-        <View style={featureStyles.depositValueGroupRight}>
-          <Text style={featureStyles.depositMetricLabel}>Interest accumulated</Text>
-          <Text style={featureStyles.interestValue}>
-            {formatPaise(calculation.accumulatedInterestPaise, hideAmounts)}
-          </Text>
-        </View>
-      </View>
-      <View style={featureStyles.depositFooter}>
-        <Text style={styles.smallMuted}>
-          Principal {formatPaise(deposit.principalPaise, hideAmounts)}
-        </Text>
-        <Text style={styles.smallMuted}>
-          {deposit.interestRate}% · {formatTenure(deposit)}
-        </Text>
-      </View>
-    </Pressable>
-  );
-}
-
-function formatTenure(deposit: FixedDeposit): string {
-  const parts: string[] = [];
-  if (deposit.tenure.years) parts.push(`${deposit.tenure.years} yr`);
-  if (deposit.tenure.months) parts.push(`${deposit.tenure.months} mo`);
-  if (deposit.tenure.days) parts.push(`${deposit.tenure.days} d`);
-  return parts.join(' ') || '—';
 }

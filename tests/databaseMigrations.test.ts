@@ -147,6 +147,45 @@ const EXPECTED_COLUMNS: Record<string, string[]> = {
     'retained_proceeds_paise',
     'notes',
   ],
+  investment_modules: ['module', 'created_at'],
+  recurring_deposits: [
+    'id',
+    'bank_name',
+    'instalment_paise',
+    'instalment_frequency',
+    'interest_rate',
+    'start_date',
+    'tenure_years',
+    'tenure_months',
+    'tenure_days',
+    'maturity_date',
+    'compounding_frequency',
+    'notifications_enabled',
+    'closure_date',
+    'schedule_generated_through',
+    'created_at',
+    'updated_at',
+  ],
+  recurring_deposit_transactions: [
+    'id',
+    'rd_id',
+    'amount_paise',
+    'local_date',
+    'scheduled_date',
+    'created_at',
+  ],
+  recurring_deposit_pending: ['id', 'rd_id', 'scheduled_date', 'amount_paise', 'created_at'],
+  investment_activities: [
+    'id',
+    'module',
+    'investment_id',
+    'ref_id',
+    'action',
+    'title',
+    'amount_paise',
+    'activity_date',
+    'created_at',
+  ],
 };
 
 const EXPECTED_INDEX_COLUMNS: Record<string, string[]> = {
@@ -168,6 +207,10 @@ const EXPECTED_INDEX_COLUMNS: Record<string, string[]> = {
   idx_budgets_month: ['year_month'],
   idx_recurring_due: ['is_active', 'next_due_date'],
   idx_fixed_deposits_maturity: ['maturity_date', 'created_at'],
+  idx_rd_transactions_rd: ['rd_id', 'local_date'],
+  idx_rd_pending_rd: ['rd_id', 'scheduled_date'],
+  idx_investment_activities_date: ['activity_date', 'created_at'],
+  idx_investment_activities_investment: ['investment_id'],
 };
 
 async function tableExists(db: DbClient, table: string): Promise<boolean> {
@@ -183,7 +226,7 @@ describe('consolidated SQLite migrations', () => {
     const db = await createSqlJsClient();
     await migrate(db);
 
-    expect(CURRENT_SCHEMA_VERSION).toBe(6);
+    expect(CURRENT_SCHEMA_VERSION).toBe(7);
     const tables = await db.all<{ name: string }>(
       "SELECT name FROM sqlite_master WHERE type = 'table'",
     );
@@ -243,7 +286,7 @@ describe('consolidated SQLite migrations', () => {
     }
   });
 
-  it('records migrations 1 through 6 and is idempotent on a second run', async () => {
+  it('records migrations 1 through 7 and is idempotent on a second run', async () => {
     const db = await createSqlJsClient();
     await migrate(db);
     const firstTables = await db.all<{ name: string }>(
@@ -264,6 +307,7 @@ describe('consolidated SQLite migrations', () => {
       { version: 4 },
       { version: 5 },
       { version: 6 },
+      { version: 7 },
     ]);
     expect(
       await db.all<{ name: string }>(
@@ -291,6 +335,7 @@ describe('consolidated SQLite migrations', () => {
       { version: 4 },
       { version: 5 },
       { version: 6 },
+      { version: 7 },
     ]);
     expect(await tableExists(db, 'fixed_deposits')).toBe(true);
   });
@@ -321,8 +366,8 @@ describe('consolidated SQLite migrations', () => {
     );
     const backup = await createBackup(db);
 
-    expect(CURRENT_SCHEMA_VERSION).toBe(6);
-    expect(readyVersions).toEqual([6]);
-    expect(backup.schemaVersion).toBe(6);
+    expect(CURRENT_SCHEMA_VERSION).toBe(7);
+    expect(readyVersions).toEqual([7]);
+    expect(backup.schemaVersion).toBe(7);
   });
 });

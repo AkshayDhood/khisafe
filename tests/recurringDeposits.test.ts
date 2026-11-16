@@ -1,0 +1,211 @@
+import { beforeEach, describe, expect, it } from '@jest/globals';
+import type { DbClient } from '../src/core/database/connection/adapter';
+import { migrate } from '../src/core/database/initialization/migrate';
+import { createFixedDeposit } from '../src/core/database/repositories/fixedDeposits';
+import {
+  listInvestmentActivities,
+  listInvestmentModules,
+} from '../src/core/database/repositories/investments';
+import {
+  acceptRecurringDepositPending,
+  addRecurringDepositInstalment,
+  closeRecurringDeposit,
+  createRecurringDeposit,
+  deleteRecurringDeposit,
+  deleteRecurringDepositTransaction,
+  generateDueRecurringDepositPending,
+  listRecurringDepositPending,
+  listRecurringDepositTransactions,
+  listRecurringDeposits,
+  skipRecurringDepositPending,
+  updateRecurringDeposit,
+  updateRecurringDepositPending,
+} from '../src/core/database/repositories/recurringDeposits';
+import { createSqlJsClient } from '../src/core/database/transactions/sqljs';
+import {
+  buildRecurringDepositReminders,
+  calculateRecurringDeposit,
+  listScheduledInstalmentDates,
+  summarizeRecurringDeposits,
+} from '../src/features/investments/services/recurringDeposits';
+import { getNotificationRoute } from '../src/navigation/notificationRouting';
+import { getAppRouteState } from '../src/navigation/routeState';
+import { createBackup, parseAndValidateBackup, restoreBackup } from '../src/services/backup/backup';
+import type { RecurringDepositInput } from '../src/shared/types/domain';
+
+const input: RecurringDepositInput = {
+  bankName: 'Test Bank',
+  instalmentPaise: 100_000,
+  instalmentFrequency: 'monthly',
+  interestRate: 6,
+  startDate: '2024-01-31',
+  tenure: { years: 1, months: 0, days: 0 },
+  maturityDate: '2025-01-31',
+  compoundingFrequency: 'quarterly',
+  notificationsEnabled: true,
+};
+
+describe('recurring deposit schedule and calculations', () => {
+  it('computes month-end schedules from the start date without drift', () => {
+    const dates = listScheduledInstalmentDates(input, '2024-04-30');
+    expect(dates).toEqual(['2024-01-31', '2024-02-29', '2024-03-31', '2024-04-30']);
+  });
+
+  it('never schedules on or after maturity', () => {
+    const dates = listScheduledInstalmentDates(input, '2030-01-01');
+    expect(dates).toHaveLength(12);
+    expect(dates[dates.length - 1] < input.maturityDate).toBe(true);
+  });
+
+  it('sums principal and accrues interest only for recorded instalments', () => {
+    const rd = { ...input, id: 'rd', createdAt: '', updatedAt: '' };
+    const txs = [
+      {
+        id: 't1',
+        rdId: 'rd',
+        amountPaise: 100_000,
+        localDate: '2024-01-31',
+        scheduledDate: null,
+        createdAt: '',
+      },
+      {
+        id: 't2',
+        rdId: 'rd',
+        amountPaise: 100_000,
+        localDate: '2024-02-29',
+        scheduledDate: null,
+        createdAt: '',
+      },
+    ];
+    const calc = calculateRecurringDeposit(rd, txs, '2024-06-30');
+    expect(calc.status).toBe('active');
+    expect(calc.principalPaise).toBe(200_000);
+    expect(calc.accumulatedInterestPaise).toBeGreaterThan(0);
+    expect(calc.portfolioValuePaise).toBe(200_000 + calc.accumulatedInterestPaise);
+    expect(
+      calculateRecurringDeposit({ ...rd, closureDate: '2024-03-01' }, txs, '2024-06-30').status,
+    ).toBe('closed');
+    expect(summarizeRecurringDeposits([rd], txs, '2024-06-30').investedPaise).toBe(200_000);
+  });
+
+  it('requires both the global setting and the per-RD toggle for reminders', () => {
+    const rd = { ...input, id: 'rd', createdAt: '', updatedAt: '' };
+    const build = (globalEnabled: boolean, notificationsEnabled: boolean) =>
+      buildRecurringDepositReminders({
+        deposits: [{ ...rd, notificationsEnabled }],
+        pending: [],
+        today: '2024-02-01',
+        globalEnabled,
+      });
+    expect(build(true, true)).toEqual([{ rdId: 'rd', bankName: 'Test Bank', date: '2024-02-29' }]);
+    expect(build(false, true)).toEqual([]);
+    expect(build(true, false)).toEqual([]);
+  });
+});
+
+describe('recurring deposit persistence', () => {
+  let db: DbClient;
+
+  beforeEach(async () => {
+    db = await createSqlJsClient();
+    await migrate(db);
+  });
+
+  it('adds manual premiums, validates them, and closes the RD', async () => {
+    const rd = await createRecurringDeposit(db, input);
+    await expect(
+      addRecurringDepositInstalment(
+        db,
+        rd.id,
+        { amountPaise: 0, localDate: '2024-02-01' },
+        '2024-03-01',
+      ),
+    ).rejects.toThrow();
+    await expect(
+      addRecurringDepositInstalment(
+        db,
+        rd.id,
+        { amountPaise: 1000, localDate: '2024-04-01' },
+        '2024-03-01',
+      ),
+    ).rejects.toThrow();
+    await addRecurringDepositInstalment(
+      db,
+      rd.id,
+      { amountPaise: 5000, localDate: '2024-02-10' },
+      '2024-03-01',
+    );
+    const closed = await closeRecurringDeposit(db, rd.id, '2024-02-20');
+    expect(closed.closureDate).toBe('2024-02-20');
+    expect(await listRecurringDepositTransactions(db)).toHaveLength(13);
+    await generateDueRecurringDepositPending(db, '2024-06-30');
+    expect(await listRecurringDepositPending(db)).toHaveLength(0);
+  });
+
+  it('resets the schedule when dates change and removes children on delete', async () => {
+    const rd = await createRecurringDeposit(db, input);
+    await generateDueRecurringDepositPending(db, '2024-02-29');
+    await updateRecurringDeposit(db, rd.id, { ...input, startDate: '2024-02-15' });
+    expect(await listRecurringDepositPending(db)).toHaveLength(0);
+
+    await deleteRecurringDeposit(db, rd.id);
+    expect(await listRecurringDeposits(db)).toHaveLength(0);
+    expect(await listInvestmentActivities(db)).toHaveLength(0);
+  });
+
+  it('tracks investment modules independently of each other', async () => {
+    expect(await listInvestmentModules(db)).toEqual([]);
+    await createRecurringDeposit(db, input);
+    expect(await listInvestmentModules(db)).toEqual(['rd']);
+    await createFixedDeposit(db, {
+      bankName: 'FD Bank',
+      principalPaise: 100_000,
+      interestRate: 7,
+      startDate: '2024-01-01',
+      tenure: { years: 1, months: 0, days: 0 },
+      maturityDate: '2025-01-01',
+      payoutType: 'cumulative',
+      compoundingFrequency: 'quarterly',
+    });
+    expect(await listInvestmentModules(db)).toEqual(['rd', 'fd']);
+  });
+
+  it('round-trips recurring deposit data through backups and maps legacy settings keys', async () => {
+    const rd = await createRecurringDeposit(db, input);
+    await addRecurringDepositInstalment(
+      db,
+      rd.id,
+      { amountPaise: 100_000, localDate: '2024-02-01' },
+      '2024-03-01',
+    );
+    const backup = await createBackup(db);
+    backup.data.app_settings = [
+      ...(backup.data.app_settings ?? []),
+      { key: 'loan_due_reminder_time', value: '07:15' },
+    ];
+
+    const restored = await createSqlJsClient();
+    await migrate(restored);
+    await restoreBackup(restored, parseAndValidateBackup(JSON.stringify(backup)));
+    expect(await listRecurringDeposits(restored)).toHaveLength(1);
+    expect(await listRecurringDepositTransactions(restored)).toHaveLength(13);
+    expect(await listInvestmentModules(restored)).toEqual(['rd']);
+    expect(
+      await restored.get('SELECT value FROM app_settings WHERE key = ?', ['notification_time']),
+    ).toEqual({ value: '07:15' });
+  });
+});
+
+describe('recurring deposit routing', () => {
+  it('routes RD notifications and exposes the new pages under the investments tab', () => {
+    expect(getNotificationRoute({ notificationType: 'rd_instalment' })).toBe('/rd-pending');
+    expect(getAppRouteState('/rd-pending')).toMatchObject({
+      showRdPending: true,
+      tab: 'investments',
+    });
+    expect(getAppRouteState('/investment-activity')).toMatchObject({
+      showInvestmentActivity: true,
+      tab: 'investments',
+    });
+  });
+});

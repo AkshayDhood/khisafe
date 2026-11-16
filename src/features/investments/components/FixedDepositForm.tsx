@@ -89,9 +89,7 @@ export default function FixedDepositForm({
   );
   const [compoundingFrequency, setCompoundingFrequency] =
     useState<FixedDepositCompoundingFrequency>(initial?.compoundingFrequency ?? 'quarterly');
-  const [maturityDate, setMaturityDate] = useState(
-    initial ? formatDisplayDate(initial.maturityDate) : '',
-  );
+  const [maturityDate] = useState(initial ? formatDisplayDate(initial.maturityDate) : '');
   const [maturityAdjusted, setMaturityAdjusted] = useState(() => {
     if (!initial) return false;
     try {
@@ -352,16 +350,14 @@ export default function FixedDepositForm({
                   />
                 </View>
                 <View>
-                  <Text style={featureStyles.formLabel}>Maturity date · estimated</Text>
+                  <Text style={featureStyles.formLabel}>Maturity date · calculated</Text>
                   <CalendarDateField
-                    value={maturityAdjusted ? maturityDate : calculatedMaturity}
-                    onChange={(value) => {
-                      setMaturityDate(value);
-                      setMaturityAdjusted(true);
-                    }}
+                    value={displayedMaturity}
+                    onChange={() => undefined}
                     label="Maturity date"
                     allowFuture
                     allowClear={false}
+                    disabled
                     colors={colors}
                     styles={styles}
                   />
@@ -433,7 +429,7 @@ export default function FixedDepositForm({
   );
 }
 
-function FormInput({
+export function FormInput({
   label,
   value,
   onChangeText,
@@ -485,6 +481,6 @@ function ReviewValue({
   );
 }
 
-function digitsOnly(value: string): string {
+export function digitsOnly(value: string): string {
   return value.replace(/[^\d]/g, '');
 }

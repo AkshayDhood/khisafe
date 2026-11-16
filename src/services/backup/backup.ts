@@ -33,8 +33,68 @@ export type BackupPayload = {
     monthly_budgets: BudgetRow[];
     recurring_transactions: RecurringRow[];
     fixed_deposits?: FixedDepositRow[];
+    investment_modules?: Record<string, unknown>[];
+    recurring_deposits?: Record<string, unknown>[];
+    recurring_deposit_transactions?: Record<string, unknown>[];
+    recurring_deposit_pending?: Record<string, unknown>[];
+    investment_activities?: Record<string, unknown>[];
     app_settings: { key: string; value: string }[];
   };
+};
+
+const INVESTMENT_TABLES = [
+  'investment_modules',
+  'recurring_deposits',
+  'recurring_deposit_transactions',
+  'recurring_deposit_pending',
+  'investment_activities',
+] as const;
+
+const INVESTMENT_COLUMNS: Record<(typeof INVESTMENT_TABLES)[number], string[]> = {
+  investment_modules: ['module', 'created_at'],
+  recurring_deposits: [
+    'id',
+    'bank_name',
+    'instalment_paise',
+    'instalment_frequency',
+    'interest_rate',
+    'start_date',
+    'tenure_years',
+    'tenure_months',
+    'tenure_days',
+    'maturity_date',
+    'compounding_frequency',
+    'notifications_enabled',
+    'closure_date',
+    'schedule_generated_through',
+    'created_at',
+    'updated_at',
+  ],
+  recurring_deposit_transactions: [
+    'id',
+    'rd_id',
+    'amount_paise',
+    'local_date',
+    'scheduled_date',
+    'created_at',
+  ],
+  recurring_deposit_pending: ['id', 'rd_id', 'scheduled_date', 'amount_paise', 'created_at'],
+  investment_activities: [
+    'id',
+    'module',
+    'investment_id',
+    'ref_id',
+    'action',
+    'title',
+    'amount_paise',
+    'activity_date',
+    'created_at',
+  ],
+};
+
+const LEGACY_SETTING_KEYS: Record<string, string> = {
+  loan_due_notifications_enabled: 'notifications_enabled',
+  loan_due_reminder_time: 'notification_time',
 };
 
 export async function createBackup(db: DbClient): Promise<BackupPayload> {
@@ -54,6 +114,11 @@ export async function createBackup(db: DbClient): Promise<BackupPayload> {
       monthly_budgets: await db.all<BudgetRow>('SELECT * FROM monthly_budgets'),
       recurring_transactions: await db.all<RecurringRow>('SELECT * FROM recurring_transactions'),
       fixed_deposits: await db.all<FixedDepositRow>('SELECT * FROM fixed_deposits'),
+      investment_modules: await db.all('SELECT * FROM investment_modules'),
+      recurring_deposits: await db.all('SELECT * FROM recurring_deposits'),
+      recurring_deposit_transactions: await db.all('SELECT * FROM recurring_deposit_transactions'),
+      recurring_deposit_pending: await db.all('SELECT * FROM recurring_deposit_pending'),
+      investment_activities: await db.all('SELECT * FROM investment_activities'),
       app_settings: Object.entries(settings).map(([key, value]) => ({ key, value })),
     },
   };
@@ -98,6 +163,12 @@ export function parseAndValidateBackup(raw: string): BackupPayload {
     throw new ValidationError('Backup contains invalid fixed deposits');
   }
   backup.data.fixed_deposits ??= [];
+  for (const key of INVESTMENT_TABLES) {
+    if (backup.data[key] !== undefined && !Array.isArray(backup.data[key])) {
+      throw new ValidationError(`Backup contains invalid ${key}`);
+    }
+    backup.data[key] ??= [];
+  }
   for (const account of backup.data.accounts) {
     if (!account.id || !account.name || !account.type) {
       throw new ValidationError('Backup contains an invalid account');
@@ -118,6 +189,11 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
   await db.withExclusiveTransaction(async (transactionDb) => {
     await transactionDb.run('DELETE FROM pending_sms_transactions');
     await transactionDb.run('DELETE FROM fixed_deposits');
+    await transactionDb.run('DELETE FROM recurring_deposit_pending');
+    await transactionDb.run('DELETE FROM recurring_deposit_transactions');
+    await transactionDb.run('DELETE FROM recurring_deposits');
+    await transactionDb.run('DELETE FROM investment_activities');
+    await transactionDb.run('DELETE FROM investment_modules');
     await transactionDb.run('DELETE FROM loan_repayments');
     await transactionDb.run('DELETE FROM recurring_transactions');
     await transactionDb.run('DELETE FROM monthly_budgets');
@@ -292,11 +368,35 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
         ],
       );
     }
+    for (const table of INVESTMENT_TABLES) {
+      const columns = INVESTMENT_COLUMNS[table];
+      for (const row of backup.data[table] ?? []) {
+        await transactionDb.run(
+          `INSERT INTO ${table} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
+          columns.map((column) => (row[column] ?? null) as string | number | null),
+        );
+      }
+    }
+    const restoredKeys = new Set<string>();
     for (const row of backup.data.app_settings) {
+      const key = LEGACY_SETTING_KEYS[row.key] ?? row.key;
+      if (restoredKeys.has(key)) continue;
+      restoredKeys.add(key);
       await transactionDb.run('INSERT INTO app_settings (key, value) VALUES (?, ?)', [
-        row.key,
+        key,
         row.value,
       ]);
+    }
+    if (!backup.data.investment_modules?.length && backup.data.fixed_deposits?.length) {
+      await transactionDb.run(
+        `INSERT OR IGNORE INTO investment_modules (module, created_at)
+         SELECT 'fd', MIN(created_at) FROM fixed_deposits`,
+      );
+      await transactionDb.run(
+        `INSERT INTO investment_activities (id, module, investment_id, ref_id, action, title, amount_paise, activity_date, created_at)
+         SELECT lower(hex(randomblob(16))), 'fd', id, NULL, 'created', bank_name, principal_paise, start_date, created_at
+         FROM fixed_deposits`,
+      );
     }
   });
   await clearDeferredSmsQueue();

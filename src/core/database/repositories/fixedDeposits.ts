@@ -13,6 +13,7 @@ import type {
 import type { DbClient } from '../connection/adapter';
 import { mapFixedDeposit, type FixedDepositRow } from '../mappers';
 import { notifyDataChanged } from '../initialization/notify';
+import { ensureInvestmentModule, logInvestmentActivity } from './investments';
 import { ValidationError } from '../../../shared/utils/validation';
 
 export async function listFixedDeposits(db: DbClient): Promise<FixedDeposit[]> {
@@ -41,7 +42,10 @@ export async function createFixedDeposit(
     createdAt: timestamp,
     updatedAt: timestamp,
   };
-  await insertFixedDeposit(db, deposit);
+  await db.withExclusiveTransaction(async (tx) => {
+    await insertFixedDeposit(tx, deposit);
+    await recordFdCreated(tx, deposit);
+  });
   await notifyDataChanged();
   return deposit;
 }
@@ -106,6 +110,10 @@ export async function deleteFixedDeposit(db: DbClient, id: string): Promise<void
       throw new ValidationError('Closed or reinvested fixed deposits must remain in your history.');
     }
     await transactionDb.run('DELETE FROM fixed_deposits WHERE id = ?', [id]);
+    await transactionDb.run(
+      'DELETE FROM investment_activities WHERE module = ? AND investment_id = ?',
+      ['fd', id],
+    );
   });
   await notifyDataChanged();
 }
@@ -151,6 +159,14 @@ export async function closeFixedDepositEarly(
     );
     const updated = await getFixedDeposit(transactionDb, id);
     if (!updated) throw new Error('Closed fixed deposit could not be retrieved.');
+    await logInvestmentActivity(transactionDb, {
+      module: 'fd',
+      investmentId: id,
+      action: 'closed',
+      title: updated.bankName,
+      amountPaise: updated.principalPaise,
+      activityDate: input.closureDate,
+    });
     return updated;
   });
   await notifyDataChanged();
@@ -194,6 +210,7 @@ export async function reinvestFixedDeposit(
       reinvestedFromId: existing.id,
     };
     await insertFixedDeposit(transactionDb, created);
+    await recordFdCreated(transactionDb, created);
     await transactionDb.run(
       `UPDATE fixed_deposits SET
         reinvested_to_id = ?, reinvested_amount_paise = ?, retained_proceeds_paise = ?,
@@ -211,6 +228,18 @@ export async function reinvestFixedDeposit(
   });
   await notifyDataChanged();
   return result;
+}
+
+async function recordFdCreated(db: DbClient, deposit: FixedDeposit): Promise<void> {
+  await ensureInvestmentModule(db, 'fd');
+  await logInvestmentActivity(db, {
+    module: 'fd',
+    investmentId: deposit.id,
+    action: 'created',
+    title: deposit.bankName,
+    amountPaise: deposit.principalPaise,
+    activityDate: deposit.startDate,
+  });
 }
 
 async function insertFixedDeposit(db: DbClient, deposit: FixedDeposit): Promise<void> {

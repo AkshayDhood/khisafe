@@ -165,6 +165,72 @@ export type FixedDeposit = FixedDepositInput & {
   retainedProceedsPaise?: number | null;
 };
 
+export const RECURRING_DEPOSIT_FREQUENCIES = [
+  'daily',
+  'weekly',
+  'monthly',
+  'quarterly',
+  'half_yearly',
+  'yearly',
+] as const;
+export type RecurringDepositFrequency = (typeof RECURRING_DEPOSIT_FREQUENCIES)[number];
+
+export type RecurringDepositStatus = 'upcoming' | 'active' | 'matured' | 'closed';
+
+export type RecurringDepositInput = {
+  bankName: string;
+  instalmentPaise: number;
+  instalmentFrequency: RecurringDepositFrequency;
+  interestRate: number;
+  startDate: string;
+  tenure: FixedDepositTenure;
+  maturityDate: string;
+  compoundingFrequency: FixedDepositCompoundingFrequency;
+  notificationsEnabled: boolean;
+};
+
+export type RecurringDeposit = RecurringDepositInput & {
+  id: string;
+  closureDate?: string | null;
+  scheduleGeneratedThrough?: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type RecurringDepositTransaction = {
+  id: string;
+  rdId: string;
+  amountPaise: number;
+  localDate: string;
+  scheduledDate: string | null;
+  createdAt: string;
+};
+
+export type RecurringDepositPending = {
+  id: string;
+  rdId: string;
+  scheduledDate: string;
+  amountPaise: number;
+  createdAt: string;
+};
+
+export type RecurringDepositInstalmentInput = { amountPaise: number; localDate: string };
+
+export type InvestmentModuleType = 'fd' | 'rd';
+export type InvestmentActivityAction = 'created' | 'instalment' | 'closed';
+
+export type InvestmentActivity = {
+  id: string;
+  module: InvestmentModuleType;
+  investmentId: string;
+  refId: string | null;
+  action: InvestmentActivityAction;
+  title: string;
+  amountPaise: number | null;
+  activityDate: string;
+  createdAt: string;
+};
+
 export type MonthlyBudget = {
   id: string;
   categoryId: string;
@@ -200,8 +266,8 @@ export type AppSettings = {
   smsLastReceivedAt?: string | null;
   smsLastProcessingStatus?: string | null;
   smsLastFailureReason?: string | null;
-  loanDueNotificationsEnabled: boolean;
-  loanDueReminderTime: string;
+  notificationsEnabled: boolean;
+  notificationTime: string;
 };
 
 export type DateRange = {

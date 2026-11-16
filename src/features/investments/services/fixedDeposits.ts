@@ -241,8 +241,26 @@ export function calculateFixedDepositForeclosure(
   };
 }
 
+type CompoundingInput = Pick<
+  FixedDeposit,
+  'principalPaise' | 'startDate' | 'interestRate' | 'payoutType' | 'compoundingFrequency'
+>;
+
+export function compoundedValuePaise(
+  principalPaise: number,
+  startDate: string,
+  endDate: string,
+  interestRate: number,
+  compoundingFrequency: FixedDeposit['compoundingFrequency'],
+): number {
+  return calculateAtDate(
+    { principalPaise, startDate, interestRate, compoundingFrequency, payoutType: 'cumulative' },
+    endDate,
+  ).value;
+}
+
 function calculateAtDate(
-  deposit: FixedDeposit,
+  deposit: CompoundingInput,
   endDate: string,
 ): { value: number; paid: number; unpaid: number } {
   const principal = deposit.principalPaise;

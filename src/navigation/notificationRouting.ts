@@ -2,6 +2,7 @@ export type NotificationRoute =
   | '/sms-review'
   | { pathname: '/sms-review'; params: { id: string } }
   | '/recurring-reminders'
+  | '/rd-pending'
   | '/loans';
 
 export function getNotificationRoute(
@@ -15,6 +16,8 @@ export function getNotificationRoute(
     }
     case 'recurring_reminder':
       return '/recurring-reminders';
+    case 'rd_instalment':
+      return '/rd-pending';
     case 'loan_due':
       return '/loans';
     default:

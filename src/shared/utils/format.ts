@@ -3,16 +3,16 @@ import { assertPaise } from './money';
 const HIDDEN_AMOUNT = '₹••••';
 
 export function formatPaise(paise: number, hideAmounts = false): string {
-  if (hideAmounts) {
-    return HIDDEN_AMOUNT;
-  }
+  if (hideAmounts) return HIDDEN_AMOUNT;
+
   assertPaise(paise);
   const negative = paise < 0;
   const absolute = Math.abs(paise);
   const rupees = Math.floor(absolute / 100);
   const fraction = absolute % 100;
   const grouped = new Intl.NumberFormat('en-IN').format(rupees);
-  return `${negative ? '-' : ''}₹${grouped}.${fraction.toString().padStart(2, '0')}`;
+  const value = fraction > 0 ? `${grouped}.${fraction.toString().padStart(2, '0')}` : grouped;
+  return `${negative ? '-' : ''}₹${value}`;
 }
 
 export function formatPaiseCompact(paise: number, hideAmounts = false): string {

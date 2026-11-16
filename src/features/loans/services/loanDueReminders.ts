@@ -1,5 +1,6 @@
 import { loanOutstanding } from '../../home/services/accounting';
 import { parseLocalDate } from '../../../shared/utils/dates';
+import type { RecurringDepositReminder } from '../../investments/services/recurringDeposits';
 import type { Loan, LoanRepayment, RecurringTransaction } from '../../../shared/types/domain';
 
 export type LoanDueSchedule = {
@@ -11,11 +12,13 @@ export type LoanDueSchedule = {
 
 export type ReminderWindowSchedule = {
   key: string;
-  type: 'loan_due' | 'recurring_reminder';
+  type: 'loan_due' | 'recurring_reminder' | 'rd_instalment';
   triggerDate: Date;
   loanIds: string[];
   recurringIds: string[];
   recurringCategoryNames: string[];
+  rdIds: string[];
+  rdBankNames: string[];
 };
 
 export function parseReminderTime(value: string): { hour: number; minute: number } | null {
@@ -66,6 +69,7 @@ export function buildReminderWindowSchedules(input: {
   repayments: LoanRepayment[];
   recurring: RecurringTransaction[];
   categoryNames: Map<string, string>;
+  rdReminders?: RecurringDepositReminder[];
   time: string;
   today: string;
   now: Date;
@@ -77,7 +81,7 @@ export function buildReminderWindowSchedules(input: {
   const addToWindow = (
     date: string,
     triggerDate: Date,
-    kind: 'loan_due' | 'recurring_reminder',
+    kind: ReminderWindowSchedule['type'],
     id: string,
     categoryName?: string,
   ) => {
@@ -89,9 +93,14 @@ export function buildReminderWindowSchedules(input: {
       loanIds: [],
       recurringIds: [],
       recurringCategoryNames: [],
+      rdIds: [],
+      rdBankNames: [],
     };
     if (kind === 'loan_due') window.loanIds.push(id);
-    else {
+    else if (kind === 'rd_instalment') {
+      window.rdIds.push(id);
+      if (categoryName) window.rdBankNames.push(categoryName);
+    } else {
       window.recurringIds.push(id);
       if (categoryName) window.recurringCategoryNames.push(categoryName);
     }
@@ -117,6 +126,16 @@ export function buildReminderWindowSchedules(input: {
       item.id,
       input.categoryNames.get(item.categoryId) ?? 'Transaction',
     );
+  }
+
+  for (const reminder of input.rdReminders ?? []) {
+    if (reminder.date < input.today) continue;
+    const triggerDate = parseLocalDate(reminder.date);
+    triggerDate.setHours(parsedTime.hour, parsedTime.minute, 0, 0);
+    if (reminder.date === input.today && triggerDate.getTime() <= input.now.getTime()) {
+      triggerDate.setTime(input.now.getTime() + 60_000);
+    }
+    addToWindow(reminder.date, triggerDate, 'rd_instalment', reminder.rdId, reminder.bankName);
   }
 
   return [...windows.values()].sort(

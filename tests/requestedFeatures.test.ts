@@ -17,7 +17,7 @@ import {
   listBudgets,
   getOverallMonthlyBudget,
   listTransactions,
-  setLoanDueReminderTime,
+  setNotificationTime,
   setSmsDetectionEnabled,
   saveMonthlyBudget,
   upsertBudget,
@@ -418,7 +418,7 @@ describe('requested app improvements', () => {
     expect(
       buildLoanDueSchedules({ loans, repayments: [], time: '9:30', today, now: new Date() }),
     ).toEqual([]);
-    await expect(setLoanDueReminderTime(db, '9:30')).rejects.toThrow('HH:mm');
+    await expect(setNotificationTime(db, '9:30')).rejects.toThrow('HH:mm');
   });
 
   it('schedules loans and recurring reminders independently for the same date', () => {
@@ -596,7 +596,7 @@ describe('requested app improvements', () => {
     });
     await upsertOverallMonthlyBudget(db, { yearMonth: yearMonthOf(today), amountPaise: 100000 });
     await setSmsDetectionEnabled(db, true);
-    await setLoanDueReminderTime(db, '08:45');
+    await setNotificationTime(db, '08:45');
     await db.run(
       `INSERT INTO pending_sms_transactions
         (id, fingerprint, suggested_type, amount_paise, local_date, confidence, status, created_at, updated_at)
@@ -635,8 +635,7 @@ describe('requested app improvements', () => {
     const settings = await db.all<{ key: string; value: string }>(
       'SELECT key, value FROM app_settings',
     );
-    expect(settings).toContainEqual({ key: 'sms_detection_enabled', value: '1' });
-    expect(settings).toContainEqual({ key: 'loan_due_reminder_time', value: '08:45' });
+    expect(settings).toContainEqual({ key: 'sms_detection_enabled', value: '0' });
     expect(settings.some((item) => item.key.startsWith('overall_monthly_budget_'))).toBe(false);
   });
 

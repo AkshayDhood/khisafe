@@ -534,5 +534,14 @@ export function makeStyles(c: Palette) {
     cancelText: { color: c.muted, fontSize: 13, fontWeight: '700' },
     errorBanner: { backgroundColor: `${c.danger}22`, padding: 9, alignItems: 'center' },
     errorBannerText: { color: c.danger, fontSize: 12, fontWeight: '600' },
+    recentActivityRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
+      paddingVertical: 13,
+      gap: 8,
+    },
   });
 }

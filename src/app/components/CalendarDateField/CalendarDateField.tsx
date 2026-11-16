@@ -17,6 +17,7 @@ export default function CalendarDateField({
   label,
   allowClear = true,
   allowFuture = false,
+  disabled = false,
   colors,
   styles,
 }: {
@@ -25,6 +26,7 @@ export default function CalendarDateField({
   label: string;
   allowClear?: boolean;
   allowFuture?: boolean;
+  disabled?: boolean;
   colors: Palette;
   styles: ReturnType<typeof makeStyles>;
 }) {
@@ -55,7 +57,9 @@ export default function CalendarDateField({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={label}
-          style={styles.datePickerButton}
+          accessibilityState={{ disabled }}
+          disabled={disabled}
+          style={[styles.datePickerButton, disabled && { opacity: 0.6 }]}
           onPress={() => {
             setMonth(selectedDate.slice(0, 7));
             setVisible(true);
@@ -66,7 +70,7 @@ export default function CalendarDateField({
             {value || label}
           </Text>
         </Pressable>
-        {allowClear && value ? (
+        {allowClear && value && !disabled ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Clear date"

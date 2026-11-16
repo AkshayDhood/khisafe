@@ -24,8 +24,8 @@ type Props = {
   smsPermissionGranted: boolean;
   dbAction: (action: (db: DbClient) => Promise<void>) => Promise<boolean>;
   toggleSmsDetection: (enabled: boolean) => void;
-  toggleLoanDueNotifications: (enabled: boolean) => void;
-  editLoanDueReminderTime: () => void;
+  toggleNotifications: (enabled: boolean) => void;
+  editNotificationTime: () => void;
   addBudget: () => void;
   addAccount: () => void;
   editAccount: (account: Account) => void;
@@ -53,8 +53,8 @@ export default function SettingsScreen({
   smsPermissionGranted,
   dbAction,
   toggleSmsDetection,
-  toggleLoanDueNotifications,
-  editLoanDueReminderTime,
+  toggleNotifications,
+  editNotificationTime,
   addBudget,
   addAccount,
   editAccount,
@@ -197,26 +197,26 @@ export default function SettingsScreen({
       </Card>
 
       <Card styles={styles}>
-        <SectionHeading title="Loan & recurring reminders" styles={styles} />
+        <SectionHeading title="Notifications" styles={styles} />
         <SettingRow
-          label="Notify for loan and recurring reminders"
+          label="Enable notifications"
           detail={
-            snapshot.loanDueNotificationsEnabled
-              ? 'Due loans and recurring reminders are scheduled at the selected time'
+            snapshot.notificationsEnabled
+              ? 'Loan, recurring and deposit reminders are scheduled at the selected time'
               : 'Notifications are off'
           }
           styles={styles}
         >
           <Switch
-            value={snapshot.loanDueNotificationsEnabled}
-            onValueChange={toggleLoanDueNotifications}
+            value={snapshot.notificationsEnabled}
+            onValueChange={toggleNotifications}
             trackColor={{ true: colors.accent }}
           />
         </SettingRow>
         <Button
-          label={`Daily reminder time · ${snapshot.loanDueReminderTime}`}
+          label={`Daily reminder time · ${snapshot.notificationTime}`}
           secondary
-          onPress={editLoanDueReminderTime}
+          onPress={editNotificationTime}
           styles={styles}
           colors={colors}
         />
