@@ -1,85 +1,63 @@
 # 💰 Paisa – Personal Finance Manager
 
-### Your Money. Your Control.
+<h3 align="center">Your Personal Finance Manager</h3>
 
-**Paisa** is an offline-first personal finance management app built for Android. It helps users track daily finances, manage loans and investments, monitor spending, and maintain a complete overview of their financial activities — all stored locally on the device.
+<p align="center">
+  Track your money. Manage your finances. Stay in control.
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Platform-Android-green?logo=android" />
+  <img src="https://img.shields.io/badge/React%20Native-Expo-blue?logo=expo" />
+  <img src="https://img.shields.io/badge/Language-TypeScript-blue?logo=typescript" />
+  <img src="https://img.shields.io/badge/Database-SQLite-lightgrey?logo=sqlite" />
+  <img src="https://img.shields.io/badge/Native-Kotlin-purple?logo=kotlin" />
+</p>
+
+---
+
+## 📖 About
+
+**Paisa** is a personal finance management application designed to help you manage your money in one place.
+
+Track daily income and expenses, manage accounts and budgets, monitor loans and investments, and get better insights into your financial activities.
 
 ## ✨ Features
 
-### 🏠 Dashboard
-- Available balance overview.
-- Income and expense summaries.
-- Quick access to transactions.
-- Search transactions.
-
-### 💰 Transaction Management
-- Track income and expenses.
-- Manage multiple accounts (Cash, Bank, Debit/Credit).
-- Support for UPI, cash, cards and bank transfers.
-- Add, edit and delete transactions.
-- Category-wise expense tracking.
-
-### 📊 Reports & Budgets
-- Financial summaries and spending insights.
-- Category-wise expense analysis.
-- Budget creation and tracking.
-
-### 🏦 Loans
-- Manage and track loans.
-- Record loan repayments.
-- Monitor outstanding balances and repayment activity.
-
-### 📈 Investments
-- Manage Fixed Deposits (FDs).
-- Manage Recurring Deposits (RDs).
-- Track principal, interest rates and maturity details.
-- Monitor estimated values and accumulated interest.
-- View investment activity.
-
-### 📩 SMS Transaction Detection
-- Automatically detect supported bank transaction SMS.
-- Parse transaction details.
-- Review detected transactions.
-- Avoid duplicate transaction entries.
-
-### 🔔 Reminders & Recurring Transactions
-- Manage recurring income and expenses.
-- Receive notifications and reminders.
-- Track recurring financial commitments.
-
-### ⚙️ Settings & Utilities
-- Light, dark and system themes.
-- Biometric app lock.
-- Hide financial amounts.
-- CSV export.
-- Data backup and restore.
-- Android home-screen widget with financial summaries and quick transaction entry.
+| Feature | Description |
+|---|---|
+| 🏠 Dashboard | View available balance, income, expenses and financial summaries. |
+| 💸 Transactions | Manage income, expenses, categories and payment methods. |
+| 📊 Reports | Analyze spending patterns and financial activity. |
+| 🎯 Budgets | Create and monitor spending budgets. |
+| 🏦 Loans | Track loans, repayments and outstanding balances. |
+| 📈 Investments | Manage Fixed Deposits (FDs) and Recurring Deposits (RDs). |
+| 📩 SMS Detection | Automatically detect and parse supported bank transaction SMS. |
+| 🔄 Recurring Transactions | Manage recurring income and expenses with reminders. |
+| 🔔 Notifications | Receive reminders for recurring financial activities. |
+| 📱 Home Widget | View financial summaries and quickly add transactions. |
+| 🔐 App Security | Biometric lock and hide-amount functionality. |
+| 📁 Data Management | Export transactions to CSV and backup or restore data. |
+| 🎨 Themes | Light, dark and system theme support. |
 
 ## 🛠️ Tech Stack
 
-- **Framework:** React Native with Expo
-- **Language:** TypeScript
-- **Database:** SQLite
-- **Native Android:** Kotlin
-- **Platform:** Android
-
-## 🔒 Privacy & Security
-
-- Offline-first architecture.
-- Financial data stored locally on the device.
-- No backend or cloud account required.
-- Restricted Android permissions.
-- Security-focused database and application configuration.
-- No dependency on an internet connection for core functionality.
+| Technology | Purpose |
+|---|---|
+| React Native | Mobile application framework |
+| Expo | Development and build tooling |
+| TypeScript | Application development |
+| SQLite | Local database |
+| Kotlin | Native Android functionality |
 
 ## 🚀 Getting Started
 
 ### Prerequisites
+
 - Node.js
 - Android Studio
 - Android SDK
 - Java / JDK
-- Android device or emulator
 
 ### Installation
 
@@ -87,35 +65,60 @@
 # Clone the repository
 git clone <repository-url>
 
-# Navigate to the project
+# Navigate to project directory
 cd paisa
 
 # Install dependencies
 npm install
-
-# Start Expo
-npm start
 ```
 
-For native Android development:
+### Run the application
 
 ```bash
-npm run android:dev
+npx expo start
 ```
+
+To build and run the native Android application:
+
+```bash
+npx expo run:android
+```
+
+## 📂 Project Highlights
+
+- Android-native SMS transaction detection.
+- SQLite-based financial data management.
+- Native Android home-screen widget.
+- Integrated loan and investment tracking.
+- Customizable application themes.
+
+## 🔒 Privacy & Security
+
+- Financial information is stored locally on the device.
+- No backend account is required.
+- Restricted application permissions.
+- Security-focused database configuration.
+- Biometric authentication support.
+
+## 🗺️ Roadmap
+
+- [ ] Additional financial reports and insights.
+- [ ] Enhanced investment tracking.
+- [ ] Improved transaction categorization.
+- [ ] More dashboard customization.
 
 ## 📱 Application Details
 
-- **App Name:** Paisa
-- **Package Name:** `com.paisa.app`
-- **Platform:** Android
-- **Architecture:** Offline-first, local database
+| Property | Value |
+|---|---|
+| Application | Paisa |
+| Platform | Android |
+| Package | `com.paisa.app` |
+| Currency | INR (₹) |
+| Architecture | React Native + Expo |
 
 ---
 
 <p align="center">
-
-### 💚 Paisa — Your Money. Your Control.
-
-_Take control of your finances, one transaction at a time._
-
+  <b>💰 Paisa – Take control of your money.</b>
 </p>
