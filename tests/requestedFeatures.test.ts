@@ -48,8 +48,8 @@ import {
   buildReminderWindowSchedules,
   buildLoanDueSchedules,
   parseReminderTime,
-  shouldScheduleLoanDueReminder,
-} from '../src/features/loans/services/loanDueReminders';
+  shouldScheduleReminder,
+} from '../src/core/notifications/notificationReminders';
 import {
   getHomeRecurringReminderPreview,
   hasHomeRecurringReminders,
@@ -412,9 +412,9 @@ describe('requested app improvements', () => {
     expect(plans[1].triggerDate.getMinutes()).toBe(30);
     expect(parseReminderTime('23:59')).toEqual({ hour: 23, minute: 59 });
     expect(parseReminderTime('24:00')).toBeNull();
-    expect(shouldScheduleLoanDueReminder('09:30', '09:30', '09:30')).toBe(false);
-    expect(shouldScheduleLoanDueReminder('09:30', null, '09:30')).toBe(false);
-    expect(shouldScheduleLoanDueReminder('09:30', null, null)).toBe(true);
+    expect(shouldScheduleReminder('09:30', '09:30', '09:30')).toBe(false);
+    expect(shouldScheduleReminder('09:30', null, '09:30')).toBe(false);
+    expect(shouldScheduleReminder('09:30', null, null)).toBe(true);
     expect(
       buildLoanDueSchedules({ loans, repayments: [], time: '9:30', today, now: new Date() }),
     ).toEqual([]);

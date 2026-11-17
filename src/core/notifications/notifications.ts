@@ -2,10 +2,7 @@ import * as Notifications from 'expo-notifications';
 import { AndroidImportance } from 'expo-notifications';
 import { Platform } from 'react-native';
 import { toLocalDateString } from '../../shared/utils/dates';
-import {
-  buildReminderWindowSchedules,
-  type ReminderWindowSchedule,
-} from '../../features/loans/services/loanDueReminders';
+import { buildReminderWindowSchedules, type ReminderWindowSchedule } from './notificationReminders';
 import type { RecurringDepositReminder } from '../../features/investments/services/recurringDeposits';
 import type { Loan, LoanRepayment, RecurringTransaction } from '../../shared/types/domain';
 import type { DbClient } from '../database/connection/adapter';
@@ -35,7 +32,7 @@ export async function requestNotificationPermission(): Promise<boolean> {
   return permission.status === 'granted';
 }
 
-export function syncLoanDueNotifications(
+export function syncNotifications(
   db: DbClient,
   loans: Loan[],
   repayments: LoanRepayment[],
@@ -46,7 +43,7 @@ export function syncLoanDueNotifications(
   rdReminders: RecurringDepositReminder[] = [],
 ): Promise<void> {
   const operation = syncQueue.then(() =>
-    syncLoanDueNotificationsNow(
+    syncNotificationsNow(
       db,
       loans,
       repayments,
@@ -61,7 +58,7 @@ export function syncLoanDueNotifications(
   return operation;
 }
 
-async function syncLoanDueNotificationsNow(
+async function syncNotificationsNow(
   db: DbClient,
   loans: Loan[],
   repayments: LoanRepayment[],

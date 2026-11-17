@@ -128,7 +128,7 @@ import type {
 } from '../core/database/repositories/smsReview';
 import { createBackup, parseAndValidateBackup, restoreBackup } from '../services/backup/backup';
 import { saveExport } from '../services/export/saveExport';
-import { requestNotificationPermission } from '../core/notifications/loanDueNotifications';
+import { requestNotificationPermission } from '../core/notifications/notifications';
 import { requireNotFutureTransactionDate, ValidationError } from '../shared/utils/validation';
 import {
   transactionFormOptionsFromFields,

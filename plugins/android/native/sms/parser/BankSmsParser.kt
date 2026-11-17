@@ -213,7 +213,9 @@ object BankSmsParser {
 
   private fun isBankLikeSender(sender: String): Boolean {
     val value = sender.trim().uppercase(Locale.ROOT)
-    return senderShapePattern.matches(value) || senderBankPattern.containsMatchIn(value)
+    return BankSenderRegistry.isKnownBankSender(value) ||
+        senderShapePattern.matches(value) ||
+        senderBankPattern.containsMatchIn(value)
   }
 
   /** Returns "expense", "income", or null when direction is not explicit. */

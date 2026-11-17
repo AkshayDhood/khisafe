@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 
 import { getDatabase as openDatabase } from '../core/database/connection/expoClient';
-import { syncLoanDueNotifications } from '../core/notifications/loanDueNotifications';
+import { syncNotifications } from '../core/notifications/notifications';
 import { buildRecurringDepositReminders } from '../features/investments/services/recurringDeposits';
 import { toLocalDateString } from '../shared/utils/dates';
 import type { PaisaSnapshot } from '../shared/types/appTypes';
@@ -17,7 +17,7 @@ export function useApplicationNotifications(
     );
     void openDatabase()
       .then((db) =>
-        syncLoanDueNotifications(
+        syncNotifications(
           db,
           snapshot.loans,
           snapshot.repayments,
