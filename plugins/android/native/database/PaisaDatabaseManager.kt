@@ -288,7 +288,7 @@ internal class PaisaDatabaseManager private constructor(
       }
 
       val openDatabase =
-              if (databaseFile.exists()) openEncryptedDatabaseWithRecovery()
+              if (databaseFile.exists()) openEncryptedDatabaseWithRecovery(material.bytes)
               else createEncryptedDatabase(material.bytes)
       try {
         keyStore.markInitialized()
@@ -312,7 +312,17 @@ internal class PaisaDatabaseManager private constructor(
               "Database sidecars exist without a database file.",
       )
     }
-    val created = SQLiteDatabase.openOrCreateDatabase(databaseFile, key, null, null, DATABASE_HOOK)
+    val created =
+            SQLiteDatabase.openDatabase(
+                    databaseFile.absolutePath,
+                    key,
+                    null,
+                    SQLiteDatabase.OPEN_READWRITE or
+                            SQLiteDatabase.CREATE_IF_NECESSARY or
+                            SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING,
+                    null,
+                    DATABASE_HOOK,
+            )
     try {
       configureDatabase(created)
       verifyQuickCheck(created)
@@ -323,7 +333,7 @@ internal class PaisaDatabaseManager private constructor(
     }
   }
 
-  private fun openEncryptedDatabaseWithRecovery(): SQLiteDatabase {
+  private fun openEncryptedDatabaseWithRecovery(key: ByteArray): SQLiteDatabase {
     val rotation = keyStore.rotation()
     if (rotation != null) {
       val newMaterial = keyStore.loadVersion(rotation.newVersion)
@@ -356,16 +366,11 @@ internal class PaisaDatabaseManager private constructor(
       }
     }
 
-    val material = keyStore.loadOrCreate(allowCreate = false)
-    try {
-      return tryOpenEncryptedDatabase(databaseFile, material.bytes)
-              ?: throw PaisaDatabaseException(
-                      "DATABASE_OPEN_FAILED",
-                      "The encrypted database could not be opened.",
-              )
-    } finally {
-      material.bytes.fill(0)
-    }
+    return tryOpenEncryptedDatabase(databaseFile, key)
+            ?: throw PaisaDatabaseException(
+                    "DATABASE_OPEN_FAILED",
+                    "The encrypted database could not be opened.",
+            )
   }
 
   private fun migratePlaintextDatabase(key: ByteArray) {
@@ -454,7 +459,8 @@ internal class PaisaDatabaseManager private constructor(
                       stageFile.path,
                       key,
                       null,
-                      SQLiteDatabase.OPEN_READWRITE,
+                      SQLiteDatabase.OPEN_READWRITE or
+                              SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING,
                       null,
                       DATABASE_HOOK,
               )
@@ -608,7 +614,8 @@ internal class PaisaDatabaseManager private constructor(
                       file.path,
                       key,
                       null,
-                      SQLiteDatabase.OPEN_READWRITE,
+                      SQLiteDatabase.OPEN_READWRITE or
+                              SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING,
                       null,
                       DATABASE_HOOK,
               )
@@ -649,7 +656,8 @@ internal class PaisaDatabaseManager private constructor(
                     file.path,
                     ByteArray(0),
                     null,
-                    SQLiteDatabase.OPEN_READWRITE,
+                    SQLiteDatabase.OPEN_READWRITE or
+                            SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING,
                     null,
                     DATABASE_HOOK,
             )
@@ -663,12 +671,6 @@ internal class PaisaDatabaseManager private constructor(
 
   private fun configureDatabase(db: SQLiteDatabase) {
     db.setForeignKeyConstraintsEnabled(true)
-    if (!db.enableWriteAheadLogging()) {
-      throw PaisaDatabaseException(
-              "DATABASE_WAL_UNAVAILABLE",
-              "Write-ahead logging could not be enabled for the encrypted database.",
-      )
-    }
     val journalMode = pragmaString(db, "PRAGMA journal_mode").lowercase()
     if (journalMode != "wal") {
       throw PaisaDatabaseException(
