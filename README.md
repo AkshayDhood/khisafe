@@ -24,31 +24,31 @@ Track daily income and expenses, manage accounts and budgets, monitor loans and 
 
 ## ✨ Features
 
-| Feature | Description |
-| --- | --- |
-| 🏠 Dashboard | View available balance, income, expenses and financial summaries. |
-| 💸 Transactions | Manage income, expenses, categories and payment methods. |
-| 📊 Reports | Analyze spending patterns and financial activity. |
-| 🎯 Budgets | Create and monitor spending budgets. |
-| 🏦 Loans | Track loans, repayments and outstanding balances. |
-| 📈 Investments | Manage Fixed Deposits (FDs) and Recurring Deposits (RDs). |
-| 📩 SMS Detection | Automatically detect and parse supported bank transaction SMS. |
-| 🔄 Recurring Transactions | Manage recurring income and expenses with reminders. |
-| 🔔 Notifications | Receive reminders for recurring financial activities. |
-| 📱 Home Widget | View financial summaries and quickly add transactions. |
-| 🔐 App Security | Biometric lock and hide-amount functionality. |
-| 📁 Data Management | Export transactions to CSV and backup or restore data. |
-| 🎨 Themes | Light, dark and system theme support. |
+| Feature                   | Description                                                       |
+| ------------------------- | ----------------------------------------------------------------- |
+| 🏠 Dashboard              | View available balance, income, expenses and financial summaries. |
+| 💸 Transactions           | Manage income, expenses, categories and payment methods.          |
+| 📊 Reports                | Analyze spending patterns and financial activity.                 |
+| 🎯 Budgets                | Create and monitor spending budgets.                              |
+| 🏦 Loans                  | Track loans, repayments and outstanding balances.                 |
+| 📈 Investments            | Manage Fixed Deposits (FDs) and Recurring Deposits (RDs).         |
+| 📩 SMS Detection          | Automatically detect and parse supported bank transaction SMS.    |
+| 🔄 Recurring Transactions | Manage recurring income and expenses with reminders.              |
+| 🔔 Notifications          | Receive reminders for recurring financial activities.             |
+| 📱 Home Widget            | View financial summaries and quickly add transactions.            |
+| 🔐 App Security           | Biometric lock and hide-amount functionality.                     |
+| 📁 Data Management        | Export transactions to CSV and backup or restore data.            |
+| 🎨 Themes                 | Light, dark and system theme support.                             |
 
 ## 🛠️ Tech Stack
 
-| Technology | Purpose |
-| --- | --- |
-| React Native | Mobile application framework |
-| Expo | Development and build tooling |
-| TypeScript | Application development |
-| SQLite | Local database |
-| Kotlin | Native Android functionality |
+| Technology   | Purpose                       |
+| ------------ | ----------------------------- |
+| React Native | Mobile application framework  |
+| Expo         | Development and build tooling |
+| TypeScript   | Application development       |
+| SQLite       | Local database                |
+| Kotlin       | Native Android functionality  |
 
 ## 🚀 Getting Started
 
@@ -109,12 +109,12 @@ npm run android:dev
 
 ## 📱 Application Details
 
-| Property | Value |
-| --- | --- |
-| Application | Paisa |
-| Platform | Android |
-| Package | `com.paisa.app` |
-| Currency | INR (₹) |
+| Property     | Value               |
+| ------------ | ------------------- |
+| Application  | Paisa               |
+| Platform     | Android             |
+| Package      | `com.paisa.app`     |
+| Currency     | INR (₹)             |
 | Architecture | React Native + Expo |
 
 ---

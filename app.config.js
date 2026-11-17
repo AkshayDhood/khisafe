@@ -79,6 +79,7 @@ module.exports = {
       './plugins/android/withExpenseWidget',
       './plugins/android/withPaisaSqlCipher',
       './plugins/android/withPaisaSecurity',
+      './plugins/android/withPaisaSigning',
     ],
 
     extra: {

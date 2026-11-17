@@ -1,5 +1,17 @@
 import type { AppTab } from '../shared/types/appTypes';
 
+export const TAB_ROUTES = {
+  home: '/',
+  reports: '/reports',
+  loans: '/loans',
+  investments: '/investments',
+  settings: '/settings',
+} as const;
+
+export function isRootTabRoute(pathname: string): boolean {
+  return Object.values(TAB_ROUTES).some((route) => route === pathname);
+}
+
 export type AppRouteState = {
   showTransactions: boolean;
   showSmsReview: boolean;

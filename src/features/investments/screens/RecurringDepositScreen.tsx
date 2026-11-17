@@ -1,5 +1,5 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
 import Button from '../../../shared/components/Button/Button';
 import Card from '../../../shared/components/Card/Card';
@@ -26,6 +26,7 @@ import {
   summarizeRecurringDeposits,
 } from '../services/recurringDeposits';
 import { makeInvestmentStyles } from '../utils/investmentStyles';
+import { useLocalBackHandler } from '../../../navigation/AppBackHandler';
 
 type Props = {
   deposits: RecurringDeposit[];
@@ -70,6 +71,8 @@ export default function RecurringDepositScreen(props: Props) {
   const [editing, setEditing] = useState<RecurringDeposit | null>(null);
   const [premiumOpen, setPremiumOpen] = useState(false);
   const selected = deposits.find((deposit) => deposit.id === selectedId);
+  const closeDetails = useCallback(() => setSelectedId(null), []);
+  useLocalBackHandler(!!selected, 2, closeDetails);
   const txsFor = (id: string) => transactions.filter((tx) => tx.rdId === id);
   const calcFor = (rd: RecurringDeposit) => calculateRecurringDeposit(rd, txsFor(rd.id), today);
   const summary = summarizeRecurringDeposits(deposits, transactions, today);
@@ -136,7 +139,7 @@ export default function RecurringDepositScreen(props: Props) {
           colors={colors}
           styles={styles}
           featureStyles={featureStyles}
-          onBack={() => setSelectedId(null)}
+          onBack={closeDetails}
           onEdit={() => openForm(selected)}
           onDelete={confirmDelete}
           onClose={confirmClose}

@@ -1,5 +1,5 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useMemo, useState, type ComponentProps } from 'react';
+import { useCallback, useMemo, useState, type ComponentProps } from 'react';
 import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import Button from '../../../shared/components/Button/Button';
 import Card from '../../../shared/components/Card/Card';
@@ -20,6 +20,7 @@ import {
   summarizeRecurringDeposits,
 } from '../services/recurringDeposits';
 import { makeInvestmentStyles } from '../utils/investmentStyles';
+import { useLocalBackHandler } from '../../../navigation/AppBackHandler';
 import FixedDepositScreen from './FixedDepositScreen';
 import RecurringDepositScreen from './RecurringDepositScreen';
 
@@ -72,7 +73,8 @@ export default function InvestmentsScreen(props: Props) {
   const [target, setTarget] = useState<string | null>(props.openTarget ?? null);
   const [typeModal, setTypeModal] = useState(false);
   const [view, selectedId] = (target ?? '').split(':');
-  const back = () => setTarget(null);
+  const back = useCallback(() => setTarget(null), []);
+  useLocalBackHandler(view === 'fd' || view === 'rd', 1, back);
 
   if (view === 'fd') {
     return <FixedDepositScreen {...props} onBack={back} initialSelectedId={selectedId || null} />;

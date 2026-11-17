@@ -56,6 +56,8 @@
     "config:dev": "APP_ENV=development expo config --type public",
     "config:stg": "APP_ENV=staging expo config --type public",
     "config:prod": "APP_ENV=production expo config --type public",
+    "build:apk:dev": "APP_ENV=development expo prebuild --platform android && cd android && ./gradlew :app:assembleRelease && mkdir -p ../apks && cp app/build/outputs/apk/release/app-release.apk ../apks/Paisa-development.apk && cd ..",
+    "build:apk:stg": "APP_ENV=staging expo prebuild --platform android && cd android && ./gradlew :app:assembleRelease && mkdir -p ../apks && cp app/build/outputs/apk/release/app-release.apk ../apks/Paisa-staging.apk && cd ..",
     "build:apk:prod": "APP_ENV=production expo prebuild --platform android && cd android && ./gradlew :app:assembleRelease && mkdir -p ../apks && cp app/build/outputs/apk/release/app-release.apk ../apks/Paisa-production.apk && cd ..",
     "stop:gradle": "cd android && ./gradlew --stop && cd ..",
     "test": "npm run test:dev",

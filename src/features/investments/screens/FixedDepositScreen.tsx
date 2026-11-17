@@ -1,5 +1,5 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
 import { formatDisplayDate, toLocalDateString } from '../../../shared/utils/dates';
 import {
@@ -23,6 +23,7 @@ import FixedDepositForeclosureForm from '../components/FixedDepositForeclosureFo
 import FixedDepositForm from '../components/FixedDepositForm';
 import InvestmentStatusTag from '../components/InvestmentStatusTag';
 import { makeInvestmentStyles } from '../utils/investmentStyles';
+import { useLocalBackHandler } from '../../../navigation/AppBackHandler';
 
 type Props = {
   deposits: FixedDeposit[];
@@ -62,6 +63,8 @@ export default function FixedDepositScreen({
   const [reinvestmentProceeds, setReinvestmentProceeds] = useState<number | null>(null);
   const [foreclosureVisible, setForeclosureVisible] = useState(false);
   const selectedDeposit = deposits.find((deposit) => deposit.id === selectedId);
+  const closeDetails = useCallback(() => setSelectedId(null), []);
+  useLocalBackHandler(!!selectedDeposit, 2, closeDetails);
 
   const openNewForm = () => {
     setFormDeposit(null);
@@ -140,7 +143,7 @@ export default function FixedDepositScreen({
           colors={colors}
           styles={styles}
           featureStyles={featureStyles}
-          onBack={() => setSelectedId(null)}
+          onBack={closeDetails}
           onEdit={() => openEditForm(selectedDeposit)}
           onDelete={deleteSelected}
           onCloseEarly={() => setForeclosureVisible(true)}

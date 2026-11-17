@@ -3,7 +3,6 @@ const path = require("node:path");
 
 const {
   withAndroidManifest,
-  withAppBuildGradle,
   withDangerousMod,
 } = require("@expo/config-plugins");
 
@@ -48,8 +47,6 @@ const BACKUP_FILES = [
   "secure_store_backup_rules.xml",
   "secure_store_data_extraction_rules.xml",
 ];
-
-const RELEASE_GRADLE_MARKER = "// PAISA_RELEASE_SIGNING_CONFIG";
 
 function withPaisaSecurity(config) {
   const appEnv = config.extra?.appEnv ?? "development";
@@ -106,87 +103,7 @@ function withPaisaSecurity(config) {
   });
 
   // --------------------------------------------------
-  // 2. Preserve Release Signing Configuration
-  // --------------------------------------------------
-
-  config = withAppBuildGradle(config, (modConfig) => {
-    let contents = modConfig.modResults.contents;
-
-    // Remove the existing Paisa signing block before
-    // inserting the updated version.
-    // This prevents duplicate blocks across prebuilds.
-    const existingMarkerIndex = contents.indexOf(RELEASE_GRADLE_MARKER);
-
-    if (existingMarkerIndex !== -1) {
-      contents = contents.slice(0, existingMarkerIndex).trimEnd();
-    }
-
-    const releaseSigningConfig = `
-
-// PAISA_RELEASE_SIGNING_CONFIG
-// Persist release signing configuration across Expo prebuilds.
-
-android {
-    def paisaReleaseStoreFile =
-        System.getenv("PAISA_RELEASE_STORE_FILE") ?:
-        project.findProperty("PAISA_RELEASE_STORE_FILE")
-
-    def paisaReleaseStorePassword =
-        System.getenv("PAISA_RELEASE_STORE_PASSWORD") ?:
-        project.findProperty("PAISA_RELEASE_STORE_PASSWORD")
-
-    def paisaReleaseKeyAlias =
-        System.getenv("PAISA_RELEASE_KEY_ALIAS") ?:
-        project.findProperty("PAISA_RELEASE_KEY_ALIAS")
-
-    def paisaReleaseKeyPassword =
-        System.getenv("PAISA_RELEASE_KEY_PASSWORD") ?:
-        project.findProperty("PAISA_RELEASE_KEY_PASSWORD")
-
-    def paisaSigningValues = [
-        paisaReleaseStoreFile,
-        paisaReleaseStorePassword,
-        paisaReleaseKeyAlias,
-        paisaReleaseKeyPassword
-    ]
-
-    if (!paisaSigningValues.every { it }) {
-        throw new GradleException(
-            "Paisa release signing is required. Configure all four PAISA_RELEASE_* values."
-        )
-    }
-
-    def paisaKeystoreFile = file(paisaReleaseStoreFile)
-
-    if (!paisaKeystoreFile.exists() || !paisaKeystoreFile.isFile()) {
-        throw new GradleException(
-            "Paisa release keystore file does not exist: " + paisaKeystoreFile
-        )
-    }
-
-    def paisaReleaseSigning =
-        signingConfigs.maybeCreate("release")
-
-    paisaReleaseSigning.storeFile = paisaKeystoreFile
-    paisaReleaseSigning.storeType = "pkcs12"
-    paisaReleaseSigning.storePassword = paisaReleaseStorePassword
-    paisaReleaseSigning.keyAlias = paisaReleaseKeyAlias
-    paisaReleaseSigning.keyPassword = paisaReleaseKeyPassword
-
-    buildTypes.getByName("release").signingConfig =
-        paisaReleaseSigning
-}
-`;
-
-    contents += releaseSigningConfig;
-
-    modConfig.modResults.contents = contents;
-
-    return modConfig;
-  });
-
-  // --------------------------------------------------
-  // 3. Copy Secure Backup XML Files
+  // 2. Copy Secure Backup XML Files
   // --------------------------------------------------
 
   config = withDangerousMod(config, [
