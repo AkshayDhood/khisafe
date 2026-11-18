@@ -1,5 +1,5 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useCallback, useMemo, useState, type ComponentProps } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useState, type ComponentProps } from 'react';
 import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import Button from '../../../shared/components/Button/Button';
 import Card from '../../../shared/components/Card/Card';
@@ -54,6 +54,7 @@ type Props = FdProps &
     onAddModule: (module: InvestmentModuleType) => Promise<void>;
     onSeeAllActivity: () => void;
     onSelectActivity: (activity: InvestmentActivity) => void;
+    onNestedChange: (nested: boolean) => void;
   };
 
 const MODULES: {
@@ -73,6 +74,9 @@ export default function InvestmentsScreen(props: Props) {
   const [target, setTarget] = useState<string | null>(props.openTarget ?? null);
   const [typeModal, setTypeModal] = useState(false);
   const [view, selectedId] = (target ?? '').split(':');
+  useLayoutEffect(() => {
+    props.onNestedChange(view === 'fd' || view === 'rd');
+  }, [view, props.onNestedChange]);
   const back = useCallback(() => setTarget(null), []);
   useLocalBackHandler(view === 'fd' || view === 'rd', 1, back);
 

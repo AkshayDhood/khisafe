@@ -130,6 +130,8 @@ export type RecurringDepositRow = {
   notifications_enabled: number;
   closure_date: string | null;
   schedule_generated_through: string | null;
+  notes: string | null;
+  is_paused: number;
   created_at: string;
   updated_at: string;
 };
@@ -312,6 +314,8 @@ export function mapRecurringDeposit(row: RecurringDepositRow): RecurringDeposit 
     notificationsEnabled: Boolean(row.notifications_enabled),
     closureDate: row.closure_date,
     scheduleGeneratedThrough: row.schedule_generated_through,
+    notes: row.notes,
+    isPaused: Boolean(row.is_paused),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

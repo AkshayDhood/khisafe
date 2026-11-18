@@ -12,6 +12,7 @@ export function useAppNavigation() {
   const isFocused = useIsFocused();
   const params = useLocalSearchParams<{
     id?: string | string[];
+    path?: string | string[];
     filter?: string | string[];
     date?: string | string[];
     open?: string | string[];
@@ -33,6 +34,8 @@ export function useAppNavigation() {
     openTransactionPreset: (preset: 'today-spending' | 'credit-card-dues', date: string) =>
       router.push({ pathname: '/transactions', params: homeTransactionRouteParams(preset, date) }),
     openLoans: () => router.push('/loans'),
+    openAllLoansPreset: (path: 'lent' | 'borrowed' | 'settled') =>
+      router.push({ pathname: '/all-loans', params: { path } }),
     openInvestmentActivity: () => router.push('/investment-activity'),
     openInvestment: (activity: InvestmentActivity) =>
       router.replace({

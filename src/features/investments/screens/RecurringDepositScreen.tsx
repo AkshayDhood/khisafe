@@ -42,6 +42,7 @@ type Props = {
   onUpdate: (id: string, input: RecurringDepositInput) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
   onClose: (id: string) => Promise<void>;
+  onTogglePause: (id: string, paused: boolean) => Promise<void>;
   onAddInstalment: (id: string, input: RecurringDepositInstalmentInput) => Promise<void>;
   onToggleNotifications: (id: string, enabled: boolean) => Promise<void>;
   onDeleteTransaction: (id: string) => Promise<void>;
@@ -143,6 +144,26 @@ export default function RecurringDepositScreen(props: Props) {
           onEdit={() => openForm(selected)}
           onDelete={confirmDelete}
           onClose={confirmClose}
+          onTogglePause={() => {
+            if (selected.isPaused) {
+              void props.onTogglePause(selected.id, false).catch(showError('Could not resume RD'));
+            } else {
+              Alert.alert(
+                'Pause RD tracking?',
+                'Future installment schedules and reminders will be paused within Paisa only. This does not stop your bank RD or bank payments.',
+                [
+                  { text: 'Cancel', style: 'cancel' },
+                  {
+                    text: 'Pause RD',
+                    onPress: () =>
+                      void props
+                        .onTogglePause(selected.id, true)
+                        .catch(showError('Could not pause RD')),
+                  },
+                ],
+              );
+            }
+          }}
           onAddPremium={() => setPremiumOpen(true)}
           onToggleNotifications={(enabled) =>
             void props
@@ -193,7 +214,11 @@ export default function RecurringDepositScreen(props: Props) {
               {rd.closureDate ? ' closed' : ' maturity'}
             </Text>
           </View>
-          <InvestmentStatusTag status={calc.status} colors={colors} styles={featureStyles} />
+          <InvestmentStatusTag
+            status={rd.isPaused && !rd.closureDate ? 'paused' : calc.status}
+            colors={colors}
+            styles={featureStyles}
+          />
         </View>
         <View style={featureStyles.depositValueRow}>
           <View style={featureStyles.depositValueGroup}>

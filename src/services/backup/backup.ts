@@ -67,6 +67,8 @@ const INVESTMENT_COLUMNS: Record<(typeof INVESTMENT_TABLES)[number], string[]> =
     'notifications_enabled',
     'closure_date',
     'schedule_generated_through',
+    'notes',
+    'is_paused',
     'created_at',
     'updated_at',
   ],
@@ -373,7 +375,11 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
       for (const row of backup.data[table] ?? []) {
         await transactionDb.run(
           `INSERT INTO ${table} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
-          columns.map((column) => (row[column] ?? null) as string | number | null),
+          columns.map((column) =>
+            column === 'is_paused'
+              ? ((row[column] ?? 0) as number)
+              : ((row[column] ?? null) as string | number | null),
+          ),
         );
       }
     }

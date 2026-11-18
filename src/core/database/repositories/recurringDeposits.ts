@@ -1,4 +1,4 @@
-import { isLocalDateString, nowIso, toLocalDateString } from '../../../shared/utils/dates';
+import { addDays, isLocalDateString, nowIso, toLocalDateString } from '../../../shared/utils/dates';
 import { createId } from '../../../shared/utils/ids';
 import { ValidationError } from '../../../shared/utils/validation';
 import {
@@ -71,8 +71,8 @@ export async function createRecurringDeposit(
       `INSERT INTO recurring_deposits (
         id, bank_name, instalment_paise, instalment_frequency, interest_rate, start_date,
         tenure_years, tenure_months, tenure_days, maturity_date, compounding_frequency,
-        notifications_enabled, closure_date, schedule_generated_through, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)`,
+        notifications_enabled, notes, closure_date, schedule_generated_through, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)`,
       [
         id,
         input.bankName.trim(),
@@ -86,6 +86,7 @@ export async function createRecurringDeposit(
         input.maturityDate,
         input.compoundingFrequency,
         input.notificationsEnabled ? 1 : 0,
+        input.notes?.trim() || null,
         timestamp,
         timestamp,
       ],
@@ -124,7 +125,7 @@ export async function updateRecurringDeposit(
       `UPDATE recurring_deposits SET
         bank_name = ?, instalment_paise = ?, instalment_frequency = ?, interest_rate = ?,
         start_date = ?, tenure_years = ?, tenure_months = ?, tenure_days = ?, maturity_date = ?,
-        compounding_frequency = ?, notifications_enabled = ?, updated_at = ?
+        compounding_frequency = ?, notifications_enabled = ?, notes = ?, updated_at = ?
         ${scheduleChanged ? ', schedule_generated_through = NULL' : ''}
        WHERE id = ?`,
       [
@@ -139,6 +140,7 @@ export async function updateRecurringDeposit(
         input.maturityDate,
         input.compoundingFrequency,
         input.notificationsEnabled ? 1 : 0,
+        input.notes?.trim() || null,
         nowIso(),
         id,
       ],
@@ -204,6 +206,31 @@ export async function setRecurringDepositNotificationsEnabled(
     'UPDATE recurring_deposits SET notifications_enabled = ?, updated_at = ? WHERE id = ?',
     [enabled ? 1 : 0, nowIso(), id],
   );
+  await notifyDataChanged();
+}
+
+export async function setRecurringDepositPaused(
+  db: DbClient,
+  id: string,
+  paused: boolean,
+  today = toLocalDateString(),
+): Promise<void> {
+  if (!isLocalDateString(today)) throw new ValidationError('Invalid pause date.');
+  await db.withExclusiveTransaction(async (tx) => {
+    const rd = await getRd(tx, id);
+    if (rd.closureDate)
+      throw new ValidationError('A closed recurring deposit cannot be paused or resumed.');
+    if (Boolean(rd.isPaused) === paused) return;
+    const resumeThrough = addDays(today, -1);
+    const generatedThrough =
+      !paused && (!rd.scheduleGeneratedThrough || rd.scheduleGeneratedThrough < resumeThrough)
+        ? resumeThrough
+        : (rd.scheduleGeneratedThrough ?? null);
+    await tx.run(
+      'UPDATE recurring_deposits SET is_paused = ?, schedule_generated_through = ?, updated_at = ? WHERE id = ?',
+      [paused ? 1 : 0, generatedThrough, nowIso(), id],
+    );
+  });
   await notifyDataChanged();
 }
 
@@ -320,14 +347,13 @@ export async function generateDueRecurringDepositPending(
   db: DbClient,
   today = toLocalDateString(),
 ): Promise<void> {
-  const rows = await db.all<RecurringDepositRow>(
-    `SELECT * FROM recurring_deposits
-     WHERE closure_date IS NULL
-       AND (schedule_generated_through IS NULL OR schedule_generated_through < ?)`,
-    [today],
-  );
-  if (rows.length === 0) return;
   await db.withExclusiveTransaction(async (tx) => {
+    const rows = await tx.all<RecurringDepositRow>(
+      `SELECT * FROM recurring_deposits
+       WHERE closure_date IS NULL AND is_paused = 0
+         AND (schedule_generated_through IS NULL OR schedule_generated_through < ?)`,
+      [today],
+    );
     for (const row of rows) {
       const rd = mapRecurringDeposit(row);
       const dates = listScheduledInstalmentDates(rd, today, rd.scheduleGeneratedThrough ?? null);
@@ -337,6 +363,11 @@ export async function generateDueRecurringDepositPending(
           [rd.id],
         );
         const skip = new Set(done.map((entry) => entry.scheduled_date));
+        const pending = await tx.all<{ scheduled_date: string }>(
+          'SELECT scheduled_date FROM recurring_deposit_pending WHERE rd_id = ?',
+          [rd.id],
+        );
+        for (const entry of pending) skip.add(entry.scheduled_date);
         for (const date of dates) {
           if (skip.has(date)) continue;
           await tx.run(

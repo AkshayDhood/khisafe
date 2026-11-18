@@ -187,12 +187,14 @@ export type RecurringDepositInput = {
   maturityDate: string;
   compoundingFrequency: FixedDepositCompoundingFrequency;
   notificationsEnabled: boolean;
+  notes?: string | null;
 };
 
 export type RecurringDeposit = RecurringDepositInput & {
   id: string;
   closureDate?: string | null;
   scheduleGeneratedThrough?: string | null;
+  isPaused?: boolean;
   createdAt: string;
   updatedAt: string;
 };

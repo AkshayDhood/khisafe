@@ -94,6 +94,13 @@ export function makeInvestmentStyles(colors: Palette) {
       borderTopWidth: StyleSheet.hairlineWidth,
       borderColor: colors.border,
     },
+    detailFullWidth: { width: '100%' },
+    pauseButtonContent: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+    },
     detailLabel: { color: colors.muted, fontSize: 10 },
     detailValueText: { color: colors.text, fontSize: 13, fontWeight: '700', marginTop: 4 },
     estimateNote: { color: colors.muted, fontSize: 11, lineHeight: 16, marginTop: 8 },

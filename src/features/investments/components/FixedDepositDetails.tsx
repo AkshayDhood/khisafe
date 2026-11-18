@@ -267,7 +267,12 @@ export default function FixedDepositDetails({
         {deposit.closureNotes ? (
           <Text style={styles.smallMuted}>{deposit.closureNotes}</Text>
         ) : null}
-        {deposit.notes ? <Text style={styles.smallMuted}>{deposit.notes}</Text> : null}
+        {deposit.notes?.trim() ? (
+          <View style={[featureStyles.detailValueItem, featureStyles.detailFullWidth]}>
+            <Text style={featureStyles.detailLabel}>Notes</Text>
+            <Text style={featureStyles.detailValueText}>{deposit.notes.trim()}</Text>
+          </View>
+        ) : null}
         {calculation.status === 'active' ? (
           <Button
             label="Close FD Early"

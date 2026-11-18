@@ -165,6 +165,8 @@ const EXPECTED_COLUMNS: Record<string, string[]> = {
     'schedule_generated_through',
     'created_at',
     'updated_at',
+    'notes',
+    'is_paused',
   ],
   recurring_deposit_transactions: [
     'id',
@@ -222,11 +224,29 @@ async function tableExists(db: DbClient, table: string): Promise<boolean> {
 }
 
 describe('consolidated SQLite migrations', () => {
+  it('adds RD notes and pause state to existing version 7 records', async () => {
+    const db = await createSqlJsClient();
+    await db.exec(`
+      CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
+      INSERT INTO schema_migrations VALUES
+        (1, ''), (2, ''), (3, ''), (4, ''), (5, ''), (6, ''), (7, '');
+      CREATE TABLE recurring_deposits (id TEXT PRIMARY KEY, bank_name TEXT NOT NULL);
+      INSERT INTO recurring_deposits VALUES ('legacy', 'Bank');
+    `);
+    await migrate(db);
+    expect(await db.get('SELECT * FROM recurring_deposits WHERE id = ?', ['legacy'])).toEqual({
+      id: 'legacy',
+      bank_name: 'Bank',
+      notes: null,
+      is_paused: 0,
+    });
+  });
+
   it('creates every table and all current schema columns on a fresh database', async () => {
     const db = await createSqlJsClient();
     await migrate(db);
 
-    expect(CURRENT_SCHEMA_VERSION).toBe(7);
+    expect(CURRENT_SCHEMA_VERSION).toBe(8);
     const tables = await db.all<{ name: string }>(
       "SELECT name FROM sqlite_master WHERE type = 'table'",
     );
@@ -286,7 +306,7 @@ describe('consolidated SQLite migrations', () => {
     }
   });
 
-  it('records migrations 1 through 7 and is idempotent on a second run', async () => {
+  it('records migrations 1 through 8 and is idempotent on a second run', async () => {
     const db = await createSqlJsClient();
     await migrate(db);
     const firstTables = await db.all<{ name: string }>(
@@ -308,6 +328,7 @@ describe('consolidated SQLite migrations', () => {
       { version: 5 },
       { version: 6 },
       { version: 7 },
+      { version: 8 },
     ]);
     expect(
       await db.all<{ name: string }>(
@@ -336,6 +357,7 @@ describe('consolidated SQLite migrations', () => {
       { version: 5 },
       { version: 6 },
       { version: 7 },
+      { version: 8 },
     ]);
     expect(await tableExists(db, 'fixed_deposits')).toBe(true);
   });
@@ -366,8 +388,8 @@ describe('consolidated SQLite migrations', () => {
     );
     const backup = await createBackup(db);
 
-    expect(CURRENT_SCHEMA_VERSION).toBe(7);
-    expect(readyVersions).toEqual([7]);
-    expect(backup.schemaVersion).toBe(7);
+    expect(CURRENT_SCHEMA_VERSION).toBe(8);
+    expect(readyVersions).toEqual([8]);
+    expect(backup.schemaVersion).toBe(8);
   });
 });

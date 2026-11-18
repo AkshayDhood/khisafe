@@ -14,6 +14,7 @@ export function isRootTabRoute(pathname: string): boolean {
 
 export type AppRouteState = {
   showTransactions: boolean;
+  showAllLoans: boolean;
   showSmsReview: boolean;
   showRecurringReminders: boolean;
   showRdPending: boolean;
@@ -34,6 +35,7 @@ export function shouldOpenWidgetAdd(
 
 export function getAppRouteState(pathname: string): AppRouteState {
   const showTransactions = pathname === '/transactions';
+  const showAllLoans = pathname === '/all-loans';
   const showSmsReview = pathname === '/sms-review';
   const showRecurringReminders = pathname === '/recurring-reminders';
   const showRdPending = pathname === '/rd-pending';
@@ -42,7 +44,7 @@ export function getAppRouteState(pathname: string): AppRouteState {
   const tab: AppTab =
     pathname === '/reports'
       ? 'reports'
-      : pathname === '/loans'
+      : pathname === '/loans' || showAllLoans
         ? 'loans'
         : pathname === '/investments' || showRdPending || showInvestmentActivity
           ? 'investments'
@@ -52,6 +54,7 @@ export function getAppRouteState(pathname: string): AppRouteState {
 
   return {
     showTransactions,
+    showAllLoans,
     showSmsReview,
     showRecurringReminders,
     showRdPending,

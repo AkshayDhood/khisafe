@@ -6,8 +6,8 @@ import { MIGRATION_003_LOAN_TABLES } from '../migrations/003_loan_tables';
 import { MIGRATION_004_BUDGET_AND_RECURRING_TABLES } from '../migrations/004_budget_and_recurring_tables';
 import { MIGRATION_005_INVESTMENT_TABLES } from '../migrations/005_investment_tables';
 import { MIGRATION_006_SMS_RULES_TABLE } from '../migrations/006_sms_rules_table';
-
 import { MIGRATION_007_RECURRING_DEPOSITS_AND_ACTIVITY } from '../migrations/007_recurring_deposits_and_activity';
+import { MIGRATION_008_RD_NOTES_AND_PAUSE } from '../migrations/008_rd_notes_and_pause';
 
 const MIGRATIONS: { version: number; sql: string }[] = [
   { version: 1, sql: MIGRATION_001_CORE_TABLES },
@@ -17,6 +17,7 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   { version: 5, sql: MIGRATION_005_INVESTMENT_TABLES },
   { version: 6, sql: MIGRATION_006_SMS_RULES_TABLE },
   { version: 7, sql: MIGRATION_007_RECURRING_DEPOSITS_AND_ACTIVITY },
+  { version: 8, sql: MIGRATION_008_RD_NOTES_AND_PAUSE },
 ];
 
 export async function migrate(db: DbClient, requireWal = false): Promise<void> {

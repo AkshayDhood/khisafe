@@ -37,6 +37,7 @@ export default function RecurringDepositDetails({
   onDelete,
   onClose,
   onAddPremium,
+  onTogglePause,
   onToggleNotifications,
   onDeleteTransaction,
   onSeeAllPending,
@@ -58,6 +59,7 @@ export default function RecurringDepositDetails({
   onDelete: () => void;
   onClose: () => void;
   onAddPremium: () => void;
+  onTogglePause: () => void;
   onToggleNotifications: (enabled: boolean) => void;
   onDeleteTransaction: (id: string) => Promise<void>;
   onSeeAllPending: () => void;
@@ -144,7 +146,11 @@ export default function RecurringDepositDetails({
             <Text style={styles.sectionTitle}>{deposit.bankName}</Text>
             <Text style={styles.smallMuted}>Recurring deposit</Text>
           </View>
-          <InvestmentStatusTag status={calculation.status} colors={colors} styles={featureStyles} />
+          <InvestmentStatusTag
+            status={deposit.isPaused && !closed ? 'paused' : calculation.status}
+            colors={colors}
+            styles={featureStyles}
+          />
         </View>
         <Text style={featureStyles.detailValueLabel}>Portfolio value</Text>
         <Text style={featureStyles.detailValue}>
@@ -174,6 +180,12 @@ export default function RecurringDepositDetails({
           )}
           {closed ? detail('Closure date', formatDisplayDate(deposit.closureDate ?? '')) : null}
         </View>
+        {deposit.notes?.trim() ? (
+          <View style={[featureStyles.detailValueItem, featureStyles.detailFullWidth]}>
+            <Text style={featureStyles.detailLabel}>Notes</Text>
+            <Text style={featureStyles.detailValueText}>{deposit.notes.trim()}</Text>
+          </View>
+        ) : null}
         {!closed ? (
           <>
             <SettingRow
@@ -206,6 +218,23 @@ export default function RecurringDepositDetails({
                 />
               </View>
             </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={deposit.isPaused ? 'Resume RD' : 'Pause RD'}
+              onPress={onTogglePause}
+              style={[styles.button, styles.buttonSecondary]}
+            >
+              <View style={featureStyles.pauseButtonContent}>
+                <MaterialCommunityIcons
+                  name={deposit.isPaused ? 'play' : 'pause'}
+                  size={18}
+                  color={colors.accent}
+                />
+                <Text style={[styles.buttonText, styles.buttonTextSecondary]}>
+                  {deposit.isPaused ? 'Resume RD' : 'Pause RD'}
+                </Text>
+              </View>
+            </Pressable>
           </>
         ) : null}
         <Text style={featureStyles.estimateNote}>

@@ -81,6 +81,7 @@ export default function RecurringDepositForm({
     deposit?.compoundingFrequency ?? 'quarterly',
   );
   const [notifications, setNotifications] = useState(deposit?.notificationsEnabled ?? true);
+  const [notes, setNotes] = useState(deposit?.notes ?? '');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const inProgress = useRef(false);
@@ -114,6 +115,7 @@ export default function RecurringDepositForm({
         maturityDate: maturity,
         compoundingFrequency: compounding,
         notificationsEnabled: notifications,
+        notes: notes.trim() || null,
       };
       const validation = validateRecurringDeposit(input);
       if (validation) {
@@ -250,6 +252,13 @@ export default function RecurringDepositForm({
             >
               <Switch value={notifications} onValueChange={setNotifications} />
             </SettingRow>
+            <FormInput
+              label="Notes · optional"
+              value={notes}
+              onChangeText={setNotes}
+              colors={colors}
+              styles={featureStyles}
+            />
             {error ? <Text style={featureStyles.formError}>{error}</Text> : null}
             <Button
               label={saving ? 'Saving…' : deposit ? 'Save changes' : 'Add Recurring Deposit'}

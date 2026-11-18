@@ -454,7 +454,7 @@ describe('fixed deposit persistence', () => {
       ],
     );
     const backup = await createBackup(db);
-    expect(backup.schemaVersion).toBe(7);
+    expect(backup.schemaVersion).toBe(8);
     expect(backup.data.fixed_deposits).toHaveLength(3);
     expect(backup.data.fixed_deposits?.find(({ id }) => id === saved.id)).toMatchObject({
       closure_date: '2024-06-01',

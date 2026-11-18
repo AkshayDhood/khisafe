@@ -18,6 +18,7 @@ import {
   listRecurringDepositTransactions,
   listRecurringDeposits,
   skipRecurringDepositPending,
+  setRecurringDepositPaused,
   updateRecurringDeposit,
   updateRecurringDepositPending,
 } from '../src/core/database/repositories/recurringDeposits';
@@ -100,6 +101,16 @@ describe('recurring deposit schedule and calculations', () => {
     expect(build(true, true)).toEqual([{ rdId: 'rd', bankName: 'Test Bank', date: '2024-02-29' }]);
     expect(build(false, true)).toEqual([]);
     expect(build(true, false)).toEqual([]);
+    expect(
+      buildRecurringDepositReminders({
+        deposits: [{ ...rd, isPaused: true }],
+        pending: [
+          { id: 'p', rdId: 'rd', scheduledDate: '2024-01-31', amountPaise: 100_000, createdAt: '' },
+        ],
+        today: '2024-02-01',
+        globalEnabled: true,
+      }),
+    ).toEqual([]);
   });
 });
 
@@ -153,6 +164,15 @@ describe('recurring deposit persistence', () => {
     expect(await listInvestmentActivities(db)).toHaveLength(0);
   });
 
+  it('saves and clears optional notes when editing an RD', async () => {
+    const rd = await createRecurringDeposit(db, { ...input, notes: ' First ' });
+    expect(rd.notes).toBe('First');
+    expect((await updateRecurringDeposit(db, rd.id, { ...input, notes: ' Updated ' })).notes).toBe(
+      'Updated',
+    );
+    expect((await updateRecurringDeposit(db, rd.id, { ...input, notes: '  ' })).notes).toBeNull();
+  });
+
   it('tracks investment modules independently of each other', async () => {
     expect(await listInvestmentModules(db)).toEqual([]);
     await createRecurringDeposit(db, input);
@@ -171,7 +191,8 @@ describe('recurring deposit persistence', () => {
   });
 
   it('round-trips recurring deposit data through backups and maps legacy settings keys', async () => {
-    const rd = await createRecurringDeposit(db, input);
+    const rd = await createRecurringDeposit(db, { ...input, notes: '  Test note  ' });
+    await setRecurringDepositPaused(db, rd.id, true);
     await addRecurringDepositInstalment(
       db,
       rd.id,
@@ -187,12 +208,54 @@ describe('recurring deposit persistence', () => {
     const restored = await createSqlJsClient();
     await migrate(restored);
     await restoreBackup(restored, parseAndValidateBackup(JSON.stringify(backup)));
-    expect(await listRecurringDeposits(restored)).toHaveLength(1);
+    expect(await listRecurringDeposits(restored)).toMatchObject([
+      { notes: 'Test note', isPaused: true },
+    ]);
     expect(await listRecurringDepositTransactions(restored)).toHaveLength(13);
     expect(await listInvestmentModules(restored)).toEqual(['rd']);
     expect(
       await restored.get('SELECT value FROM app_settings WHERE key = ?', ['notification_time']),
     ).toEqual({ value: '07:15' });
+  });
+
+  it('preserves pending and paid installments while pausing and resumes without backfill or duplicates', async () => {
+    const future = {
+      ...input,
+      startDate: '2030-01-01',
+      maturityDate: '2031-01-01',
+    };
+    const rd = await createRecurringDeposit(db, future);
+    await generateDueRecurringDepositPending(db, '2030-02-01');
+    const original = await listRecurringDepositPending(db);
+    expect(original.map((item) => item.scheduledDate)).toEqual(['2030-01-01', '2030-02-01']);
+    await acceptRecurringDepositPending(db, original[0].id);
+    await setRecurringDepositPaused(db, rd.id, true, '2030-02-02');
+    await generateDueRecurringDepositPending(db, '2030-04-01');
+    expect(await listRecurringDepositPending(db)).toEqual([original[1]]);
+    expect((await listRecurringDeposits(db))[0].isPaused).toBe(true);
+    await setRecurringDepositPaused(db, rd.id, false, '2030-04-01');
+    await generateDueRecurringDepositPending(db, '2030-04-01');
+    await generateDueRecurringDepositPending(db, '2030-04-01');
+    expect((await listRecurringDepositPending(db)).map((item) => item.scheduledDate)).toEqual([
+      '2030-02-01',
+      '2030-04-01',
+    ]);
+    expect((await listRecurringDepositTransactions(db)).map((item) => item.scheduledDate)).toEqual([
+      '2030-01-01',
+    ]);
+  });
+
+  it('restores legacy backups without RD notes or pause fields', async () => {
+    await createRecurringDeposit(db, input);
+    const backup = await createBackup(db);
+    for (const row of backup.data.recurring_deposits ?? []) {
+      delete row.notes;
+      delete row.is_paused;
+    }
+    const restored = await createSqlJsClient();
+    await migrate(restored);
+    await restoreBackup(restored, parseAndValidateBackup(JSON.stringify(backup)));
+    expect(await listRecurringDeposits(restored)).toMatchObject([{ notes: null, isPaused: false }]);
   });
 });
 

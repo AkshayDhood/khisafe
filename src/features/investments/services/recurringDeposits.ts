@@ -228,9 +228,9 @@ export function sortPendingByDate(pending: RecurringDepositPending[]): Recurring
 /** Both the global notification setting and the RD's own toggle must be enabled. */
 export function recurringDepositNotificationsActive(
   globalEnabled: boolean,
-  rd: Pick<RecurringDeposit, 'notificationsEnabled' | 'closureDate'>,
+  rd: Pick<RecurringDeposit, 'notificationsEnabled' | 'closureDate' | 'isPaused'>,
 ): boolean {
-  return globalEnabled && rd.notificationsEnabled && !rd.closureDate;
+  return globalEnabled && rd.notificationsEnabled && !rd.closureDate && !rd.isPaused;
 }
 
 export function buildRecurringDepositReminders(input: {

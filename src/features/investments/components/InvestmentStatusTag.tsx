@@ -7,22 +7,24 @@ export default function InvestmentStatusTag({
   colors,
   styles,
 }: {
-  status: 'upcoming' | 'active' | 'matured' | 'closed_early' | 'reinvested' | 'closed';
+  status: 'upcoming' | 'active' | 'matured' | 'closed_early' | 'reinvested' | 'closed' | 'paused';
   colors: Palette;
   styles: ReturnType<typeof makeInvestmentStyles>;
 }) {
   const label =
-    status === 'closed_early'
-      ? 'Closed early'
-      : status === 'closed'
-        ? 'Closed'
-        : status === 'reinvested'
-          ? 'Reinvested'
-          : status === 'upcoming'
-            ? 'Upcoming'
-            : status === 'matured'
-              ? 'Matured'
-              : 'Active';
+    status === 'paused'
+      ? 'Paused'
+      : status === 'closed_early'
+        ? 'Closed early'
+        : status === 'closed'
+          ? 'Closed'
+          : status === 'reinvested'
+            ? 'Reinvested'
+            : status === 'upcoming'
+              ? 'Upcoming'
+              : status === 'matured'
+                ? 'Matured'
+                : 'Active';
   const completed =
     status === 'matured' ||
     status === 'closed_early' ||
