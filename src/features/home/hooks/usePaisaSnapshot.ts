@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, PermissionsAndroid, Platform } from 'react-native';
 import {
   getDatabase as openDatabase,
@@ -37,57 +37,54 @@ export function usePaisaSnapshot() {
   const [showSlowLoading, setShowSlowLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [smsPermissionGranted, setSmsPermissionGranted] = useState(false);
+  const [snapshotComplete, setSnapshotComplete] = useState(false);
+  const [investmentError, setInvestmentError] = useState<string | null>(null);
+  const refreshVersion = useRef(0);
+  const refreshCoordinator = useRef<ReturnType<typeof createPendingSmsRefreshCoordinator> | null>(
+    null,
+  );
 
   const refresh = useCallback(async () => {
+    const version = refreshVersion.current;
+    setSnapshotComplete(false);
+    setInvestmentError(null);
     try {
       const db = await openDatabase();
       const currentMonth = yearMonthOf(toLocalDateString());
-      await generateDueRecurringDepositPending(db, toLocalDateString());
       const [
         accounts,
         categories,
         transactions,
         loans,
-        fixedDeposits,
         repayments,
         budgets,
         overallMonthlyBudgetPaise,
         recurring,
         settings,
         pendingSmsTransactions,
-        recurringDeposits,
-        rdTransactions,
-        rdPending,
-        investmentModules,
-        investmentActivities,
+        permissionGranted,
       ] = await Promise.all([
         listAccounts(db),
         listCategories(db),
         listTransactions(db),
         listLoans(db),
-        listFixedDeposits(db),
         listRepayments(db),
         listBudgets(db),
         getOverallMonthlyBudget(db, currentMonth),
         listRecurring(db),
         getAppSettings(db),
         listPendingSmsTransactions(db),
-        listRecurringDeposits(db),
-        listRecurringDepositTransactions(db),
-        listRecurringDepositPending(db),
-        listInvestmentModules(db),
-        listInvestmentActivities(db),
+        Platform.OS === 'android'
+          ? PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECEIVE_SMS)
+          : Promise.resolve(false),
       ]);
-      const permissionGranted =
-        Platform.OS === 'android' &&
-        (await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECEIVE_SMS));
+      if (version !== refreshVersion.current) return;
       setSmsPermissionGranted(permissionGranted);
-      const nextSnapshot: PaisaSnapshot = {
+      const homeSnapshot = {
         accounts,
         categories,
         transactions,
         loans,
-        fixedDeposits,
         repayments,
         budgets,
         overallMonthlyBudgetPaise,
@@ -103,28 +100,81 @@ export function usePaisaSnapshot() {
         notificationsEnabled: settings.notificationsEnabled,
         notificationTime: settings.notificationTime,
         pendingSmsTransactions,
+      };
+      setSnapshot((previous) =>
+        version === refreshVersion.current
+          ? { ...homeSnapshot, investments: previous?.investments ?? null }
+          : previous,
+      );
+      setError(null);
+      setBusy((previous) => (version === refreshVersion.current ? false : previous));
+
+      await generateDueRecurringDepositPending(db, toLocalDateString());
+      if (version !== refreshVersion.current) return;
+      const [
+        fixedDeposits,
         recurringDeposits,
         rdTransactions,
         rdPending,
         investmentModules,
         investmentActivities,
-      };
-      setSnapshot(nextSnapshot);
-      setError(null);
+      ] = await Promise.all([
+        listFixedDeposits(db),
+        listRecurringDeposits(db),
+        listRecurringDepositTransactions(db),
+        listRecurringDepositPending(db),
+        listInvestmentModules(db),
+        listInvestmentActivities(db),
+      ]);
+      if (version !== refreshVersion.current) return;
+      setSnapshot((previous) =>
+        previous && version === refreshVersion.current
+          ? {
+              ...previous,
+              investments: {
+                fixedDeposits,
+                recurringDeposits,
+                rdTransactions,
+                rdPending,
+                investmentModules,
+                investmentActivities,
+              },
+            }
+          : previous,
+      );
+      setSnapshotComplete(version === refreshVersion.current);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not load your expense data');
+      if (version === refreshVersion.current) {
+        const message = cause instanceof Error ? cause.message : 'Could not load your expense data';
+        setError(message);
+        setInvestmentError(message);
+      }
     } finally {
-      setBusy(false);
+      setBusy((previous) => (version === refreshVersion.current ? false : previous));
     }
   }, []);
 
-  const [refreshCoordinator] = useState(() => createPendingSmsRefreshCoordinator(refresh));
+  const requestRefresh = useCallback(() => {
+    refreshVersion.current += 1;
+    return refreshCoordinator.current?.request() ?? Promise.resolve();
+  }, []);
 
   useEffect(() => {
-    void Promise.resolve().then(() => refreshCoordinator.request());
-    const unsubscribe = subscribeToData(() => refreshCoordinator.request());
+    const coordinator = createPendingSmsRefreshCoordinator(refresh);
+    refreshCoordinator.current = coordinator;
+
+    return () => {
+      refreshCoordinator.current = null;
+    };
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!refreshCoordinator.current) return;
+
+    void Promise.resolve().then(() => requestRefresh());
+    const unsubscribe = subscribeToData(() => requestRefresh());
     return unsubscribe;
-  }, [refreshCoordinator]);
+  }, [requestRefresh]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => {
@@ -132,21 +182,22 @@ export function usePaisaSnapshot() {
         void requestDeferredSmsReplay().catch(() => {
           console.error('[paisa-sms] deferred replay request failed');
         });
-        void refreshCoordinator.request();
+        void requestRefresh();
       }
     });
     return () => subscription.remove();
-  }, [refreshCoordinator]);
+  }, [requestRefresh]);
 
   useEffect(() => {
     const subscription = subscribeToPendingSmsChanges(async () => {
+      refreshVersion.current += 1;
       await resetDatabaseConnection();
-      void refreshCoordinator.request();
+      void requestRefresh();
     });
     return () => {
       subscription.remove();
     };
-  }, [refreshCoordinator]);
+  }, [requestRefresh]);
 
   useEffect(() => {
     if (!busy) {
@@ -168,6 +219,8 @@ export function usePaisaSnapshot() {
     setError,
     smsPermissionGranted,
     setSmsPermissionGranted,
-    refresh: () => refreshCoordinator.request(),
+    snapshotComplete,
+    investmentError,
+    refresh: requestRefresh,
   };
 }

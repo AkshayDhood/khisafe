@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import CalendarDateField from '../../../app/components/CalendarDateField/CalendarDateField';
 import ChoiceRow from '../../../app/components/ChoiceRow/ChoiceRow';
-import { useSheetSwipe } from '../../../app/components/FormSheet/useSheetSwipe';
+import { useSheetSwipe } from '../../../shared/theme/useSheetSwipe';
 import SettingRow from '../../../app/components/SettingRow/SettingRow';
 import Button from '../../../shared/components/Button/Button';
 import type { Palette } from '../../../shared/theme/makeStyles';

@@ -1,10 +1,7 @@
 import { describe, expect, it } from '@jest/globals';
 import { shouldOpenWidgetAdd } from '../src/navigation/routeState';
 import { visibleLoanHistory } from '../src/features/loans/services/loanHistory';
-import {
-  shouldDismissSheet,
-  shouldStartSheetSwipe,
-} from '../src/app/components/FormSheet/useSheetSwipe';
+import { shouldDismissSheet, shouldStartSheetSwipe } from '../src/shared/theme/useSheetSwipe';
 
 describe('widget transaction request', () => {
   it('only opens once on the focused, unlocked widget screen after data loads', () => {

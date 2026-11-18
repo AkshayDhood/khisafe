@@ -24,7 +24,7 @@ import CalendarDateField from '../../../app/components/CalendarDateField/Calenda
 import type { Palette } from '../../../shared/theme/makeStyles';
 import { makeStyles } from '../../../shared/theme/makeStyles';
 import { makeInvestmentStyles } from '../utils/investmentStyles';
-import { useSheetSwipe } from '../../../app/components/FormSheet/useSheetSwipe';
+import { useSheetSwipe } from '../../../shared/theme/useSheetSwipe';
 
 export default function FixedDepositForeclosureForm({
   visible,

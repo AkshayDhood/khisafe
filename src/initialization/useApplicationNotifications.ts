@@ -11,7 +11,8 @@ export function useApplicationNotifications(
   setError: (message: string | null) => void,
 ) {
   useEffect(() => {
-    if (!snapshot) return;
+    if (!snapshot?.investments) return;
+    const { investments } = snapshot;
     const categoryNames = new Map(
       snapshot.categories.map((category) => [category.id, category.name]),
     );
@@ -26,8 +27,8 @@ export function useApplicationNotifications(
           snapshot.notificationsEnabled,
           snapshot.notificationTime,
           buildRecurringDepositReminders({
-            deposits: snapshot.recurringDeposits,
-            pending: snapshot.rdPending,
+            deposits: investments.recurringDeposits,
+            pending: investments.rdPending,
             today: toLocalDateString(),
             globalEnabled: snapshot.notificationsEnabled,
           }),

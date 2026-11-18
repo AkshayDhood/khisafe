@@ -197,6 +197,7 @@ export default function PaisaMainContent({
     setError,
     smsPermissionGranted,
     setSmsPermissionGranted,
+    investmentError,
     refresh,
   } = snapshotState;
   const { locked, biometricEnabled, setBiometricEnabled, unlock } = biometric;
@@ -1568,8 +1569,32 @@ export default function PaisaMainContent({
     );
   }
 
+  const waitingForInvestments =
+    snapshot !== null &&
+    snapshot.investments === null &&
+    (tab === 'investments' || showRdPending || showInvestmentActivity);
+
+  if (waitingForInvestments && investmentError) {
+    return (
+      <SafeAreaView style={styles.centered}>
+        <Text style={styles.title}>Could not load investments</Text>
+        <Text style={styles.errorText}>{investmentError}</Text>
+        <Button
+          label="Retry"
+          onPress={() => {
+            setError(null);
+            void refresh();
+          }}
+          styles={styles}
+          colors={colors}
+        />
+      </SafeAreaView>
+    );
+  }
+
   if (
     shouldBlockForLoading(busy, snapshot !== null) ||
+    waitingForInvestments ||
     (snapshot !== null && widgetAddScreen && isWidgetAddRoute && !form)
   ) {
     const showHomeLoading = pathname === '/';
@@ -1655,7 +1680,7 @@ export default function PaisaMainContent({
                   </View>
                 </View>
               )}
-              {snapshot === null &&
+              {(snapshot === null || waitingForInvestments) &&
                 [0, 1, 2].map((item) => (
                   <View key={item} style={styles.card}>
                     <View
@@ -2145,14 +2170,15 @@ export default function PaisaMainContent({
   };
 
   const renderRdPending = () => {
-    if (!snapshot) return null;
+    if (!snapshot?.investments) return null;
+    const { investments } = snapshot;
     const rdId = Array.isArray(pendingSmsId) ? pendingSmsId[0] : pendingSmsId;
     return (
       <RdPendingScreen
         pending={
-          rdId ? snapshot.rdPending.filter((item) => item.rdId === rdId) : snapshot.rdPending
+          rdId ? investments.rdPending.filter((item) => item.rdId === rdId) : investments.rdPending
         }
-        deposits={snapshot.recurringDeposits}
+        deposits={investments.recurringDeposits}
         hideAmounts={snapshot.hideAmounts}
         colors={colors}
         styles={styles}
@@ -2165,10 +2191,10 @@ export default function PaisaMainContent({
   };
 
   const renderInvestmentActivity = () => {
-    if (!snapshot) return null;
+    if (!snapshot?.investments) return null;
     return (
       <InvestmentActivityScreen
-        activities={snapshot.investmentActivities}
+        activities={snapshot.investments.investmentActivities}
         hideAmounts={snapshot.hideAmounts}
         colors={colors}
         styles={styles}
@@ -2178,78 +2204,80 @@ export default function PaisaMainContent({
     );
   };
 
-  const renderInvestments = () => (
-    <InvestmentsScreen
-      key={Array.isArray(investmentOpen) ? investmentOpen[0] : (investmentOpen ?? 'home')}
-      openTarget={Array.isArray(investmentOpen) ? investmentOpen[0] : investmentOpen}
-      modules={snapshot.investmentModules}
-      activities={snapshot.investmentActivities}
-      recurringDeposits={snapshot.recurringDeposits}
-      rdTransactions={snapshot.rdTransactions}
-      rdPending={snapshot.rdPending}
-      globalNotificationsEnabled={snapshot.notificationsEnabled}
-      onAddModule={async (module) => {
-        await addInvestmentModule(await openDatabase(), module);
-        await refresh();
-      }}
-      onSeeAllActivity={navigation.openInvestmentActivity}
-      onSelectActivity={navigation.openInvestment}
-      onCreateRd={async (input) => {
-        await createRecurringDeposit(await openDatabase(), input);
-        await refresh();
-      }}
-      onUpdateRd={async (id, input) => {
-        await updateRecurringDeposit(await openDatabase(), id, input);
-        await refresh();
-      }}
-      onDeleteRd={async (id) => {
-        await deleteRecurringDeposit(await openDatabase(), id);
-        await refresh();
-      }}
-      onCloseRd={async (id) => {
-        await closeRecurringDeposit(await openDatabase(), id);
-        await refresh();
-      }}
-      onAddInstalment={async (id, input) => {
-        await addRecurringDepositInstalment(await openDatabase(), id, input);
-        await refresh();
-      }}
-      onToggleNotifications={async (id, enabled) => {
-        await setRecurringDepositNotificationsEnabled(await openDatabase(), id, enabled);
-        await refresh();
-      }}
-      onDeleteTransaction={async (id) => {
-        await deleteRecurringDepositTransaction(await openDatabase(), id);
-        await refresh();
-      }}
-      onSeeAllPending={navigation.openRdPending}
-      {...rdActions}
-      deposits={snapshot.fixedDeposits}
-      hideAmounts={snapshot.hideAmounts}
-      colors={colors}
-      styles={styles}
-      onCreate={async (input: FixedDepositInput) => {
-        await createFixedDeposit(await openDatabase(), input);
-        await refresh();
-      }}
-      onUpdate={async (id, input) => {
-        await updateFixedDeposit(await openDatabase(), id, input);
-        await refresh();
-      }}
-      onDelete={async (id) => {
-        await deleteFixedDeposit(await openDatabase(), id);
-        await refresh();
-      }}
-      onCloseEarly={async (id, input: FixedDepositForeclosureInput) => {
-        await closeFixedDepositEarly(await openDatabase(), id, input);
-        await refresh();
-      }}
-      onReinvest={async (id, input: FixedDepositInput) => {
-        await reinvestFixedDeposit(await openDatabase(), id, input);
-        await refresh();
-      }}
-    />
-  );
+  const investments = snapshot.investments;
+  const renderInvestments = () =>
+    investments && (
+      <InvestmentsScreen
+        key={Array.isArray(investmentOpen) ? investmentOpen[0] : (investmentOpen ?? 'home')}
+        openTarget={Array.isArray(investmentOpen) ? investmentOpen[0] : investmentOpen}
+        modules={investments.investmentModules}
+        activities={investments.investmentActivities}
+        recurringDeposits={investments.recurringDeposits}
+        rdTransactions={investments.rdTransactions}
+        rdPending={investments.rdPending}
+        globalNotificationsEnabled={snapshot.notificationsEnabled}
+        onAddModule={async (module) => {
+          await addInvestmentModule(await openDatabase(), module);
+          await refresh();
+        }}
+        onSeeAllActivity={navigation.openInvestmentActivity}
+        onSelectActivity={navigation.openInvestment}
+        onCreateRd={async (input) => {
+          await createRecurringDeposit(await openDatabase(), input);
+          await refresh();
+        }}
+        onUpdateRd={async (id, input) => {
+          await updateRecurringDeposit(await openDatabase(), id, input);
+          await refresh();
+        }}
+        onDeleteRd={async (id) => {
+          await deleteRecurringDeposit(await openDatabase(), id);
+          await refresh();
+        }}
+        onCloseRd={async (id) => {
+          await closeRecurringDeposit(await openDatabase(), id);
+          await refresh();
+        }}
+        onAddInstalment={async (id, input) => {
+          await addRecurringDepositInstalment(await openDatabase(), id, input);
+          await refresh();
+        }}
+        onToggleNotifications={async (id, enabled) => {
+          await setRecurringDepositNotificationsEnabled(await openDatabase(), id, enabled);
+          await refresh();
+        }}
+        onDeleteTransaction={async (id) => {
+          await deleteRecurringDepositTransaction(await openDatabase(), id);
+          await refresh();
+        }}
+        onSeeAllPending={navigation.openRdPending}
+        {...rdActions}
+        deposits={investments.fixedDeposits}
+        hideAmounts={snapshot.hideAmounts}
+        colors={colors}
+        styles={styles}
+        onCreate={async (input: FixedDepositInput) => {
+          await createFixedDeposit(await openDatabase(), input);
+          await refresh();
+        }}
+        onUpdate={async (id, input) => {
+          await updateFixedDeposit(await openDatabase(), id, input);
+          await refresh();
+        }}
+        onDelete={async (id) => {
+          await deleteFixedDeposit(await openDatabase(), id);
+          await refresh();
+        }}
+        onCloseEarly={async (id, input: FixedDepositForeclosureInput) => {
+          await closeFixedDepositEarly(await openDatabase(), id, input);
+          await refresh();
+        }}
+        onReinvest={async (id, input: FixedDepositInput) => {
+          await reinvestFixedDeposit(await openDatabase(), id, input);
+          await refresh();
+        }}
+      />
+    );
 
   const renderRecurringReminders = () => (
     <View style={styles.flex}>

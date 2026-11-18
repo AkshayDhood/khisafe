@@ -108,7 +108,7 @@ export function loanOutstanding(loan: Loan, repayments: LoanRepayment[]): number
 export function repaymentsWithRemainingBalance(
   loan: Loan,
   repayments: LoanRepayment[],
-): Array<LoanRepayment & { remainingBalancePaise: number }> {
+): (LoanRepayment & { remainingBalancePaise: number })[] {
   let remaining = loan.principalPaise;
   const balances = new Map<string, number>();
   const chronological = [...repayments].sort(

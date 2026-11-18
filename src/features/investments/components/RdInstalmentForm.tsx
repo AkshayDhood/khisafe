@@ -10,7 +10,7 @@ import {
   View,
 } from 'react-native';
 import CalendarDateField from '../../../app/components/CalendarDateField/CalendarDateField';
-import { useSheetSwipe } from '../../../app/components/FormSheet/useSheetSwipe';
+import { useSheetSwipe } from '../../../shared/theme/useSheetSwipe';
 import Button from '../../../shared/components/Button/Button';
 import type { Palette } from '../../../shared/theme/makeStyles';
 import { makeStyles } from '../../../shared/theme/makeStyles';

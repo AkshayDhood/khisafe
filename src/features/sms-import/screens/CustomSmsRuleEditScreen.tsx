@@ -36,7 +36,7 @@ import type { Palette, makeStyles } from '../../../shared/theme/makeStyles';
 import { DARK } from '../../../shared/theme/makeStyles';
 import { ValidationError } from '../../../shared/utils/validation';
 import SmsPageHeader from './SmsPageHeader';
-import { useSheetSwipe } from '../../../app/components/FormSheet/useSheetSwipe';
+import { useSheetSwipe } from '../../../shared/theme/useSheetSwipe';
 
 type Props = {
   styles: ReturnType<typeof makeStyles>;

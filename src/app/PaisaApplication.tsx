@@ -12,12 +12,10 @@ export default function PaisaApplication({
 }) {
   const navigation = useAppNavigation();
   const snapshotState = useSharedPaisaSnapshot();
-  const reportBiometricError = useCallback(
-    (message: string) => snapshotState.setError(message),
-    [snapshotState.setError],
-  );
+  const { setError, snapshotComplete, snapshot } = snapshotState;
+  const reportBiometricError = useCallback((message: string) => setError(message), [setError]);
   const biometric = useBiometricLock(reportBiometricError);
-  useApplicationNotifications(snapshotState.snapshot, snapshotState.setError);
+  useApplicationNotifications(snapshotComplete ? snapshot : null, setError);
 
   return (
     <PaisaMainContent

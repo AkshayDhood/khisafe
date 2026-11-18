@@ -20,7 +20,7 @@ import Button from '../../../shared/components/Button/Button';
 import CalendarDateField from '../CalendarDateField/CalendarDateField';
 import Chip from '../../../shared/components/Chip/Chip';
 import TransactionDateTimeField from '../TransactionDateTimeField/TransactionDateTimeField';
-import { useSheetSwipe } from './useSheetSwipe';
+import { useSheetSwipe } from '../../../shared/theme/useSheetSwipe';
 
 export default function FormSheet({
   request,

@@ -12,10 +12,28 @@ const KEYS = {
   customSmsRulesEnabled: 'custom_sms_rules_enabled',
   notificationsEnabled: 'notifications_enabled',
   notificationTime: 'notification_time',
+  smsLastReceivedAt: 'sms_last_received_at',
+  smsLastProcessingStatus: 'sms_last_processing_status',
+  smsLastFailureReason: 'sms_last_failure_reason',
 } as const;
 
 export async function getAppSettings(db: DbClient): Promise<AppSettings> {
-  const rows = await db.all<{ key: string; value: string }>('SELECT key, value FROM app_settings');
+  const keys = [
+    KEYS.hideAmounts,
+    KEYS.themeMode,
+    KEYS.defaultExpenseAccountId,
+    KEYS.defaultIncomeAccountId,
+    KEYS.smsDetectionEnabled,
+    KEYS.smsLastReceivedAt,
+    KEYS.smsLastProcessingStatus,
+    KEYS.smsLastFailureReason,
+    KEYS.notificationsEnabled,
+    KEYS.notificationTime,
+  ];
+  const rows = await db.all<{ key: string; value: string }>(
+    `SELECT key, value FROM app_settings WHERE key IN (${keys.map(() => '?').join(', ')})`,
+    keys,
+  );
   const map = new Map(rows.map((row) => [row.key, row.value]));
   const theme = map.get(KEYS.themeMode);
   return {
@@ -25,9 +43,9 @@ export async function getAppSettings(db: DbClient): Promise<AppSettings> {
     defaultExpenseAccountId: emptyToNull(map.get(KEYS.defaultExpenseAccountId)),
     defaultIncomeAccountId: emptyToNull(map.get(KEYS.defaultIncomeAccountId)),
     smsDetectionEnabled: map.get(KEYS.smsDetectionEnabled) === '1',
-    smsLastReceivedAt: map.get('sms_last_received_at') ?? null,
-    smsLastProcessingStatus: map.get('sms_last_processing_status') ?? null,
-    smsLastFailureReason: map.get('sms_last_failure_reason') ?? null,
+    smsLastReceivedAt: map.get(KEYS.smsLastReceivedAt) ?? null,
+    smsLastProcessingStatus: map.get(KEYS.smsLastProcessingStatus) ?? null,
+    smsLastFailureReason: map.get(KEYS.smsLastFailureReason) ?? null,
     notificationsEnabled: map.get(KEYS.notificationsEnabled) === '1',
     notificationTime: map.get(KEYS.notificationTime) ?? '09:00',
   };

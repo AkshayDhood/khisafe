@@ -49,7 +49,7 @@ export async function saveMonthlyBudget(
   input: {
     yearMonth: string;
     overallAmountPaise: number | null;
-    categoryBudgets: Array<{ categoryId: string; amountPaise: number | null }>;
+    categoryBudgets: { categoryId: string; amountPaise: number | null }[];
   },
 ): Promise<void> {
   requireLocalDate(`${input.yearMonth}-01`);

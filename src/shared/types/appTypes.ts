@@ -21,12 +21,14 @@ export type PaisaSnapshot = {
   categories: Category[];
   transactions: LedgerTransaction[];
   loans: Loan[];
-  fixedDeposits: FixedDeposit[];
-  recurringDeposits: RecurringDeposit[];
-  rdTransactions: RecurringDepositTransaction[];
-  rdPending: RecurringDepositPending[];
-  investmentModules: InvestmentModuleType[];
-  investmentActivities: InvestmentActivity[];
+  investments: {
+    fixedDeposits: FixedDeposit[];
+    recurringDeposits: RecurringDeposit[];
+    rdTransactions: RecurringDepositTransaction[];
+    rdPending: RecurringDepositPending[];
+    investmentModules: InvestmentModuleType[];
+    investmentActivities: InvestmentActivity[];
+  } | null;
   repayments: LoanRepayment[];
   budgets: MonthlyBudget[];
   overallMonthlyBudgetPaise: number | null;

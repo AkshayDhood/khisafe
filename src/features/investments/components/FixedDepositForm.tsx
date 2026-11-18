@@ -31,7 +31,7 @@ import ChoiceRow from '../../../app/components/ChoiceRow/ChoiceRow';
 import type { Palette } from '../../../shared/theme/makeStyles';
 import { makeStyles } from '../../../shared/theme/makeStyles';
 import { makeInvestmentStyles } from '../utils/investmentStyles';
-import { useSheetSwipe } from '../../../app/components/FormSheet/useSheetSwipe';
+import { useSheetSwipe } from '../../../shared/theme/useSheetSwipe';
 
 const PAYOUT_CHOICES = [
   { label: 'Cumulative', value: 'cumulative' },

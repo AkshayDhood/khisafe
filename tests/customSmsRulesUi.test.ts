@@ -35,7 +35,7 @@ jest.mock('@expo/vector-icons', () => ({ MaterialCommunityIcons: 'Icon' }));
 jest.mock('expo-router', () => ({ useRouter: jest.fn() }));
 jest.mock('expo-status-bar', () => ({ StatusBar: 'StatusBar' }));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'SafeAreaView' }));
-jest.mock('../src/app/components/FormSheet/useSheetSwipe', () => ({
+jest.mock('../src/shared/theme/useSheetSwipe', () => ({
   useSheetSwipe: () => ({ panHandlers: {}, sheetStyle: {} }),
 }));
 jest.mock('react-native', () => ({

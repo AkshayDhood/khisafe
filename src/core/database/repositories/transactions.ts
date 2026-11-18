@@ -25,12 +25,12 @@ import { mapTransaction, type TransactionRow } from '../mappers';
 import { notifyDataChanged } from '../initialization/notify';
 import { withSqliteBusyRetry } from '../connection/sqliteBusy';
 import { listAccounts } from './accounts';
-import { listLoans } from './loansRead';
 
 export type TransactionFilters = {
   search?: string;
   types?: TransactionType[];
   categoryId?: string;
+  linkedTransactionId?: string;
   accountId?: string;
   paymentMethod?: PaymentMethod;
   minPaise?: number;
@@ -61,6 +61,10 @@ export async function listTransactions(
   if (filters.categoryId) {
     clauses.push('category_id = ?');
     params.push(filters.categoryId);
+  }
+  if (filters.linkedTransactionId) {
+    clauses.push('linked_transaction_id = ?');
+    params.push(filters.linkedTransactionId);
   }
   if (filters.accountId) {
     clauses.push('(account_id = ? OR counterparty_account_id = ?)');
@@ -175,7 +179,10 @@ export async function insertTransaction(
     if (!original || original.type !== 'expense') {
       throw new ValidationError('Refunds can only be applied to expenses');
     }
-    const all = await listTransactions(db);
+    const all = await listTransactions(db, {
+      types: ['refund'],
+      linkedTransactionId: original.id,
+    });
     if (remainingRefundable(original, all) < input.amountPaise) {
       throw new ValidationError('Refund cannot exceed the original expense');
     }
@@ -265,7 +272,10 @@ export async function updateTransaction(
         categoryId === existing.categoryId,
       );
       if (existing.type === 'expense') {
-        const all = await listTransactions(transactionDb);
+        const all = await listTransactions(transactionDb, {
+          types: ['refund'],
+          linkedTransactionId: existing.id,
+        });
         if (
           remainingRefundable(existing, all) < 0 ||
           refundsAgainstOriginal(existing, all) > input.amountPaise
@@ -274,7 +284,10 @@ export async function updateTransaction(
         }
       }
       if (existing.type === 'refund' && refundOriginal) {
-        const all = await listTransactions(transactionDb);
+        const all = await listTransactions(transactionDb, {
+          types: ['refund'],
+          linkedTransactionId: refundOriginal.id,
+        });
         if (remainingRefundable(refundOriginal, all, existing.id) < input.amountPaise) {
           throw new ValidationError('Refund cannot exceed the original expense');
         }
@@ -346,15 +359,19 @@ export async function deleteTransaction(db: DbClient, id: string): Promise<void>
     if (!existing) {
       return;
     }
-    const all = await listTransactions(transactionDb);
-    const loans = await listLoans(transactionDb);
     if (existing.type === 'loan_repayment') {
       throw new ValidationError('Delete repayments from the loan screen');
     }
     if (existing.type === 'loan_given' || existing.type === 'loan_received') {
       throw new ValidationError('Delete loans from the Loans tab');
     }
-    assertCanDeleteTransaction(existing, all, loans);
+    if (existing.type === 'expense') {
+      const refunds = await listTransactions(transactionDb, {
+        types: ['refund'],
+        linkedTransactionId: existing.id,
+      });
+      assertCanDeleteTransaction(existing, refunds, []);
+    }
     // pending_sms_transactions can reference either the pending review or the
     // confirmed ledger row. Detach those links before deleting the ledger row
     // so foreign keys cannot leave a partially deleted or constrained state.
