@@ -49,6 +49,7 @@ type Props = {
   toggleShowAllBudgets: () => void;
   toggleShowFullBalance: () => void;
   navigateToTransactionPreset: (preset: 'today-spending' | 'credit-card-dues') => void;
+  navigateToLoans: () => void;
   confirmRecurring: (item: RecurringTransaction) => void;
   addBudget: () => void;
   onOpenTransactions: () => void;
@@ -172,6 +173,7 @@ export default function HomeScreen({
   toggleShowAllBudgets,
   toggleShowFullBalance,
   navigateToTransactionPreset,
+  navigateToLoans,
   confirmRecurring,
   addBudget,
   onOpenTransactions,
@@ -253,6 +255,7 @@ export default function HomeScreen({
             hideAmounts={snapshot.hideAmounts}
             icon="arrow-up-right"
             styles={styles}
+            onPress={navigateToLoans}
           />
           <MetricCard
             title="Money borrowed"
@@ -260,6 +263,7 @@ export default function HomeScreen({
             hideAmounts={snapshot.hideAmounts}
             icon="arrow-down-left"
             styles={styles}
+            onPress={navigateToLoans}
           />
         </View>
 

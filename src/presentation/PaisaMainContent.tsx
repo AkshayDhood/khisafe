@@ -575,6 +575,11 @@ export default function PaisaMainContent({
   const navigateToTransactionPreset = (preset: 'today-spending' | 'credit-card-dues') => {
     navigation.openTransactionPreset(preset, currentDate);
   };
+
+  const navigateToLoans = () => {
+    navigation.openLoans();
+  };
+
   const currentMonth = yearMonthOf(currentDate);
   const monthRange: DateRange = { start: startOfMonth(currentDate), end: endOfMonth(currentDate) };
   const transactions = snapshot?.transactions ?? null;
@@ -2544,6 +2549,7 @@ export default function PaisaMainContent({
                 toggleShowAllBudgets={() => setShowAllBudgets((shown) => !shown)}
                 toggleShowFullBalance={() => setShowFullBalance((shown) => !shown)}
                 navigateToTransactionPreset={navigateToTransactionPreset}
+                navigateToLoans={navigateToLoans}
                 confirmRecurring={confirmRecurring}
                 addBudget={addBudget}
                 onOpenTransactions={navigation.openTransactions}
