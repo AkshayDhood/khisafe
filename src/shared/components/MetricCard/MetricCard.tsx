@@ -1,6 +1,7 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { Pressable, Text, useColorScheme } from 'react-native';
-import { DARK, LIGHT, makeStyles } from '../../theme/makeStyles';
+import { Pressable, Text } from 'react-native';
+import { makeStyles } from '../../theme/makeStyles';
+import { useTheme } from '../../theme/ThemeProvider';
 import MoneyAmount from '../MoneyAmount/MoneyAmount';
 
 export default function MetricCard({
@@ -18,7 +19,7 @@ export default function MetricCard({
   styles: ReturnType<typeof makeStyles>;
   onPress?: () => void;
 }) {
-  const colors = useColorScheme() === 'dark' ? DARK : LIGHT;
+  const { colors } = useTheme();
   return (
     <Pressable
       style={styles.metricCard}

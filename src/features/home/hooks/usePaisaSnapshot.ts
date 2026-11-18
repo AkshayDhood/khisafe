@@ -31,11 +31,9 @@ import { subscribeToPendingSmsChanges } from '../../../services/pendingSmsEvents
 import { requestDeferredSmsReplay } from '../../../core/database/connection/databaseReadiness';
 import type { PaisaSnapshot } from '../../../shared/types/appTypes';
 
-let cachedSnapshot: PaisaSnapshot | null = null;
-
 export function usePaisaSnapshot() {
-  const [snapshot, setSnapshot] = useState<PaisaSnapshot | null>(cachedSnapshot);
-  const [busy, setBusy] = useState(!cachedSnapshot);
+  const [snapshot, setSnapshot] = useState<PaisaSnapshot | null>(null);
+  const [busy, setBusy] = useState(true);
   const [showSlowLoading, setShowSlowLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [smsPermissionGranted, setSmsPermissionGranted] = useState(false);
@@ -111,7 +109,6 @@ export function usePaisaSnapshot() {
         investmentModules,
         investmentActivities,
       };
-      cachedSnapshot = nextSnapshot;
       setSnapshot(nextSnapshot);
       setError(null);
     } catch (cause) {

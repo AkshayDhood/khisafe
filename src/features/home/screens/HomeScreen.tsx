@@ -58,6 +58,101 @@ type Props = {
   renderTransactionList: (items: LedgerTransaction[], compact?: boolean) => ReactNode;
 };
 
+function HomeHeader({
+  styles,
+  colors,
+  onOpenTransactions,
+  onOpenSettings,
+}: {
+  styles: ReturnType<typeof makeStyles>;
+  colors: Palette;
+  onOpenTransactions?: () => void;
+  onOpenSettings?: () => void;
+}) {
+  return (
+    <View style={styles.header}>
+      <View>
+        <Text style={styles.eyebrow}>YOUR MONEY, IN ONE PLACE</Text>
+        <Text style={styles.pageTitle}>Overview</Text>
+      </View>
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        <Pressable
+          style={styles.headerIcon}
+          onPress={onOpenTransactions}
+          disabled={!onOpenTransactions}
+          accessibilityLabel="All transactions"
+        >
+          <MaterialCommunityIcons name="magnify" size={23} color={colors.text} />
+        </Pressable>
+        <Pressable
+          style={styles.headerIcon}
+          onPress={onOpenSettings}
+          disabled={!onOpenSettings}
+          accessibilityLabel="Settings"
+        >
+          <MaterialCommunityIcons name="cog-outline" size={22} color={colors.text} />
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+export function HomeLoading({
+  styles,
+  colors,
+}: {
+  styles: ReturnType<typeof makeStyles>;
+  colors: Palette;
+}) {
+  const placeholder = { backgroundColor: colors.surfaceAlt, borderRadius: 6 };
+  const balancePlaceholder = { backgroundColor: '#FFFFFF', opacity: 0.3, borderRadius: 6 };
+  return (
+    <View
+      style={styles.flex}
+      accessibilityLabel="Loading your expense data"
+      accessibilityState={{ busy: true }}
+    >
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        <HomeHeader styles={styles} colors={colors} />
+        <View style={styles.balanceCard}>
+          <Text style={styles.balanceLabel}>Available balance</Text>
+          <View style={[balancePlaceholder, { width: 150, height: 38, marginTop: 6 }]} />
+          <View style={styles.summaryLine}>
+            {['Income this month', 'Expenses this month'].map((label) => (
+              <View key={label} style={styles.summaryItem}>
+                <Text style={styles.summaryLabel}>{label}</Text>
+                <View style={[balancePlaceholder, { width: 85, height: 18 }]} />
+              </View>
+            ))}
+          </View>
+        </View>
+        <View style={styles.metricGrid}>
+          {["Today's spending", 'Credit card dues', 'Money lent', 'Money borrowed'].map((title) => (
+            <View key={title} style={styles.metricCard}>
+              <View style={[placeholder, { width: 19, height: 19, marginBottom: 8 }]} />
+              <Text style={styles.metricTitle}>{title}</Text>
+              <View style={[placeholder, { width: 80, height: 19, marginTop: 3 }]} />
+            </View>
+          ))}
+        </View>
+        <View style={[styles.card, styles.smsReviewHomeCard]}>
+          <View style={styles.transactionDescription}>
+            <Text style={styles.rowTitle}>Bank SMS Pending Review</Text>
+            <View style={[placeholder, { width: 125, height: 14, marginTop: 4 }]} />
+          </View>
+        </View>
+        {['Monthly Budget', 'Spending by category', 'Recent transactions'].map((title) => (
+          <Card key={title} styles={styles}>
+            <SectionHeading title={title} styles={styles} />
+            <View style={[placeholder, { width: '75%', height: 16, marginTop: 10 }]} />
+            <View style={[placeholder, { width: '50%', height: 12, marginTop: 10 }]} />
+          </Card>
+        ))}
+      </ScrollView>
+    </View>
+  );
+}
+
 export default function HomeScreen({
   snapshot,
   styles,
@@ -100,28 +195,12 @@ export default function HomeScreen({
   return (
     <View style={styles.flex}>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <View style={styles.header}>
-          <View>
-            <Text style={styles.eyebrow}>YOUR MONEY, IN ONE PLACE</Text>
-            <Text style={styles.pageTitle}>Overview</Text>
-          </View>
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            <Pressable
-              style={styles.headerIcon}
-              onPress={() => onOpenTransactions()}
-              accessibilityLabel="All transactions"
-            >
-              <MaterialCommunityIcons name="magnify" size={23} color={colors.text} />
-            </Pressable>
-            <Pressable
-              style={styles.headerIcon}
-              onPress={() => onOpenSettings()}
-              accessibilityLabel="Settings"
-            >
-              <MaterialCommunityIcons name="cog-outline" size={22} color={colors.text} />
-            </Pressable>
-          </View>
-        </View>
+        <HomeHeader
+          styles={styles}
+          colors={colors}
+          onOpenTransactions={onOpenTransactions}
+          onOpenSettings={onOpenSettings}
+        />
 
         <View style={styles.balanceCard}>
           <Text style={styles.balanceLabel}>Available balance</Text>

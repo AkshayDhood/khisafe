@@ -1,6 +1,7 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { Pressable, Text, useColorScheme } from 'react-native';
-import { DARK, LIGHT, makeStyles } from '../../theme/makeStyles';
+import { Pressable, Text } from 'react-native';
+import { makeStyles } from '../../theme/makeStyles';
+import { useTheme } from '../../theme/ThemeProvider';
 
 export default function TabButton({
   label,
@@ -8,19 +9,22 @@ export default function TabButton({
   selected,
   onPress,
   styles,
+  disabled = false,
 }: {
   label: string;
   icon: string;
   selected: boolean;
   onPress: () => void;
   styles: ReturnType<typeof makeStyles>;
+  disabled?: boolean;
 }) {
-  const colors = useColorScheme() === 'dark' ? DARK : LIGHT;
+  const { colors } = useTheme();
   return (
     <Pressable
       accessibilityRole="tab"
-      accessibilityState={{ selected }}
+      accessibilityState={{ selected, disabled }}
       style={styles.tabButton}
+      disabled={disabled}
       onPress={() => {
         if (!selected) onPress();
       }}

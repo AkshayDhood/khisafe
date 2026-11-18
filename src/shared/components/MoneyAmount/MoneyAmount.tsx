@@ -1,14 +1,8 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
-import {
-  Pressable,
-  Text,
-  View,
-  useColorScheme,
-  type StyleProp,
-  type TextStyle,
-} from 'react-native';
-import { DARK, LIGHT, makeStyles } from '../../theme/makeStyles';
+import { Pressable, Text, View, type StyleProp, type TextStyle } from 'react-native';
+import { makeStyles } from '../../theme/makeStyles';
+import { useTheme } from '../../theme/ThemeProvider';
 import { formatPaise, formatPaiseCompact } from '../../utils/format';
 
 export default function MoneyAmount({
@@ -24,14 +18,14 @@ export default function MoneyAmount({
   style?: StyleProp<TextStyle>;
   prefix?: string;
 }) {
-  const styles = makeStyles(useColorScheme() === 'dark' ? DARK : LIGHT);
+  const { colors } = useTheme();
+  const styles = makeStyles(colors);
   const [revealed, setRevealed] = useState(false);
   useEffect(() => {
     if (!revealed) return;
     const timer = setTimeout(() => setRevealed(false), 5000);
     return () => clearTimeout(timer);
   }, [revealed]);
-  const colors = useColorScheme() === 'dark' ? DARK : LIGHT;
   const hidden = hideAmounts && !revealed;
   const value = compact
     ? formatPaiseCompact(amountPaise, hidden)

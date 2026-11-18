@@ -1,20 +1,17 @@
-import { Alert, useColorScheme } from 'react-native';
+import { Alert } from 'react-native';
 import { getDatabase } from '../core/database/connection/expoClient';
 import { isSqliteBusyError } from '../core/database/connection/sqliteBusy';
-import { DARK, LIGHT, makeStyles } from '../shared/theme/makeStyles';
+import { makeStyles } from '../shared/theme/makeStyles';
+import { useTheme } from '../shared/theme/ThemeProvider';
 import { ValidationError } from '../shared/utils/validation';
 import CustomSmsRuleEditScreen from '../features/sms-import/screens/CustomSmsRuleEditScreen';
-import { usePaisaSnapshot } from '../features/home/hooks/usePaisaSnapshot';
 import type { DbClient } from '../core/database/connection/adapter';
-import { AppProviders } from '../providers/AppProviders';
+import { AppProviders, useSharedPaisaSnapshot } from '../providers/AppProviders';
 
 export default function CustomSmsRuleEditRoute() {
-  const systemScheme = useColorScheme();
-  const { snapshot, refresh } = usePaisaSnapshot();
+  const { colors } = useTheme();
+  const { refresh } = useSharedPaisaSnapshot();
 
-  const themeMode = snapshot?.themeMode ?? 'system';
-  const isDark = themeMode === 'dark' || (themeMode === 'system' && systemScheme === 'dark');
-  const colors = isDark ? DARK : LIGHT;
   const styles = makeStyles(colors);
 
   const dbAction = async (action: (db: DbClient) => Promise<void>) => {

@@ -1,5 +1,6 @@
-import { Text, View, useColorScheme } from 'react-native';
-import { DARK, LIGHT, makeStyles } from '../../theme/makeStyles';
+import { Text, View } from 'react-native';
+import { makeStyles } from '../../theme/makeStyles';
+import { useTheme } from '../../theme/ThemeProvider';
 import MoneyAmount from '../MoneyAmount/MoneyAmount';
 
 export default function SummaryItem({
@@ -13,7 +14,8 @@ export default function SummaryItem({
   hideAmounts: boolean;
   color: string;
 }) {
-  const styles = makeStyles(useColorScheme() === 'dark' ? DARK : LIGHT);
+  const { colors } = useTheme();
+  const styles = makeStyles(colors);
   return (
     <View style={styles.summaryItem}>
       <Text style={styles.summaryLabel}>{label}</Text>

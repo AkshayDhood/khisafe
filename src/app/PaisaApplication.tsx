@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
 import { useBiometricLock } from '../core/security/hooks/useBiometricLock';
-import { usePaisaSnapshot } from '../features/home/hooks/usePaisaSnapshot';
+import { useSharedPaisaSnapshot } from '../providers/AppProviders';
 import { useApplicationNotifications } from '../initialization/useApplicationNotifications';
 import PaisaMainContent from '../presentation/PaisaMainContent';
 import { useAppNavigation } from '../navigation/useAppNavigation';
@@ -11,7 +11,7 @@ export default function PaisaApplication({
   widgetAddScreen?: boolean;
 }) {
   const navigation = useAppNavigation();
-  const snapshotState = usePaisaSnapshot();
+  const snapshotState = useSharedPaisaSnapshot();
   const reportBiometricError = useCallback(
     (message: string) => snapshotState.setError(message),
     [snapshotState.setError],

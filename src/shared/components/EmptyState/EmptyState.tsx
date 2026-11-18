@@ -1,8 +1,10 @@
-import { Text, View, useColorScheme } from 'react-native';
-import { DARK, LIGHT, makeStyles } from '../../theme/makeStyles';
+import { Text, View } from 'react-native';
+import { makeStyles } from '../../theme/makeStyles';
+import { useTheme } from '../../theme/ThemeProvider';
 
 export default function EmptyState({ title, body }: { title: string; body: string }) {
-  const styles = makeStyles(useColorScheme() === 'dark' ? DARK : LIGHT);
+  const { colors } = useTheme();
+  const styles = makeStyles(colors);
   return (
     <View style={styles.emptyState}>
       <Text style={styles.emptyTitle}>{title}</Text>

@@ -1,5 +1,5 @@
 import { Alert, ScrollView, Switch, Text, View } from 'react-native';
-import { setHideAmounts, setThemeMode } from '../../../core/database/repositories';
+import { setHideAmounts } from '../../../core/database/repositories';
 import type { DbClient } from '../../../core/database/connection/adapter';
 import { setBiometricLockEnabled } from '../../../core/security/biometric';
 import { exportTransactionsCsv } from '../../../services/export/csv';
@@ -16,6 +16,8 @@ import { type Palette, makeStyles } from '../../../shared/theme/makeStyles';
 
 type Props = {
   snapshot: PaisaSnapshot;
+  themeMode: ThemeMode;
+  onThemeChange: (mode: ThemeMode) => void;
   colors: Palette;
   styles: ReturnType<typeof makeStyles>;
   accountBalances: { account: Account; balance: number }[];
@@ -45,6 +47,8 @@ type Props = {
 
 export default function SettingsScreen({
   snapshot,
+  themeMode,
+  onThemeChange,
   colors,
   styles,
   accountBalances,
@@ -109,8 +113,8 @@ export default function SettingsScreen({
             label: value[0].toUpperCase() + value.slice(1),
             value,
           }))}
-          selected={snapshot.themeMode}
-          onSelect={(value) => void dbAction((db) => setThemeMode(db, value as ThemeMode))}
+          selected={themeMode}
+          onSelect={(value) => onThemeChange(value as ThemeMode)}
           styles={styles}
         />
         <SettingRow

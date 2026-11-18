@@ -4,7 +4,6 @@ import * as DocumentPicker from 'expo-document-picker';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   Alert,
   FlatList,
   PermissionsAndroid,
@@ -13,7 +12,6 @@ import {
   ScrollView,
   Text,
   TextInput,
-  useColorScheme,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -40,6 +38,7 @@ import {
   setNotificationsEnabled,
   setNotificationTime,
   setSmsDetectionEnabled,
+  setThemeMode,
   deletePendingSmsTransaction,
   saveMonthlyBudget,
   confirmPendingSmsTransaction,
@@ -120,6 +119,7 @@ import type {
   RecurringFrequency,
   RecurringTransaction,
   TransactionType,
+  ThemeMode,
 } from '../shared/types/domain';
 import type {
   ConfirmPendingSmsInput,
@@ -144,7 +144,8 @@ import { iconForCategory, labelForType } from '../shared/presentation';
 import { useWidgetAddNavigation, type useAppNavigation } from '../navigation/useAppNavigation';
 import { visibleLoanHistory } from '../features/loans/services/loanHistory';
 import { useFilteredTransactions } from '../features/transactions/hooks/useFilteredTransactions';
-import { DARK, LIGHT, makeStyles } from '../shared/theme/makeStyles';
+import { makeStyles } from '../shared/theme/makeStyles';
+import { useTheme } from '../shared/theme/ThemeProvider';
 import Button from '../shared/components/Button/Button';
 import Card from '../shared/components/Card/Card';
 import CalendarDateField from '../app/components/CalendarDateField/CalendarDateField';
@@ -155,7 +156,7 @@ import MetricCard from '../shared/components/MetricCard/MetricCard';
 import MoneyAmount from '../shared/components/MoneyAmount/MoneyAmount';
 import SectionHeading from '../shared/components/SectionHeading/SectionHeading';
 import TabButton from '../shared/components/TabButton/TabButton';
-import HomeScreen from '../features/home/screens/HomeScreen';
+import HomeScreen, { HomeLoading } from '../features/home/screens/HomeScreen';
 import InvestmentsScreen from '../features/investments/screens/InvestmentsScreen';
 import RdPendingScreen from '../features/investments/screens/RdPendingScreen';
 import InvestmentActivityScreen from '../features/investments/screens/InvestmentActivityScreen';
@@ -163,6 +164,66 @@ import { makeInvestmentStyles } from '../features/investments/utils/investmentSt
 import ReportsScreen from '../features/reports/screens/ReportsScreen';
 import SettingsScreen from '../features/settings/screens/SettingsScreen';
 import { PAYMENT_OPTIONS, ACCOUNT_OPTIONS, TRANSACTION_OPTIONS } from '../shared/utils/constants';
+
+function BottomNavigation({
+  navigation,
+  styles,
+  onAdd,
+  disabled = false,
+}: {
+  navigation: ReturnType<typeof useAppNavigation>;
+  styles: ReturnType<typeof makeStyles>;
+  onAdd: () => void;
+  disabled?: boolean;
+}) {
+  const { tab } = navigation;
+  return (
+    <View style={styles.bottomBar}>
+      <TabButton
+        label="Home"
+        icon="home-variant-outline"
+        selected={tab === 'home'}
+        onPress={() => navigation.selectTab('home')}
+        styles={styles}
+        disabled={disabled}
+      />
+      <TabButton
+        label="Reports"
+        icon="chart-donut"
+        selected={tab === 'reports'}
+        onPress={() => navigation.selectTab('reports')}
+        styles={styles}
+        disabled={disabled}
+      />
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Add transaction"
+        accessibilityState={{ disabled }}
+        disabled={disabled}
+        style={styles.addButton}
+        onPress={onAdd}
+      >
+        <MaterialCommunityIcons name="plus" size={27} color="#FFFFFF" />
+      </Pressable>
+      <TabButton
+        label="Loans"
+        icon="swap-horizontal"
+        selected={tab === 'loans'}
+        onPress={() => navigation.selectTab('loans')}
+        styles={styles}
+        disabled={disabled}
+      />
+      <TabButton
+        label="Investments"
+        icon="chart-line"
+        selected={tab === 'investments'}
+        onPress={() => navigation.selectTab('investments')}
+        styles={styles}
+        disabled={disabled}
+      />
+    </View>
+  );
+}
 
 export default function PaisaMainContent({
   widgetAddScreen = false,
@@ -175,7 +236,7 @@ export default function PaisaMainContent({
   snapshotState: ReturnType<typeof usePaisaSnapshot>;
   biometric: ReturnType<typeof useBiometricLock>;
 }) {
-  const systemScheme = useColorScheme();
+  const { themeMode, colors, isDark, updateTheme } = useTheme();
   const { pathname, isFocused } = navigation;
   const {
     id: pendingSmsId,
@@ -192,7 +253,6 @@ export default function PaisaMainContent({
   const {
     snapshot,
     busy,
-    showSlowLoading,
     error,
     setError,
     smsPermissionGranted,
@@ -246,9 +306,6 @@ export default function PaisaMainContent({
     tab,
   } = navigation;
 
-  const isDark =
-    snapshot?.themeMode === 'dark' || (snapshot?.themeMode === 'system' && systemScheme === 'dark');
-  const colors = isDark ? DARK : LIGHT;
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const investmentFeatureStyles = useMemo(() => makeInvestmentStyles(colors), [colors]);
 
@@ -688,7 +745,22 @@ export default function PaisaMainContent({
           {
             text: 'Restore backup',
             style: 'destructive',
-            onPress: () => void dbAction((db) => restoreBackup(db, backup)),
+            onPress: () => {
+              void (async () => {
+                try {
+                  await updateTheme((db) => restoreBackup(db, backup));
+                  await refresh();
+                } catch (cause) {
+                  Alert.alert(
+                    'Restore incomplete',
+                    `The backup may have been restored, but the operation did not finish: ${
+                      cause instanceof Error ? cause.message : 'Please try again.'
+                    }`,
+                  );
+                  await refresh();
+                }
+              })();
+            },
           },
         ],
       );
@@ -1545,19 +1617,6 @@ export default function PaisaMainContent({
     );
   };
 
-  if (shouldBlockForLoading(busy, snapshot !== null)) {
-    return (
-      <SafeAreaView style={styles.centered}>
-        {showSlowLoading ? (
-          <>
-            <ActivityIndicator size="large" color={colors.accent} />
-            <Text style={styles.muted}>Opening your local expense database…</Text>
-          </>
-        ) : null}
-      </SafeAreaView>
-    );
-  }
-
   if (locked) {
     return (
       <SafeAreaView style={styles.centered}>
@@ -1565,6 +1624,130 @@ export default function PaisaMainContent({
         <Text style={styles.title}>Paisa is locked</Text>
         <Text style={styles.muted}>Authenticate to see your financial information.</Text>
         <Button label="Unlock" onPress={() => void unlock()} styles={styles} colors={colors} />
+      </SafeAreaView>
+    );
+  }
+
+  if (
+    shouldBlockForLoading(busy, snapshot !== null) ||
+    (snapshot !== null && widgetAddScreen && isWidgetAddRoute && !form)
+  ) {
+    const showHomeLoading = pathname === '/';
+    const isDetailPage =
+      isWidgetAddRoute ||
+      showTransactions ||
+      showSmsReview ||
+      showRecurringReminders ||
+      showRdPending ||
+      showInvestmentActivity;
+    const title = isWidgetAddRoute
+      ? 'Add transaction'
+      : showTransactions
+        ? 'Transactions'
+        : showSmsReview
+          ? 'Bank SMS Review'
+          : showRecurringReminders
+            ? 'Recurring Reminders'
+            : showRdPending
+              ? 'Pending installments'
+              : showInvestmentActivity
+                ? 'Recent Activity'
+                : tab === 'reports'
+                  ? 'Reports'
+                  : tab === 'loans'
+                    ? 'Loans'
+                    : tab === 'investments'
+                      ? 'Investments'
+                      : 'Settings';
+    const eyebrow =
+      tab === 'reports'
+        ? 'INSIGHTS'
+        : tab === 'loans'
+          ? 'LENDING & BORROWING'
+          : tab === 'investments'
+            ? 'WEALTH & GROWTH'
+            : 'PREFERENCES';
+    return (
+      <SafeAreaView style={styles.appRoot} edges={['top', 'left', 'right']}>
+        <StatusBar style={isDark ? 'light' : 'dark'} />
+        {showHomeLoading ? (
+          <HomeLoading styles={styles} colors={colors} />
+        ) : (
+          <View
+            style={styles.flex}
+            accessibilityLabel={`Loading ${title}`}
+            accessibilityState={{ busy: true }}
+          >
+            {isDetailPage ? (
+              isWidgetAddRoute || showTransactions || showRecurringReminders ? (
+                <View style={styles.transactionHeader}>
+                  <Pressable
+                    style={styles.headerIcon}
+                    onPress={isWidgetAddRoute ? navigation.closeWidgetAdd : navigation.goBack}
+                    accessibilityLabel="Back"
+                  >
+                    <MaterialCommunityIcons name="arrow-left" size={22} color={colors.text} />
+                  </Pressable>
+                  <Text style={styles.pageTitle}>{title}</Text>
+                  {isWidgetAddRoute ? (
+                    <View style={styles.headerIcon} />
+                  ) : (
+                    <Pressable style={styles.headerIcon} disabled accessibilityLabel="Add">
+                      <MaterialCommunityIcons name="plus" size={24} color={colors.accent} />
+                    </Pressable>
+                  )}
+                </View>
+              ) : (
+                <SmsPageHeader
+                  title={title}
+                  backLabel={showSmsReview ? 'Back to settings' : 'Back to investments'}
+                  styles={styles}
+                  colors={colors}
+                />
+              )
+            ) : null}
+            <ScrollView contentContainerStyle={styles.content}>
+              {!isDetailPage && (
+                <View style={styles.header}>
+                  <View>
+                    <Text style={styles.eyebrow}>{eyebrow}</Text>
+                    <Text style={styles.pageTitle}>{title}</Text>
+                  </View>
+                </View>
+              )}
+              {snapshot === null &&
+                [0, 1, 2].map((item) => (
+                  <View key={item} style={styles.card}>
+                    <View
+                      style={{
+                        backgroundColor: colors.surfaceAlt,
+                        borderRadius: 6,
+                        width: '75%',
+                        height: 16,
+                      }}
+                    />
+                    <View
+                      style={{
+                        backgroundColor: colors.surfaceAlt,
+                        borderRadius: 6,
+                        width: '50%',
+                        height: 12,
+                        marginTop: 10,
+                      }}
+                    />
+                  </View>
+                ))}
+            </ScrollView>
+          </View>
+        )}
+        {!isDetailPage && (
+          <BottomNavigation
+            navigation={navigation}
+            styles={styles}
+            onAdd={() => startTransactionForm()}
+            disabled
+          />
+        )}
       </SafeAreaView>
     );
   }
@@ -2426,6 +2609,23 @@ export default function PaisaMainContent({
             ) : (
               <SettingsScreen
                 snapshot={snapshot}
+                themeMode={themeMode}
+                onThemeChange={(mode: ThemeMode) => {
+                  void (async () => {
+                    try {
+                      await updateTheme((db) => setThemeMode(db, mode), mode);
+                      await refresh();
+                    } catch (cause) {
+                      Alert.alert(
+                        'Theme update incomplete',
+                        `The theme may have changed, but could not be fully saved: ${
+                          cause instanceof Error ? cause.message : 'Please try again.'
+                        }`,
+                      );
+                      await refresh();
+                    }
+                  })();
+                }}
                 colors={colors}
                 styles={styles}
                 accountBalances={accountBalances}
@@ -2461,44 +2661,11 @@ export default function PaisaMainContent({
         !showRecurringReminders &&
         !showRdPending &&
         !showInvestmentActivity && (
-          <View style={styles.bottomBar}>
-            <TabButton
-              label="Home"
-              icon="home-variant-outline"
-              selected={tab === 'home'}
-              onPress={() => navigation.selectTab('home')}
-              styles={styles}
-            />
-            <TabButton
-              label="Reports"
-              icon="chart-donut"
-              selected={tab === 'reports'}
-              onPress={() => navigation.selectTab('reports')}
-              styles={styles}
-            />
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Add transaction"
-              style={styles.addButton}
-              onPress={() => startTransactionForm()}
-            >
-              <MaterialCommunityIcons name="plus" size={27} color="#FFFFFF" />
-            </Pressable>
-            <TabButton
-              label="Loans"
-              icon="swap-horizontal"
-              selected={tab === 'loans'}
-              onPress={() => navigation.selectTab('loans')}
-              styles={styles}
-            />
-            <TabButton
-              label="Investments"
-              icon="chart-line"
-              selected={tab === 'investments'}
-              onPress={() => navigation.selectTab('investments')}
-              styles={styles}
-            />
-          </View>
+          <BottomNavigation
+            navigation={navigation}
+            styles={styles}
+            onAdd={() => startTransactionForm()}
+          />
         )}
       {form && (
         <FormSheet

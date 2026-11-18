@@ -3,10 +3,23 @@ import * as Notifications from 'expo-notifications';
 import { useEffect } from 'react';
 import { getNotificationRoute } from '../navigation/notificationRouting';
 import { AppBackHandler } from '../navigation/AppBackHandler';
+import { ThemeProvider, useTheme } from '../shared/theme/ThemeProvider';
+import { PaisaSnapshotProvider } from '../providers/AppProviders';
 
 export default function RootLayout() {
+  return (
+    <ThemeProvider>
+      <PaisaSnapshotProvider>
+        <RootNavigator />
+      </PaisaSnapshotProvider>
+    </ThemeProvider>
+  );
+}
+
+function RootNavigator() {
   const router = useRouter();
   const response = Notifications.useLastNotificationResponse();
+  const { colors } = useTheme();
 
   useEffect(() => {
     if (!response || response.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER) return;
@@ -18,7 +31,13 @@ export default function RootLayout() {
 
   return (
     <AppBackHandler>
-      <Stack screenOptions={{ headerShown: false }} />
+      <Stack
+        screenOptions={{
+          headerShown: false,
+          animation: 'none',
+          contentStyle: { backgroundColor: colors.background },
+        }}
+      />
     </AppBackHandler>
   );
 }
