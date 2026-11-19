@@ -35,7 +35,7 @@ export function shouldOpenWidgetAdd(
 
 export function getAppRouteState(pathname: string): AppRouteState {
   const showTransactions = pathname === '/transactions';
-  const showAllLoans = pathname === '/all-loans';
+  const showAllLoans = pathname === '/loans-details';
   const showSmsReview = pathname === '/sms-review';
   const showRecurringReminders = pathname === '/recurring-reminders';
   const showRdPending = pathname === '/rd-pending';

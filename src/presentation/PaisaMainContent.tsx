@@ -577,13 +577,11 @@ export default function PaisaMainContent({
     startTransactionForm,
   );
 
-  const navigateToTransactionPreset = (preset: 'today-spending' | 'credit-card-dues') => {
+  const navigateToTransactionPreset = (preset: 'today-spending' | 'credit-card-dues') =>
     navigation.openTransactionPreset(preset, currentDate);
-  };
 
-  const navigateToLoans = () => {
-    navigation.openLoans();
-  };
+  const navigateToLoansDetails = (path: 'lent' | 'borrowed' | 'settled') =>
+    navigation.openLoansDetailsPreset(path);
 
   const currentMonth = yearMonthOf(currentDate);
   const monthRange: DateRange = { start: startOfMonth(currentDate), end: endOfMonth(currentDate) };
@@ -1869,7 +1867,7 @@ export default function PaisaMainContent({
             actionLabel={
               !showAllLoans && direction !== 'settled' && loans.length > 3 ? 'See all' : undefined
             }
-            onAction={() => navigation.openAllLoansPreset(direction)}
+            onAction={() => navigateToLoansDetails(direction)}
             styles={styles}
           />
           {loans.length === 0 ? (
@@ -1985,7 +1983,7 @@ export default function PaisaMainContent({
                     <Pressable
                       style={styles.cancelButton}
                       accessibilityRole="button"
-                      onPress={() => navigation.openAllLoansPreset(direction)}
+                      onPress={() => navigateToLoansDetails(direction)}
                     >
                       <Text style={styles.cancelText}>View history</Text>
                     </Pressable>
@@ -2590,7 +2588,7 @@ export default function PaisaMainContent({
                 toggleShowAllBudgets={() => setShowAllBudgets((shown) => !shown)}
                 toggleShowFullBalance={() => setShowFullBalance((shown) => !shown)}
                 navigateToTransactionPreset={navigateToTransactionPreset}
-                navigateToLoans={navigateToLoans}
+                navigateToLoansDetails={navigateToLoansDetails}
                 confirmRecurring={confirmRecurring}
                 addBudget={addBudget}
                 onOpenTransactions={navigation.openTransactions}

@@ -33,9 +33,8 @@ export function useAppNavigation() {
     openCustomSmsRules: () => router.push('/custom-sms-rules'),
     openTransactionPreset: (preset: 'today-spending' | 'credit-card-dues', date: string) =>
       router.push({ pathname: '/transactions', params: homeTransactionRouteParams(preset, date) }),
-    openLoans: () => router.push('/loans'),
-    openAllLoansPreset: (path: 'lent' | 'borrowed' | 'settled') =>
-      router.push({ pathname: '/all-loans', params: { path } }),
+    openLoansDetailsPreset: (path: 'lent' | 'borrowed' | 'settled') =>
+      router.push({ pathname: '/loans-details', params: { path } }),
     openInvestmentActivity: () => router.push('/investment-activity'),
     openInvestment: (activity: InvestmentActivity) =>
       router.replace({
