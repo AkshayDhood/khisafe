@@ -1,6 +1,7 @@
 export type NotificationRoute =
   | '/sms-review'
   | { pathname: '/sms-review'; params: { id: string } }
+  | '/transactions'
   | '/recurring-reminders'
   | '/rd-pending'
   | '/loans';
@@ -14,6 +15,8 @@ export function getNotificationRoute(
       const id = data?.id ?? data?.pendingSmsId;
       return typeof id === 'string' ? { pathname: '/sms-review', params: { id } } : '/sms-review';
     }
+    case 'bank_sms_transaction_added':
+      return '/transactions';
     case 'recurring_reminder':
       return '/recurring-reminders';
     case 'rd_instalment':

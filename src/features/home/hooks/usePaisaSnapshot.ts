@@ -94,6 +94,7 @@ export function usePaisaSnapshot() {
         defaultExpenseAccountId: settings.defaultExpenseAccountId,
         defaultIncomeAccountId: settings.defaultIncomeAccountId,
         smsDetectionEnabled: settings.smsDetectionEnabled,
+        smsAutoAddTransactionsEnabled: settings.smsAutoAddTransactionsEnabled,
         smsLastReceivedAt: settings.smsLastReceivedAt ?? null,
         smsLastProcessingStatus: settings.smsLastProcessingStatus ?? null,
         smsLastFailureReason: settings.smsLastFailureReason ?? null,

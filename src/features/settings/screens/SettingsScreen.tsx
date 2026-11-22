@@ -1,5 +1,8 @@
 import { Alert, ScrollView, Switch, Text, View } from 'react-native';
-import { setHideAmounts } from '../../../core/database/repositories';
+import {
+  setHideAmounts,
+  setSmsAutoAddTransactionsEnabled,
+} from '../../../core/database/repositories';
 import type { DbClient } from '../../../core/database/connection/adapter';
 import { setBiometricLockEnabled } from '../../../core/security/biometric';
 import { exportTransactionsCsv } from '../../../services/export/csv';
@@ -13,6 +16,7 @@ import type { PaisaSnapshot } from '../../../shared/types/appTypes';
 import type { Account, Category, ThemeMode } from '../../../shared/types/domain';
 import { smsFailureMessage, smsStatusMessage } from '../../../shared/presentation';
 import { type Palette, makeStyles } from '../../../shared/theme/makeStyles';
+import { shouldShowPendingSmsReview } from '../../sms-import/utils/smsReviewNavigation';
 
 type Props = {
   snapshot: PaisaSnapshot;
@@ -157,6 +161,20 @@ export default function SettingsScreen({
             trackColor={{ true: colors.accent }}
           />
         </SettingRow>
+        <SettingRow
+          label="Auto Add Transactions"
+          detail="Automatically add parsed SMS transactions without manual review."
+          styles={styles}
+        >
+          <Switch
+            value={snapshot.smsAutoAddTransactionsEnabled}
+            disabled={!snapshot.smsDetectionEnabled || !smsPermissionGranted}
+            onValueChange={(enabled) =>
+              void dbAction((db) => setSmsAutoAddTransactionsEnabled(db, enabled))
+            }
+            trackColor={{ true: colors.accent }}
+          />
+        </SettingRow>
         <Text style={styles.formLabel}>SMS Detection Status</Text>
         <Text style={styles.smallMuted}>
           Receiver: Declared for SMS_RECEIVED in the Android manifest; delivery requires
@@ -185,12 +203,14 @@ export default function SettingsScreen({
             delivered SMS_RECEIVED to Paisa.
           </Text>
         ) : null}
-        <Button
-          label={`Review pending transactions (${snapshot.pendingSmsTransactions.length})`}
-          onPress={onOpenSmsReview}
-          styles={styles}
-          colors={colors}
-        />
+        {shouldShowPendingSmsReview(snapshot.smsAutoAddTransactionsEnabled) && (
+          <Button
+            label={`Review pending transactions (${snapshot.pendingSmsTransactions.length})`}
+            onPress={onOpenSmsReview}
+            styles={styles}
+            colors={colors}
+          />
+        )}
         <Button
           label="Custom SMS Rules"
           secondary

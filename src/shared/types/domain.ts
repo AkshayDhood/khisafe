@@ -26,7 +26,7 @@ export type TransactionType = (typeof TRANSACTION_TYPES)[number];
 export const CATEGORY_KINDS = ['income', 'expense'] as const;
 export type CategoryKind = (typeof CATEGORY_KINDS)[number];
 
-export const LOAN_DIRECTIONS = ['lent', 'borrowed'] as const;
+export const LOAN_DIRECTIONS = ['lent', 'borrowed', 'settled'] as const;
 export type LoanDirection = (typeof LOAN_DIRECTIONS)[number];
 
 export const RECURRING_FREQUENCIES = ['daily', 'weekly', 'monthly', 'yearly'] as const;
@@ -265,6 +265,7 @@ export type AppSettings = {
   defaultExpenseAccountId: string | null;
   defaultIncomeAccountId: string | null;
   smsDetectionEnabled: boolean;
+  smsAutoAddTransactionsEnabled: boolean;
   smsLastReceivedAt?: string | null;
   smsLastProcessingStatus?: string | null;
   smsLastFailureReason?: string | null;

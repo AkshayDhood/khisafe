@@ -38,6 +38,7 @@ export type PaisaSnapshot = {
   defaultExpenseAccountId: string | null;
   defaultIncomeAccountId: string | null;
   smsDetectionEnabled: boolean;
+  smsAutoAddTransactionsEnabled: boolean;
   smsLastReceivedAt: string | null;
   smsLastProcessingStatus: string | null;
   smsLastFailureReason: string | null;

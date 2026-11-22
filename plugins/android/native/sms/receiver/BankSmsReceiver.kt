@@ -72,6 +72,7 @@ private enum class SmsProcessingDisposition {
 private data class SmsProcessingResult(
         val disposition: SmsProcessingDisposition,
         val failureReason: String = "",
+        val autoAdded: Boolean = false,
 )
 
 private fun configureSmsDatabase(db: SQLiteDatabase) {
@@ -101,7 +102,9 @@ class BankSmsReceiver : BroadcastReceiver() {
       var failureReason = ""
       fun stage(name: String, success: Boolean, code: String? = null) {
         lastStatus = "$name:${if (success) "success" else "failure"}"
-        if (success && name == "pending_entry_saved") failureReason = ""
+        if (success && (name == "pending_entry_saved" || name == "transaction_added")) {
+          failureReason = ""
+        }
         if (!success) failureReason = code ?: "processing_failed"
       }
       try {
@@ -163,7 +166,8 @@ class BankSmsReceiver : BroadcastReceiver() {
                   return@execute
                 }
         when (result.disposition) {
-          SmsProcessingDisposition.INSERTED -> stage("pending_entry_saved", true)
+          SmsProcessingDisposition.INSERTED ->
+                  stage(if (result.autoAdded) "transaction_added" else "pending_entry_saved", true)
           SmsProcessingDisposition.DUPLICATE -> stage("duplicate", true)
           SmsProcessingDisposition.NOT_READY -> {
             if (deferParsedSms(context, receivedAt, parsed)) {
@@ -216,6 +220,7 @@ class BankSmsReceiver : BroadcastReceiver() {
     var pendingSmsId = UUID.randomUUID().toString()
     var insertedRowId = -1L
     var duplicate = false
+    var autoAdded = false
     var disposition = SmsProcessingDisposition.FAILED
     var failureReason = "database_error"
 
@@ -245,6 +250,7 @@ class BankSmsReceiver : BroadcastReceiver() {
                     return@withExclusiveTransaction false
                   }
 
+                  val shouldAutoAdd = readAutoAddSetting(writeDb)
                   val accountId =
                           suggestAccountId(
                                   writeDb,
@@ -262,6 +268,60 @@ class BankSmsReceiver : BroadcastReceiver() {
                                   accountId,
                                   parsed.maskedAccount,
                           )
+                  if (hasProcessedSmsFingerprint(writeDb, parsed.fingerprint)) {
+                    duplicate = true
+                    disposition = SmsProcessingDisposition.DUPLICATE
+                    return@withExclusiveTransaction true
+                  }
+                  if (shouldAutoAdd) {
+                    val linkedTransactionId =
+                            if (parsed.type == "refund") {
+                              suggestRefundLinkedTransactionId(
+                                      writeDb,
+                                      parsed.amountPaise,
+                                      parsed.localDate,
+                              )
+                            } else {
+                              null
+                            }
+                    val finalCategoryId =
+                            if (parsed.type == "refund" && linkedTransactionId != null) {
+                              readTransactionCategoryId(writeDb, linkedTransactionId)
+                            } else {
+                              categoryId
+                            }
+                    if (!canAutoFinalize(
+                                    parsed.type,
+                                    accountId,
+                                    finalCategoryId,
+                                    parsed.paymentMethod,
+                                    counterpartyAccountId,
+                                    linkedTransactionId,
+                            )
+                    ) {
+                      disposition = SmsProcessingDisposition.FAILED
+                      failureReason = "auto_add_incomplete"
+                      return@withExclusiveTransaction false
+                    }
+                    pendingSmsId = UUID.randomUUID().toString()
+                    insertedRowId =
+                            insertAutoAddedTransaction(
+                                    writeDb,
+                                    pendingSmsId,
+                                    parsed,
+                                    finalCategoryId,
+                                    accountId,
+                                    counterpartyAccountId,
+                                    linkedTransactionId,
+                            )
+                    writeDb.execSQL(
+                            "INSERT INTO app_settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                            arrayOf<Any?>(autoAddedFingerprintKey(parsed.fingerprint), pendingSmsId),
+                    )
+                    autoAdded = true
+                    disposition = SmsProcessingDisposition.INSERTED
+                    return@withExclusiveTransaction true
+                  }
                   val values =
                           ContentValues().apply {
                             put("id", pendingSmsId)
@@ -321,7 +381,14 @@ class BankSmsReceiver : BroadcastReceiver() {
                 "database_conflict",
         )
       }
-      if (!hasCommittedPendingEntry(context, pendingSmsId, parsed.fingerprint)) {
+      if (autoAdded) {
+        if (!hasCommittedAutoAddedEntry(context, pendingSmsId, parsed.fingerprint)) {
+          return SmsProcessingResult(
+                  SmsProcessingDisposition.FAILED,
+                  "transaction_not_found",
+          )
+        }
+      } else if (!hasCommittedPendingEntry(context, pendingSmsId, parsed.fingerprint)) {
         return SmsProcessingResult(
                 SmsProcessingDisposition.FAILED,
                 "pending_row_not_found",
@@ -335,8 +402,12 @@ class BankSmsReceiver : BroadcastReceiver() {
         )
       } catch (error: RuntimeException) {
       }
-      notifyTransactionReady(context, insertedRowId.toInt(), pendingSmsId)
-      return SmsProcessingResult(SmsProcessingDisposition.INSERTED)
+      if (autoAdded) {
+        notifyTransactionAdded(context, insertedRowId.toInt(), parsed)
+      } else {
+        notifyTransactionReady(context, insertedRowId.toInt(), pendingSmsId)
+      }
+      return SmsProcessingResult(SmsProcessingDisposition.INSERTED, autoAdded = autoAdded)
     } catch (error: SQLiteException) {
       return SmsProcessingResult(SmsProcessingDisposition.FAILED, sqliteFailureCode(error))
     }
@@ -354,6 +425,29 @@ class BankSmsReceiver : BroadcastReceiver() {
                           arrayOf(SMS_SETTING_KEY),
                   )
                   .use { cursor -> cursor.moveToFirst() && cursor.getString(0) == "1" }
+
+  private fun readAutoAddSetting(db: SQLiteDatabase): Boolean =
+          readSmsDetectionSetting(db) &&
+          db.rawQuery(
+                          "SELECT value FROM app_settings WHERE key = ?",
+                          arrayOf(AUTO_ADD_SETTING_KEY),
+                  )
+                  .use { cursor -> cursor.moveToFirst() && cursor.getString(0) == "1" }
+
+  private fun hasProcessedSmsFingerprint(db: SQLiteDatabase, fingerprint: String): Boolean {
+    if (db.rawQuery(
+                    "SELECT 1 FROM $PENDING_TABLE WHERE fingerprint = ?",
+                    arrayOf(fingerprint),
+            )
+            .use { cursor -> cursor.moveToFirst() }) {
+      return true
+    }
+    return db.rawQuery(
+                    "SELECT 1 FROM app_settings WHERE key = ?",
+                    arrayOf(autoAddedFingerprintKey(fingerprint)),
+            )
+            .use { cursor -> cursor.moveToFirst() }
+  }
 
   private fun isDatabaseReady(context: Context, manager: PaisaDatabaseManager): Boolean {
     return try {
@@ -531,6 +625,105 @@ class BankSmsReceiver : BroadcastReceiver() {
     return cards.singleOrNull()?.first
   }
 
+  private fun suggestRefundLinkedTransactionId(
+            db: SQLiteDatabase,
+            amountPaise: Long,
+            localDate: String,
+    ): String? =
+            db.rawQuery(
+                            """SELECT t.id
+                               FROM transactions t
+                               WHERE t.type = 'expense'
+                                 AND t.amount_paise = ?
+                                 AND t.local_date = ?
+                                 AND t.amount_paise - COALESCE((
+                                   SELECT SUM(r.amount_paise)
+                                   FROM transactions r
+                                   WHERE r.type = 'refund' AND r.linked_transaction_id = t.id
+                                 ), 0) >= ?
+                               ORDER BY t.created_at""",
+                            arrayOf(amountPaise.toString(), localDate, amountPaise.toString()),
+                    )
+                    .use { cursor ->
+                      if (!cursor.moveToFirst()) return@use null
+                      val result = cursor.getString(0)
+                      if (cursor.moveToNext()) null else result
+                    }
+
+  private fun readTransactionCategoryId(db: SQLiteDatabase, transactionId: String): String? =
+            db.rawQuery(
+                            "SELECT category_id FROM transactions WHERE id = ?",
+                            arrayOf(transactionId),
+                    )
+                    .use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+
+  private fun canAutoFinalize(
+            type: String,
+            accountId: String?,
+            categoryId: String?,
+            paymentMethod: String?,
+            counterpartyAccountId: String?,
+            linkedTransactionId: String?,
+    ): Boolean {
+      if (accountId.isNullOrBlank()) return false
+      return when (type) {
+        "income", "expense" ->
+                !categoryId.isNullOrBlank() && !paymentMethod.isNullOrBlank()
+        "refund" -> !linkedTransactionId.isNullOrBlank() && !paymentMethod.isNullOrBlank()
+        "transfer", "credit_card_payment" -> !counterpartyAccountId.isNullOrBlank()
+        else -> false
+      }
+    }
+
+  private fun insertAutoAddedTransaction(
+            db: SQLiteDatabase,
+            id: String,
+            parsed: ParsedBankTransaction,
+            categoryId: String?,
+            accountId: String?,
+            counterpartyAccountId: String?,
+            linkedTransactionId: String?,
+    ): Long {
+      val timestamp = java.time.Instant.now().toString()
+      val values =
+              ContentValues().apply {
+                put("id", id)
+                put("type", parsed.type)
+                put("amount_paise", parsed.amountPaise)
+                put("category_id", categoryId)
+                put("account_id", accountId)
+                put("counterparty_account_id", counterpartyAccountId)
+                put("payment_method", parsed.paymentMethod)
+                put("local_date", parsed.localDate)
+                put("local_time", parsed.localTime)
+                put(
+                        "transaction_datetime",
+                        buildTransactionDatetime(parsed.localDate, parsed.localTime),
+                )
+                put("note", null as String?)
+                put("merchant", parsed.merchant)
+                put("loan_id", null as String?)
+                put("linked_transaction_id", linkedTransactionId)
+                put("created_at", timestamp)
+                put("updated_at", timestamp)
+              }
+      return db.insertOrThrow("transactions", null, values)
+    }
+
+  private fun hasCommittedAutoAddedEntry(
+            context: Context,
+            transactionId: String,
+            fingerprint: String,
+    ): Boolean =
+            PaisaDatabaseManager.get(context).withDatabase { db ->
+              configureSmsDatabase(db)
+              db.rawQuery(
+                              "SELECT 1 FROM transactions t JOIN app_settings s ON s.value = t.id WHERE t.id = ? AND s.key = ?",
+                              arrayOf(transactionId, autoAddedFingerprintKey(fingerprint)),
+                      )
+                      .use { cursor -> cursor.moveToFirst() }
+            }
+
   private fun hasCommittedPendingEntry(
           context: Context,
           pendingId: String,
@@ -649,14 +842,98 @@ class BankSmsReceiver : BroadcastReceiver() {
     } catch (_: SecurityException) {} catch (_: RuntimeException) {}
   }
 
+  @Suppress("DEPRECATION")
+  private fun notifyTransactionAdded(
+          context: Context,
+          notificationId: Int,
+          parsed: ParsedBankTransaction,
+  ) {
+    try {
+      val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        manager.createNotificationChannel(
+                NotificationChannel(
+                        NOTIFICATION_CHANNEL_ID,
+                        "Transaction review",
+                        NotificationManager.IMPORTANCE_DEFAULT,
+                ),
+        )
+      }
+      val appInfo =
+              context.packageManager.getApplicationInfo(
+                      context.packageName,
+                      android.content.pm.PackageManager.GET_META_DATA,
+              )
+      val scheme = appInfo.metaData?.getString(URL_SCHEME_METADATA) ?: "paisa"
+      val launchIntent =
+              Intent(Intent.ACTION_VIEW, Uri.parse("$scheme:///transactions")).apply {
+                setClassName(context.packageName, "${context.packageName}.MainActivity")
+                addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                                Intent.FLAG_ACTIVITY_SINGLE_TOP,
+                )
+              }
+      val pendingIntent =
+              PendingIntent.getActivity(
+                      context,
+                      notificationId,
+                      launchIntent,
+                      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+              )
+      val amount = "₹${String.format(java.util.Locale.US, "%.2f", parsed.amountPaise / 100.0)}"
+      val contextLabel =
+              when (parsed.type) {
+                "income" -> "income"
+                "expense" -> "expense"
+                "refund" -> "refund"
+                else -> "transaction"
+              }
+      val builder =
+              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Notification.Builder(context, NOTIFICATION_CHANNEL_ID)
+              } else {
+                Notification.Builder(context)
+              }
+      val publicBuilder =
+              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Notification.Builder(context, NOTIFICATION_CHANNEL_ID)
+              } else {
+                Notification.Builder(context)
+              }
+      manager.notify(
+              notificationId,
+              builder.setSmallIcon(context.applicationInfo.icon)
+                      .setContentTitle("Transaction Added")
+                      .setContentText("$amount $contextLabel added successfully.")
+                      .setVisibility(Notification.VISIBILITY_PRIVATE)
+                      .setPublicVersion(
+                              publicBuilder.setSmallIcon(context.applicationInfo.icon)
+                                      .setContentTitle("Paisa")
+                                      .setContentText("A transaction was added successfully.")
+                                      .setVisibility(Notification.VISIBILITY_PUBLIC)
+                                      .build(),
+                      )
+                      .setAutoCancel(true)
+                      .apply { if (pendingIntent != null) setContentIntent(pendingIntent) }
+                      .build(),
+      )
+    } catch (_: SecurityException) {} catch (_: RuntimeException) {}
+  }
+
   companion object {
     private const val TAG = "PaisaSmsReceiver"
     private const val PENDING_TABLE = "pending_sms_transactions"
     private const val SMS_SETTING_KEY = "sms_detection_enabled"
+    private const val AUTO_ADD_SETTING_KEY = "sms_auto_add_transactions_enabled"
     private const val CUSTOM_SMS_RULES_SETTING_KEY = "custom_sms_rules_enabled"
     private const val NOTIFICATION_CHANNEL_ID = "sms_transaction_review"
     private const val URL_SCHEME_METADATA = "__PACKAGE__.url_scheme"
+    private const val AUTO_ADDED_FINGERPRINT_PREFIX = "sms_auto_added_fingerprint:"
     private val executor = Executors.newSingleThreadExecutor()
+
+    private fun autoAddedFingerprintKey(fingerprint: String) =
+            "$AUTO_ADDED_FINGERPRINT_PREFIX$fingerprint"
 
     internal fun replayDeferredSms(context: Context) {
       val appContext = context.applicationContext
@@ -681,7 +958,8 @@ class BankSmsReceiver : BroadcastReceiver() {
                             receiver.saveStatus(
                                     appContext,
                                     deferred.receivedAt,
-                                    "pending_entry_saved:success",
+                                    if (result.autoAdded) "transaction_added:success"
+                                    else "pending_entry_saved:success",
                                     "",
                             )
                             DeferredSmsReplayResult.PROCESSED

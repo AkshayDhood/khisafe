@@ -71,6 +71,7 @@ export async function seedIfEmpty(db: DbClient): Promise<void> {
   await ensureSetting(db, 'default_expense_account_id', '');
   await ensureSetting(db, 'default_income_account_id', '');
   await ensureSetting(db, 'sms_detection_enabled', '0');
+  await ensureSetting(db, 'sms_auto_add_transactions_enabled', '0');
 }
 
 async function seedCategories(

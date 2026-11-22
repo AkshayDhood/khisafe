@@ -1,5 +1,9 @@
 import { nowIso, safeLocalDate, transactionDatetime } from '../../../shared/utils/dates';
-import type { PaymentMethod, TransactionType } from '../../../shared/types/domain';
+import type {
+  LedgerTransaction,
+  PaymentMethod,
+  TransactionType,
+} from '../../../shared/types/domain';
 import {
   ValidationError,
   requireLocalDate,
@@ -74,6 +78,7 @@ type PendingSmsRow = {
 };
 
 let confirmationQueue: Promise<void> = Promise.resolve();
+const AUTO_ADDED_FINGERPRINT_PREFIX = 'sms_auto_added_fingerprint:';
 
 const SMS_TOMBSTONE_ASSIGNMENTS = `
   status = 'dismissed',
@@ -223,20 +228,7 @@ export async function confirmPendingSmsTransaction(
         );
         await requirePendingRowChange(transactionDb);
 
-        const transaction = await insertTransaction(transactionDb, {
-          type: input.type,
-          amountPaise: input.amountPaise,
-          categoryId: input.categoryId,
-          accountId: input.accountId,
-          counterpartyAccountId: input.counterpartyAccountId,
-          paymentMethod: input.paymentMethod,
-          localDate: input.localDate,
-          localTime: input.localTime,
-          note: null,
-          merchant: input.merchant,
-          loanId: null,
-          linkedTransactionId: input.linkedTransactionId,
-        });
+        const transaction = await insertFinalizedSmsTransaction(transactionDb, input);
         await transactionDb.run(
           `UPDATE pending_sms_transactions
          SET suggested_type = ?, amount_paise = ?, local_date = ?, local_time = ?, merchant = ?,
@@ -270,6 +262,71 @@ export async function confirmPendingSmsTransaction(
     () => undefined,
   );
   await operation;
+}
+
+export async function autoAddSmsTransaction(
+  db: DbClient,
+  fingerprint: string,
+  input: ConfirmPendingSmsInput,
+): Promise<LedgerTransaction | null> {
+  let created: LedgerTransaction | null = null;
+  const operation = confirmationQueue.then(async () => {
+    requirePositivePaise(input.amountPaise);
+    requireLocalDate(input.localDate);
+    requireNotFutureTransactionDate(input.type, input.localDate);
+    requireSmsTime(input.localTime);
+    await withSqliteBusyRetry(() =>
+      db.withExclusiveTransaction(async (transactionDb) => {
+        const markerKey = `${AUTO_ADDED_FINGERPRINT_PREFIX}${fingerprint}`;
+        const duplicate = await transactionDb.get<{ duplicate: number }>(
+          `SELECT EXISTS(
+             SELECT 1 FROM pending_sms_transactions WHERE fingerprint = ?
+             UNION ALL
+             SELECT 1 FROM app_settings WHERE key = ?
+           ) AS duplicate`,
+          [fingerprint, markerKey],
+        );
+        if (duplicate?.duplicate) return;
+
+        created = await insertFinalizedSmsTransaction(transactionDb, input);
+        await transactionDb.run(
+          `INSERT INTO app_settings (key, value) VALUES (?, ?)
+           ON CONFLICT(key) DO NOTHING`,
+          [markerKey, created.id],
+        );
+      }),
+    );
+    if (created) {
+      refreshWidgetAfterCommit();
+      await notifyDataChanged();
+    }
+  });
+  confirmationQueue = operation.then(
+    () => undefined,
+    () => undefined,
+  );
+  await operation;
+  return created;
+}
+
+async function insertFinalizedSmsTransaction(
+  db: DbClient,
+  input: ConfirmPendingSmsInput,
+): Promise<LedgerTransaction> {
+  return insertTransaction(db, {
+    type: input.type,
+    amountPaise: input.amountPaise,
+    categoryId: input.categoryId,
+    accountId: input.accountId,
+    counterpartyAccountId: input.counterpartyAccountId,
+    paymentMethod: input.paymentMethod,
+    localDate: input.localDate,
+    localTime: input.localTime,
+    note: null,
+    merchant: input.merchant,
+    loanId: null,
+    linkedTransactionId: input.linkedTransactionId,
+  });
 }
 
 async function requirePendingRowChange(db: DbClient): Promise<void> {

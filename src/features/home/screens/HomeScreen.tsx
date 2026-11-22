@@ -10,7 +10,10 @@ import {
   getHomeRecurringReminderPreview,
   hasHomeRecurringReminders,
 } from '../services/recurringReminderPresentation';
-import { pendingSmsReviewCount } from '../../sms-import/utils/smsReviewNavigation';
+import {
+  pendingSmsReviewCount,
+  shouldShowPendingSmsReview,
+} from '../../sms-import/utils/smsReviewNavigation';
 import { formatDisplayDate } from '../../../shared/utils/dates';
 import Card from '../../../shared/components/Card/Card';
 import EmptyState from '../../../shared/components/EmptyState/EmptyState';
@@ -267,21 +270,24 @@ export default function HomeScreen({
           />
         </View>
 
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Bank SMS Pending Review, ${pendingSmsCount} pending`}
-          onPress={() => onOpenSmsReview()}
-        >
-          <View style={[styles.card, styles.smsReviewHomeCard]}>
-            <View style={styles.transactionDescription}>
-              <Text style={styles.rowTitle}>Bank SMS Pending Review</Text>
-              <Text style={styles.smallMuted}>
-                {pendingSmsCount} {pendingSmsCount === 1 ? 'transaction' : 'transactions'} to review
-              </Text>
+        {shouldShowPendingSmsReview(snapshot.smsAutoAddTransactionsEnabled) && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Bank SMS Pending Review, ${pendingSmsCount} pending`}
+            onPress={() => onOpenSmsReview()}
+          >
+            <View style={[styles.card, styles.smsReviewHomeCard]}>
+              <View style={styles.transactionDescription}>
+                <Text style={styles.rowTitle}>Bank SMS Pending Review</Text>
+                <Text style={styles.smallMuted}>
+                  {pendingSmsCount} {pendingSmsCount === 1 ? 'transaction' : 'transactions'} to
+                  review
+                </Text>
+              </View>
+              <MaterialCommunityIcons name="chevron-right" size={22} color={colors.accent} />
             </View>
-            <MaterialCommunityIcons name="chevron-right" size={22} color={colors.accent} />
-          </View>
-        </Pressable>
+          </Pressable>
+        )}
 
         {hasHomeRecurringReminders(snapshot.recurring) && (
           <Card styles={styles}>

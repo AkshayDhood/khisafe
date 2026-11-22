@@ -114,7 +114,7 @@ export function filterTransactions(
 
 export function transactionDisplaySign(
   type: LedgerTransaction['type'],
-  loanDirection?: 'lent' | 'borrowed',
+  loanDirection?: 'lent' | 'borrowed' | 'settled',
 ): '+' | '-' | '' {
   if (type === 'income' || type === 'refund' || type === 'loan_received') return '+';
   if (type === 'loan_repayment')

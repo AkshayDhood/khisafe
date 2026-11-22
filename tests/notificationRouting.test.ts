@@ -15,6 +15,7 @@ describe('notification routing', () => {
       '/recurring-reminders',
     );
     expect(getNotificationRoute({ reminderType: 'loan_due' })).toBe('/loans');
+    expect(getNotificationRoute({ type: 'bank_sms_transaction_added' })).toBe('/transactions');
   });
 
   it('ignores notifications without a supported destination', () => {

@@ -243,7 +243,7 @@ export default function PaisaMainContent({
   const processingSmsIdsRef = useRef(new Set<string>());
   const {
     showTransactions,
-    showAllLoans,
+    showLoansDetails,
     showSmsReview,
     showRecurringReminders,
     showRdPending,
@@ -1606,43 +1606,34 @@ export default function PaisaMainContent({
     (snapshot !== null && widgetAddScreen && isWidgetAddRoute && !form)
   ) {
     const showHomeLoading = pathname === '/';
-    const isDetailPage =
-      isWidgetAddRoute ||
-      showTransactions ||
-      showAllLoans ||
-      showSmsReview ||
-      showRecurringReminders ||
-      showRdPending ||
-      showInvestmentActivity;
-    const title = isWidgetAddRoute
-      ? 'Add transaction'
-      : showTransactions
-        ? 'Transactions'
-        : showAllLoans
-          ? 'All Loans'
-          : showSmsReview
-            ? 'Bank SMS Review'
-            : showRecurringReminders
-              ? 'Recurring Reminders'
-              : showRdPending
-                ? 'Pending installments'
-                : showInvestmentActivity
-                  ? 'Recent Activity'
-                  : tab === 'reports'
-                    ? 'Reports'
-                    : tab === 'loans'
-                      ? 'Loans'
-                      : tab === 'investments'
-                        ? 'Investments'
-                        : 'Settings';
-    const eyebrow =
-      tab === 'reports'
-        ? 'INSIGHTS'
-        : tab === 'loans'
-          ? 'LENDING & BORROWING'
-          : tab === 'investments'
-            ? 'WEALTH & GROWTH'
-            : 'PREFERENCES';
+
+    const detailRoutes = [
+      { condition: isWidgetAddRoute, title: 'Add transaction' },
+      { condition: showTransactions, title: 'Transactions' },
+      { condition: showLoansDetails, title: 'Loan Details' },
+      { condition: showSmsReview, title: 'Bank SMS Review' },
+      { condition: showRecurringReminders, title: 'Recurring Reminders' },
+      { condition: showRdPending, title: 'Pending installments' },
+      { condition: showInvestmentActivity, title: 'Recent Activity' },
+    ];
+
+    const detailTitle = detailRoutes.find(({ condition }) => condition)?.title;
+    const isDetailPage = detailRoutes.some(({ condition }) => condition);
+    const tabTitles: Record<string, string> = {
+      reports: 'Reports',
+      loans: 'Loans',
+      investments: 'Investments',
+      settings: 'Settings',
+    };
+
+    const title = detailTitle ?? tabTitles[tab] ?? tabTitles.settings;
+    const tabEyebrows: Record<string, string> = {
+      reports: 'INSIGHTS',
+      loans: 'LENDING & BORROWING',
+      investments: 'WEALTH & GROWTH',
+    };
+
+    const eyebrow = tabEyebrows[tab] ?? 'PREFERENCES';
     return (
       <SafeAreaView style={styles.appRoot} edges={['top', 'left', 'right']}>
         <StatusBar style={isDark ? 'light' : 'dark'} />
@@ -1655,7 +1646,7 @@ export default function PaisaMainContent({
             accessibilityState={{ busy: true }}
           >
             {isDetailPage ? (
-              isWidgetAddRoute || showTransactions || showAllLoans || showRecurringReminders ? (
+              isWidgetAddRoute || showTransactions || showLoansDetails || showRecurringReminders ? (
                 <View style={styles.transactionHeader}>
                   <Pressable
                     style={styles.headerIcon}
@@ -1859,26 +1850,38 @@ export default function PaisaMainContent({
           ? item.isSettled
           : item.direction === direction && !item.isSettled;
       });
-      const shownLoans = showAllLoans || direction === 'settled' ? loans : loans.slice(0, 3);
+      const shownLoans = showLoansDetails || direction === 'settled' ? loans : loans.slice(0, 3);
+
+      let loansEmptyTitle: string, loansEmptyBody: string;
+      switch (direction) {
+        case 'settled':
+          loansEmptyTitle = 'No settled loans';
+          loansEmptyBody = 'Fully repaid loans will appear here.';
+          break;
+        case 'lent':
+          loansEmptyTitle = 'No lent loans';
+          loansEmptyBody = 'Add a loan to track repayments and outstanding balances.';
+          break;
+        case 'borrowed':
+          loansEmptyTitle = 'No borrowed loans';
+          loansEmptyBody = 'Add a loan to track repayments and outstanding balances.';
+          break;
+      }
+
       return (
         <Card styles={styles}>
           <SectionHeading
             title={title}
             actionLabel={
-              !showAllLoans && direction !== 'settled' && loans.length > 3 ? 'See all' : undefined
+              !showLoansDetails && direction !== 'settled' && loans.length > 3
+                ? 'See all'
+                : undefined
             }
             onAction={() => navigateToLoansDetails(direction)}
             styles={styles}
           />
           {loans.length === 0 ? (
-            <EmptyState
-              title={direction === 'settled' ? 'No settled loans' : 'No loans recorded'}
-              body={
-                direction === 'settled'
-                  ? 'Fully repaid loans will appear here.'
-                  : 'Add a loan to track repayments and outstanding balances.'
-              }
-            />
+            <EmptyState title={loansEmptyTitle} body={loansEmptyBody} />
           ) : (
             shownLoans.map((loan) => {
               const repayments = snapshot.repayments.filter((item) => item.loanId === loan.id);
@@ -1978,7 +1981,7 @@ export default function PaisaMainContent({
                     </Text>
                   ) : null}
                   {loan.notes ? <Text style={styles.smallMuted}>{loan.notes}</Text> : null}
-                  {!showAllLoans &&
+                  {!showLoansDetails &&
                   (repayments.length > 0 || addedAmountTransactions.length > 0) ? (
                     <Pressable
                       style={styles.cancelButton}
@@ -1988,7 +1991,7 @@ export default function PaisaMainContent({
                       <Text style={styles.cancelText}>View history</Text>
                     </Pressable>
                   ) : null}
-                  {showAllLoans && addedAmountTransactions.length > 0 ? (
+                  {showLoansDetails && addedAmountTransactions.length > 0 ? (
                     <View style={styles.repaymentHistory}>
                       <Text style={styles.formLabel}>
                         {loan.direction === 'borrowed'
@@ -2034,7 +2037,7 @@ export default function PaisaMainContent({
                       ) : null}
                     </View>
                   ) : null}
-                  {showAllLoans && repayments.length > 0 && (
+                  {showLoansDetails && repayments.length > 0 && (
                     <View style={styles.repaymentHistory}>
                       <Text style={styles.formLabel}>Repayment history</Text>
                       {shownRepayments.map((repayment) => (
@@ -2132,9 +2135,16 @@ export default function PaisaMainContent({
         </Card>
       );
     };
+
+    const loansDetailsTitle =
+      redirectionPath === 'lent'
+        ? 'Money lent'
+        : redirectionPath === 'borrowed'
+          ? 'Money borrowed'
+          : 'Settled';
     return (
       <View style={styles.flex}>
-        {showAllLoans ? (
+        {showLoansDetails ? (
           <View style={styles.transactionHeader}>
             <Pressable
               style={styles.headerIcon}
@@ -2143,14 +2153,14 @@ export default function PaisaMainContent({
             >
               <MaterialCommunityIcons name="arrow-left" size={22} color={colors.text} />
             </Pressable>
-            <Text style={styles.pageTitle}>All Loans</Text>
+            <Text style={styles.pageTitle}>{loansDetailsTitle}</Text>
             <Pressable style={styles.headerIcon} onPress={addLoan} accessibilityLabel="Add loan">
               <MaterialCommunityIcons name="plus" size={24} color={colors.accent} />
             </Pressable>
           </View>
         ) : null}
         <ScrollView contentContainerStyle={styles.content}>
-          {!showAllLoans ? (
+          {!showLoansDetails ? (
             <>
               <View style={styles.header}>
                 <View>
@@ -2177,13 +2187,13 @@ export default function PaisaMainContent({
               </View>
             </>
           ) : null}
-          {showAllLoans
+          {showLoansDetails
             ? redirectionPath === 'lent' && renderLoanGroup('lent', 'Money lent')
             : renderLoanGroup('lent', 'Money lent')}
-          {showAllLoans
+          {showLoansDetails
             ? redirectionPath === 'borrowed' && renderLoanGroup('borrowed', 'Money borrowed')
             : renderLoanGroup('borrowed', 'Money borrowed')}
-          {showAllLoans
+          {showLoansDetails
             ? redirectionPath === 'settled' && renderLoanGroup('settled', 'Settled')
             : renderLoanGroup('settled', 'Settled')}
         </ScrollView>
@@ -2423,7 +2433,7 @@ export default function PaisaMainContent({
           renderInvestmentActivity()
         ) : showSmsReview ? (
           renderSmsReview()
-        ) : showAllLoans ? (
+        ) : showLoansDetails ? (
           renderLoans()
         ) : showTransactions ? (
           <View style={styles.flex}>
@@ -2670,7 +2680,7 @@ export default function PaisaMainContent({
         )}
       </View>
       {!showTransactions &&
-        !showAllLoans &&
+        !showLoansDetails &&
         !showSmsReview &&
         !showRecurringReminders &&
         !showRdPending &&

@@ -102,6 +102,10 @@ const LEGACY_SETTING_KEYS: Record<string, string> = {
 export async function createBackup(db: DbClient): Promise<BackupPayload> {
   const settings = await getAllSettingsMap(db);
   delete settings.sms_detection_enabled;
+  delete settings.sms_auto_add_transactions_enabled;
+  for (const key of Object.keys(settings)) {
+    if (key.startsWith('sms_auto_added_fingerprint:')) delete settings[key];
+  }
   return {
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,

@@ -9,6 +9,7 @@ const KEYS = {
   defaultExpenseAccountId: 'default_expense_account_id',
   defaultIncomeAccountId: 'default_income_account_id',
   smsDetectionEnabled: 'sms_detection_enabled',
+  smsAutoAddTransactionsEnabled: 'sms_auto_add_transactions_enabled',
   customSmsRulesEnabled: 'custom_sms_rules_enabled',
   notificationsEnabled: 'notifications_enabled',
   notificationTime: 'notification_time',
@@ -24,6 +25,7 @@ export async function getAppSettings(db: DbClient): Promise<AppSettings> {
     KEYS.defaultExpenseAccountId,
     KEYS.defaultIncomeAccountId,
     KEYS.smsDetectionEnabled,
+    KEYS.smsAutoAddTransactionsEnabled,
     KEYS.smsLastReceivedAt,
     KEYS.smsLastProcessingStatus,
     KEYS.smsLastFailureReason,
@@ -43,6 +45,9 @@ export async function getAppSettings(db: DbClient): Promise<AppSettings> {
     defaultExpenseAccountId: emptyToNull(map.get(KEYS.defaultExpenseAccountId)),
     defaultIncomeAccountId: emptyToNull(map.get(KEYS.defaultIncomeAccountId)),
     smsDetectionEnabled: map.get(KEYS.smsDetectionEnabled) === '1',
+    smsAutoAddTransactionsEnabled:
+      map.get(KEYS.smsDetectionEnabled) === '1' &&
+      map.get(KEYS.smsAutoAddTransactionsEnabled) === '1',
     smsLastReceivedAt: map.get(KEYS.smsLastReceivedAt) ?? null,
     smsLastProcessingStatus: map.get(KEYS.smsLastProcessingStatus) ?? null,
     smsLastFailureReason: map.get(KEYS.smsLastFailureReason) ?? null,
@@ -76,8 +81,32 @@ export async function setDefaultExpenseAccount(
 }
 
 export async function setSmsDetectionEnabled(db: DbClient, enabled: boolean): Promise<void> {
-  await setSetting(db, KEYS.smsDetectionEnabled, enabled ? '1' : '0');
+  if (enabled) {
+    await setSetting(db, KEYS.smsDetectionEnabled, '1');
+  } else {
+    await db.run(
+      `INSERT INTO app_settings (key, value) VALUES (?, '0'), (?, '0')
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      [KEYS.smsDetectionEnabled, KEYS.smsAutoAddTransactionsEnabled],
+    );
+    await notifyDataChanged();
+  }
   await updateNativeSmsDetectionEnabled(enabled);
+}
+
+export async function setSmsAutoAddTransactionsEnabled(
+  db: DbClient,
+  enabled: boolean,
+): Promise<void> {
+  const detection = await db.get<{ value: string }>(
+    'SELECT value FROM app_settings WHERE key = ?',
+    [KEYS.smsDetectionEnabled],
+  );
+  await setSetting(
+    db,
+    KEYS.smsAutoAddTransactionsEnabled,
+    enabled && detection?.value === '1' ? '1' : '0',
+  );
 }
 
 export async function setNotificationsEnabled(db: DbClient, enabled: boolean): Promise<void> {

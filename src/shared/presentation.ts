@@ -56,6 +56,7 @@ export function smsStatusMessage(status: string | null): string {
     'pending_insert:success': 'Waiting for your review',
     'pending_entry_saved:success': 'Waiting for your review',
     'pending_verification:success': 'Waiting for your review',
+    'transaction_added:success': 'Transaction added successfully',
     'duplicate:success': 'Already recorded',
   };
   if (!status) return 'Waiting for an SMS event';
