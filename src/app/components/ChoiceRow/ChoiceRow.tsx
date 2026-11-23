@@ -8,11 +8,13 @@ export default function ChoiceRow({
   selected,
   onSelect,
   styles,
+  disabled = false,
 }: {
   choices: Choice[];
   selected: string;
   onSelect: (value: string) => void;
   styles: ReturnType<typeof makeStyles>;
+  disabled?: boolean;
 }) {
   return (
     <ScrollView
@@ -25,6 +27,7 @@ export default function ChoiceRow({
           key={choice.value}
           label={choice.label}
           selected={selected === choice.value}
+          disabled={disabled}
           onPress={() => onSelect(choice.value)}
           styles={styles}
         />

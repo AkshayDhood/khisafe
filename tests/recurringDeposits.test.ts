@@ -12,15 +12,12 @@ import {
   closeRecurringDeposit,
   createRecurringDeposit,
   deleteRecurringDeposit,
-  deleteRecurringDepositTransaction,
   generateDueRecurringDepositPending,
   listRecurringDepositPending,
   listRecurringDepositTransactions,
   listRecurringDeposits,
-  skipRecurringDepositPending,
   setRecurringDepositPaused,
   updateRecurringDeposit,
-  updateRecurringDepositPending,
 } from '../src/core/database/repositories/recurringDeposits';
 import { createSqlJsClient } from '../src/core/database/transactions/sqljs';
 import {

@@ -389,14 +389,7 @@ export default function FixedDepositForm({
             )}
             {error ? <Text style={featureStyles.formError}>{error}</Text> : null}
             {reviewInput ? (
-              <View style={featureStyles.actionRow}>
-                <Button
-                  label="Edit details"
-                  secondary
-                  onPress={() => setReviewInput(null)}
-                  styles={styles}
-                  colors={colors}
-                />
+              <>
                 <Button
                   label={saving ? 'Saving…' : 'Confirm reinvestment'}
                   onPress={() => void confirmReinvestment()}
@@ -404,23 +397,38 @@ export default function FixedDepositForm({
                   styles={styles}
                   colors={colors}
                 />
-              </View>
+                <Button
+                  label="Edit details"
+                  secondary
+                  onPress={() => setReviewInput(null)}
+                  styles={styles}
+                  colors={colors}
+                />
+                <Pressable style={styles.cancelButton} onPress={onClose}>
+                  <Text style={styles.cancelText}>Cancel</Text>
+                </Pressable>
+              </>
             ) : (
-              <Button
-                label={
-                  saving
-                    ? 'Saving…'
-                    : deposit
-                      ? 'Save changes'
-                      : isReinvestment
-                        ? 'Review reinvestment'
-                        : 'Add Fixed Deposit'
-                }
-                onPress={() => void save()}
-                disabled={saving}
-                styles={styles}
-                colors={colors}
-              />
+              <>
+                <Button
+                  label={
+                    saving
+                      ? 'Saving…'
+                      : deposit
+                        ? 'Save changes'
+                        : isReinvestment
+                          ? 'Review reinvestment'
+                          : 'Add Fixed Deposit'
+                  }
+                  onPress={() => void save()}
+                  disabled={saving}
+                  styles={styles}
+                  colors={colors}
+                />
+                <Pressable style={styles.cancelButton} onPress={onClose}>
+                  <Text style={styles.cancelText}>Cancel</Text>
+                </Pressable>
+              </>
             )}
           </ScrollView>
         </Animated.View>
@@ -438,15 +446,17 @@ export function FormInput({
   colors,
   styles,
   compact = false,
+  editable = true,
 }: {
   label: string;
   value: string;
-  onChangeText: (value: string) => void;
+  onChangeText?: (value: string) => void;
   placeholder?: string;
   keyboardType?: 'default' | 'numeric' | 'decimal-pad';
   colors: Palette;
   styles: ReturnType<typeof makeInvestmentStyles>;
   compact?: boolean;
+  editable?: boolean;
 }) {
   return (
     <View style={compact ? styles.tenureField : undefined}>
@@ -458,7 +468,8 @@ export function FormInput({
         placeholder={placeholder}
         placeholderTextColor={colors.muted}
         keyboardType={keyboardType}
-        style={styles.formInput}
+        editable={editable}
+        style={[styles.formInput, !editable && { opacity: 0.6 }]}
       />
     </View>
   );

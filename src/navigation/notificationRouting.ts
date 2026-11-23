@@ -4,7 +4,9 @@ export type NotificationRoute =
   | '/transactions'
   | '/recurring-reminders'
   | '/rd-pending'
-  | '/loans';
+  | '/loans'
+  | '/investments'
+  | { pathname: '/investments'; params: { open: string } };
 
 export function getNotificationRoute(
   data: Record<string, unknown> | null | undefined,
@@ -23,6 +25,10 @@ export function getNotificationRoute(
       return '/rd-pending';
     case 'loan_due':
       return '/loans';
+    case 'mf_sip': {
+      const mfId = typeof data?.mfId === 'string' ? data.mfId : null;
+      return mfId ? { pathname: '/investments', params: { open: `mf:${mfId}` } } : '/investments';
+    }
     default:
       return null;
   }

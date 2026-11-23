@@ -267,6 +267,9 @@ export default function RecurringDepositForm({
               styles={styles}
               colors={colors}
             />
+            <Pressable style={styles.cancelButton} onPress={onClose}>
+              <Text style={styles.cancelText}>Cancel</Text>
+            </Pressable>
           </ScrollView>
         </Animated.View>
       </KeyboardAvoidingView>

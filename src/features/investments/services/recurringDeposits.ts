@@ -252,6 +252,13 @@ export function buildRecurringDepositReminders(input: {
 }
 
 export function investmentActivityLabel(activity: InvestmentActivity): string {
+  if (activity.module === 'mf') {
+    if (activity.action === 'instalment') return `MF SIP · ${activity.title}`;
+    if (activity.action === 'investment') return `MF investment · ${activity.title}`;
+    if (activity.action === 'valuation') return `MF valuation · ${activity.title}`;
+    if (activity.action === 'closed') return `MF closed · ${activity.title}`;
+    return `MF added · ${activity.title}`;
+  }
   const module = activity.module === 'fd' ? 'FD' : 'RD';
   if (activity.action === 'instalment') return `${module} instalment · ${activity.title}`;
   if (activity.action === 'closed') return `${module} closed · ${activity.title}`;

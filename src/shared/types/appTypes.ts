@@ -8,6 +8,11 @@ import type {
   Loan,
   LoanRepayment,
   MonthlyBudget,
+  MutualFund,
+  MutualFundPendingEntry,
+  MutualFundRecurringSchedule,
+  MutualFundTransaction,
+  MutualFundValuation,
   RecurringDeposit,
   RecurringDepositPending,
   RecurringDepositTransaction,
@@ -26,6 +31,11 @@ export type PaisaSnapshot = {
     recurringDeposits: RecurringDeposit[];
     rdTransactions: RecurringDepositTransaction[];
     rdPending: RecurringDepositPending[];
+    mutualFunds: MutualFund[];
+    mfTransactions: MutualFundTransaction[];
+    mfSchedules: MutualFundRecurringSchedule[];
+    mfPending: MutualFundPendingEntry[];
+    mfValuations: MutualFundValuation[];
     investmentModules: InvestmentModuleType[];
     investmentActivities: InvestmentActivity[];
   } | null;

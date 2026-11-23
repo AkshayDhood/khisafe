@@ -3,6 +3,7 @@ import { useEffect } from 'react';
 import { getDatabase as openDatabase } from '../core/database/connection/expoClient';
 import { syncNotifications } from '../core/notifications/notifications';
 import { buildRecurringDepositReminders } from '../features/investments/services/recurringDeposits';
+import { buildMutualFundReminders } from '../features/investments/services/mutualFunds';
 import { toLocalDateString } from '../shared/utils/dates';
 import type { PaisaSnapshot } from '../shared/types/appTypes';
 
@@ -29,6 +30,13 @@ export function useApplicationNotifications(
           buildRecurringDepositReminders({
             deposits: investments.recurringDeposits,
             pending: investments.rdPending,
+            today: toLocalDateString(),
+            globalEnabled: snapshot.notificationsEnabled,
+          }),
+          buildMutualFundReminders({
+            funds: investments.mutualFunds,
+            schedules: investments.mfSchedules,
+            pending: investments.mfPending,
             today: toLocalDateString(),
             globalEnabled: snapshot.notificationsEnabled,
           }),

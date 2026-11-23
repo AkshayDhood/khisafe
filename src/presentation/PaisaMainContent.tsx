@@ -60,6 +60,18 @@ import {
   updateRecurringDepositPending,
   skipRecurringDepositPending,
   deleteRecurringDepositTransaction,
+  createMutualFund,
+  deleteMutualFund,
+  closeMutualFund,
+  setMutualFundSipPaused,
+  setMutualFundNotificationsEnabled,
+  addMutualFundInvestment,
+  updateMutualFundValuation,
+  deleteMutualFundTransaction,
+  updateMutualFund,
+  acceptMutualFundPending,
+  updateMutualFundPending,
+  deleteMutualFundPending,
 } from '../core/database/repositories';
 import type { DbClient } from '../core/database/connection/adapter';
 import { getDatabase as openDatabase } from '../core/database/connection/expoClient';
@@ -223,7 +235,7 @@ export default function PaisaMainContent({
   const [showAllBudgets, setShowAllBudgets] = useState(false);
   const [nestedInvestment, setNestedInvestment] = useState(() => {
     const target = Array.isArray(investmentOpen) ? investmentOpen[0] : investmentOpen;
-    return target === 'fd' || target === 'rd' || !!target?.match(/^(fd|rd):/);
+    return target === 'fd' || target === 'rd' || target === 'mf' || !!target?.match(/^(fd|rd|mf):/);
   });
   const [expandedRepaymentLoans, setExpandedRepaymentLoans] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -2263,6 +2275,11 @@ export default function PaisaMainContent({
         recurringDeposits={investments.recurringDeposits}
         rdTransactions={investments.rdTransactions}
         rdPending={investments.rdPending}
+        mutualFunds={investments.mutualFunds}
+        mfTransactions={investments.mfTransactions}
+        mfSchedules={investments.mfSchedules}
+        mfPending={investments.mfPending}
+        mfValuations={investments.mfValuations}
         globalNotificationsEnabled={snapshot.notificationsEnabled}
         onAddModule={async (module) => {
           await addInvestmentModule(await openDatabase(), module);
@@ -2304,6 +2321,63 @@ export default function PaisaMainContent({
         }}
         onSeeAllPending={navigation.openRdPending}
         {...rdActions}
+        onCreateMf={async (input) => {
+          await createMutualFund(await openDatabase(), input);
+          await refresh();
+        }}
+        onDeleteMf={async (id) => {
+          await deleteMutualFund(await openDatabase(), id);
+          await refresh();
+        }}
+        onCloseMf={async (id) => {
+          await closeMutualFund(await openDatabase(), id);
+          await refresh();
+        }}
+        onToggleMfPause={async (id, paused) => {
+          await setMutualFundSipPaused(await openDatabase(), id, paused);
+          await refresh();
+        }}
+        onToggleMfNotifications={async (id, enabled) => {
+          await setMutualFundNotificationsEnabled(await openDatabase(), id, enabled);
+          await refresh();
+        }}
+        onAddMfInvestment={async (id, input) => {
+          await addMutualFundInvestment(await openDatabase(), id, input);
+          await refresh();
+        }}
+        onUpdateMfValuation={async (id, currentValuePaise, valuationDate) => {
+          await updateMutualFundValuation(
+            await openDatabase(),
+            id,
+            currentValuePaise,
+            valuationDate,
+          );
+          await refresh();
+        }}
+        onDeleteMfTransaction={async (id) => {
+          await deleteMutualFundTransaction(await openDatabase(), id);
+          await refresh();
+        }}
+        onAcceptMfPending={async (id) => {
+          await acceptMutualFundPending(await openDatabase(), id);
+          await refresh();
+        }}
+        onEditMfPending={async (id, input) => {
+          await updateMutualFundPending(await openDatabase(), id, input);
+          await refresh();
+        }}
+        onDeleteMfPending={async (id) => {
+          await deleteMutualFundPending(await openDatabase(), id);
+          await refresh();
+        }}
+        onSkipMfPending={async (id) => {
+          await deleteMutualFundPending(await openDatabase(), id);
+          await refresh();
+        }}
+        onUpdateMf={async (id, input) => {
+          await updateMutualFund(await openDatabase(), id, input);
+          await refresh();
+        }}
         deposits={investments.fixedDeposits}
         hideAmounts={snapshot.hideAmounts}
         colors={colors}

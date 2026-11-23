@@ -7,6 +7,13 @@ import SectionHeading from '../../../shared/components/SectionHeading/SectionHea
 import type {
   InvestmentActivity,
   InvestmentModuleType,
+  MutualFund,
+  MutualFundInput,
+  MutualFundPendingEntry,
+  MutualFundRecurringSchedule,
+  MutualFundTransaction,
+  MutualFundTransactionType,
+  MutualFundValuation,
   RecurringDeposit,
   RecurringDepositPending,
   RecurringDepositTransaction,
@@ -15,6 +22,7 @@ import { toLocalDateString } from '../../../shared/utils/dates';
 import { formatPaise } from '../../../shared/utils/format';
 import InvestmentActivityRow from '../components/InvestmentActivityRow';
 import { summarizeFixedDeposits } from '../services/fixedDeposits';
+import { summarizeMutualFunds } from '../services/mutualFunds';
 import {
   combineInvestmentSummaries,
   summarizeRecurringDeposits,
@@ -22,6 +30,7 @@ import {
 import { makeInvestmentStyles } from '../utils/investmentStyles';
 import { useLocalBackHandler } from '../../../navigation/AppBackHandler';
 import FixedDepositScreen from './FixedDepositScreen';
+import MutualFundsScreen from './MutualFundsScreen';
 import RecurringDepositScreen from './RecurringDepositScreen';
 
 type FdProps = Omit<ComponentProps<typeof FixedDepositScreen>, 'onBack' | 'initialSelectedId'>;
@@ -48,6 +57,11 @@ type Props = FdProps &
     recurringDeposits: RecurringDeposit[];
     rdTransactions: RecurringDepositTransaction[];
     rdPending: RecurringDepositPending[];
+    mutualFunds?: MutualFund[];
+    mfTransactions?: MutualFundTransaction[];
+    mfSchedules?: MutualFundRecurringSchedule[];
+    mfPending?: MutualFundPendingEntry[];
+    mfValuations?: MutualFundValuation[];
     modules: InvestmentModuleType[];
     activities: InvestmentActivity[];
     openTarget?: string | null;
@@ -55,30 +69,72 @@ type Props = FdProps &
     onSeeAllActivity: () => void;
     onSelectActivity: (activity: InvestmentActivity) => void;
     onNestedChange: (nested: boolean) => void;
+    onCreateMf?: (input: MutualFundInput) => Promise<void>;
+    onDeleteMf?: (id: string) => Promise<void>;
+    onCloseMf?: (id: string) => Promise<void>;
+    onToggleMfPause?: (id: string, paused: boolean) => Promise<void>;
+    onToggleMfNotifications?: (id: string, enabled: boolean) => Promise<void>;
+    onAddMfInvestment?: (
+      id: string,
+      input: {
+        amountPaise: number;
+        transactionDate: string;
+        transactionType: MutualFundTransactionType;
+        notes?: string | null;
+      },
+    ) => Promise<void>;
+    onUpdateMfValuation?: (
+      id: string,
+      currentValuePaise: number,
+      valuationDate: string,
+    ) => Promise<void>;
+    onDeleteMfTransaction?: (id: string) => Promise<void>;
+    onAcceptMfPending?: (id: string) => Promise<void>;
+    onEditMfPending?: (
+      id: string,
+      input: { amountPaise: number; scheduledDate: string },
+    ) => Promise<void>;
+    onDeleteMfPending?: (id: string) => Promise<void>;
+    onSkipMfPending?: (id: string) => Promise<void>;
+    onUpdateMf?: (id: string, input: MutualFundInput) => Promise<void>;
   };
 
 const MODULES: {
   type: InvestmentModuleType;
   title: string;
-  icon: 'bank-outline' | 'calendar-sync-outline';
+  icon: 'bank-outline' | 'calendar-sync-outline' | 'chart-pie';
 }[] = [
   { type: 'fd', title: 'Fixed Deposits', icon: 'bank-outline' },
   { type: 'rd', title: 'Recurring Deposits', icon: 'calendar-sync-outline' },
+  { type: 'mf', title: 'Mutual Funds', icon: 'chart-pie' },
 ];
 
 export default function InvestmentsScreen(props: Props) {
-  const { deposits, recurringDeposits, rdTransactions, rdPending, hideAmounts, colors, styles } =
-    props;
+  const {
+    deposits,
+    recurringDeposits,
+    rdTransactions,
+    rdPending,
+    mutualFunds = [],
+    mfTransactions = [],
+    mfSchedules = [],
+    mfPending = [],
+    mfValuations = [],
+    hideAmounts,
+    colors,
+    styles,
+  } = props;
   const featureStyles = useMemo(() => makeInvestmentStyles(colors), [colors]);
   const today = toLocalDateString();
   const [target, setTarget] = useState<string | null>(props.openTarget ?? null);
   const [typeModal, setTypeModal] = useState(false);
   const [view, selectedId] = (target ?? '').split(':');
+  const { onNestedChange } = props;
   useLayoutEffect(() => {
-    props.onNestedChange(view === 'fd' || view === 'rd');
-  }, [view, props.onNestedChange]);
+    onNestedChange(view === 'fd' || view === 'rd' || view === 'mf');
+  }, [view, onNestedChange]);
   const back = useCallback(() => setTarget(null), []);
-  useLocalBackHandler(view === 'fd' || view === 'rd', 1, back);
+  useLocalBackHandler(view === 'fd' || view === 'rd' || view === 'mf', 1, back);
 
   if (view === 'fd') {
     return <FixedDepositScreen {...props} onBack={back} initialSelectedId={selectedId || null} />;
@@ -99,7 +155,35 @@ export default function InvestmentsScreen(props: Props) {
       />
     );
   }
+  if (view === 'mf') {
+    return (
+      <MutualFundsScreen
+        {...props}
+        funds={mutualFunds}
+        transactions={mfTransactions}
+        schedules={mfSchedules}
+        pending={mfPending}
+        valuations={mfValuations}
+        onCreate={props.onCreateMf ?? (async () => {})}
+        onDelete={props.onDeleteMf ?? (async () => {})}
+        onClose={props.onCloseMf ?? (async () => {})}
+        onTogglePause={props.onToggleMfPause ?? (async () => {})}
+        onToggleNotifications={props.onToggleMfNotifications ?? (async () => {})}
+        onAddInvestment={props.onAddMfInvestment ?? (async () => {})}
+        onUpdateValuation={props.onUpdateMfValuation ?? (async () => {})}
+        onDeleteTransaction={props.onDeleteMfTransaction ?? (async () => {})}
+        onAcceptPending={props.onAcceptMfPending ?? (async () => {})}
+        onEditPending={props.onEditMfPending ?? (async () => {})}
+        onDeletePending={props.onDeleteMfPending ?? props.onSkipMfPending ?? (async () => {})}
+        onSkipPending={props.onDeleteMfPending ?? props.onSkipMfPending ?? (async () => {})}
+        onUpdate={props.onUpdateMf ?? (async () => {})}
+        onBack={back}
+        initialSelectedId={selectedId || null}
+      />
+    );
+  }
 
+  const mfSummary = summarizeMutualFunds(mutualFunds, mfTransactions, mfSchedules, mfPending);
   const summary = combineInvestmentSummaries(
     {
       ...(() => {
@@ -113,11 +197,17 @@ export default function InvestmentsScreen(props: Props) {
       })(),
     },
     summarizeRecurringDeposits(recurringDeposits, rdTransactions, today),
+    {
+      portfolioValuePaise: mfSummary.totalCurrentValuePaise,
+      investedPaise: mfSummary.totalInvestedPaise,
+      interestPaise: mfSummary.absoluteReturnsPaise,
+      activeCount: mfSummary.activeFundCount,
+    },
   );
   const added = MODULES.filter((item) => props.modules.includes(item.type));
   const available = MODULES.filter((item) => !added.includes(item));
   const moduleCount = (type: InvestmentModuleType) =>
-    type === 'fd' ? deposits.length : recurringDeposits.length;
+    type === 'fd' ? deposits.length : type === 'rd' ? recurringDeposits.length : mutualFunds.length;
   const recent = props.activities.slice(0, 3);
 
   const chooseModule = (type: InvestmentModuleType) => {
@@ -255,13 +345,9 @@ export default function InvestmentsScreen(props: Props) {
                 </View>
               </Pressable>
             ))}
-            <Button
-              label="Cancel"
-              secondary
-              onPress={() => setTypeModal(false)}
-              styles={styles}
-              colors={colors}
-            />
+            <Pressable style={styles.cancelButton} onPress={() => setTypeModal(false)}>
+              <Text style={styles.cancelText}>Cancel</Text>
+            </Pressable>
           </View>
         </Pressable>
       </Modal>

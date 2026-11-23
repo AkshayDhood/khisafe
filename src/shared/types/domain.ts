@@ -218,8 +218,114 @@ export type RecurringDepositPending = {
 
 export type RecurringDepositInstalmentInput = { amountPaise: number; localDate: string };
 
-export type InvestmentModuleType = 'fd' | 'rd';
-export type InvestmentActivityAction = 'created' | 'instalment' | 'closed';
+export const MF_CATEGORIES = [
+  'large_cap',
+  'mid_cap',
+  'small_cap',
+  'flexi_cap',
+  'multi_cap',
+  'index_fund',
+  'elss',
+  'debt',
+  'hybrid',
+  'other',
+] as const;
+export type MutualFundCategory = (typeof MF_CATEGORIES)[number];
+
+export const MF_INVESTMENT_TYPES = ['lumpsum', 'sip'] as const;
+export type MutualFundInvestmentType = (typeof MF_INVESTMENT_TYPES)[number];
+
+export const MF_TRANSACTION_TYPES = ['lumpsum', 'sip', 'manual'] as const;
+export type MutualFundTransactionType = (typeof MF_TRANSACTION_TYPES)[number];
+
+export type MutualFundStatus = 'active' | 'paused' | 'completed' | 'closed';
+
+export type MutualFund = {
+  id: string;
+  name: string;
+  category: MutualFundCategory;
+  investmentType: MutualFundInvestmentType;
+  startDate: string;
+  initialAmountPaise: number;
+  currentValuePaise: number;
+  valuationDate: string;
+  notes?: string | null;
+  status: MutualFundStatus;
+  closureDate?: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type MutualFundInput = {
+  name: string;
+  category: MutualFundCategory;
+  investmentType: MutualFundInvestmentType;
+  startDate: string;
+  amountPaise: number;
+  endDate?: string | null;
+  reminderEnabled?: boolean;
+  notes?: string | null;
+};
+
+export type MutualFundTransaction = {
+  id: string;
+  mfId: string;
+  amountPaise: number;
+  transactionDate: string;
+  transactionType: MutualFundTransactionType;
+  notes?: string | null;
+  source?: string | null;
+  historicalInstallmentCount?: number | null;
+  historicalPeriodStart?: string | null;
+  historicalPeriodEnd?: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type MutualFundRecurringSchedule = {
+  id: string;
+  mfId: string;
+  amountPaise: number;
+  frequency: 'monthly';
+  startDate: string;
+  endDate?: string | null;
+  nextDueDate: string;
+  status: MutualFundStatus;
+  reminderEnabled: boolean;
+  scheduleGeneratedThrough?: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type MutualFundPendingEntry = {
+  id: string;
+  mfId: string;
+  recurringScheduleId: string;
+  amountPaise: number;
+  scheduledDate: string;
+  status: 'pending' | 'accepted' | 'deleted' | 'skipped';
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type MutualFundValuation = {
+  id: string;
+  mfId: string;
+  currentValuePaise: number;
+  totalInvestedPaise: number;
+  valuationDate: string;
+  createdAt: string;
+};
+
+export type MutualFundReminder = {
+  mfId: string;
+  fundName: string;
+  date: string;
+};
+
+export type InvestmentModuleType = 'fd' | 'rd' | 'mf';
+export type InvestmentActivityAction =
+  'created' | 'instalment' | 'closed' | 'valuation' | 'investment';
 
 export type InvestmentActivity = {
   id: string;

@@ -260,6 +260,9 @@ export default function CustomSmsRuleEditScreen({ styles, colors, dbAction, open
               styles={styles}
               colors={colors}
             />
+            <Pressable style={styles.cancelButton} onPress={() => router.back()}>
+              <Text style={styles.cancelText}>Cancel</Text>
+            </Pressable>
           </>
         )}
         <CustomSmsCategoryPicker

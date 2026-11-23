@@ -1,5 +1,5 @@
 import { canRepay, loanOutstanding } from '../../../features/home/services/accounting';
-import { addDays, nowIso } from '../../../shared/utils/dates';
+import { nowIso } from '../../../shared/utils/dates';
 import { createId } from '../../../shared/utils/ids';
 import { addPaise } from '../../../shared/utils/money';
 import type { Loan, LoanDirection, LoanRepayment } from '../../../shared/types/domain';
@@ -342,23 +342,4 @@ export async function setLoanSettled(db: DbClient, id: string, settled: boolean)
     ]);
   });
   await notifyDataChanged();
-}
-
-export function loanStatus(
-  loan: Loan,
-  repayments: LoanRepayment[],
-  today: string,
-): 'settled' | 'overdue' | 'upcoming' | 'active' {
-  if (loan.isSettled) return 'settled';
-  const outstanding = loanOutstanding(loan, repayments);
-  if (outstanding <= 0) {
-    return 'active';
-  }
-  if (loan.dueDate && loan.dueDate < today) {
-    return 'overdue';
-  }
-  if (loan.dueDate && loan.dueDate <= addDays(today, 7)) {
-    return 'upcoming';
-  }
-  return 'active';
 }

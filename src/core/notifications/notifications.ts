@@ -4,7 +4,12 @@ import { Platform } from 'react-native';
 import { toLocalDateString } from '../../shared/utils/dates';
 import { buildReminderWindowSchedules, type ReminderWindowSchedule } from './notificationReminders';
 import type { RecurringDepositReminder } from '../../features/investments/services/recurringDeposits';
-import type { Loan, LoanRepayment, RecurringTransaction } from '../../shared/types/domain';
+import type {
+  MutualFundReminder,
+  Loan,
+  LoanRepayment,
+  RecurringTransaction,
+} from '../../shared/types/domain';
 import type { DbClient } from '../database/connection/adapter';
 
 const CHANNEL_ID = 'loan-due-reminders';
@@ -15,7 +20,8 @@ let syncQueue: Promise<void> = Promise.resolve();
 
 function planReminderIds(plan: ReminderWindowSchedule): string {
   const base = `${plan.loanIds.join(',')}|${plan.recurringIds.join(',')}`;
-  return plan.rdIds.length ? `${base}|${plan.rdIds.join(',')}` : base;
+  const withRd = plan.rdIds.length ? `${base}|${plan.rdIds.join(',')}` : base;
+  return plan.mfIds.length ? `${withRd}|${plan.mfIds.join(',')}` : withRd;
 }
 
 export async function requestNotificationPermission(): Promise<boolean> {
@@ -41,6 +47,7 @@ export function syncNotifications(
   enabled: boolean,
   time: string,
   rdReminders: RecurringDepositReminder[] = [],
+  mfReminders: MutualFundReminder[] = [],
 ): Promise<void> {
   const operation = syncQueue.then(() =>
     syncNotificationsNow(
@@ -52,6 +59,7 @@ export function syncNotifications(
       enabled,
       time,
       rdReminders,
+      mfReminders,
     ),
   );
   syncQueue = operation.catch(() => undefined);
@@ -67,6 +75,7 @@ async function syncNotificationsNow(
   enabled: boolean,
   time: string,
   rdReminders: RecurringDepositReminder[],
+  mfReminders: MutualFundReminder[],
 ): Promise<void> {
   const scheduled = await Notifications.getAllScheduledNotificationsAsync();
   const existing = scheduled.filter(
@@ -106,6 +115,7 @@ async function syncNotificationsNow(
     recurring,
     categoryNames,
     rdReminders,
+    mfReminders,
     time,
     today: toLocalDateString(),
     now: new Date(),
@@ -164,16 +174,24 @@ async function syncNotificationsNow(
                   ? `Instalment for ${plan.rdBankNames[0] ?? 'your RD'} is due.`
                   : `Instalments for ${plan.rdIds.length} recurring deposits are due.`,
             }
-          : {
-              title: singleRecurring
-                ? recurring.find((item) => item.id === plan.recurringIds[0])?.type === 'expense'
-                  ? 'Recurring expense reminder'
-                  : 'Recurring income reminder'
-                : 'Recurring reminders',
-              body: singleRecurring
-                ? `${plan.recurringCategoryNames[0]} · Review and confirm to record it.`
-                : `${plan.recurringIds.length} recurring reminders are due.`,
-            };
+          : plan.type === 'mf_sip'
+            ? {
+                title: 'SIP instalment due',
+                body:
+                  plan.mfIds.length === 1
+                    ? `Instalment for ${plan.mfFundNames[0] ?? 'your mutual fund'} is due.`
+                    : `Instalments for ${plan.mfIds.length} mutual funds are due.`,
+              }
+            : {
+                title: singleRecurring
+                  ? recurring.find((item) => item.id === plan.recurringIds[0])?.type === 'expense'
+                    ? 'Recurring expense reminder'
+                    : 'Recurring income reminder'
+                  : 'Recurring reminders',
+                body: singleRecurring
+                  ? `${plan.recurringCategoryNames[0]} · Review and confirm to record it.`
+                  : `${plan.recurringIds.length} recurring reminders are due.`,
+              };
 
     await Notifications.scheduleNotificationAsync({
       content: {
@@ -185,6 +203,7 @@ async function syncNotificationsNow(
           ...(plan.type === 'rd_instalment' && plan.rdIds.length === 1
             ? { rdId: plan.rdIds[0] }
             : {}),
+          ...(plan.type === 'mf_sip' && plan.mfIds.length === 1 ? { mfId: plan.mfIds[0] } : {}),
           time,
         },
         ...(Platform.OS === 'android' ? { channelId: CHANNEL_ID } : {}),

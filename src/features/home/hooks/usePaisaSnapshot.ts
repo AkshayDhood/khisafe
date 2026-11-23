@@ -12,9 +12,15 @@ import {
   listBudgets,
   listCategories,
   generateDueRecurringDepositPending,
+  generateDueMutualFundPending,
   listFixedDeposits,
   listInvestmentActivities,
   listInvestmentModules,
+  listMutualFunds,
+  listMutualFundTransactions,
+  listMutualFundSchedules,
+  listMutualFundPendingEntries,
+  listMutualFundValuations,
   listRecurringDepositPending,
   listRecurringDeposits,
   listRecurringDepositTransactions,
@@ -111,12 +117,18 @@ export function usePaisaSnapshot() {
       setBusy((previous) => (version === refreshVersion.current ? false : previous));
 
       await generateDueRecurringDepositPending(db, toLocalDateString());
+      await generateDueMutualFundPending(db, toLocalDateString());
       if (version !== refreshVersion.current) return;
       const [
         fixedDeposits,
         recurringDeposits,
         rdTransactions,
         rdPending,
+        mutualFunds,
+        mfTransactions,
+        mfSchedules,
+        mfPending,
+        mfValuations,
         investmentModules,
         investmentActivities,
       ] = await Promise.all([
@@ -124,6 +136,11 @@ export function usePaisaSnapshot() {
         listRecurringDeposits(db),
         listRecurringDepositTransactions(db),
         listRecurringDepositPending(db),
+        listMutualFunds(db),
+        listMutualFundTransactions(db),
+        listMutualFundSchedules(db),
+        listMutualFundPendingEntries(db),
+        listMutualFundValuations(db),
         listInvestmentModules(db),
         listInvestmentActivities(db),
       ]);
@@ -137,6 +154,11 @@ export function usePaisaSnapshot() {
                 recurringDeposits,
                 rdTransactions,
                 rdPending,
+                mutualFunds,
+                mfTransactions,
+                mfSchedules,
+                mfPending,
+                mfValuations,
                 investmentModules,
                 investmentActivities,
               },

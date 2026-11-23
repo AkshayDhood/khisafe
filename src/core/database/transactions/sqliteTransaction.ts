@@ -25,17 +25,6 @@ function logFailure(stage: string, error: unknown): void {
   console.error(`[paisa-sqlite] stage=${stage} result=failure code=${failureCode(error)}`);
 }
 
-export function sqliteOperationName(sql: string): string {
-  const match =
-    /^\s*(INSERT|UPDATE|DELETE|REPLACE|SELECT|PRAGMA|CREATE|ALTER|DROP)\b[\s\S]*?/i.exec(sql);
-  const verb = match?.[1]?.toUpperCase() ?? 'SQL';
-  const target =
-    /^\s*(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|UPDATE|DELETE\s+FROM|REPLACE\s+INTO|SELECT[\s\S]*?\s+FROM|PRAGMA|CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?|ALTER\s+TABLE|DROP\s+TABLE)\s+["'`[]?([A-Za-z_][A-Za-z0-9_]*)/i.exec(
-      sql,
-    )?.[1];
-  return `${verb}${target ? `_${target}` : ''}`;
-}
-
 export function withSerializedSqliteTransaction<T>(
   openConnection: () => Promise<ScopedSqliteConnection>,
   operation: (transactionDb: DbClient) => Promise<T>,

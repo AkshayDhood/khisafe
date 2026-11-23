@@ -38,6 +38,11 @@ export type BackupPayload = {
     recurring_deposit_transactions?: Record<string, unknown>[];
     recurring_deposit_pending?: Record<string, unknown>[];
     investment_activities?: Record<string, unknown>[];
+    mutual_funds?: Record<string, unknown>[];
+    mf_transactions?: Record<string, unknown>[];
+    mf_recurring_schedules?: Record<string, unknown>[];
+    mf_pending_entries?: Record<string, unknown>[];
+    mf_valuations?: Record<string, unknown>[];
     app_settings: { key: string; value: string }[];
   };
 };
@@ -47,6 +52,11 @@ const INVESTMENT_TABLES = [
   'recurring_deposits',
   'recurring_deposit_transactions',
   'recurring_deposit_pending',
+  'mutual_funds',
+  'mf_transactions',
+  'mf_recurring_schedules',
+  'mf_pending_entries',
+  'mf_valuations',
   'investment_activities',
 ] as const;
 
@@ -81,6 +91,67 @@ const INVESTMENT_COLUMNS: Record<(typeof INVESTMENT_TABLES)[number], string[]> =
     'created_at',
   ],
   recurring_deposit_pending: ['id', 'rd_id', 'scheduled_date', 'amount_paise', 'created_at'],
+  mutual_funds: [
+    'id',
+    'name',
+    'category',
+    'investment_type',
+    'start_date',
+    'initial_amount_paise',
+    'current_value_paise',
+    'valuation_date',
+    'status',
+    'closure_date',
+    'notes',
+    'created_at',
+    'updated_at',
+  ],
+  mf_transactions: [
+    'id',
+    'mf_id',
+    'amount_paise',
+    'transaction_date',
+    'transaction_type',
+    'notes',
+    'source',
+    'historical_installment_count',
+    'historical_period_start',
+    'historical_period_end',
+    'created_at',
+    'updated_at',
+  ],
+  mf_recurring_schedules: [
+    'id',
+    'mf_id',
+    'amount_paise',
+    'frequency',
+    'start_date',
+    'end_date',
+    'schedule_generated_through',
+    'next_due_date',
+    'reminder_enabled',
+    'status',
+    'created_at',
+    'updated_at',
+  ],
+  mf_pending_entries: [
+    'id',
+    'mf_id',
+    'recurring_schedule_id',
+    'amount_paise',
+    'scheduled_date',
+    'status',
+    'created_at',
+    'updated_at',
+  ],
+  mf_valuations: [
+    'id',
+    'mf_id',
+    'current_value_paise',
+    'total_invested_paise',
+    'valuation_date',
+    'created_at',
+  ],
   investment_activities: [
     'id',
     'module',
@@ -124,6 +195,11 @@ export async function createBackup(db: DbClient): Promise<BackupPayload> {
       recurring_deposits: await db.all('SELECT * FROM recurring_deposits'),
       recurring_deposit_transactions: await db.all('SELECT * FROM recurring_deposit_transactions'),
       recurring_deposit_pending: await db.all('SELECT * FROM recurring_deposit_pending'),
+      mutual_funds: await db.all('SELECT * FROM mutual_funds'),
+      mf_transactions: await db.all('SELECT * FROM mf_transactions'),
+      mf_recurring_schedules: await db.all('SELECT * FROM mf_recurring_schedules'),
+      mf_pending_entries: await db.all('SELECT * FROM mf_pending_entries'),
+      mf_valuations: await db.all('SELECT * FROM mf_valuations'),
       investment_activities: await db.all('SELECT * FROM investment_activities'),
       app_settings: Object.entries(settings).map(([key, value]) => ({ key, value })),
     },
@@ -198,6 +274,11 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
     await transactionDb.run('DELETE FROM recurring_deposit_pending');
     await transactionDb.run('DELETE FROM recurring_deposit_transactions');
     await transactionDb.run('DELETE FROM recurring_deposits');
+    await transactionDb.run('DELETE FROM mf_pending_entries');
+    await transactionDb.run('DELETE FROM mf_recurring_schedules');
+    await transactionDb.run('DELETE FROM mf_valuations');
+    await transactionDb.run('DELETE FROM mf_transactions');
+    await transactionDb.run('DELETE FROM mutual_funds');
     await transactionDb.run('DELETE FROM investment_activities');
     await transactionDb.run('DELETE FROM investment_modules');
     await transactionDb.run('DELETE FROM loan_repayments');

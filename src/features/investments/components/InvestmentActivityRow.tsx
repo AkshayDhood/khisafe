@@ -39,7 +39,13 @@ export default function InvestmentActivityRow({
     >
       <View style={featureStyles.bankIcon}>
         <MaterialCommunityIcons
-          name={activity.module === 'fd' ? 'bank-outline' : 'calendar-sync-outline'}
+          name={
+            activity.module === 'fd'
+              ? 'bank-outline'
+              : activity.module === 'mf'
+                ? 'chart-pie'
+                : 'calendar-sync-outline'
+          }
           size={22}
           color={colors.accent}
         />

@@ -10,6 +10,15 @@ import type {
   LoanDirection,
   LoanRepayment,
   MonthlyBudget,
+  MutualFund,
+  MutualFundCategory,
+  MutualFundInvestmentType,
+  MutualFundPendingEntry,
+  MutualFundRecurringSchedule,
+  MutualFundStatus,
+  MutualFundTransaction,
+  MutualFundTransactionType,
+  MutualFundValuation,
   PaymentMethod,
   RecurringDeposit,
   RecurringDepositPending,
@@ -386,5 +395,147 @@ export function mapRecurring(row: RecurringRow): RecurringTransaction {
     lastNotifiedDate: row.last_notified_date,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+  };
+}
+
+export type MutualFundRow = {
+  id: string;
+  name: string;
+  category: MutualFundCategory;
+  investment_type: MutualFundInvestmentType;
+  start_date: string;
+  initial_amount_paise: number;
+  current_value_paise: number;
+  valuation_date: string;
+  notes: string | null;
+  status: MutualFundStatus;
+  closure_date: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type MutualFundTransactionRow = {
+  id: string;
+  mf_id: string;
+  amount_paise: number;
+  transaction_date: string;
+  transaction_type: MutualFundTransactionType;
+  notes: string | null;
+  source: string | null;
+  historical_installment_count: number | null;
+  historical_period_start: string | null;
+  historical_period_end: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type MutualFundScheduleRow = {
+  id: string;
+  mf_id: string;
+  amount_paise: number;
+  frequency: 'monthly';
+  start_date: string;
+  end_date: string | null;
+  next_due_date: string;
+  status: MutualFundStatus;
+  reminder_enabled: number;
+  schedule_generated_through: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type MutualFundPendingRow = {
+  id: string;
+  mf_id: string;
+  recurring_schedule_id: string;
+  amount_paise: number;
+  scheduled_date: string;
+  status: 'pending' | 'accepted' | 'deleted' | 'skipped';
+  created_at: string;
+  updated_at: string;
+};
+
+export type MutualFundValuationRow = {
+  id: string;
+  mf_id: string;
+  current_value_paise: number;
+  total_invested_paise: number;
+  valuation_date: string;
+  created_at: string;
+};
+
+export function mapMutualFund(row: MutualFundRow): MutualFund {
+  return {
+    id: row.id,
+    name: row.name,
+    category: row.category,
+    investmentType: row.investment_type,
+    startDate: row.start_date,
+    initialAmountPaise: row.initial_amount_paise,
+    currentValuePaise: row.current_value_paise,
+    valuationDate: row.valuation_date,
+    notes: row.notes,
+    status: row.status,
+    closureDate: row.closure_date,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function mapMutualFundTransaction(row: MutualFundTransactionRow): MutualFundTransaction {
+  return {
+    id: row.id,
+    mfId: row.mf_id,
+    amountPaise: row.amount_paise,
+    transactionDate: row.transaction_date,
+    transactionType: row.transaction_type,
+    notes: row.notes,
+    source: row.source,
+    historicalInstallmentCount: row.historical_installment_count,
+    historicalPeriodStart: row.historical_period_start,
+    historicalPeriodEnd: row.historical_period_end,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function mapMutualFundSchedule(row: MutualFundScheduleRow): MutualFundRecurringSchedule {
+  return {
+    id: row.id,
+    mfId: row.mf_id,
+    amountPaise: row.amount_paise,
+    frequency: row.frequency,
+    startDate: row.start_date,
+    endDate: row.end_date,
+    nextDueDate: row.next_due_date,
+    status: row.status,
+    reminderEnabled: Boolean(row.reminder_enabled),
+    scheduleGeneratedThrough: row.schedule_generated_through,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function mapMutualFundPending(row: MutualFundPendingRow): MutualFundPendingEntry {
+  return {
+    id: row.id,
+    mfId: row.mf_id,
+    recurringScheduleId: row.recurring_schedule_id,
+    amountPaise: row.amount_paise,
+    scheduledDate: row.scheduled_date,
+    status: row.status,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function mapMutualFundValuation(row: MutualFundValuationRow): MutualFundValuation {
+  return {
+    id: row.id,
+    mfId: row.mf_id,
+    currentValuePaise: row.current_value_paise,
+    totalInvestedPaise: row.total_invested_paise,
+    valuationDate: row.valuation_date,
+    createdAt: row.created_at,
   };
 }

@@ -1,9 +1,7 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useState } from 'react';
 import { Modal, Pressable, Text, View } from 'react-native';
-import type { Palette } from '../../../shared/theme/makeStyles';
-import { makeStyles } from '../../../shared/theme/makeStyles';
-import Button from '../../../shared/components/Button/Button';
+import type { makeStyles, Palette } from '../../../shared/theme/makeStyles';
 import {
   formatDisplayDate,
   parseDateInput,
@@ -156,13 +154,9 @@ export default function CalendarDateField({
                 );
               })}
             </View>
-            <Button
-              label="Cancel"
-              secondary
-              onPress={() => setVisible(false)}
-              styles={styles}
-              colors={colors}
-            />
+            <Pressable style={styles.cancelButton} onPress={() => setVisible(false)}>
+              <Text style={styles.cancelText}>Cancel</Text>
+            </Pressable>
           </View>
         </View>
       </Modal>

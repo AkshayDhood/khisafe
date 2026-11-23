@@ -188,6 +188,67 @@ const EXPECTED_COLUMNS: Record<string, string[]> = {
     'activity_date',
     'created_at',
   ],
+  mutual_funds: [
+    'id',
+    'name',
+    'category',
+    'investment_type',
+    'start_date',
+    'initial_amount_paise',
+    'current_value_paise',
+    'valuation_date',
+    'notes',
+    'status',
+    'closure_date',
+    'created_at',
+    'updated_at',
+  ],
+  mf_transactions: [
+    'id',
+    'mf_id',
+    'amount_paise',
+    'transaction_date',
+    'transaction_type',
+    'notes',
+    'source',
+    'historical_installment_count',
+    'historical_period_start',
+    'historical_period_end',
+    'created_at',
+    'updated_at',
+  ],
+  mf_recurring_schedules: [
+    'id',
+    'mf_id',
+    'amount_paise',
+    'frequency',
+    'start_date',
+    'end_date',
+    'next_due_date',
+    'status',
+    'reminder_enabled',
+    'schedule_generated_through',
+    'created_at',
+    'updated_at',
+  ],
+  mf_pending_entries: [
+    'id',
+    'mf_id',
+    'recurring_schedule_id',
+    'amount_paise',
+    'scheduled_date',
+    'status',
+    'created_at',
+    'updated_at',
+  ],
+  mf_valuations: [
+    'id',
+    'mf_id',
+    'current_value_paise',
+    'total_invested_paise',
+    'valuation_date',
+    'created_at',
+  ],
 };
 
 const EXPECTED_INDEX_COLUMNS: Record<string, string[]> = {
@@ -211,6 +272,10 @@ const EXPECTED_INDEX_COLUMNS: Record<string, string[]> = {
   idx_fixed_deposits_maturity: ['maturity_date', 'created_at'],
   idx_rd_transactions_rd: ['rd_id', 'local_date'],
   idx_rd_pending_rd: ['rd_id', 'scheduled_date'],
+  idx_mf_transactions_mf: ['mf_id', 'transaction_date'],
+  idx_mf_schedules_mf: ['mf_id'],
+  idx_mf_pending_mf: ['mf_id', 'scheduled_date'],
+  idx_mf_valuations_mf: ['mf_id', 'valuation_date', 'created_at'],
   idx_investment_activities_date: ['activity_date', 'created_at'],
   idx_investment_activities_investment: ['investment_id'],
 };
@@ -246,7 +311,7 @@ describe('consolidated SQLite migrations', () => {
     const db = await createSqlJsClient();
     await migrate(db);
 
-    expect(CURRENT_SCHEMA_VERSION).toBe(8);
+    expect(CURRENT_SCHEMA_VERSION).toBe(9);
     const tables = await db.all<{ name: string }>(
       "SELECT name FROM sqlite_master WHERE type = 'table'",
     );
@@ -329,6 +394,7 @@ describe('consolidated SQLite migrations', () => {
       { version: 6 },
       { version: 7 },
       { version: 8 },
+      { version: 9 },
     ]);
     expect(
       await db.all<{ name: string }>(
@@ -358,6 +424,7 @@ describe('consolidated SQLite migrations', () => {
       { version: 6 },
       { version: 7 },
       { version: 8 },
+      { version: 9 },
     ]);
     expect(await tableExists(db, 'fixed_deposits')).toBe(true);
   });
@@ -388,8 +455,8 @@ describe('consolidated SQLite migrations', () => {
     );
     const backup = await createBackup(db);
 
-    expect(CURRENT_SCHEMA_VERSION).toBe(8);
-    expect(readyVersions).toEqual([8]);
-    expect(backup.schemaVersion).toBe(8);
+    expect(CURRENT_SCHEMA_VERSION).toBe(9);
+    expect(readyVersions).toEqual([9]);
+    expect(backup.schemaVersion).toBe(9);
   });
 });

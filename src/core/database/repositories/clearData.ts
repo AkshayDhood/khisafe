@@ -10,6 +10,11 @@ export async function clearFinancialData(db: DbClient): Promise<void> {
     await transactionDb.run('DELETE FROM recurring_deposit_pending');
     await transactionDb.run('DELETE FROM recurring_deposit_transactions');
     await transactionDb.run('DELETE FROM recurring_deposits');
+    await transactionDb.run('DELETE FROM mf_pending_entries');
+    await transactionDb.run('DELETE FROM mf_recurring_schedules');
+    await transactionDb.run('DELETE FROM mf_valuations');
+    await transactionDb.run('DELETE FROM mf_transactions');
+    await transactionDb.run('DELETE FROM mutual_funds');
     await transactionDb.run('DELETE FROM investment_activities');
     await transactionDb.run('DELETE FROM investment_modules');
     await transactionDb.run('DELETE FROM recurring_transactions');

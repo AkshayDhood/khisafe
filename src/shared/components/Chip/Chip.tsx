@@ -6,18 +6,21 @@ export default function Chip({
   selected,
   onPress,
   styles,
+  disabled = false,
 }: {
   label: string;
   selected: boolean;
   onPress: () => void;
   styles: ReturnType<typeof makeStyles>;
+  disabled?: boolean;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityState={{ selected }}
-      onPress={onPress}
-      style={[styles.chip, selected && styles.chipSelected]}
+      accessibilityState={{ selected, disabled }}
+      disabled={disabled}
+      onPress={disabled ? undefined : onPress}
+      style={[styles.chip, selected && styles.chipSelected, disabled && { opacity: 0.6 }]}
     >
       <Text style={[styles.chipText, selected && styles.chipTextSelected]}>{label}</Text>
     </Pressable>

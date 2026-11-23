@@ -109,6 +109,9 @@ export default function RdInstalmentForm({
               styles={styles}
               colors={colors}
             />
+            <Pressable style={styles.cancelButton} onPress={onClose}>
+              <Text style={styles.cancelText}>Cancel</Text>
+            </Pressable>
           </View>
         </Animated.View>
       </KeyboardAvoidingView>

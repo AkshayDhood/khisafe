@@ -277,14 +277,7 @@ export default function FixedDepositForeclosureForm({
             )}
             {error ? <Text style={featureStyles.formError}>{error}</Text> : null}
             {review ? (
-              <View style={featureStyles.actionRow}>
-                <Button
-                  label="Back"
-                  secondary
-                  onPress={() => setReview(null)}
-                  styles={styles}
-                  colors={colors}
-                />
+              <>
                 <Button
                   label={saving ? 'Closing…' : 'Confirm closure'}
                   disabled={saving}
@@ -292,9 +285,29 @@ export default function FixedDepositForeclosureForm({
                   styles={styles}
                   colors={colors}
                 />
-              </View>
+                <Button
+                  label="Back"
+                  secondary
+                  onPress={() => setReview(null)}
+                  styles={styles}
+                  colors={colors}
+                />
+                <Pressable style={styles.cancelButton} onPress={onClose}>
+                  <Text style={styles.cancelText}>Cancel</Text>
+                </Pressable>
+              </>
             ) : (
-              <Button label="Review closure" onPress={showReview} styles={styles} colors={colors} />
+              <>
+                <Button
+                  label="Review closure"
+                  onPress={showReview}
+                  styles={styles}
+                  colors={colors}
+                />
+                <Pressable style={styles.cancelButton} onPress={onClose}>
+                  <Text style={styles.cancelText}>Cancel</Text>
+                </Pressable>
+              </>
             )}
           </ScrollView>
         </Animated.View>
