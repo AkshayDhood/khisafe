@@ -120,7 +120,10 @@ export function useReportsData(enabled: boolean, range: DateRange, currentDate: 
     let cancelled = false;
     const rangeKey = `${range.start}:${range.end}`;
 
-    if (enabled && (staleRef.current || dataRef.current === null || lastRangeRef.current !== rangeKey)) {
+    if (
+      enabled &&
+      (staleRef.current || dataRef.current === null || lastRangeRef.current !== rangeKey)
+    ) {
       queueMicrotask(() => {
         if (!cancelled && enabled) {
           void fetchReports();
@@ -135,9 +138,10 @@ export function useReportsData(enabled: boolean, range: DateRange, currentDate: 
       }
     }, ['transactions', 'loans', 'accounts', 'categories', 'all']);
 
+    const activeVersionRef = versionRef;
     return () => {
       cancelled = true;
-      ++versionRef.current;
+      ++activeVersionRef.current;
       unsubscribe();
     };
   }, [enabled, fetchReports, range.end, range.start]);

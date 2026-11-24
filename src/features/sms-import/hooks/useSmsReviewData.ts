@@ -62,9 +62,10 @@ export function useSmsReviewData(enabled: boolean) {
       }
     }, ['sms', 'all']);
 
+    const activeVersionRef = versionRef;
     return () => {
       cancelled = true;
-      ++versionRef.current;
+      ++activeVersionRef.current;
       unsubscribe();
     };
   }, [enabled, fetchSmsData]);

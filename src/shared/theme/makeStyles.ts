@@ -169,7 +169,12 @@ export function makeStyles(c: Palette) {
       gap: 2,
       minWidth: 0,
     },
-    revealAmountButton: { minWidth: 36, minHeight: 36, alignItems: 'center', justifyContent: 'center' },
+    revealAmountButton: {
+      minWidth: 36,
+      minHeight: 36,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
     rowBetween: {
       flexDirection: 'row',
       alignItems: 'center',

@@ -10,7 +10,7 @@ import {
 } from '../src/features/home/services/accounting';
 import { createSqlJsClient } from '../src/core/database/transactions/sqljs';
 import type { DbClient } from '../src/core/database/connection/adapter';
-import { migrate } from '../src/core/database/initialization/migrate';
+import { CURRENT_SCHEMA_VERSION, migrate } from '../src/core/database/initialization/migrate';
 import { seedIfEmpty } from '../src/core/database/initialization/seed';
 import {
   addRepayment,
@@ -457,10 +457,8 @@ describe('financial accounting', () => {
       exceeded: false,
     });
 
-    const priorVersion = await db.get<{ version: number }>(
-      'SELECT version FROM schema_migrations WHERE version = 1',
-    );
-    expect(priorVersion?.version).toBe(1);
+    const priorVersion = await db.get<{ user_version: number }>('PRAGMA user_version');
+    expect(priorVersion?.user_version).toBe(CURRENT_SCHEMA_VERSION);
     const categoriesAfterMigration = await listCategories(db);
     expect(
       categoriesAfterMigration.some((item) => item.kind === 'expense' && item.name === 'Gifts'),

@@ -52,9 +52,14 @@ export function useInvestmentsData(enabled: boolean) {
   const versionRef = useRef(0);
   const staleRef = useRef(true);
   const dataRef = useRef<InvestmentsData | null>(null);
+  const enabledRef = useRef(enabled);
 
-  const fetchInvestments = useCallback(async () => {
-    if (!enabled) return;
+  useEffect(() => {
+    enabledRef.current = enabled;
+  }, [enabled]);
+
+  const fetchInvestments = useCallback(async (force = false) => {
+    if (!enabledRef.current && !force) return;
     const currentVersion = ++versionRef.current;
     if (dataRef.current === null) {
       setLoading(true);
@@ -95,7 +100,7 @@ export function useInvestmentsData(enabled: boolean) {
         listInvestmentActivities(db),
       ]);
 
-      if (currentVersion !== versionRef.current || !enabled) return;
+      if (currentVersion !== versionRef.current) return;
 
       const nextData: InvestmentsData = {
         fixedDeposits,
@@ -115,40 +120,40 @@ export function useInvestmentsData(enabled: boolean) {
       dataRef.current = nextData;
       setData(nextData);
     } catch (cause) {
-      if (currentVersion === versionRef.current && enabled) {
+      if (currentVersion === versionRef.current) {
         setError(cause instanceof Error ? cause.message : 'Could not load investments data');
       }
     } finally {
-      if (currentVersion === versionRef.current && enabled) {
+      if (currentVersion === versionRef.current) {
         setLoading(false);
       }
     }
-  }, [enabled]);
+  }, []);
+
+  const fetchInvestmentsRef = useRef(fetchInvestments);
 
   useEffect(() => {
-    let cancelled = false;
+    fetchInvestmentsRef.current = fetchInvestments;
+  }, [fetchInvestments]);
 
+  useEffect(() => {
     if (enabled && (staleRef.current || dataRef.current === null)) {
-      queueMicrotask(() => {
-        if (!cancelled && enabled) {
-          void fetchInvestments();
-        }
-      });
+      void fetchInvestments();
     }
+  }, [enabled, fetchInvestments]);
 
-    const unsubscribe = onDataChanged(() => {
+  useEffect(() => {
+    const unsubscribe = onDataChanged(async () => {
       staleRef.current = true;
-      if (!cancelled && enabled) {
-        void fetchInvestments();
+      if (enabledRef.current) {
+        await fetchInvestmentsRef.current();
       }
     }, ['investments', 'all']);
 
     return () => {
-      cancelled = true;
-      ++versionRef.current;
       unsubscribe();
     };
-  }, [enabled, fetchInvestments]);
+  }, []);
 
   const clearData = useCallback(() => {
     ++versionRef.current;
@@ -161,7 +166,7 @@ export function useInvestmentsData(enabled: boolean) {
     data,
     loading,
     error,
-    refresh: fetchInvestments,
+    refresh: () => fetchInvestments(true),
     clearData,
   };
 }

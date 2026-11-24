@@ -1,14 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { authenticateUnlock, isDevelopmentEnv, isDeviceAuthenticationRequired } from '../biometric';
+import { lockVault, unlockVault } from '../../vault/services/vaultKeyService';
+import { clearDecryptedVaultCache } from '../../vault/services/vaultService';
+import { getDatabase } from '../../database/connection/expoClient';
 
 let sharedUnlocked = false;
 let authCheckedAtStartup = false;
 let isAuthenticating = false;
 
 export function useBiometricLock(onError: (message: string) => void) {
-  const [locked, setLocked] = useState(() => !isDevelopmentEnv() && !sharedUnlocked);
+  const [locked, setLockedState] = useState(() => !isDevelopmentEnv() && !sharedUnlocked);
   const authRequiredRef = useRef(!isDevelopmentEnv());
+
+  const setLocked = useCallback((isLocked: boolean) => {
+    setLockedState(isLocked);
+    if (isLocked) {
+      sharedUnlocked = false;
+      void lockVault();
+      clearDecryptedVaultCache();
+    }
+  }, []);
 
   const unlock = useCallback(async (): Promise<boolean> => {
     if (isAuthenticating) return false;
@@ -16,7 +28,21 @@ export function useBiometricLock(onError: (message: string) => void) {
     try {
       const unlocked = await authenticateUnlock();
       sharedUnlocked = unlocked;
-      setLocked(!unlocked);
+      setLockedState(!unlocked);
+
+      if (unlocked) {
+        try {
+          const db = await getDatabase();
+          await unlockVault(db);
+        } catch (vaultError) {
+          // Vault encryption/keystore failure must never block normal finance functionality
+          console.warn('[vault] post-auth unlock warning', vaultError);
+        }
+      } else {
+        void lockVault();
+        clearDecryptedVaultCache();
+      }
+
       return unlocked;
     } catch (cause) {
       onError(cause instanceof Error ? cause.message : 'Could not unlock app');
@@ -25,7 +51,7 @@ export function useBiometricLock(onError: (message: string) => void) {
     } finally {
       isAuthenticating = false;
     }
-  }, [onError]);
+  }, [onError, setLocked]);
 
   useEffect(() => {
     if (authCheckedAtStartup) return;
@@ -42,7 +68,13 @@ export function useBiometricLock(onError: (message: string) => void) {
           await unlock();
         } else {
           sharedUnlocked = true;
-          setLocked(false);
+          setLockedState(false);
+          try {
+            const db = await getDatabase();
+            await unlockVault(db);
+          } catch {
+            // Non-secure environments allow access without lock
+          }
         }
       })
       .catch((cause: unknown) =>
@@ -52,7 +84,7 @@ export function useBiometricLock(onError: (message: string) => void) {
     return () => {
       active = false;
     };
-  }, [unlock, onError]);
+  }, [unlock, onError, setLocked]);
 
   useEffect(() => {
     let wasBackgrounded = false;
@@ -74,13 +106,13 @@ export function useBiometricLock(onError: (message: string) => void) {
             void unlock();
           } else {
             sharedUnlocked = true;
-            setLocked(false);
+            setLockedState(false);
           }
         }
       }
     });
     return () => subscription.remove();
-  }, [unlock]);
+  }, [unlock, setLocked]);
 
   return {
     locked,

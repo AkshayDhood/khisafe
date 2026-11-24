@@ -221,7 +221,6 @@ export default function KhisafeMainContent({
     setError,
     smsPermissionGranted,
     setSmsPermissionGranted,
-    investmentError,
     refresh,
   } = snapshotState;
   const { locked, unlock } = biometric;
@@ -540,6 +539,7 @@ export default function KhisafeMainContent({
         } else {
           await createTransaction(db, input);
         }
+        await homeData.refresh();
       },
       {
         transactionForm: true,
@@ -1148,8 +1148,7 @@ export default function KhisafeMainContent({
       refundableExpenses.find((transaction) => transaction.id === item.linkedTransactionId) ??
       refundableExpenses.find(
         (transaction) =>
-          transaction.amountPaise === item.amountPaise &&
-          transaction.localDate === item.localDate,
+          transaction.amountPaise === item.amountPaise && transaction.localDate === item.localDate,
       );
     const initialCategory =
       item.categoryId ??
@@ -1644,7 +1643,13 @@ export default function KhisafeMainContent({
         { key: 'name', label: 'Account name' },
         { key: 'openingBalance', label: 'Opening balance (₹)', keyboardType: 'decimal-pad' },
         ...(account.type === 'credit_card'
-          ? [{ key: 'creditLimit', label: 'Credit limit (₹)', keyboardType: 'decimal-pad' as const }]
+          ? [
+              {
+                key: 'creditLimit',
+                label: 'Credit limit (₹)',
+                keyboardType: 'decimal-pad' as const,
+              },
+            ]
           : []),
       ],
       async (values) => {
@@ -1724,20 +1729,23 @@ export default function KhisafeMainContent({
   }
 
   const waitingForInvestments =
-    snapshot !== null &&
-    snapshot.investments === null &&
-    (tab === 'investments' || showRdPending || showInvestmentActivity);
+    (tab === 'investments' || showRdPending || showInvestmentActivity) &&
+    investmentsData.loading &&
+    investmentsData.data === null;
 
-  if (waitingForInvestments && investmentError) {
+  if (
+    (tab === 'investments' || showRdPending || showInvestmentActivity) &&
+    investmentsData.error &&
+    investmentsData.data === null
+  ) {
     return (
       <SafeAreaView style={styles.centered}>
         <Text style={styles.title}>Could not load investments</Text>
-        <Text style={styles.errorText}>{investmentError}</Text>
+        <Text style={styles.errorText}>{investmentsData.error}</Text>
         <Button
           label="Retry"
           onPress={() => {
-            setError(null);
-            void refresh();
+            void investmentsData.refresh();
           }}
           styles={styles}
           colors={colors}
@@ -2384,6 +2392,9 @@ export default function KhisafeMainContent({
   };
 
   const investments = investmentsData.data ?? snapshot.investments;
+  const refreshInvestments = async () => {
+    await Promise.all([refresh(), investmentsData.refresh()]);
+  };
   const renderInvestments = () =>
     investments && (
       <InvestmentsScreen
@@ -2403,67 +2414,67 @@ export default function KhisafeMainContent({
         globalNotificationsEnabled={snapshot.notificationsEnabled}
         onAddModule={async (module) => {
           await addInvestmentModule(await openDatabase(), module);
-          await refresh();
+          await refreshInvestments();
         }}
         onSeeAllActivity={navigation.openInvestmentActivity}
         onSelectActivity={navigation.openInvestment}
         onCreateRd={async (input) => {
           await createRecurringDeposit(await openDatabase(), input);
-          await refresh();
+          await refreshInvestments();
         }}
         onUpdateRd={async (id, input) => {
           await updateRecurringDeposit(await openDatabase(), id, input);
-          await refresh();
+          await refreshInvestments();
         }}
         onDeleteRd={async (id) => {
           await deleteRecurringDeposit(await openDatabase(), id);
-          await refresh();
+          await refreshInvestments();
         }}
         onCloseRd={async (id) => {
           await closeRecurringDeposit(await openDatabase(), id);
-          await refresh();
+          await refreshInvestments();
         }}
         onTogglePause={async (id, paused) => {
           await setRecurringDepositPaused(await openDatabase(), id, paused);
-          await refresh();
+          await refreshInvestments();
         }}
         onAddInstalment={async (id, input) => {
           await addRecurringDepositInstalment(await openDatabase(), id, input);
-          await refresh();
+          await refreshInvestments();
         }}
         onToggleNotifications={async (id, enabled) => {
           await setRecurringDepositNotificationsEnabled(await openDatabase(), id, enabled);
-          await refresh();
+          await refreshInvestments();
         }}
         onDeleteTransaction={async (id) => {
           await deleteRecurringDepositTransaction(await openDatabase(), id);
-          await refresh();
+          await refreshInvestments();
         }}
         onSeeAllPending={navigation.openRdPending}
         {...rdActions}
         onCreateMf={async (input) => {
           await createMutualFund(await openDatabase(), input);
-          await refresh();
+          await refreshInvestments();
         }}
         onDeleteMf={async (id) => {
           await deleteMutualFund(await openDatabase(), id);
-          await refresh();
+          await refreshInvestments();
         }}
         onCloseMf={async (id) => {
           await closeMutualFund(await openDatabase(), id);
-          await refresh();
+          await refreshInvestments();
         }}
         onToggleMfPause={async (id, paused) => {
           await setMutualFundSipPaused(await openDatabase(), id, paused);
-          await refresh();
+          await refreshInvestments();
         }}
         onToggleMfNotifications={async (id, enabled) => {
           await setMutualFundNotificationsEnabled(await openDatabase(), id, enabled);
-          await refresh();
+          await refreshInvestments();
         }}
         onAddMfInvestment={async (id, input) => {
           await addMutualFundInvestment(await openDatabase(), id, input);
-          await refresh();
+          await refreshInvestments();
         }}
         onUpdateMfValuation={async (id, currentValuePaise, valuationDate) => {
           await updateMutualFundValuation(
@@ -2472,31 +2483,31 @@ export default function KhisafeMainContent({
             currentValuePaise,
             valuationDate,
           );
-          await refresh();
+          await refreshInvestments();
         }}
         onDeleteMfTransaction={async (id) => {
           await deleteMutualFundTransaction(await openDatabase(), id);
-          await refresh();
+          await refreshInvestments();
         }}
         onAcceptMfPending={async (id) => {
           await acceptMutualFundPending(await openDatabase(), id);
-          await refresh();
+          await refreshInvestments();
         }}
         onEditMfPending={async (id, input) => {
           await updateMutualFundPending(await openDatabase(), id, input);
-          await refresh();
+          await refreshInvestments();
         }}
         onDeleteMfPending={async (id) => {
           await deleteMutualFundPending(await openDatabase(), id);
-          await refresh();
+          await refreshInvestments();
         }}
         onSkipMfPending={async (id) => {
           await deleteMutualFundPending(await openDatabase(), id);
-          await refresh();
+          await refreshInvestments();
         }}
         onUpdateMf={async (id, input) => {
           await updateMutualFund(await openDatabase(), id, input);
-          await refresh();
+          await refreshInvestments();
         }}
         deposits={investments.fixedDeposits}
         hideAmounts={snapshot.hideAmounts}
@@ -2504,23 +2515,23 @@ export default function KhisafeMainContent({
         styles={styles}
         onCreate={async (input: FixedDepositInput) => {
           await createFixedDeposit(await openDatabase(), input);
-          await refresh();
+          await refreshInvestments();
         }}
         onUpdate={async (id, input) => {
           await updateFixedDeposit(await openDatabase(), id, input);
-          await refresh();
+          await refreshInvestments();
         }}
         onDelete={async (id) => {
           await deleteFixedDeposit(await openDatabase(), id);
-          await refresh();
+          await refreshInvestments();
         }}
         onCloseEarly={async (id, input: FixedDepositForeclosureInput) => {
           await closeFixedDepositEarly(await openDatabase(), id, input);
-          await refresh();
+          await refreshInvestments();
         }}
         onReinvest={async (id, input: FixedDepositInput) => {
           await reinvestFixedDeposit(await openDatabase(), id, input);
-          await refresh();
+          await refreshInvestments();
         }}
       />
     );

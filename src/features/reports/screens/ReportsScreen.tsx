@@ -124,10 +124,7 @@ export default function ReportsScreen({
           }),
     [reportData, transactions, currentDate],
   );
-  const trendMaximum = useMemo(
-    () => Math.max(1, ...trend.map((item) => item.amount)),
-    [trend],
-  );
+  const trendMaximum = useMemo(() => Math.max(1, ...trend.map((item) => item.amount)), [trend]);
   const effectiveLentAndBorrowed = reportData?.lentAndBorrowed ?? lentAndBorrowed;
   const effectiveDues = reportData?.dues ?? dues;
 

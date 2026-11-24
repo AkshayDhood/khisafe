@@ -3,8 +3,21 @@ const path = require("node:path");
 
 const {
     withAndroidManifest,
+    withAppBuildGradle,
     withDangerousMod,
 } = require("@expo/config-plugins");
+
+const BIOMETRIC_DEPENDENCY = "implementation 'androidx.biometric:biometric:1.1.0'";
+
+function addBiometricDependency(buildGradleContents) {
+    if (buildGradleContents.includes("androidx.biometric:biometric")) {
+        return buildGradleContents;
+    }
+    return buildGradleContents.replace(
+        /dependencies\s*\{/,
+        `dependencies {\n    ${BIOMETRIC_DEPENDENCY}`,
+    );
+}
 
 const DEBUG_ONLY_PERMISSIONS = [
     "android.permission.INTERNET",
@@ -24,44 +37,32 @@ function updateComponentName(entries, targetName, previousSuffix) {
 }
 
 function readCurrentSchemaVersion() {
-    const migrationFile = path.resolve(
+    const schemaVersionFile = path.resolve(
         __dirname,
         "..",
         "..",
         "src",
         "core",
         "database",
-        "initialization",
-        "migrate.ts",
+        "schemaVersion.json",
     );
 
-    const migrationSource = fs.readFileSync(migrationFile, "utf8");
-
-    const migrationList = migrationSource.match(
-        /const MIGRATIONS:[\s\S]*?=\s*\[([\s\S]*?)\r?\n\];/,
-    );
-
-    if (!migrationList) {
+    if (!fs.existsSync(schemaVersionFile)) {
         throw new Error(
-            "Could not read the SQLite migration list for native SMS readiness.",
+            "Could not find canonical schemaVersion.json for native Android integrations.",
         );
     }
 
-    const versions = Array.from(
-        migrationList[1].matchAll(/\{\s*version:\s*(\d+)\s*,/g),
-        (match) => Number(match[1]),
-    );
+    const data = JSON.parse(fs.readFileSync(schemaVersionFile, "utf8"));
+    const version = Number(data.version);
 
-    if (
-        versions.length === 0 ||
-        versions.some((version, index) => version !== index + 1)
-    ) {
+    if (!Number.isInteger(version) || version <= 0) {
         throw new Error(
-            "SQLite migration versions must be a contiguous sequence starting at 1.",
+            `Invalid schema version in schemaVersion.json: ${data.version}`,
         );
     }
 
-    return versions[versions.length - 1];
+    return version;
 }
 
 function withKhisafeNative(config) {
@@ -77,6 +78,17 @@ function withKhisafeNative(config) {
     const isDevelopment = appEnv === "development";
 
     const currentSchemaVersion = readCurrentSchemaVersion();
+
+    // --------------------------------------------------
+    // Android App Build Gradle Dependencies (AndroidX Biometric)
+    // --------------------------------------------------
+
+    config = withAppBuildGradle(config, (modConfig) => {
+        modConfig.modResults.contents = addBiometricDependency(
+            modConfig.modResults.contents,
+        );
+        return modConfig;
+    });
 
     // --------------------------------------------------
     // 1. Android Manifest Configuration
@@ -280,8 +292,15 @@ function withKhisafeNative(config) {
                 "sms",
             );
 
+            const securityRoot = path.join(
+                mainRoot,
+                "java",
+                packagePath,
+                "security",
+            );
+
             // --------------------------------------------------
-            // Remove stale generated SMS files
+            // Remove stale generated SMS and Security files
             // --------------------------------------------------
 
             const KNOWN_PACKAGES = [
@@ -302,6 +321,19 @@ function withKhisafeNative(config) {
                         "java",
                         knownPackagePath,
                         "sms",
+                    ),
+                    {
+                        recursive: true,
+                        force: true,
+                    },
+                );
+
+                fs.rmSync(
+                    path.join(
+                        mainRoot,
+                        "java",
+                        knownPackagePath,
+                        "security",
                     ),
                     {
                         recursive: true,
@@ -451,8 +483,36 @@ function withKhisafeNative(config) {
             }
 
             // --------------------------------------------------
-            // Register SMS Package in MainApplication
+            // Register SMS and Security Packages in MainApplication
             // --------------------------------------------------
+
+            // --------------------------------------------------
+            // Security Native Files
+            // --------------------------------------------------
+
+            fs.mkdirSync(securityRoot, { recursive: true });
+
+            for (const filename of [
+                "VaultKeyManager.kt",
+                "KhisafeAuthModule.kt",
+                "KhisafeAuthPackage.kt",
+            ]) {
+                const source = fs.readFileSync(
+                    path.join(sourceRoot, "security", filename),
+                    "utf8",
+                );
+
+                const destination = path.join(
+                    securityRoot,
+                    filename,
+                );
+
+                fs.writeFileSync(
+                    destination,
+                    source.replaceAll("__PACKAGE__", packageName),
+                    "utf8",
+                );
+            }
 
             const mainApplicationPath = path.join(
                 mainRoot,
@@ -471,8 +531,15 @@ function withKhisafeNative(config) {
                 "",
             );
 
+            mainApplication = mainApplication.replace(
+                /^import [^\r\n]*\.security\.KhisafeAuthPackage\r?\n/gm,
+                "",
+            );
+
             const smsPackageImport =
                 `import ${packageName}.sms.module.KhisafeSmsPackage`;
+            const authPackageImport =
+                `import ${packageName}.security.KhisafeAuthPackage`;
 
             if (!mainApplication.includes(smsPackageImport)) {
                 mainApplication = mainApplication.replace(
@@ -481,10 +548,24 @@ function withKhisafeNative(config) {
                 );
             }
 
+            if (!mainApplication.includes(authPackageImport)) {
+                mainApplication = mainApplication.replace(
+                    "import expo.modules.ExpoReactHostFactory\n",
+                    `import expo.modules.ExpoReactHostFactory\n${authPackageImport}\n`,
+                );
+            }
+
             if (!mainApplication.includes("add(KhisafeSmsPackage())")) {
                 mainApplication = mainApplication.replace(
                     "PackageList(this).packages.apply {\n",
                     "PackageList(this).packages.apply {\n          add(KhisafeSmsPackage())\n",
+                );
+            }
+
+            if (!mainApplication.includes("add(KhisafeAuthPackage())")) {
+                mainApplication = mainApplication.replace(
+                    "PackageList(this).packages.apply {\n",
+                    "PackageList(this).packages.apply {\n          add(KhisafeAuthPackage())\n",
                 );
             }
 
@@ -508,6 +589,8 @@ function withKhisafeNative(config) {
                 appBuildGradlePath,
                 "utf8",
             );
+
+            appBuildGradle = addBiometricDependency(appBuildGradle);
 
             if (
                 !appBuildGradle.includes(

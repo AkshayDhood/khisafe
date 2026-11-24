@@ -81,9 +81,10 @@ export function useLoansData(enabled: boolean) {
       }
     }, ['loans', 'transactions', 'all']);
 
+    const activeVersionRef = versionRef;
     return () => {
       cancelled = true;
-      ++versionRef.current;
+      ++activeVersionRef.current;
       unsubscribe();
     };
   }, [enabled, fetchLoans]);

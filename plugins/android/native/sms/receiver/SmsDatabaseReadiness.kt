@@ -18,6 +18,13 @@ internal object SmsDatabaseReadiness {
   private const val SMS_DETECTION_ENABLED_KEY = "sms_detection_enabled"
   private const val DEFERRED_QUEUE_KEY_ALIAS = "khisafe.deferred.sms.aesgcm.v1"
 
+  private val REQUIRED_SMS_TABLES = arrayOf(
+          "transactions",
+          "pending_sms_transactions",
+          "custom_sms_rules",
+          "app_settings",
+  )
+
   fun markNotReady(context: Context): Boolean =
           preferences(context).edit().remove(READY_SCHEMA_VERSION_KEY).commit()
 
@@ -45,15 +52,23 @@ internal object SmsDatabaseReadiness {
   fun isReady(context: Context, db: SQLiteDatabase): Boolean {
     val readyVersion = preferences(context).getInt(READY_SCHEMA_VERSION_KEY, 0)
     if (readyVersion != REQUIRED_SCHEMA_VERSION) return false
+
+    // Canonical schema version authority: PRAGMA user_version managed solely by JavaScript
     val actualVersion =
             try {
-              db.rawQuery("SELECT MAX(version) FROM schema_migrations", null).use { cursor ->
+              db.rawQuery("PRAGMA user_version", null).use { cursor ->
                 if (!cursor.moveToFirst() || cursor.isNull(0)) null else cursor.getInt(0)
               }
             } catch (_: SQLiteException) {
               null
             }
-    return isSchemaVersionReady(REQUIRED_SCHEMA_VERSION, readyVersion, actualVersion)
+
+    if (!isSchemaVersionReady(REQUIRED_SCHEMA_VERSION, readyVersion, actualVersion)) {
+      return false
+    }
+
+    // Verify required tables exist for SMS receiver and widget operations
+    return hasRequiredSmsSchema(db)
   }
 
   internal fun isSchemaVersionReady(
@@ -63,7 +78,25 @@ internal object SmsDatabaseReadiness {
   ): Boolean =
           requiredVersion > 0 &&
                   readyVersion == requiredVersion &&
-                  actualVersion == requiredVersion
+                  actualVersion != null &&
+                  actualVersion >= requiredVersion
+
+  internal fun isSchemaVersionReady(
+          readyVersion: Int,
+          actualVersion: Int?,
+  ): Boolean = isSchemaVersionReady(REQUIRED_SCHEMA_VERSION, readyVersion, actualVersion)
+
+  internal fun hasRequiredSmsSchema(db: SQLiteDatabase): Boolean {
+    return try {
+      val inClause = REQUIRED_SMS_TABLES.joinToString(",") { "'$it'" }
+      val query = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ($inClause)"
+      db.rawQuery(query, null).use { cursor ->
+        cursor.moveToFirst() && cursor.getInt(0) == REQUIRED_SMS_TABLES.size
+      }
+    } catch (_: SQLiteException) {
+      false
+    }
+  }
 
   internal fun deferredQueue(context: Context): DeferredSmsQueue =
           DeferredSmsQueue(

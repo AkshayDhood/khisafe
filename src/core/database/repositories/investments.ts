@@ -11,7 +11,7 @@ import { notifyDataChanged } from '../initialization/notify';
 
 export async function listInvestmentModules(db: DbClient): Promise<InvestmentModuleType[]> {
   const rows = await db.all<{ module: InvestmentModuleType }>(
-    'SELECT module FROM investment_modules ORDER BY created_at, module',
+    'SELECT module FROM investment_modules ORDER BY created_at, rowid',
   );
   return rows.map((row) => row.module);
 }

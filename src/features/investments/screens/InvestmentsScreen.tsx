@@ -111,10 +111,10 @@ const MODULES: {
 
 export default function InvestmentsScreen(props: Props) {
   const {
-    deposits,
-    recurringDeposits,
-    rdTransactions,
-    rdPending,
+    deposits = [],
+    recurringDeposits = [],
+    rdTransactions = [],
+    rdPending = [],
     mutualFunds = [],
     mfTransactions = [],
     mfSchedules = [],

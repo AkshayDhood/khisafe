@@ -51,9 +51,14 @@ export function useHomeData(enabled: boolean) {
   const versionRef = useRef(0);
   const staleRef = useRef(true);
   const dataRef = useRef<HomeData | null>(null);
+  const enabledRef = useRef(enabled);
 
-  const fetchHomeData = useCallback(async () => {
-    if (!enabled) return;
+  useEffect(() => {
+    enabledRef.current = enabled;
+  }, [enabled]);
+
+  const fetchHomeData = useCallback(async (force = false) => {
+    if (!enabledRef.current && !force) return;
     const currentVersion = ++versionRef.current;
     if (dataRef.current === null) {
       setLoading(true);
@@ -78,7 +83,7 @@ export function useHomeData(enabled: boolean) {
         categoryTotals,
         recentTransactions,
         pendingSmsCount,
-        currentMonthTransactions,
+        allTransactions,
       ] = await Promise.all([
         listAccounts(db),
         listLoans(db),
@@ -91,7 +96,7 @@ export function useHomeData(enabled: boolean) {
         getCategoryExpenseTotals(db, monthStart, monthEnd),
         listTransactions(db, { limit: 10, sort: 'newest' }),
         countPendingSmsTransactions(db),
-        listTransactions(db, { startDate: monthStart, endDate: monthEnd }),
+        listTransactions(db),
       ]);
 
       if (currentVersion !== versionRef.current) return;
@@ -123,22 +128,16 @@ export function useHomeData(enabled: boolean) {
       }
 
       const accountBalances = accounts.map((account) => {
-        if (account.type === 'credit_card') {
-          return {
-            account,
-            balance: computeAccountBalance(account, currentMonthTransactions, loans),
-          };
-        }
         return {
           account,
-          balance: computeAccountBalance(account, currentMonthTransactions, loans),
+          balance: computeAccountBalance(account, allTransactions, loans),
         };
       });
 
       const lentAndBorrowed = loanTotals(loans, repayments);
       const loanDirectionMap = new Map(loans.map((loan) => [loan.id, loan.direction]));
 
-      if (currentVersion !== versionRef.current || !enabled) return;
+      if (currentVersion !== versionRef.current) return;
 
       const nextData: HomeData = {
         accountBalances,
@@ -161,40 +160,41 @@ export function useHomeData(enabled: boolean) {
       setData(nextData);
       setError(null);
     } catch (cause) {
-      if (currentVersion === versionRef.current && enabled) {
+      if (currentVersion === versionRef.current) {
         setError(cause instanceof Error ? cause.message : 'Could not load dashboard data');
       }
     } finally {
-      if (currentVersion === versionRef.current && enabled) {
+      if (currentVersion === versionRef.current) {
         setLoading(false);
       }
     }
-  }, [enabled]);
+  }, []);
+
+  const fetchHomeDataRef = useRef(fetchHomeData);
 
   useEffect(() => {
-    let cancelled = false;
+    fetchHomeDataRef.current = fetchHomeData;
+  }, [fetchHomeData]);
 
-    if (enabled && (staleRef.current || dataRef.current === null)) {
-      queueMicrotask(() => {
-        if (!cancelled && enabled) {
-          void fetchHomeData();
-        }
-      });
+  useEffect(() => {
+    const isDifferentDay = dataRef.current && dataRef.current.currentDate !== toLocalDateString();
+    if (enabled && (staleRef.current || dataRef.current === null || isDifferentDay)) {
+      void fetchHomeData();
     }
+  }, [enabled, fetchHomeData]);
 
-    const unsubscribe = onDataChanged(() => {
+  useEffect(() => {
+    const unsubscribe = onDataChanged(async () => {
       staleRef.current = true;
-      if (!cancelled && enabled) {
-        void fetchHomeData();
+      if (enabledRef.current) {
+        await fetchHomeDataRef.current();
       }
     }, ['transactions', 'accounts', 'budgets', 'loans', 'recurring', 'sms', 'all']);
 
     return () => {
-      cancelled = true;
-      ++versionRef.current;
       unsubscribe();
     };
-  }, [enabled, fetchHomeData]);
+  }, []);
 
   const clearData = useCallback(() => {
     ++versionRef.current;
@@ -207,7 +207,7 @@ export function useHomeData(enabled: boolean) {
     data,
     loading,
     error,
-    refresh: fetchHomeData,
+    refresh: () => fetchHomeData(true),
     clearData,
   };
 }

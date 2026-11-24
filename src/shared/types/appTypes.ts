@@ -63,7 +63,7 @@ export type FormField = {
   key: string;
   label: string;
   placeholder?: string;
-  keyboardType?: 'default' | 'numeric';
+  keyboardType?: 'default' | 'numeric' | 'decimal-pad';
   options?: Choice[];
   multiline?: boolean;
 };

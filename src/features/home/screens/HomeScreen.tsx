@@ -210,11 +210,7 @@ export default function HomeScreen({
   );
   const budgetPreview = useMemo(
     () =>
-      monthlyBudgetPreview(
-        snapshot.budgets,
-        snapshot.overallMonthlyBudgetPaise,
-        showAllBudgets,
-      ),
+      monthlyBudgetPreview(snapshot.budgets, snapshot.overallMonthlyBudgetPaise, showAllBudgets),
     [snapshot.budgets, snapshot.overallMonthlyBudgetPaise, showAllBudgets],
   );
   const recurringPreview = useMemo(

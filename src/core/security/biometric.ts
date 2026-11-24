@@ -53,11 +53,29 @@ export async function isDeviceAuthenticationRequired(): Promise<boolean> {
  * Shared authentication implementation for both normal app launch and widget quick add.
  * Uses Android's native BiometricPrompt with BIOMETRIC_STRONG | DEVICE_CREDENTIAL
  * and fallback to device PIN, pattern, or password.
+ *
+ * Authorizes both the app unlock and the Android Keystore Vault key in a single user event.
  */
 export async function authenticateUnlock(): Promise<boolean> {
   const required = await isDeviceAuthenticationRequired();
   if (!required) {
     return true;
+  }
+
+  // Use native KhisafeAuthModule on Android to ensure the same biometric/credential
+  // authentication authorizes both app unlock and the Android Keystore Vault key without
+  // introducing a second authentication prompt.
+  if (Platform.OS === 'android' && typeof KhisafeAuthModule?.authenticate === 'function') {
+    try {
+      const nativeResult = await KhisafeAuthModule.authenticate({
+        promptMessage: 'Unlock Khisafe',
+        subtitle: 'Authenticate to access your ledger and secure vault',
+      });
+      return Boolean(nativeResult);
+    } catch (nativeError) {
+      console.warn('[auth] native authenticate error', nativeError);
+      return false;
+    }
   }
 
   const result = await LocalAuthentication.authenticateAsync({

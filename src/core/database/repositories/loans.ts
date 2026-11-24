@@ -30,19 +30,23 @@ export async function createLoan(
   input: {
     direction: LoanDirection;
     personName: string;
-    principalPaise: number;
+    principalPaise?: number;
+    amountPaise?: number;
     localDate: string;
-    dueDate: string | null;
+    dueDate?: string | null;
     accountId: string;
-    notes: string | null;
+    notes?: string | null;
   },
 ): Promise<Loan> {
+  const principalPaise = input.principalPaise ?? input.amountPaise ?? 0;
   if (!input.personName.trim()) {
     throw new ValidationError("Person's name is required");
   }
-  requirePositivePaise(input.principalPaise);
+  requirePositivePaise(principalPaise);
   requireLocalDate(input.localDate);
-  if (input.dueDate) requireLocalDate(input.dueDate);
+  const dueDate = input.dueDate ?? null;
+  const notes = input.notes ?? null;
+  if (dueDate) requireLocalDate(dueDate);
   const account = await getAccount(db, input.accountId);
   if (!account || account.isArchived || account.type === 'credit_card') {
     throw new ValidationError('Loans must use an active cash or bank account');
@@ -54,11 +58,11 @@ export async function createLoan(
     id: loanId,
     direction: input.direction,
     personName: input.personName.trim(),
-    principalPaise: input.principalPaise,
+    principalPaise,
     localDate: input.localDate,
-    dueDate: input.dueDate,
+    dueDate,
     accountId: input.accountId,
-    notes: input.notes,
+    notes,
     isSettled: false,
     createdAt: timestamp,
     updatedAt: timestamp,
@@ -86,7 +90,7 @@ export async function createLoan(
       transactionDb,
       {
         type: input.direction === 'lent' ? 'loan_given' : 'loan_received',
-        amountPaise: input.principalPaise,
+        amountPaise: principalPaise,
         categoryId: null,
         accountId: input.accountId,
         counterpartyAccountId: null,

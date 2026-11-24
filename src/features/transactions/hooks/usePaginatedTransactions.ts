@@ -6,7 +6,12 @@ import {
   listTransactions,
 } from '../../../core/database/repositories/transactions';
 import { parseDateInput } from '../../../shared/utils/dates';
-import type { Account, Category, LedgerTransaction, LoanDirection } from '../../../shared/types/domain';
+import type {
+  Account,
+  Category,
+  LedgerTransaction,
+  LoanDirection,
+} from '../../../shared/types/domain';
 import type { TransactionFilterState } from './useFilteredTransactions';
 
 const PAGE_SIZE = 30;
@@ -147,9 +152,10 @@ export function usePaginatedTransactions(
       }
     }, ['transactions', 'loans', 'all']);
 
+    const activeVersionRef = versionRef;
     return () => {
       cancelled = true;
-      ++versionRef.current;
+      ++activeVersionRef.current;
       unsubscribe();
     };
   }, [enabled, fetchFirstPage]);

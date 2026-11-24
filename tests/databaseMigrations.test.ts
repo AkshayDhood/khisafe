@@ -1,7 +1,12 @@
 import { describe, expect, it } from '@jest/globals';
 import { createSqlJsClient } from '../src/core/database/transactions/sqljs';
 import type { DbClient } from '../src/core/database/connection/adapter';
-import { CURRENT_SCHEMA_VERSION, migrate } from '../src/core/database/initialization/migrate';
+import {
+  CURRENT_SCHEMA_VERSION,
+  MIGRATIONS,
+  migrate,
+} from '../src/core/database/initialization/migrate';
+import schemaConfig from '../src/core/database/schemaVersion.json';
 import { createBackup } from '../src/services/backup/backup';
 import { initializeWithReadiness } from '../src/core/database/connection/databaseReadiness';
 
@@ -249,6 +254,40 @@ const EXPECTED_COLUMNS: Record<string, string[]> = {
     'valuation_date',
     'created_at',
   ],
+  vault_categories: ['id', 'name', 'created_at', 'updated_at'],
+  vault_items: [
+    'id',
+    'type',
+    'title',
+    'category_id',
+    'is_archived',
+    'is_deleted',
+    'deleted_at',
+    'created_at',
+    'updated_at',
+  ],
+  vault_item_data: [
+    'id',
+    'item_id',
+    'field_key',
+    'ciphertext',
+    'iv',
+    'auth_tag',
+    'key_version',
+    'algorithm',
+    'created_at',
+    'updated_at',
+  ],
+  vault_key_metadata: [
+    'version',
+    'wrapped_dek',
+    'wrapping_algorithm',
+    'wrapping_iv',
+    'wrapping_tag',
+    'created_at',
+    'status',
+  ],
+  vault_settings: ['key', 'value', 'created_at', 'updated_at'],
 };
 
 const EXPECTED_INDEX_COLUMNS: Record<string, string[]> = {
@@ -278,6 +317,13 @@ const EXPECTED_INDEX_COLUMNS: Record<string, string[]> = {
   idx_mf_valuations_mf: ['mf_id', 'valuation_date', 'created_at'],
   idx_investment_activities_date: ['activity_date', 'created_at'],
   idx_investment_activities_investment: ['investment_id'],
+  idx_vault_categories_name: ['name'],
+  idx_vault_items_type: ['type'],
+  idx_vault_items_category: ['category_id'],
+  idx_vault_items_updated: ['updated_at'],
+  idx_vault_items_active: ['is_deleted', 'is_archived', 'updated_at'],
+  idx_vault_item_data_item: ['item_id'],
+  idx_vault_key_metadata_status: ['status'],
 };
 
 async function tableExists(db: DbClient, table: string): Promise<boolean> {
@@ -288,35 +334,28 @@ async function tableExists(db: DbClient, table: string): Promise<boolean> {
   return Boolean(row);
 }
 
-describe('consolidated SQLite migrations', () => {
-  it('adds RD notes and pause state to existing version 7 records', async () => {
-    const db = await createSqlJsClient();
-    await db.exec(`
-      CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
-      INSERT INTO schema_migrations VALUES
-        (1, ''), (2, ''), (3, ''), (4, ''), (5, ''), (6, ''), (7, '');
-      CREATE TABLE recurring_deposits (id TEXT PRIMARY KEY, bank_name TEXT NOT NULL);
-      INSERT INTO recurring_deposits VALUES ('legacy', 'Bank');
-    `);
-    await migrate(db);
-    expect(await db.get('SELECT * FROM recurring_deposits WHERE id = ?', ['legacy'])).toEqual({
-      id: 'legacy',
-      bank_name: 'Bank',
-      notes: null,
-      is_paused: 0,
-    });
+describe('canonical modular migration database initialization', () => {
+  it('enforces maximum 4 migration files in strictly ascending version order', () => {
+    expect(MIGRATIONS.length).toBeLessThanOrEqual(4);
+    expect(MIGRATIONS).toHaveLength(4);
+    expect(CURRENT_SCHEMA_VERSION).toBe(4);
+    expect(schemaConfig.version).toBe(4);
+    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4]);
   });
 
   it('creates every table and all current schema columns on a fresh database', async () => {
     const db = await createSqlJsClient();
     await migrate(db);
 
-    expect(CURRENT_SCHEMA_VERSION).toBe(9);
+    expect(CURRENT_SCHEMA_VERSION).toBe(4);
+    const userVersionRow = await db.get<{ user_version: number }>('PRAGMA user_version');
+    expect(userVersionRow?.user_version).toBe(4);
+
     const tables = await db.all<{ name: string }>(
       "SELECT name FROM sqlite_master WHERE type = 'table'",
     );
     const tableNames = new Set(tables.map(({ name }) => name));
-    expect(tableNames).toEqual(new Set(['schema_migrations', ...Object.keys(EXPECTED_COLUMNS)]));
+    expect(tableNames).toEqual(new Set(Object.keys(EXPECTED_COLUMNS)));
 
     for (const [table, expectedColumns] of Object.entries(EXPECTED_COLUMNS)) {
       const columns = await db.all<{ name: string }>(`PRAGMA table_info(${table})`);
@@ -355,7 +394,7 @@ describe('consolidated SQLite migrations', () => {
     );
   });
 
-  it('creates each existing index with its original column order', async () => {
+  it('creates each existing and Vault index with its original column order', async () => {
     const db = await createSqlJsClient();
     await migrate(db);
 
@@ -371,9 +410,10 @@ describe('consolidated SQLite migrations', () => {
     }
   });
 
-  it('records migrations 1 through 8 and is idempotent on a second run', async () => {
+  it('initializes canonical schema and is idempotent on repeat execution', async () => {
     const db = await createSqlJsClient();
     await migrate(db);
+
     const firstTables = await db.all<{ name: string }>(
       "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
     );
@@ -383,19 +423,9 @@ describe('consolidated SQLite migrations', () => {
 
     await migrate(db);
 
-    expect(
-      await db.all<{ version: number }>('SELECT version FROM schema_migrations ORDER BY version'),
-    ).toEqual([
-      { version: 1 },
-      { version: 2 },
-      { version: 3 },
-      { version: 4 },
-      { version: 5 },
-      { version: 6 },
-      { version: 7 },
-      { version: 8 },
-      { version: 9 },
-    ]);
+    const userVersion = await db.get<{ user_version: number }>('PRAGMA user_version');
+    expect(userVersion?.user_version).toBe(4);
+
     expect(
       await db.all<{ name: string }>(
         "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
@@ -408,40 +438,18 @@ describe('consolidated SQLite migrations', () => {
     ).toEqual(firstIndexes);
   });
 
-  it('serializes concurrent migration attempts without duplicate version records', async () => {
+  it('serializes concurrent initialization attempts', async () => {
     const db = await createSqlJsClient();
 
     await Promise.all([migrate(db), migrate(db)]);
 
-    expect(
-      await db.all<{ version: number }>('SELECT version FROM schema_migrations ORDER BY version'),
-    ).toEqual([
-      { version: 1 },
-      { version: 2 },
-      { version: 3 },
-      { version: 4 },
-      { version: 5 },
-      { version: 6 },
-      { version: 7 },
-      { version: 8 },
-      { version: 9 },
-    ]);
+    const userVersion = await db.get<{ user_version: number }>('PRAGMA user_version');
+    expect(userVersion?.user_version).toBe(4);
     expect(await tableExists(db, 'fixed_deposits')).toBe(true);
+    expect(await tableExists(db, 'vault_items')).toBe(true);
   });
 
-  it('rolls back a migration schema change if its version record cannot be inserted', async () => {
-    const db = await createSqlJsClient();
-    await db.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY NOT NULL)');
-
-    await expect(migrate(db)).rejects.toThrow();
-
-    expect(await tableExists(db, 'accounts')).toBe(false);
-    expect(
-      await db.get<{ version: number }>('SELECT version FROM schema_migrations WHERE version = 1'),
-    ).toBeUndefined();
-  });
-
-  it('reports the current version to readiness and exports it in backups', async () => {
+  it('reports the canonical version to readiness and exports it in backups', async () => {
     const db = await createSqlJsClient();
     await migrate(db);
     const readyVersions: number[] = [];
@@ -455,8 +463,115 @@ describe('consolidated SQLite migrations', () => {
     );
     const backup = await createBackup(db);
 
-    expect(CURRENT_SCHEMA_VERSION).toBe(9);
-    expect(readyVersions).toEqual([9]);
-    expect(backup.schemaVersion).toBe(9);
+    expect(CURRENT_SCHEMA_VERSION).toBe(4);
+    expect(readyVersions).toEqual([4]);
+    expect(backup.schemaVersion).toBe(4);
+  });
+
+  it('restores legacy finance backup while preserving Vault tables and Vault key metadata', async () => {
+    const db = await createSqlJsClient();
+    await migrate(db);
+
+    // Populate a Vault item and key metadata before restore
+    await db.run(
+      `INSERT INTO vault_key_metadata (version, wrapped_dek, wrapping_algorithm, wrapping_iv, wrapping_tag, created_at, status)
+       VALUES (1, 'wrapped-dek-data', 'AES-256-GCM', 'iv', 'tag', '2026-01-01', 'active')`,
+    );
+    await db.run(
+      `INSERT INTO vault_items (id, type, title, is_archived, is_deleted, created_at, updated_at)
+       VALUES ('v-1', 'NOTE', 'Secure Passwords', 0, 0, '2026-01-01', '2026-01-01')`,
+    );
+
+    // Simulate an older legacy finance backup (e.g. from schema version 9)
+    const legacyBackup = {
+      format: 'khisafe-backup' as const,
+      version: 1,
+      schemaVersion: 9,
+      exportedAt: '2026-11-01T00:00:00Z',
+      data: {
+        accounts: [
+          {
+            id: 'acc-restored',
+            name: 'Restored Bank',
+            type: 'bank' as const,
+            opening_balance_paise: 500000,
+            credit_limit_paise: null,
+            is_archived: 0 as const,
+            created_at: '2026-11-01T00:00:00Z',
+            updated_at: '2026-11-01T00:00:00Z',
+          },
+        ],
+        categories: [
+          {
+            id: 'cat-restored',
+            name: 'Restored Food',
+            kind: 'expense' as const,
+            icon: 'food',
+            color: '#ff9800',
+            is_archived: 0 as const,
+            sort_order: 0,
+            created_at: '2026-11-01T00:00:00Z',
+            updated_at: '2026-11-01T00:00:00Z',
+          },
+        ],
+        loans: [],
+        transactions: [
+          {
+            id: 'tx-restored',
+            type: 'expense' as const,
+            amount_paise: 25000,
+            category_id: 'cat-restored',
+            account_id: 'acc-restored',
+            counterparty_account_id: null,
+            payment_method: 'upi' as const,
+            local_date: '2026-11-02',
+            note: 'Lunch',
+            merchant: 'Cafe',
+            loan_id: null,
+            linked_transaction_id: null,
+            created_at: '2026-11-02T00:00:00Z',
+            updated_at: '2026-11-02T00:00:00Z',
+            local_time: '12:30:00',
+          },
+        ],
+        loan_repayments: [],
+        monthly_budgets: [],
+        recurring_transactions: [],
+        app_settings: [{ key: 'theme_mode', value: 'dark' }],
+      },
+    };
+
+    // Restore the backup
+    const { restoreBackup } = await import('../src/services/backup/backup');
+    await restoreBackup(db, legacyBackup);
+
+    // Verify finance data was restored
+    const restoredAcc = await db.get<{ name: string }>('SELECT name FROM accounts WHERE id = ?', [
+      'acc-restored',
+    ]);
+    expect(restoredAcc?.name).toBe('Restored Bank');
+
+    const restoredTx = await db.get<{ amount_paise: number; transaction_datetime: string | null }>(
+      'SELECT amount_paise, transaction_datetime FROM transactions WHERE id = ?',
+      ['tx-restored'],
+    );
+    expect(restoredTx?.amount_paise).toBe(25000);
+    expect(restoredTx?.transaction_datetime).toBe('2026-11-02T12:30:00');
+
+    // Verify Vault tables and key metadata were NOT deleted or modified by finance restore
+    const vaultItem = await db.get<{ title: string }>(
+      'SELECT title FROM vault_items WHERE id = ?',
+      ['v-1'],
+    );
+    expect(vaultItem?.title).toBe('Secure Passwords');
+
+    const vaultKey = await db.get<{ wrapped_dek: string }>(
+      'SELECT wrapped_dek FROM vault_key_metadata WHERE version = 1',
+    );
+    expect(vaultKey?.wrapped_dek).toBe('wrapped-dek-data');
+
+    // Verify PRAGMA user_version is preserved at 4
+    const finalVersion = await db.get<{ user_version: number }>('PRAGMA user_version');
+    expect(finalVersion?.user_version).toBe(4);
   });
 });

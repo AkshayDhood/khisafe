@@ -387,11 +387,17 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
       );
     }
     for (const row of backup.data.transactions) {
+      const canonicalDatetime =
+        (row as unknown as { transaction_datetime?: string | null }).transaction_datetime ??
+        (row.local_date
+          ? `${row.local_date}T${row.local_time ? row.local_time.padStart(8, '0') : '00:00:00'}`
+          : null);
       await transactionDb.run(
         `INSERT INTO transactions (
           id, type, amount_paise, category_id, account_id, counterparty_account_id, payment_method,
-          local_date, note, merchant, loan_id, linked_transaction_id, created_at, updated_at, local_time
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          local_date, note, merchant, loan_id, linked_transaction_id, created_at, updated_at, local_time,
+          transaction_datetime
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           row.id,
           row.type,
@@ -408,6 +414,7 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
           row.created_at,
           row.updated_at,
           row.local_time ?? null,
+          canonicalDatetime,
         ],
       );
     }

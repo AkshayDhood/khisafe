@@ -244,14 +244,14 @@ export async function getTransaction(
 export type UpsertTransactionInput = {
   type: TransactionType;
   amountPaise: number;
-  categoryId: string | null;
-  accountId: string | null;
-  counterpartyAccountId: string | null;
-  paymentMethod: PaymentMethod | null;
+  categoryId?: string | null;
+  accountId?: string | null;
+  counterpartyAccountId?: string | null;
+  paymentMethod?: PaymentMethod | null;
   localDate: string;
   localTime?: string | null;
-  note: string | null;
-  merchant: string | null;
+  note?: string | null;
+  merchant?: string | null;
   loanId?: string | null;
   linkedTransactionId?: string | null;
 };
@@ -367,11 +367,21 @@ export async function insertTransaction(
     throw new ValidationError('Refunds can only be applied to expenses');
   }
   const categoryId =
-    input.type === 'refund' ? (originalExpense?.categoryId ?? null) : input.categoryId;
+    input.type === 'refund' ? (originalExpense?.categoryId ?? null) : (input.categoryId ?? null);
   const accounts = await listAccounts(db, true);
+  const account = accounts.find((item) => item.id === input.accountId);
+  const paymentMethod =
+    input.type === 'expense' && account?.type === 'credit_card'
+      ? 'credit_card'
+      : (input.paymentMethod ?? (account?.type === 'cash' ? 'cash' : 'upi'));
   validateTransactionInput({
-    ...input,
+    type: input.type,
+    amountPaise: input.amountPaise,
     categoryId,
+    accountId: input.accountId ?? null,
+    counterpartyAccountId: input.counterpartyAccountId ?? null,
+    paymentMethod,
+    localDate: input.localDate,
     loanId: input.loanId ?? null,
     linkedTransactionId: input.linkedTransactionId ?? null,
     accounts,
@@ -392,11 +402,6 @@ export async function insertTransaction(
   }
   const timestamp = nowIso();
   const canonicalDatetime = transactionDatetime(input.localDate, input.localTime);
-  const paymentMethod =
-    input.type === 'expense' &&
-    accounts.find((item) => item.id === input.accountId)?.type === 'credit_card'
-      ? 'credit_card'
-      : input.paymentMethod;
   await db.run(
     `INSERT INTO transactions (
       id, type, amount_paise, category_id, account_id, counterparty_account_id, payment_method,
@@ -406,13 +411,13 @@ export async function insertTransaction(
       id,
       input.type,
       input.amountPaise,
-      categoryId,
-      input.accountId,
-      input.counterpartyAccountId,
-      paymentMethod,
+      categoryId ?? null,
+      input.accountId ?? null,
+      input.counterpartyAccountId ?? null,
+      paymentMethod ?? null,
       input.localDate,
-      input.note,
-      input.merchant,
+      input.note ?? null,
+      input.merchant ?? null,
       input.loanId ?? null,
       input.linkedTransactionId ?? null,
       timestamp,
@@ -460,10 +465,24 @@ export async function updateTransaction(
         throw new ValidationError('Refunds can only be applied to expenses');
       }
       const categoryId =
-        existing.type === 'refund' ? (refundOriginal?.categoryId ?? null) : input.categoryId;
+        existing.type === 'refund'
+          ? (refundOriginal?.categoryId ?? null)
+          : (input.categoryId ?? null);
+      const account = accounts.find((item) => item.id === input.accountId);
+      const paymentMethod =
+        input.type === 'expense' && account?.type === 'credit_card'
+          ? 'credit_card'
+          : (input.paymentMethod ??
+            existing.paymentMethod ??
+            (account?.type === 'cash' ? 'cash' : 'upi'));
       validateTransactionInput({
-        ...input,
+        type: input.type,
+        amountPaise: input.amountPaise,
         categoryId,
+        accountId: input.accountId ?? null,
+        counterpartyAccountId: input.counterpartyAccountId ?? null,
+        paymentMethod,
+        localDate: input.localDate,
         loanId: existing.loanId,
         linkedTransactionId,
         accounts,
@@ -495,11 +514,6 @@ export async function updateTransaction(
           throw new ValidationError('Refund cannot exceed the original expense');
         }
       }
-      const paymentMethod =
-        input.type === 'expense' &&
-        accounts.find((item) => item.id === input.accountId)?.type === 'credit_card'
-          ? 'credit_card'
-          : input.paymentMethod;
       await transactionDb.run(
         `UPDATE transactions SET
         amount_paise = ?, category_id = ?, account_id = ?, counterparty_account_id = ?, payment_method = ?,
@@ -508,13 +522,13 @@ export async function updateTransaction(
        WHERE id = ?`,
         [
           input.amountPaise,
-          categoryId,
-          input.accountId,
-          input.counterpartyAccountId,
-          paymentMethod,
+          categoryId ?? null,
+          input.accountId ?? null,
+          input.counterpartyAccountId ?? null,
+          paymentMethod ?? null,
           input.localDate,
-          input.note,
-          input.merchant,
+          input.note ?? null,
+          input.merchant ?? null,
           linkedTransactionId,
           nowIso(),
           input.localTime ?? null,
