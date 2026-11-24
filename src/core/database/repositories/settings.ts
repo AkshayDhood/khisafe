@@ -2,6 +2,7 @@ import type { AppSettings, ThemeMode } from '../../../shared/types/domain';
 import type { DbClient } from '../connection/adapter';
 import { notifyDataChanged } from '../initialization/notify';
 import { updateNativeSmsDetectionEnabled } from '../connection/databaseReadiness';
+import { refreshWidgetAfterCommit } from './transactions';
 
 const KEYS = {
   hideAmounts: 'hide_amounts',
@@ -40,7 +41,6 @@ export async function getAppSettings(db: DbClient): Promise<AppSettings> {
   const theme = map.get(KEYS.themeMode);
   return {
     hideAmounts: map.get(KEYS.hideAmounts) === '1',
-    biometricLock: false,
     themeMode: theme === 'light' || theme === 'dark' || theme === 'system' ? theme : 'system',
     defaultExpenseAccountId: emptyToNull(map.get(KEYS.defaultExpenseAccountId)),
     defaultIncomeAccountId: emptyToNull(map.get(KEYS.defaultIncomeAccountId)),
@@ -62,11 +62,12 @@ export async function setSetting(db: DbClient, key: string, value: string): Prom
      ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
     [key, value],
   );
-  await notifyDataChanged();
+  await notifyDataChanged('settings');
 }
 
 export async function setHideAmounts(db: DbClient, hide: boolean): Promise<void> {
   await setSetting(db, KEYS.hideAmounts, hide ? '1' : '0');
+  refreshWidgetAfterCommit();
 }
 
 export async function setThemeMode(db: DbClient, mode: ThemeMode): Promise<void> {
@@ -89,7 +90,7 @@ export async function setSmsDetectionEnabled(db: DbClient, enabled: boolean): Pr
        ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
       [KEYS.smsDetectionEnabled, KEYS.smsAutoAddTransactionsEnabled],
     );
-    await notifyDataChanged();
+    await notifyDataChanged('settings');
   }
   await updateNativeSmsDetectionEnabled(enabled);
 }

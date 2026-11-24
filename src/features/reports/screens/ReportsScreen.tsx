@@ -15,6 +15,7 @@ import {
   startOfMonth,
 } from '../../../shared/utils/dates';
 import { methodLabel } from '../../../shared/presentation';
+import type { ReportsData } from '../hooks/useReportsData';
 import Card from '../../../shared/components/Card/Card';
 import ChoiceRow from '../../../app/components/ChoiceRow/ChoiceRow';
 import CalendarDateField from '../../../app/components/CalendarDateField/CalendarDateField';
@@ -28,7 +29,8 @@ type ReportPeriod = 'day' | 'week' | 'month' | 'year' | 'custom';
 type Styles = ReturnType<typeof makeStyles>;
 
 type Props = {
-  transactions: LedgerTransaction[];
+  transactions?: LedgerTransaction[];
+  reportData?: ReportsData | null;
   hideAmounts: boolean;
   styles: Styles;
   colors: Palette;
@@ -41,12 +43,13 @@ type Props = {
   currentDate: string;
   range: DateRange;
   categoryMap: ReadonlyMap<string, Category>;
-  lentAndBorrowed: { lentPaise: number; borrowedPaise: number };
-  dues: number;
+  lentAndBorrowed?: { lentPaise: number; borrowedPaise: number };
+  dues?: number;
 };
 
 export default function ReportsScreen({
-  transactions,
+  transactions = [],
+  reportData,
   hideAmounts,
   styles,
   colors,
@@ -59,16 +62,22 @@ export default function ReportsScreen({
   currentDate,
   range,
   categoryMap,
-  lentAndBorrowed,
-  dues,
+  lentAndBorrowed = { lentPaise: 0, borrowedPaise: 0 },
+  dues = 0,
 }: Props) {
-  const reportTotals = incomeExpenseTotals(transactions, range);
-  const categories = [...categoryExpenseTotals(transactions, range).entries()]
-    .filter(([, amount]) => amount !== 0)
-    .sort((left, right) => right[1] - left[1]);
-  const methods = [...paymentMethodBreakdown(transactions, range).entries()].sort(
-    (left, right) => right[1] - left[1],
-  );
+  const reportTotals = reportData
+    ? reportData.reportTotals
+    : incomeExpenseTotals(transactions, range);
+  const categories = reportData
+    ? reportData.categories.filter(([, amount]) => amount !== 0)
+    : [...categoryExpenseTotals(transactions, range).entries()]
+        .filter(([, amount]) => amount !== 0)
+        .sort((left, right) => right[1] - left[1]);
+  const methods = reportData
+    ? reportData.methods
+    : [...paymentMethodBreakdown(transactions, range).entries()].sort(
+        (left, right) => right[1] - left[1],
+      );
   const periodLabels: Record<ReportPeriod, string> = {
     day: 'Today',
     week: 'This week',
@@ -85,21 +94,25 @@ export default function ReportsScreen({
       return false;
     }
   })();
-  const trend = Array.from({ length: 6 }, (_, index) => {
-    const monthStart = addMonths(startOfMonth(currentDate), index - 5);
-    const monthEnd = endOfMonth(monthStart);
-    const monthTotal = incomeExpenseTotals(transactions, {
-      start: monthStart,
-      end: monthEnd,
-    }).expensePaise;
-    return {
-      label: new Intl.DateTimeFormat('en-IN', { month: 'short' }).format(
-        parseLocalDate(monthStart),
-      ),
-      amount: monthTotal,
-    };
-  });
+  const trend = reportData
+    ? reportData.trend
+    : Array.from({ length: 6 }, (_, index) => {
+        const monthStart = addMonths(startOfMonth(currentDate), index - 5);
+        const monthEnd = endOfMonth(monthStart);
+        const monthTotal = incomeExpenseTotals(transactions, {
+          start: monthStart,
+          end: monthEnd,
+        }).expensePaise;
+        return {
+          label: new Intl.DateTimeFormat('en-IN', { month: 'short' }).format(
+            parseLocalDate(monthStart),
+          ),
+          amount: monthTotal,
+        };
+      });
   const trendMaximum = Math.max(1, ...trend.map((item) => item.amount));
+  const effectiveLentAndBorrowed = reportData?.lentAndBorrowed ?? lentAndBorrowed;
+  const effectiveDues = reportData?.dues ?? dues;
 
   return (
     <ScrollView contentContainerStyle={styles.content}>
@@ -233,19 +246,19 @@ export default function ReportsScreen({
         <SectionHeading title="Loans and cards" styles={styles} />
         <ReportRow
           label="Outstanding lent"
-          amountPaise={lentAndBorrowed.lentPaise}
+          amountPaise={effectiveLentAndBorrowed.lentPaise}
           hideAmounts={hideAmounts}
           styles={styles}
         />
         <ReportRow
           label="Outstanding borrowed"
-          amountPaise={lentAndBorrowed.borrowedPaise}
+          amountPaise={effectiveLentAndBorrowed.borrowedPaise}
           hideAmounts={hideAmounts}
           styles={styles}
         />
         <ReportRow
           label="Credit card dues"
-          amountPaise={dues}
+          amountPaise={effectiveDues}
           hideAmounts={hideAmounts}
           styles={styles}
         />

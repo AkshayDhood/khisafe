@@ -518,12 +518,44 @@ function withKhisafeNative(config) {
                     'implementation("com.facebook.react:react-android")\n',
                     'implementation("com.facebook.react:react-android")\n    testImplementation("junit:junit:4.13.2")\n',
                 );
+            }
 
-                fs.writeFileSync(
-                    appBuildGradlePath,
-                    appBuildGradle,
-                    "utf8",
+            if (!appBuildGradle.includes('buildConfigField "String", "APP_ENV"')) {
+                appBuildGradle = appBuildGradle.replace(
+                    'buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL"',
+                    `buildConfigField "String", "APP_ENV", "\\"\${System.getenv('APP_ENV') ?: '${appEnv}'}\\""\n        buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL"`
                 );
+            }
+
+            fs.writeFileSync(
+                appBuildGradlePath,
+                appBuildGradle,
+                "utf8",
+            );
+
+            const stringsXmlPath = path.join(
+                androidProjectRoot,
+                "app",
+                "src",
+                "main",
+                "res",
+                "values",
+                "strings.xml"
+            );
+            if (fs.existsSync(stringsXmlPath)) {
+                let stringsXml = fs.readFileSync(stringsXmlPath, "utf8");
+                if (stringsXml.includes('name="app_env"')) {
+                    stringsXml = stringsXml.replace(
+                        /<string name="app_env"[^>]*>.*?<\/string>/,
+                        `<string name="app_env" translatable="false">${appEnv}</string>`
+                    );
+                } else {
+                    stringsXml = stringsXml.replace(
+                        "</resources>",
+                        `  <string name="app_env" translatable="false">${appEnv}</string>\n</resources>`
+                    );
+                }
+                fs.writeFileSync(stringsXmlPath, stringsXml, "utf8");
             }
 
             return modConfig;

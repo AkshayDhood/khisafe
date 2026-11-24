@@ -64,7 +64,7 @@ export async function createAccount(
       timestamp,
     ],
   );
-  await notifyDataChanged();
+  await notifyDataChanged('accounts');
   return account;
 }
 
@@ -91,7 +91,7 @@ export async function updateAccount(
     `UPDATE accounts SET name = ?, opening_balance_paise = ?, credit_limit_paise = ?, updated_at = ? WHERE id = ?`,
     [input.name.trim(), input.openingBalancePaise, input.creditLimitPaise ?? null, nowIso(), id],
   );
-  await notifyDataChanged();
+  await notifyDataChanged('accounts');
 }
 
 export async function archiveAccount(db: DbClient, id: string, archived: boolean): Promise<void> {
@@ -100,5 +100,5 @@ export async function archiveAccount(db: DbClient, id: string, archived: boolean
     nowIso(),
     id,
   ]);
-  await notifyDataChanged();
+  await notifyDataChanged('accounts');
 }

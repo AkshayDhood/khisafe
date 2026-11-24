@@ -93,7 +93,7 @@ export async function createCustomSmsRule(
     }),
   );
 
-  await notifyDataChanged();
+  await notifyDataChanged('sms');
 
   return {
     id,
@@ -166,7 +166,7 @@ export async function updateCustomSmsRule(
     }),
   );
 
-  await notifyDataChanged();
+  await notifyDataChanged('sms');
 
   return {
     id,
@@ -183,7 +183,7 @@ export async function deleteCustomSmsRule(db: DbClient, id: string): Promise<voi
     }),
   );
 
-  await notifyDataChanged();
+  await notifyDataChanged('sms');
 }
 
 export async function toggleCustomSmsRule(
@@ -200,7 +200,7 @@ export async function toggleCustomSmsRule(
     }),
   );
 
-  await notifyDataChanged();
+  await notifyDataChanged('sms');
 }
 
 function validateSmsRuleInput(input: Partial<CreateCustomSmsRuleInput>, isUpdate = false): void {

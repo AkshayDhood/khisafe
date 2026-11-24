@@ -100,7 +100,8 @@ export async function createLoan(
     );
   });
   refreshWidgetAfterCommit();
-  await notifyDataChanged();
+  await notifyDataChanged('loans');
+  await notifyDataChanged('transactions');
   return loan;
 }
 
@@ -121,7 +122,8 @@ export async function addRepayment(
     createRepaymentInTransaction(transactionDb, input),
   );
   refreshWidgetAfterCommit();
-  await notifyDataChanged();
+  await notifyDataChanged('loans');
+  await notifyDataChanged('transactions');
   return repayment;
 }
 
@@ -171,7 +173,8 @@ export async function addLoanAmount(
     );
   });
   refreshWidgetAfterCommit();
-  await notifyDataChanged();
+  await notifyDataChanged('loans');
+  await notifyDataChanged('transactions');
 }
 
 export async function settleLoan(
@@ -202,7 +205,8 @@ export async function settleLoan(
   if (repayment !== null) {
     refreshWidgetAfterCommit();
   }
-  await notifyDataChanged();
+  await notifyDataChanged('loans');
+  await notifyDataChanged('transactions');
   return repayment;
 }
 
@@ -313,7 +317,8 @@ export async function deleteRepayment(db: DbClient, id: string): Promise<void> {
       ]);
     }
   });
-  await notifyDataChanged();
+  await notifyDataChanged('loans');
+  await notifyDataChanged('transactions');
 }
 
 export async function deleteLoan(db: DbClient, id: string): Promise<void> {
@@ -325,7 +330,8 @@ export async function deleteLoan(db: DbClient, id: string): Promise<void> {
     await transactionDb.run('DELETE FROM transactions WHERE loan_id = ?', [id]);
     await transactionDb.run('DELETE FROM loans WHERE id = ?', [id]);
   });
-  await notifyDataChanged();
+  await notifyDataChanged('loans');
+  await notifyDataChanged('transactions');
 }
 
 export async function setLoanSettled(db: DbClient, id: string, settled: boolean): Promise<void> {
@@ -341,5 +347,5 @@ export async function setLoanSettled(db: DbClient, id: string, settled: boolean)
       id,
     ]);
   });
-  await notifyDataChanged();
+  await notifyDataChanged('loans');
 }

@@ -164,11 +164,10 @@ export function budgetSpent(
   return categoryExpenseTotals(transactions, { start, end }).get(categoryId) ?? 0;
 }
 
-export function budgetProgress(
+export function budgetProgressFromSpent(
   budget: MonthlyBudget,
-  transactions: LedgerTransaction[],
+  spentPaise: number,
 ): { spentPaise: number; remainingPaise: number; percentUsed: number; exceeded: boolean } {
-  const spentPaise = budgetSpent(transactions, budget.categoryId, budget.yearMonth);
   const remainingPaise = subtractPaise(budget.amountPaise, spentPaise);
   const percentUsed = calculatePercentage(spentPaise, budget.amountPaise);
 
@@ -178,6 +177,14 @@ export function budgetProgress(
     percentUsed,
     exceeded: spentPaise > budget.amountPaise,
   };
+}
+
+export function budgetProgress(
+  budget: MonthlyBudget,
+  transactions: LedgerTransaction[],
+): { spentPaise: number; remainingPaise: number; percentUsed: number; exceeded: boolean } {
+  const spentPaise = budgetSpent(transactions, budget.categoryId, budget.yearMonth);
+  return budgetProgressFromSpent(budget, spentPaise);
 }
 
 function monthBounds(yearMonth: string): DateRange {

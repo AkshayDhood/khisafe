@@ -135,6 +135,13 @@ export async function listPendingSmsTransactions(db: DbClient): Promise<PendingS
   return rows.map(mapPendingSms);
 }
 
+export async function countPendingSmsTransactions(db: DbClient): Promise<number> {
+  const row = await db.get<{ count: number }>(
+    "SELECT COUNT(*) AS count FROM pending_sms_transactions WHERE status = 'pending'",
+  );
+  return row?.count ?? 0;
+}
+
 export async function updatePendingSmsTransaction(
   db: DbClient,
   id: string,
@@ -171,7 +178,7 @@ export async function updatePendingSmsTransaction(
       await requirePendingRowChange(transactionDb);
     }),
   );
-  await notifyDataChanged();
+  await notifyDataChanged('sms');
 }
 
 export async function deletePendingSmsTransaction(db: DbClient, id: string): Promise<void> {
@@ -185,7 +192,7 @@ export async function deletePendingSmsTransaction(db: DbClient, id: string): Pro
       await requirePendingRowChange(transactionDb);
     }),
   );
-  await notifyDataChanged();
+  await notifyDataChanged('sms');
 }
 
 export async function scrubSmsReviewData(db: DbClient): Promise<void> {
@@ -255,7 +262,8 @@ export async function confirmPendingSmsTransaction(
       }),
     );
     refreshWidgetAfterCommit();
-    await notifyDataChanged();
+    await notifyDataChanged('sms');
+    await notifyDataChanged('transactions');
   });
   confirmationQueue = operation.then(
     () => undefined,
@@ -298,7 +306,8 @@ export async function autoAddSmsTransaction(
     );
     if (created) {
       refreshWidgetAfterCommit();
-      await notifyDataChanged();
+      await notifyDataChanged('sms');
+      await notifyDataChanged('transactions');
     }
   });
   confirmationQueue = operation.then(

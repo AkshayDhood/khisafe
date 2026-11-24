@@ -46,7 +46,7 @@ export async function createFixedDeposit(
     await insertFixedDeposit(tx, deposit);
     await recordFdCreated(tx, deposit);
   });
-  await notifyDataChanged();
+  await notifyDataChanged('investments');
   return deposit;
 }
 
@@ -98,7 +98,7 @@ export async function updateFixedDeposit(
     );
     return updatedDeposit;
   });
-  await notifyDataChanged();
+  await notifyDataChanged('investments');
   return deposit;
 }
 
@@ -115,7 +115,7 @@ export async function deleteFixedDeposit(db: DbClient, id: string): Promise<void
       ['fd', id],
     );
   });
-  await notifyDataChanged();
+  await notifyDataChanged('investments');
 }
 
 export async function closeFixedDepositEarly(
@@ -169,7 +169,7 @@ export async function closeFixedDepositEarly(
     });
     return updated;
   });
-  await notifyDataChanged();
+  await notifyDataChanged('investments');
   return closed;
 }
 
@@ -226,7 +226,7 @@ export async function reinvestFixedDeposit(
       retainedProceedsPaise: proceeds - input.principalPaise,
     };
   });
-  await notifyDataChanged();
+  await notifyDataChanged('investments');
   return result;
 }
 

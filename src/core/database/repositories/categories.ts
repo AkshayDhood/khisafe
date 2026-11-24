@@ -83,7 +83,7 @@ export async function createCategory(
       timestamp,
     ],
   );
-  await notifyDataChanged();
+  await notifyDataChanged('categories');
   return category;
 }
 
@@ -102,7 +102,7 @@ export async function updateCategory(
     nowIso(),
     id,
   ]);
-  await notifyDataChanged();
+  await notifyDataChanged('categories');
 }
 
 export async function archiveCategory(db: DbClient, id: string, archived: boolean): Promise<void> {
@@ -111,7 +111,7 @@ export async function archiveCategory(db: DbClient, id: string, archived: boolea
     nowIso(),
     id,
   ]);
-  await notifyDataChanged();
+  await notifyDataChanged('categories');
 }
 
 export async function deleteCategory(db: DbClient, id: string): Promise<void> {
@@ -168,5 +168,5 @@ export async function deleteCategory(db: DbClient, id: string): Promise<void> {
     await transactionDb.run('DELETE FROM monthly_budgets WHERE category_id = ?', [id]);
     await transactionDb.run('DELETE FROM categories WHERE id = ?', [id]);
   });
-  await notifyDataChanged();
+  await notifyDataChanged('categories');
 }

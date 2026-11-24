@@ -103,7 +103,7 @@ export async function createRecurringDeposit(
       }),
     ]);
   });
-  await notifyDataChanged();
+  await notifyDataChanged('investments');
   return getRd(db, id);
 }
 
@@ -149,7 +149,7 @@ export async function updateRecurringDeposit(
       await tx.run('DELETE FROM recurring_deposit_pending WHERE rd_id = ?', [id]);
     }
   });
-  await notifyDataChanged();
+  await notifyDataChanged('investments');
   return getRd(db, id);
 }
 
@@ -164,7 +164,7 @@ export async function deleteRecurringDeposit(db: DbClient, id: string): Promise<
     ]);
     await tx.run('DELETE FROM recurring_deposits WHERE id = ?', [id]);
   });
-  await notifyDataChanged();
+  await notifyDataChanged('investments');
 }
 
 export async function closeRecurringDeposit(
@@ -193,7 +193,7 @@ export async function closeRecurringDeposit(
       activityDate: closureDate,
     });
   });
-  await notifyDataChanged();
+  await notifyDataChanged('investments');
   return getRd(db, id);
 }
 
@@ -206,7 +206,7 @@ export async function setRecurringDepositNotificationsEnabled(
     'UPDATE recurring_deposits SET notifications_enabled = ?, updated_at = ? WHERE id = ?',
     [enabled ? 1 : 0, nowIso(), id],
   );
-  await notifyDataChanged();
+  await notifyDataChanged('investments');
 }
 
 export async function setRecurringDepositPaused(
@@ -231,7 +231,7 @@ export async function setRecurringDepositPaused(
       [paused ? 1 : 0, generatedThrough, nowIso(), id],
     );
   });
-  await notifyDataChanged();
+  await notifyDataChanged('investments');
 }
 
 async function insertInstalment(
@@ -272,7 +272,7 @@ export async function addRecurringDepositInstalment(
     if (error) throw new ValidationError(error);
     await insertInstalment(tx, rd, input, null);
   });
-  await notifyDataChanged();
+  await notifyDataChanged('investments');
 }
 
 async function getPending(db: DbClient, id: string): Promise<RecurringDepositPending> {
@@ -299,7 +299,7 @@ export async function acceptRecurringDepositPending(
     );
     await tx.run('DELETE FROM recurring_deposit_pending WHERE id = ?', [pendingId]);
   });
-  await notifyDataChanged();
+  await notifyDataChanged('investments');
 }
 
 export async function updateRecurringDepositPending(
@@ -323,12 +323,12 @@ export async function updateRecurringDepositPending(
       [input.localDate, input.amountPaise, pendingId],
     );
   });
-  await notifyDataChanged();
+  await notifyDataChanged('investments');
 }
 
 export async function skipRecurringDepositPending(db: DbClient, pendingId: string): Promise<void> {
   await db.run('DELETE FROM recurring_deposit_pending WHERE id = ?', [pendingId]);
-  await notifyDataChanged();
+  await notifyDataChanged('investments');
 }
 
 export async function deleteRecurringDepositTransaction(
@@ -339,7 +339,7 @@ export async function deleteRecurringDepositTransaction(
     await tx.run('DELETE FROM investment_activities WHERE ref_id = ?', [transactionId]);
     await tx.run('DELETE FROM recurring_deposit_transactions WHERE id = ?', [transactionId]);
   });
-  await notifyDataChanged();
+  await notifyDataChanged('investments');
 }
 
 /** Creates pending rows for scheduled dates that have passed; does not notify listeners. */

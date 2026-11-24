@@ -366,7 +366,6 @@ export type RecurringTransaction = {
 
 export type AppSettings = {
   hideAmounts: boolean;
-  biometricLock: boolean;
   themeMode: ThemeMode;
   defaultExpenseAccountId: string | null;
   defaultIncomeAccountId: string | null;

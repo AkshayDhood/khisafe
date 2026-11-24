@@ -285,7 +285,7 @@ export async function createMutualFund(
     }
   });
 
-  await notifyDataChanged();
+  await notifyDataChanged('investments');
   return getMutualFund(db, id);
 }
 
@@ -432,7 +432,7 @@ export async function acceptMutualFundPending(
     });
   });
 
-  await notifyDataChanged();
+  await notifyDataChanged('investments');
 }
 
 export async function updateMutualFundPending(
@@ -456,7 +456,7 @@ export async function updateMutualFundPending(
 
 export async function deleteMutualFundPending(db: DbClient, pendingId: string): Promise<void> {
   await db.run('DELETE FROM mf_pending_entries WHERE id = ?', [pendingId]);
-  await notifyDataChanged();
+  await notifyDataChanged('investments');
 }
 
 export async function setMutualFundSipPaused(
@@ -505,7 +505,7 @@ export async function setMutualFundSipPaused(
     }
   });
 
-  await notifyDataChanged();
+  await notifyDataChanged('investments');
 }
 
 export async function setMutualFundNotificationsEnabled(
@@ -517,7 +517,7 @@ export async function setMutualFundNotificationsEnabled(
     'UPDATE mf_recurring_schedules SET reminder_enabled = ?, updated_at = ? WHERE mf_id = ?',
     [enabled ? 1 : 0, nowIso(), mfId],
   );
-  await notifyDataChanged();
+  await notifyDataChanged('investments');
 }
 
 export async function addMutualFundInvestment(
@@ -593,7 +593,7 @@ export async function addMutualFundInvestment(
     });
   });
 
-  await notifyDataChanged();
+  await notifyDataChanged('investments');
 }
 
 export async function deleteMutualFundTransaction(
@@ -677,7 +677,7 @@ export async function updateMutualFundValuation(
     });
   });
 
-  await notifyDataChanged();
+  await notifyDataChanged('investments');
 }
 
 export async function updateMutualFundNotes(
@@ -690,7 +690,7 @@ export async function updateMutualFundNotes(
     nowIso(),
     mfId,
   ]);
-  await notifyDataChanged();
+  await notifyDataChanged('investments');
 }
 
 export async function updateMutualFund(
@@ -782,7 +782,7 @@ export async function updateMutualFund(
     }
   });
 
-  await notifyDataChanged();
+  await notifyDataChanged('investments');
   return getMutualFund(db, mfId);
 }
 
@@ -824,7 +824,7 @@ export async function closeMutualFund(
     });
   });
 
-  await notifyDataChanged();
+  await notifyDataChanged('investments');
   return getMutualFund(db, mfId);
 }
 
@@ -841,5 +841,5 @@ export async function deleteMutualFund(db: DbClient, mfId: string): Promise<void
     await tx.run('DELETE FROM mutual_funds WHERE id = ?', [mfId]);
   });
 
-  await notifyDataChanged();
+  await notifyDataChanged('investments');
 }

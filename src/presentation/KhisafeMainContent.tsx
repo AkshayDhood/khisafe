@@ -23,6 +23,10 @@ import {
   createLoan,
   createRecurring,
   createTransaction,
+  getTransaction,
+  listRefundableExpenses,
+  findMatchingRefundExpense,
+  hasDuplicateTransaction,
   createFixedDeposit,
   closeFixedDepositEarly,
   clearFinancialData,
@@ -156,7 +160,12 @@ import type { useBiometricLock } from '../core/security/hooks/useBiometricLock';
 import { iconForCategory, labelForType } from '../shared/presentation';
 import { useWidgetAddNavigation, type useAppNavigation } from '../navigation/useAppNavigation';
 import { visibleLoanHistory } from '../features/loans/services/loanHistory';
-import { useFilteredTransactions } from '../features/transactions/hooks/useFilteredTransactions';
+import { useHomeData } from '../features/home/hooks/useHomeData';
+import { usePaginatedTransactions } from '../features/transactions/hooks/usePaginatedTransactions';
+import { useReportsData } from '../features/reports/hooks/useReportsData';
+import { useLoansData } from '../features/loans/hooks/useLoansData';
+import { useInvestmentsData } from '../features/investments/hooks/useInvestmentsData';
+import { useSmsReviewData } from '../features/sms-import/hooks/useSmsReviewData';
 import { makeStyles } from '../shared/theme/makeStyles';
 import { useTheme } from '../shared/theme/ThemeProvider';
 import Button from '../shared/components/Button/Button';
@@ -214,7 +223,7 @@ export default function KhisafeMainContent({
     investmentError,
     refresh,
   } = snapshotState;
-  const { locked, biometricEnabled, setBiometricEnabled, unlock } = biometric;
+  const { locked, unlock } = biometric;
   const [form, setForm] = useState<FormRequest | null>(null);
   const [search, setSearch] = useState('');
   const [transactionTypeFilter, setTransactionTypeFilter] = useState<TransactionKindFilter>(
@@ -290,30 +299,26 @@ export default function KhisafeMainContent({
     [setForm],
   );
 
-  const dbAction = useCallback(
-    async (action: (db: DbClient) => Promise<void>) => {
-      try {
-        await action(await openDatabase());
-        await refresh();
-        return true;
-      } catch (cause) {
-        if (cause instanceof LoanDeletionValidationError) {
-          Alert.alert('Cannot delete loan', cause.message);
-        } else if (cause instanceof ValidationError) {
-          Alert.alert('Please check the details', cause.message);
-        } else if (isSqliteBusyError(cause)) {
-          Alert.alert('Could not update safely', 'The local database is busy. Please try again.');
-        } else {
-          Alert.alert(
-            'Could not update safely',
-            'The transaction could not be deleted or changed. No partial update was saved.',
-          );
-        }
-        return false;
+  const dbAction = useCallback(async (action: (db: DbClient) => Promise<void>) => {
+    try {
+      await action(await openDatabase());
+      return true;
+    } catch (cause) {
+      if (cause instanceof LoanDeletionValidationError) {
+        Alert.alert('Cannot delete loan', cause.message);
+      } else if (cause instanceof ValidationError) {
+        Alert.alert('Please check the details', cause.message);
+      } else if (isSqliteBusyError(cause)) {
+        Alert.alert('Could not update safely', 'The local database is busy. Please try again.');
+      } else {
+        Alert.alert(
+          'Could not update safely',
+          'The transaction could not be deleted or changed. No partial update was saved.',
+        );
       }
-    },
-    [refresh],
-  );
+      return false;
+    }
+  }, []);
 
   const toggleSmsDetection = async (enabled: boolean) => {
     if (!enabled) {
@@ -418,16 +423,30 @@ export default function KhisafeMainContent({
     );
   };
 
-  function startTransactionForm(transaction?: LedgerTransaction): void {
+  async function startTransactionForm(transaction?: LedgerTransaction): Promise<void> {
     if (!snapshot) return;
     const accounts = snapshot.accounts.filter((account) => !account.isArchived);
     const defaults = getTransactionDefaults({
-      transactions: snapshot.transactions,
+      transactions: homeData.data?.recentTransactions ?? snapshot.transactions,
       categories: snapshot.categories,
       accounts,
       defaultExpenseAccountId: snapshot.defaultExpenseAccountId,
       defaultIncomeAccountId: snapshot.defaultIncomeAccountId,
     });
+    let refundableExpenses: LedgerTransaction[] = [];
+    try {
+      const db = await openDatabase();
+      refundableExpenses = await listRefundableExpenses(db, 200);
+      if (
+        transaction?.linkedTransactionId &&
+        !refundableExpenses.some((e) => e.id === transaction.linkedTransactionId)
+      ) {
+        const linked = await getTransaction(db, transaction.linkedTransactionId);
+        if (linked) refundableExpenses.unshift(linked);
+      }
+    } catch {
+      refundableExpenses = [];
+    }
     const type = transaction?.type ?? defaults.type;
     const getCategories = (value: string) => {
       if (value === 'income')
@@ -439,9 +458,6 @@ export default function KhisafeMainContent({
     };
     const initialCategory =
       transaction?.categoryId ?? defaults.categoryId ?? getCategories(type)[0]?.id ?? '';
-    const refundableExpenses = snapshot.transactions.filter(
-      (item) => item.type === 'expense' && remainingRefundable(item, snapshot.transactions) > 0,
-    );
     const fields: FormField[] = [
       ...(!transaction ? [{ key: 'type', label: 'Type', options: TRANSACTION_OPTIONS }] : []),
       { key: 'amount', label: 'Amount (₹)', placeholder: '0.00', keyboardType: 'numeric' },
@@ -598,43 +614,34 @@ export default function KhisafeMainContent({
     navigation.openLoansDetailsPreset(path);
 
   const currentMonth = yearMonthOf(currentDate);
-  const monthRange: DateRange = { start: startOfMonth(currentDate), end: endOfMonth(currentDate) };
-  const transactions = snapshot?.transactions ?? null;
-  const totals = transactions
-    ? incomeExpenseTotals(transactions, {
-        start: startOfMonth(currentDate),
-        end: endOfMonth(currentDate),
-      })
-    : null;
-  const dailyTotals = transactions
-    ? incomeExpenseTotals(transactions, { start: currentDate, end: currentDate })
-    : null;
-  const currentMonthTransactions = transactions
-    ? transactions.filter((item) => inYearMonth(item.localDate, currentMonth))
-    : [];
-  const accountBalances = snapshot
-    ? snapshot.accounts.map((account) => ({
-        account,
-        balance: computeAccountBalance(account, currentMonthTransactions, snapshot.loans),
-      }))
-    : [];
-  const lentAndBorrowed = snapshot
-    ? loanTotals(snapshot.loans, snapshot.repayments)
-    : { lentPaise: 0, borrowedPaise: 0 };
-  const dues = snapshot
-    ? creditCardDues(snapshot.accounts, snapshot.transactions, snapshot.loans)
-    : 0;
-  const categoryMap = useMemo(
-    () => new Map(snapshot?.categories.map((category) => [category.id, category]) ?? []),
-    [snapshot?.categories],
-  );
-  const accountMap = useMemo(
-    () => new Map(snapshot?.accounts.map((account) => [account.id, account]) ?? []),
-    [snapshot?.accounts],
-  );
-  const loanDirectionMap = new Map(snapshot?.loans.map((loan) => [loan.id, loan.direction]) ?? []);
-  const activeTransactions = useFilteredTransactions(
-    snapshot?.transactions ?? null,
+  const monthRange: DateRange = {
+    start: startOfMonth(currentDate),
+    end: endOfMonth(currentDate),
+  };
+
+  const reportRange: DateRange = (() => {
+    if (reportPeriod === 'day') return { start: currentDate, end: currentDate };
+    if (reportPeriod === 'week')
+      return { start: startOfIsoWeek(currentDate), end: endOfIsoWeek(currentDate) };
+    if (reportPeriod === 'year')
+      return { start: startOfYear(currentDate), end: endOfYear(currentDate) };
+    if (reportPeriod === 'custom') {
+      try {
+        const start = parseDateInput(customStart);
+        const end = parseDateInput(customEnd);
+        return start <= end && start <= currentDate && end <= currentDate
+          ? { start, end }
+          : monthRange;
+      } catch {
+        return monthRange;
+      }
+    }
+    return monthRange;
+  })();
+
+  const homeData = useHomeData(!locked && isFocused && tab === 'home');
+  const paginatedTransactions = usePaginatedTransactions(
+    !locked && isFocused && showTransactions,
     snapshot?.categories ?? [],
     snapshot?.accounts ?? [],
     currentDate,
@@ -648,6 +655,96 @@ export default function KhisafeMainContent({
       maximumAmount,
     },
   );
+  const reportsData = useReportsData(
+    !locked && isFocused && tab === 'reports',
+    reportRange,
+    currentDate,
+  );
+  const loansData = useLoansData(!locked && isFocused && (tab === 'loans' || showLoansDetails));
+  const investmentsData = useInvestmentsData(
+    !locked && isFocused && (tab === 'investments' || showRdPending || showInvestmentActivity),
+  );
+  const smsReviewData = useSmsReviewData(!locked && isFocused && showSmsReview);
+
+  const { clearData: clearHomeData } = homeData;
+  const { clearData: clearTransactions } = paginatedTransactions;
+  const { clearData: clearReports } = reportsData;
+  const { clearData: clearLoans } = loansData;
+  const { clearData: clearInvestments } = investmentsData;
+  const { clearData: clearSmsReview } = smsReviewData;
+
+  useEffect(() => {
+    if (locked) {
+      clearHomeData();
+      clearTransactions();
+      clearReports();
+      clearLoans();
+      clearInvestments();
+      clearSmsReview();
+      setForm(null);
+      setShowFullBalance(false);
+    }
+  }, [
+    locked,
+    clearHomeData,
+    clearTransactions,
+    clearReports,
+    clearLoans,
+    clearInvestments,
+    clearSmsReview,
+  ]);
+
+  const transactions = snapshot?.transactions ?? null;
+  const totals =
+    homeData.data?.totals ??
+    (transactions
+      ? incomeExpenseTotals(transactions, {
+          start: startOfMonth(currentDate),
+          end: endOfMonth(currentDate),
+        })
+      : null);
+  const dailyTotals =
+    homeData.data?.dailyTotals ??
+    (transactions
+      ? incomeExpenseTotals(transactions, { start: currentDate, end: currentDate })
+      : null);
+  const currentMonthTransactions = transactions
+    ? transactions.filter((item) => inYearMonth(item.localDate, currentMonth))
+    : [];
+  const accountBalances =
+    homeData.data?.accountBalances ??
+    (snapshot
+      ? snapshot.accounts.map((account) => ({
+          account,
+          balance: computeAccountBalance(account, currentMonthTransactions, snapshot.loans),
+        }))
+      : []);
+  const lentAndBorrowed = loansData.data
+    ? loanTotals(loansData.data.loans, loansData.data.repayments)
+    : snapshot
+      ? loanTotals(snapshot.loans, snapshot.repayments)
+      : { lentPaise: 0, borrowedPaise: 0 };
+  const dues =
+    homeData.data?.dues ??
+    (snapshot ? creditCardDues(snapshot.accounts, snapshot.transactions, snapshot.loans) : 0);
+  const categoryMap = useMemo(
+    () => new Map(snapshot?.categories.map((category) => [category.id, category]) ?? []),
+    [snapshot?.categories],
+  );
+  const accountMap = useMemo(
+    () => new Map(snapshot?.accounts.map((account) => [account.id, account]) ?? []),
+    [snapshot?.accounts],
+  );
+  const loanDirectionMap: ReadonlyMap<string, 'lent' | 'borrowed' | 'settled'> =
+    (loansData.data?.loanDirectionMap && loansData.data.loanDirectionMap.size > 0
+      ? loansData.data.loanDirectionMap
+      : undefined) ??
+    (paginatedTransactions.loanDirectionMap.size > 0
+      ? paginatedTransactions.loanDirectionMap
+      : undefined) ??
+    homeData.data?.loanDirectionMap ??
+    new Map();
+  const activeTransactions = paginatedTransactions.transactions;
 
   async function exportFile(filename: string, content: string, mimeType: string): Promise<void> {
     try {
@@ -920,9 +1017,10 @@ export default function KhisafeMainContent({
       (item) => !item.isArchived && item.type !== 'credit_card',
     );
     const accountIds = accounts.map((item) => item.id);
+    const activeRepayments = loansData.data?.repayments ?? snapshot.repayments;
     const outstandingPaise = loanOutstanding(
       loan,
-      snapshot.repayments.filter((repayment) => repayment.loanId === loan.id),
+      activeRepayments.filter((repayment) => repayment.loanId === loan.id),
     );
     const validate = (values: Record<string, string>) =>
       validateRepaymentForm(values, accountIds, outstandingPaise, toLocalDateString());
@@ -1027,22 +1125,31 @@ export default function KhisafeMainContent({
     );
   };
 
-  const editSmsReviewItem = (item: PendingSmsTransaction) => {
+  const editSmsReviewItem = async (item: PendingSmsTransaction) => {
     if (!snapshot) return;
     const activeAccounts = snapshot.accounts.filter((account) => !account.isArchived);
-    const refundableExpenses = snapshot.transactions.filter(
-      (transaction) =>
-        transaction.type === 'expense' &&
-        remainingRefundable(transaction, snapshot.transactions) > 0,
-    );
+    let refundableExpenses: LedgerTransaction[] = [];
+    try {
+      const db = await openDatabase();
+      refundableExpenses = await listRefundableExpenses(db, 200);
+      if (
+        item.linkedTransactionId &&
+        !refundableExpenses.some((e) => e.id === item.linkedTransactionId)
+      ) {
+        const linked = await getTransaction(db, item.linkedTransactionId);
+        if (linked) refundableExpenses.unshift(linked);
+      }
+    } catch {
+      refundableExpenses = [];
+    }
     const initialType = item.type;
-    const matchingRefund = refundableExpenses.find(
-      (transaction) =>
-        transaction.id === item.linkedTransactionId ||
-        (transaction.amountPaise === item.amountPaise &&
-          transaction.localDate === item.localDate &&
-          remainingRefundable(transaction, snapshot.transactions) >= item.amountPaise),
-    );
+    const matchingRefund =
+      refundableExpenses.find((transaction) => transaction.id === item.linkedTransactionId) ??
+      refundableExpenses.find(
+        (transaction) =>
+          transaction.amountPaise === item.amountPaise &&
+          transaction.localDate === item.localDate,
+      );
     const initialCategory =
       item.categoryId ??
       (initialType === 'income'
@@ -1254,7 +1361,7 @@ export default function KhisafeMainContent({
     });
   };
 
-  const confirmSmsReviewItem = (item: PendingSmsTransaction) => {
+  const confirmSmsReviewItem = async (item: PendingSmsTransaction) => {
     let input: ConfirmPendingSmsInput;
     try {
       input = smsConfirmationInput(item);
@@ -1265,6 +1372,24 @@ export default function KhisafeMainContent({
       );
       return;
     }
+    if (input.type === 'refund' && !input.linkedTransactionId) {
+      try {
+        const db = await openDatabase();
+        const matchingExpense = await findMatchingRefundExpense(
+          db,
+          input.amountPaise,
+          input.localDate,
+        );
+        if (matchingExpense) {
+          input.linkedTransactionId = matchingExpense.id;
+          if (!input.categoryId) {
+            input.categoryId = matchingExpense.categoryId;
+          }
+        }
+      } catch {
+        // Fall back to ready check below
+      }
+    }
     if (!smsReviewIsReady(input)) {
       Alert.alert(
         'Complete the review',
@@ -1272,13 +1397,18 @@ export default function KhisafeMainContent({
       );
       return;
     }
-    const duplicate = snapshot?.transactions.some(
-      (transaction) =>
-        transaction.type === input.type &&
-        transaction.amountPaise === input.amountPaise &&
-        transaction.localDate === input.localDate &&
-        (!input.accountId || transaction.accountId === input.accountId),
-    );
+    let duplicate = false;
+    try {
+      const db = await openDatabase();
+      duplicate = await hasDuplicateTransaction(db, {
+        type: input.type,
+        amountPaise: input.amountPaise,
+        localDate: input.localDate,
+        accountId: input.accountId,
+      });
+    } catch {
+      duplicate = false;
+    }
     const save = () =>
       runPendingSmsAction(item.id, (db) => confirmPendingSmsTransaction(db, item.id, input));
     if (duplicate) {
@@ -1297,8 +1427,9 @@ export default function KhisafeMainContent({
 
   const renderSmsReview = () => {
     if (!snapshot) return null;
-    const target = resolvePendingSmsReviewTarget(snapshot.pendingSmsTransactions, pendingSmsId);
-    const pendingItems = pendingSmsId ? (target ? [target] : []) : snapshot.pendingSmsTransactions;
+    const smsList = smsReviewData.pendingSmsTransactions;
+    const target = resolvePendingSmsReviewTarget(smsList, pendingSmsId);
+    const pendingItems = pendingSmsId ? (target ? [target] : []) : smsList;
     const targetWasRemoved = Boolean(pendingSmsId && !target);
     return (
       <View style={styles.flex}>
@@ -1330,7 +1461,7 @@ export default function KhisafeMainContent({
           ) : (
             pendingItems.map((item) => {
               const input = smsConfirmationInput(item);
-              const duplicate = snapshot.transactions.some(
+              const duplicate = (homeData.data?.recentTransactions ?? snapshot.transactions).some(
                 (transaction) =>
                   transaction.type === input.type &&
                   transaction.amountPaise === input.amountPaise &&
@@ -1837,29 +1968,12 @@ export default function KhisafeMainContent({
     </View>
   );
 
-  const rangeForReport = (): DateRange => {
-    if (reportPeriod === 'day') return { start: currentDate, end: currentDate };
-    if (reportPeriod === 'week')
-      return { start: startOfIsoWeek(currentDate), end: endOfIsoWeek(currentDate) };
-    if (reportPeriod === 'year')
-      return { start: startOfYear(currentDate), end: endOfYear(currentDate) };
-    if (reportPeriod === 'custom') {
-      try {
-        const start = parseDateInput(customStart);
-        const end = parseDateInput(customEnd);
-        return start <= end && start <= currentDate && end <= currentDate
-          ? { start, end }
-          : monthRange;
-      } catch {
-        return monthRange;
-      }
-    }
-    return monthRange;
-  };
-
   const renderLoans = () => {
+    const activeLoans = loansData.data?.loans ?? snapshot.loans;
+    const activeRepayments = loansData.data?.repayments ?? snapshot.repayments;
+    const activeLoanTransactions = loansData.data?.loanTransactions ?? snapshot.transactions;
     const renderLoanGroup = (direction: Loan['direction'] | 'settled', title: string) => {
-      const loans = snapshot.loans.filter((item) => {
+      const loans = activeLoans.filter((item) => {
         return direction === 'settled'
           ? item.isSettled
           : item.direction === direction && !item.isSettled;
@@ -1898,10 +2012,10 @@ export default function KhisafeMainContent({
             <EmptyState title={loansEmptyTitle} body={loansEmptyBody} />
           ) : (
             shownLoans.map((loan) => {
-              const repayments = snapshot.repayments.filter((item) => item.loanId === loan.id);
+              const repayments = activeRepayments.filter((item) => item.loanId === loan.id);
               const repaymentsWithBalance = repaymentsWithRemainingBalance(loan, repayments);
               const outstanding = loanOutstanding(loan, repayments);
-              const addedAmountTransactions = snapshot.transactions.filter(
+              const addedAmountTransactions = activeLoanTransactions.filter(
                 (transaction) =>
                   transaction.loanId === loan.id &&
                   transaction.note?.startsWith('Additional amount') &&
@@ -2231,15 +2345,17 @@ export default function KhisafeMainContent({
   };
 
   const renderRdPending = () => {
-    if (!snapshot?.investments) return null;
-    const { investments } = snapshot;
+    const activeInvestments = investmentsData.data ?? snapshot?.investments;
+    if (!activeInvestments) return null;
     const rdId = Array.isArray(pendingSmsId) ? pendingSmsId[0] : pendingSmsId;
     return (
       <RdPendingScreen
         pending={
-          rdId ? investments.rdPending.filter((item) => item.rdId === rdId) : investments.rdPending
+          rdId
+            ? activeInvestments.rdPending.filter((item) => item.rdId === rdId)
+            : activeInvestments.rdPending
         }
-        deposits={investments.recurringDeposits}
+        deposits={activeInvestments.recurringDeposits}
         hideAmounts={snapshot.hideAmounts}
         colors={colors}
         styles={styles}
@@ -2252,10 +2368,11 @@ export default function KhisafeMainContent({
   };
 
   const renderInvestmentActivity = () => {
-    if (!snapshot?.investments) return null;
+    const activeInvestments = investmentsData.data ?? snapshot?.investments;
+    if (!activeInvestments) return null;
     return (
       <InvestmentActivityScreen
-        activities={snapshot.investments.investmentActivities}
+        activities={activeInvestments.investmentActivities}
         hideAmounts={snapshot.hideAmounts}
         colors={colors}
         styles={styles}
@@ -2265,7 +2382,7 @@ export default function KhisafeMainContent({
     );
   };
 
-  const investments = snapshot.investments;
+  const investments = investmentsData.data ?? snapshot.investments;
   const renderInvestments = () =>
     investments && (
       <InvestmentsScreen
@@ -2649,6 +2766,12 @@ export default function KhisafeMainContent({
                 maxToRenderPerBatch={10}
                 windowSize={7}
                 removeClippedSubviews={true}
+                onEndReached={() => {
+                  if (paginatedTransactions.hasMore && !paginatedTransactions.loading) {
+                    void paginatedTransactions.loadMore();
+                  }
+                }}
+                onEndReachedThreshold={0.5}
               />
             )}
           </View>
@@ -2682,10 +2805,14 @@ export default function KhisafeMainContent({
                 onOpenSmsReview={navigation.openSmsReview}
                 onManageRecurring={navigation.openRecurringReminders}
                 renderTransactionList={renderTransactionList}
+                categoryTotals={homeData.data?.categoryTotals}
+                recentTransactions={homeData.data?.recentTransactions}
+                pendingSmsCount={homeData.data?.pendingSmsCount}
               />
             ) : tab === 'reports' ? (
               <ReportsScreen
                 transactions={snapshot.transactions}
+                reportData={reportsData.data}
                 hideAmounts={snapshot.hideAmounts}
                 styles={styles}
                 colors={colors}
@@ -2696,10 +2823,10 @@ export default function KhisafeMainContent({
                 customEnd={customEnd}
                 setCustomEnd={setCustomEnd}
                 currentDate={currentDate}
-                range={rangeForReport()}
+                range={reportRange}
                 categoryMap={categoryMap}
-                lentAndBorrowed={lentAndBorrowed}
-                dues={dues}
+                lentAndBorrowed={reportsData.data?.lentAndBorrowed ?? lentAndBorrowed}
+                dues={reportsData.data?.dues ?? dues}
               />
             ) : tab === 'loans' ? (
               renderLoans()
@@ -2728,8 +2855,6 @@ export default function KhisafeMainContent({
                 colors={colors}
                 styles={styles}
                 accountBalances={accountBalances}
-                biometricEnabled={biometricEnabled}
-                setBiometricEnabled={setBiometricEnabled}
                 smsPermissionGranted={smsPermissionGranted}
                 dbAction={dbAction}
                 toggleSmsDetection={toggleSmsDetection}

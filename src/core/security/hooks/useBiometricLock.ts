@@ -1,16 +1,18 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
-import { authenticateUnlock, getBiometricStatus } from '../biometric';
+import { authenticateUnlock, isDevelopmentEnv, isDeviceAuthenticationRequired } from '../biometric';
 
-let sharedBiometricEnabled = false;
 let sharedUnlocked = false;
-let biometricCheckedAtStartup = false;
+let authCheckedAtStartup = false;
+let isAuthenticating = false;
 
 export function useBiometricLock(onError: (message: string) => void) {
-  const [locked, setLocked] = useState(() => sharedBiometricEnabled && !sharedUnlocked);
-  const [biometricEnabled, setBiometricEnabled] = useState(sharedBiometricEnabled);
+  const [locked, setLocked] = useState(() => !isDevelopmentEnv() && !sharedUnlocked);
+  const authRequiredRef = useRef(!isDevelopmentEnv());
 
   const unlock = useCallback(async (): Promise<boolean> => {
+    if (isAuthenticating) return false;
+    isAuthenticating = true;
     try {
       const unlocked = await authenticateUnlock();
       sharedUnlocked = unlocked;
@@ -18,54 +20,71 @@ export function useBiometricLock(onError: (message: string) => void) {
       return unlocked;
     } catch (cause) {
       onError(cause instanceof Error ? cause.message : 'Could not unlock app');
+      setLocked(true);
       return false;
+    } finally {
+      isAuthenticating = false;
     }
   }, [onError]);
 
   useEffect(() => {
-    if (biometricCheckedAtStartup) return;
-    biometricCheckedAtStartup = true;
+    if (authCheckedAtStartup) return;
+    authCheckedAtStartup = true;
     let active = true;
-    void getBiometricStatus()
-      .then(async (status) => {
+
+    void isDeviceAuthenticationRequired()
+      .then(async (required) => {
         if (!active) return;
-        setBiometricEnabled(status.enabled);
-        sharedBiometricEnabled = status.enabled;
-        if (status.enabled) {
+        authRequiredRef.current = required;
+        if (required) {
           sharedUnlocked = false;
           setLocked(true);
           await unlock();
+        } else {
+          sharedUnlocked = true;
+          setLocked(false);
         }
       })
       .catch((cause: unknown) =>
-        onError(cause instanceof Error ? cause.message : 'Biometric status unavailable'),
+        onError(cause instanceof Error ? cause.message : 'Authentication check unavailable'),
       );
+
     return () => {
       active = false;
     };
   }, [unlock, onError]);
 
   useEffect(() => {
-    if (!biometricEnabled) return;
     let wasBackgrounded = false;
-    const subscription = AppState.addEventListener('change', (state) => {
+    const subscription = AppState.addEventListener('change', async (state) => {
       if (state !== 'active') {
-        wasBackgrounded = true;
+        if (!isAuthenticating && authRequiredRef.current) {
+          wasBackgrounded = true;
+          sharedUnlocked = false;
+          setLocked(true);
+        }
       } else if (wasBackgrounded) {
         wasBackgrounded = false;
-        sharedUnlocked = false;
-        setLocked(true);
-        void unlock();
+        if (!isAuthenticating) {
+          const required = await isDeviceAuthenticationRequired();
+          authRequiredRef.current = required;
+          if (required) {
+            sharedUnlocked = false;
+            setLocked(true);
+            void unlock();
+          } else {
+            sharedUnlocked = true;
+            setLocked(false);
+          }
+        }
       }
     });
     return () => subscription.remove();
-  }, [biometricEnabled, unlock]);
+  }, [unlock]);
 
   return {
     locked,
     setLocked,
-    biometricEnabled,
-    setBiometricEnabled,
     unlock,
   };
 }

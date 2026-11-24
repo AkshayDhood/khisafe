@@ -78,13 +78,13 @@ export async function createRecurring(
       timestamp,
     ],
   );
-  await notifyDataChanged();
+  await notifyDataChanged('recurring');
   return item;
 }
 
 export async function deleteRecurring(db: DbClient, id: string): Promise<void> {
   await db.run('DELETE FROM recurring_transactions WHERE id = ?', [id]);
-  await notifyDataChanged();
+  await notifyDataChanged('recurring');
 }
 
 function advanceDueDate(current: string, frequency: RecurringFrequency): string {
@@ -133,5 +133,6 @@ export async function recordRecurringOccurrence(
     );
   });
   refreshWidgetAfterCommit();
-  await notifyDataChanged();
+  await notifyDataChanged('recurring');
+  await notifyDataChanged('transactions');
 }

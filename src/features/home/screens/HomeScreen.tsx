@@ -1,7 +1,7 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import type { ReactNode } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
-import { budgetProgress, categoryExpenseTotals } from '../services/accounting';
+import { budgetProgressFromSpent, categoryExpenseTotals } from '../services/accounting';
 import {
   monthlyBudgetPreview,
   shouldShowOverallBudget,
@@ -60,6 +60,9 @@ type Props = {
   onOpenSmsReview: () => void;
   onManageRecurring: () => void;
   renderTransactionList: (items: LedgerTransaction[], compact?: boolean) => ReactNode;
+  categoryTotals?: Map<string, number>;
+  recentTransactions?: LedgerTransaction[];
+  pendingSmsCount?: number;
 };
 
 function HomeHeader({
@@ -184,8 +187,12 @@ export default function HomeScreen({
   onOpenSmsReview,
   onManageRecurring,
   renderTransactionList,
+  categoryTotals: categoryTotalsProp,
+  recentTransactions,
+  pendingSmsCount: pendingSmsCountProp,
 }: Props) {
-  const categoryTotals = categoryExpenseTotals(snapshot.transactions, monthRange);
+  const categoryTotals =
+    categoryTotalsProp ?? categoryExpenseTotals(snapshot.transactions, monthRange);
   const topCategories = [...categoryTotals.entries()]
     .filter(([, amount]) => amount > 0)
     .sort((left, right) => right[1] - left[1]);
@@ -196,7 +203,8 @@ export default function HomeScreen({
     showAllBudgets,
   );
   const recurringPreview = getHomeRecurringReminderPreview(snapshot.recurring);
-  const pendingSmsCount = pendingSmsReviewCount(snapshot.pendingSmsTransactions);
+  const pendingSmsCount =
+    pendingSmsCountProp ?? pendingSmsReviewCount(snapshot.pendingSmsTransactions);
   return (
     <View style={styles.flex}>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
@@ -347,7 +355,8 @@ export default function HomeScreen({
           )}
           {budgetPreview.visibleBudgets.length > 0
             ? budgetPreview.visibleBudgets.map((budget) => {
-                const progress = budgetProgress(budget, snapshot.transactions);
+                const spentPaise = categoryTotals.get(budget.categoryId) ?? 0;
+                const progress = budgetProgressFromSpent(budget, spentPaise);
                 const category = categoryMap.get(budget.categoryId);
                 const ratio = Math.min(1, Math.max(0, progress.percentUsed / 100));
                 return (
@@ -454,7 +463,7 @@ export default function HomeScreen({
             onAction={() => onOpenTransactions()}
             styles={styles}
           />
-          {renderTransactionList(snapshot.transactions.slice(0, 6), true)}
+          {renderTransactionList(recentTransactions ?? snapshot.transactions.slice(0, 6), true)}
         </Card>
       </ScrollView>
     </View>

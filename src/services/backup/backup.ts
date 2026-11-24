@@ -15,6 +15,7 @@ import { getAllSettingsMap } from '../../core/database/repositories/settings';
 import { nowIso } from '../../shared/utils/dates';
 import { ValidationError } from '../../shared/utils/validation';
 import { clearDeferredSmsQueue } from '../../core/database/connection/databaseReadiness';
+import { refreshWidgetAfterCommit } from '../../core/database/repositories/transactions';
 
 export const BACKUP_FORMAT = 'khisafe-backup';
 export const LEGACY_BACKUP_FORMAT = 'khisafe-backup';
@@ -495,5 +496,6 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
   await db.withExclusiveTransaction((transactionDb) =>
     transactionDb.run("DELETE FROM pending_sms_transactions WHERE status = 'pending'"),
   );
+  refreshWidgetAfterCommit();
   await notifyDataChanged();
 }

@@ -1,60 +1,70 @@
 import * as LocalAuthentication from 'expo-local-authentication';
-import * as SecureStore from 'expo-secure-store';
-import { setSetting } from '../database/repositories/settings';
-import { getDatabase } from '../database/connection/expoClient';
+import Constants from 'expo-constants';
+import { NativeModules, Platform } from 'react-native';
 
-const LOCK_KEY = 'biometric_lock_enabled';
+const { KhisafeAuthModule } = NativeModules;
 
-export type BiometricStatus = {
-  hardwareAvailable: boolean;
-  enrolled: boolean;
-  enabled: boolean;
-};
-
-export async function getBiometricStatus(): Promise<BiometricStatus> {
-  const hardwareAvailable = await LocalAuthentication.hasHardwareAsync();
-  const enrolled = hardwareAvailable ? await LocalAuthentication.isEnrolledAsync() : false;
-  const stored = await SecureStore.getItemAsync(LOCK_KEY);
-  const enabled = stored === '1' && hardwareAvailable && enrolled;
-  return { hardwareAvailable, enrolled, enabled };
-}
-
-export async function setBiometricLockEnabled(enabled: boolean): Promise<void> {
-  if (enabled) {
-    const status = await getBiometricStatus();
-    if (!status.hardwareAvailable || !status.enrolled) {
-      throw new Error('Biometric authentication is not available on this device');
-    }
-    const result = await LocalAuthentication.authenticateAsync({
-      promptMessage: 'Enable app lock',
-      cancelLabel: 'Cancel',
-      disableDeviceFallback: false,
-    });
-    if (!result.success) {
-      throw new Error('Authentication was cancelled');
-    }
-    await SecureStore.setItemAsync(LOCK_KEY, '1');
-    await syncNativeBiometricLockSetting(true);
-    return;
+export function getAppEnv(): string {
+  const extraEnv = Constants.expoConfig?.extra?.appEnv;
+  if (typeof extraEnv === 'string' && extraEnv.trim()) {
+    return extraEnv.trim().toLowerCase();
   }
-  await SecureStore.setItemAsync(LOCK_KEY, '0');
-  await syncNativeBiometricLockSetting(false);
+  const manifest = Constants.manifest as Record<string, any> | undefined;
+  const manifestEnv = manifest?.extra?.appEnv;
+  if (typeof manifestEnv === 'string' && manifestEnv.trim()) {
+    return manifestEnv.trim().toLowerCase();
+  }
+  return 'production';
 }
 
-async function syncNativeBiometricLockSetting(enabled: boolean): Promise<void> {
-  const db = await getDatabase();
-  await setSetting(db, 'biometric_lock_enabled', enabled ? '1' : '0');
+export function isDevelopmentEnv(): boolean {
+  return getAppEnv() === 'development';
 }
 
+/**
+ * Checks whether device authentication is required.
+ * - In development: authentication is disabled.
+ * - In staging / production: enabled if device has a secure screen lock.
+ * - If device has no secure lock: disabled in every environment.
+ */
+export async function isDeviceAuthenticationRequired(): Promise<boolean> {
+  if (Platform.OS === 'android' && KhisafeAuthModule?.isAuthenticationRequired) {
+    try {
+      const required = await KhisafeAuthModule.isAuthenticationRequired();
+      return Boolean(required);
+    } catch {
+      // Fallback below
+    }
+  }
+
+  if (isDevelopmentEnv()) {
+    return false;
+  }
+
+  try {
+    const level = await LocalAuthentication.getEnrolledLevelAsync();
+    return level !== LocalAuthentication.SecurityLevel.NONE;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Shared authentication implementation for both normal app launch and widget quick add.
+ * Uses Android's native BiometricPrompt with BIOMETRIC_STRONG | DEVICE_CREDENTIAL
+ * and fallback to device PIN, pattern, or password.
+ */
 export async function authenticateUnlock(): Promise<boolean> {
-  const status = await getBiometricStatus();
-  if (!status.enabled) {
+  const required = await isDeviceAuthenticationRequired();
+  if (!required) {
     return true;
   }
+
   const result = await LocalAuthentication.authenticateAsync({
     promptMessage: 'Unlock Khisafe',
     cancelLabel: 'Cancel',
     disableDeviceFallback: false,
   });
-  return result.success;
+
+  return result.success === true;
 }

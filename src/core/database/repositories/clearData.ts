@@ -2,6 +2,7 @@ import type { DbClient } from '../connection/adapter';
 import { notifyDataChanged } from '../initialization/notify';
 import { seedIfEmpty } from '../initialization/seed';
 import { clearDeferredSmsQueue } from '../connection/databaseReadiness';
+import { refreshWidgetAfterCommit } from './transactions';
 
 export async function clearFinancialData(db: DbClient): Promise<void> {
   await db.withExclusiveTransaction(async (transactionDb) => {
@@ -29,5 +30,6 @@ export async function clearFinancialData(db: DbClient): Promise<void> {
     await seedIfEmpty(transactionDb);
   });
   await clearDeferredSmsQueue();
+  refreshWidgetAfterCommit();
   await notifyDataChanged();
 }

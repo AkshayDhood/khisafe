@@ -12,6 +12,7 @@ import {
 import { createId } from '../../../shared/utils/ids';
 import type {
   LedgerTransaction,
+  LoanDirection,
   PaymentMethod,
   TransactionType,
 } from '../../../shared/types/domain';
@@ -38,13 +39,16 @@ export type TransactionFilters = {
   startDate?: string;
   endDate?: string;
   sort?: 'newest' | 'oldest';
+  limit?: number;
+  offset?: number;
+  creditCardAccountIds?: string[];
+  kind?: 'all' | 'expense' | 'income' | 'loans' | 'credit_card_dues';
 };
 
-export async function listTransactions(
-  db: DbClient,
-  filters: TransactionFilters = {},
-): Promise<LedgerTransaction[]> {
-  const today = toLocalDateString();
+function buildTransactionWhere(
+  filters: TransactionFilters,
+  today = toLocalDateString(),
+): { where: string; params: (string | number | null)[] } {
   if (filters.startDate && isFutureLocalDate(filters.startDate, today)) {
     throw new ValidationError('Date filters cannot be in the future');
   }
@@ -54,10 +58,30 @@ export async function listTransactions(
   const clauses: string[] = [];
   const params: (string | number | null)[] = [];
 
-  if (filters.types?.length) {
+  if (filters.kind === 'expense') {
+    clauses.push("type IN ('expense', 'refund')");
+  } else if (filters.kind === 'income') {
+    clauses.push("type = 'income'");
+  } else if (filters.kind === 'loans') {
+    clauses.push("type IN ('loan_given', 'loan_received', 'loan_repayment')");
+  } else if (filters.kind === 'credit_card_dues') {
+    const cardIds = filters.creditCardAccountIds ?? [];
+    if (cardIds.length > 0) {
+      const placeholders = cardIds.map(() => '?').join(', ');
+      clauses.push(`(
+        (type IN ('expense', 'refund') AND account_id IN (${placeholders})) OR
+        (type = 'credit_card_payment' AND counterparty_account_id IN (${placeholders})) OR
+        (type = 'transfer' AND (account_id IN (${placeholders}) OR counterparty_account_id IN (${placeholders})))
+      )`);
+      params.push(...cardIds, ...cardIds, ...cardIds, ...cardIds);
+    } else {
+      clauses.push('1 = 0');
+    }
+  } else if (filters.types?.length) {
     clauses.push(`type IN (${filters.types.map(() => '?').join(', ')})`);
     params.push(...filters.types);
   }
+
   if (filters.categoryId) {
     clauses.push('category_id = ?');
     params.push(filters.categoryId);
@@ -95,21 +119,118 @@ export async function listTransactions(
     clauses.push(`(
       LOWER(COALESCE(note, '')) LIKE ? OR
       LOWER(COALESCE(merchant, '')) LIKE ? OR
-      category_id IN (SELECT id FROM categories WHERE LOWER(name) LIKE ?)
+      category_id IN (SELECT id FROM categories WHERE LOWER(name) LIKE ?) OR
+      account_id IN (SELECT id FROM accounts WHERE LOWER(name) LIKE ?) OR
+      counterparty_account_id IN (SELECT id FROM accounts WHERE LOWER(name) LIKE ?)
     )`);
-    params.push(term, term, term);
+    params.push(term, term, term, term, term);
   }
 
   const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+  return { where, params };
+}
+
+export async function listTransactions(
+  db: DbClient,
+  filters: TransactionFilters = {},
+): Promise<LedgerTransaction[]> {
+  const { where, params } = buildTransactionWhere(filters);
   const order =
     filters.sort === 'oldest'
       ? "COALESCE(transaction_datetime, local_date || 'T00:00:00') ASC, created_at ASC"
       : "COALESCE(transaction_datetime, local_date || 'T00:00:00') DESC, created_at DESC";
-  const rows = await db.all<TransactionRow>(
-    `SELECT * FROM transactions ${where} ORDER BY ${order}`,
-    params,
-  );
+
+  let sql = `SELECT * FROM transactions ${where} ORDER BY ${order}`;
+  const queryParams = [...params];
+  if (filters.limit != null && filters.limit > 0) {
+    sql += ' LIMIT ?';
+    queryParams.push(filters.limit);
+    if (filters.offset != null && filters.offset > 0) {
+      sql += ' OFFSET ?';
+      queryParams.push(filters.offset);
+    }
+  }
+
+  const rows = await db.all<TransactionRow>(sql, queryParams);
   return rows.map(mapTransaction);
+}
+
+export type IncomeExpenseSummary = {
+  incomePaise: number;
+  expensePaise: number;
+  netPaise: number;
+};
+
+export async function getIncomeExpenseTotals(
+  db: DbClient,
+  startDate: string,
+  endDate: string,
+): Promise<IncomeExpenseSummary> {
+  const row = await db.get<{ income_paise: number; expense_paise: number }>(
+    `SELECT
+       COALESCE(SUM(CASE WHEN type = 'income' THEN amount_paise ELSE 0 END), 0) AS income_paise,
+       COALESCE(SUM(CASE WHEN type = 'expense' THEN amount_paise WHEN type = 'refund' THEN -amount_paise ELSE 0 END), 0) AS expense_paise
+     FROM transactions
+     WHERE local_date >= ? AND local_date <= ?`,
+    [startDate, endDate],
+  );
+  const incomePaise = row?.income_paise ?? 0;
+  const expensePaise = row?.expense_paise ?? 0;
+  return {
+    incomePaise,
+    expensePaise,
+    netPaise: incomePaise - expensePaise,
+  };
+}
+
+export async function getCategoryExpenseTotals(
+  db: DbClient,
+  startDate: string,
+  endDate: string,
+): Promise<Map<string, number>> {
+  const rows = await db.all<{ category_id: string; total_paise: number }>(
+    `SELECT
+       category_id,
+       COALESCE(SUM(CASE WHEN type = 'expense' THEN amount_paise WHEN type = 'refund' THEN -amount_paise ELSE 0 END), 0) AS total_paise
+     FROM transactions
+     WHERE category_id IS NOT NULL AND local_date >= ? AND local_date <= ?
+     GROUP BY category_id
+     HAVING total_paise != 0
+     ORDER BY total_paise DESC`,
+    [startDate, endDate],
+  );
+  const map = new Map<string, number>();
+  for (const row of rows) {
+    if (row.category_id) {
+      map.set(row.category_id, row.total_paise);
+    }
+  }
+  return map;
+}
+
+export async function getPaymentMethodBreakdown(
+  db: DbClient,
+  startDate: string,
+  endDate: string,
+): Promise<Map<string, number>> {
+  const rows = await db.all<{ payment_method: string; total_paise: number }>(
+    `SELECT
+       payment_method,
+       COALESCE(SUM(CASE WHEN type = 'expense' THEN amount_paise WHEN type = 'refund' THEN -amount_paise ELSE 0 END), 0) AS total_paise
+     FROM transactions
+     WHERE payment_method IS NOT NULL AND local_date >= ? AND local_date <= ?
+     GROUP BY payment_method
+     HAVING total_paise != 0
+     ORDER BY total_paise DESC`,
+    [startDate, endDate],
+  );
+  const map = new Map<string, number>();
+  for (const row of rows) {
+    if (row.payment_method) {
+      map.set(row.payment_method, row.total_paise);
+    }
+  }
+  return map;
 }
 
 export async function getTransaction(
@@ -139,6 +260,88 @@ export function refreshWidgetAfterCommit(): void {
   NativeModules?.WidgetModule?.refreshWidget();
 }
 
+export async function listRefundableExpenses(
+  db: DbClient,
+  limit = 200,
+): Promise<LedgerTransaction[]> {
+  const sql = `
+    SELECT e.*
+    FROM transactions e
+    LEFT JOIN (
+      SELECT linked_transaction_id, SUM(amount_paise) AS refunded_paise
+      FROM transactions
+      WHERE type = 'refund' AND linked_transaction_id IS NOT NULL
+      GROUP BY linked_transaction_id
+    ) r ON e.id = r.linked_transaction_id
+    WHERE e.type = 'expense'
+      AND (e.amount_paise - COALESCE(r.refunded_paise, 0)) > 0
+    ORDER BY COALESCE(e.transaction_datetime, e.local_date || 'T00:00:00') DESC, e.created_at DESC
+    LIMIT ?
+  `;
+  const rows = await db.all<TransactionRow>(sql, [limit]);
+  return rows.map(mapTransaction);
+}
+
+export async function findMatchingRefundExpense(
+  db: DbClient,
+  amountPaise: number,
+  localDate: string,
+): Promise<LedgerTransaction | null> {
+  const sql = `
+    SELECT e.*
+    FROM transactions e
+    LEFT JOIN (
+      SELECT linked_transaction_id, SUM(amount_paise) AS refunded_paise
+      FROM transactions
+      WHERE type = 'refund' AND linked_transaction_id IS NOT NULL
+      GROUP BY linked_transaction_id
+    ) r ON e.id = r.linked_transaction_id
+    WHERE e.type = 'expense'
+      AND e.amount_paise = ?
+      AND e.local_date = ?
+      AND (e.amount_paise - COALESCE(r.refunded_paise, 0)) >= ?
+    ORDER BY COALESCE(e.transaction_datetime, e.local_date || 'T00:00:00') DESC
+    LIMIT 2
+  `;
+  const rows = await db.all<TransactionRow>(sql, [amountPaise, localDate, amountPaise]);
+  return rows.length === 1 && rows[0] ? mapTransaction(rows[0]) : null;
+}
+
+export async function hasDuplicateTransaction(
+  db: DbClient,
+  tx: {
+    amountPaise: number;
+    type: TransactionType;
+    localDate: string;
+    localTime?: string | null;
+    accountId?: string | null;
+  },
+): Promise<boolean> {
+  const conditions = ['amount_paise = ?', 'type = ?', 'local_date = ?'];
+  const params: (string | number)[] = [tx.amountPaise, tx.type, tx.localDate];
+
+  if (tx.localTime) {
+    conditions.push('local_time = ?');
+    params.push(tx.localTime);
+  }
+
+  if (tx.accountId) {
+    conditions.push('account_id = ?');
+    params.push(tx.accountId);
+  }
+
+  const sql = `SELECT 1 FROM transactions WHERE ${conditions.join(' AND ')} LIMIT 1`;
+  const row = await db.get<{ 1: number }>(sql, params);
+  return Boolean(row);
+}
+
+export async function getLoanDirections(db: DbClient): Promise<Map<string, LoanDirection>> {
+  const rows = await db.all<{ id: string; direction: LoanDirection }>(
+    'SELECT id, direction FROM loans',
+  );
+  return new Map(rows.map((r) => [r.id, r.direction]));
+}
+
 export async function createTransaction(
   db: DbClient,
   input: UpsertTransactionInput,
@@ -147,7 +350,7 @@ export async function createTransaction(
     db.withExclusiveTransaction((transactionDb) => insertTransaction(transactionDb, input)),
   );
   refreshWidgetAfterCommit();
-  await notifyDataChanged();
+  await notifyDataChanged('transactions');
   return created;
 }
 
@@ -324,7 +527,7 @@ export async function updateTransaction(
 
   refreshWidgetAfterCommit();
 
-  await notifyDataChanged();
+  await notifyDataChanged('transactions');
 }
 
 async function validateCategory(
@@ -388,5 +591,5 @@ export async function deleteTransaction(db: DbClient, id: string): Promise<void>
 
   refreshWidgetAfterCommit();
 
-  await notifyDataChanged();
+  await notifyDataChanged('transactions');
 }

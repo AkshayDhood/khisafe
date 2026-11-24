@@ -1,49 +1,100 @@
-import { useEffect } from 'react';
-
+import { useEffect, useRef } from 'react';
 import { getDatabase as openDatabase } from '../core/database/connection/expoClient';
+import { onDataChanged } from '../core/database/initialization/notify';
 import { syncNotifications } from '../core/notifications/notifications';
+import {
+  getAppSettings,
+  listCategories,
+  listLoans,
+  listMutualFundPendingEntries,
+  listMutualFunds,
+  listMutualFundSchedules,
+  listRecurring,
+  listRecurringDepositPending,
+  listRecurringDeposits,
+  listRepayments,
+} from '../core/database/repositories';
 import { buildRecurringDepositReminders } from '../features/investments/services/recurringDeposits';
 import { buildMutualFundReminders } from '../features/investments/services/mutualFunds';
 import { toLocalDateString } from '../shared/utils/dates';
-import type { KhisafeSnapshot } from '../shared/types/appTypes';
 
 export function useApplicationNotifications(
-  snapshot: KhisafeSnapshot | null,
+  active: boolean,
   setError: (message: string | null) => void,
 ) {
+  const syncingRef = useRef(false);
+
   useEffect(() => {
-    if (!snapshot?.investments) return;
-    const { investments } = snapshot;
-    const categoryNames = new Map(
-      snapshot.categories.map((category) => [category.id, category.name]),
-    );
-    void openDatabase()
-      .then((db) =>
-        syncNotifications(
+    if (!active) return;
+
+    const performSync = async () => {
+      if (syncingRef.current) return;
+      syncingRef.current = true;
+      try {
+        const db = await openDatabase();
+        const settings = await getAppSettings(db);
+        if (!settings.notificationsEnabled) return;
+
+        const [
+          categories,
+          loans,
+          repayments,
+          recurring,
+          recurringDeposits,
+          rdPending,
+          mutualFunds,
+          mfSchedules,
+          mfPending,
+        ] = await Promise.all([
+          listCategories(db),
+          listLoans(db),
+          listRepayments(db),
+          listRecurring(db),
+          listRecurringDeposits(db),
+          listRecurringDepositPending(db),
+          listMutualFunds(db),
+          listMutualFundSchedules(db),
+          listMutualFundPendingEntries(db),
+        ]);
+
+        const categoryNames = new Map(categories.map((c) => [c.id, c.name]));
+        const today = toLocalDateString();
+
+        await syncNotifications(
           db,
-          snapshot.loans,
-          snapshot.repayments,
-          snapshot.recurring,
+          loans,
+          repayments,
+          recurring,
           categoryNames,
-          snapshot.notificationsEnabled,
-          snapshot.notificationTime,
+          settings.notificationsEnabled,
+          settings.notificationTime,
           buildRecurringDepositReminders({
-            deposits: investments.recurringDeposits,
-            pending: investments.rdPending,
-            today: toLocalDateString(),
-            globalEnabled: snapshot.notificationsEnabled,
+            deposits: recurringDeposits,
+            pending: rdPending,
+            today,
+            globalEnabled: settings.notificationsEnabled,
           }),
           buildMutualFundReminders({
-            funds: investments.mutualFunds,
-            schedules: investments.mfSchedules,
-            pending: investments.mfPending,
-            today: toLocalDateString(),
-            globalEnabled: snapshot.notificationsEnabled,
+            funds: mutualFunds,
+            schedules: mfSchedules,
+            pending: mfPending,
+            today,
+            globalEnabled: settings.notificationsEnabled,
           }),
-        ),
-      )
-      .catch((cause: unknown) =>
-        setError(cause instanceof Error ? cause.message : 'Could not schedule reminders'),
-      );
-  }, [snapshot, setError]);
+        );
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : 'Could not schedule reminders');
+      } finally {
+        syncingRef.current = false;
+      }
+    };
+
+    void performSync();
+
+    const unsubscribe = onDataChanged(() => {
+      void performSync();
+    }, ['loans', 'recurring', 'investments', 'settings', 'all']);
+
+    return unsubscribe;
+  }, [active, setError]);
 }

@@ -4,7 +4,6 @@ import {
   setSmsAutoAddTransactionsEnabled,
 } from '../../../core/database/repositories';
 import type { DbClient } from '../../../core/database/connection/adapter';
-import { setBiometricLockEnabled } from '../../../core/security/biometric';
 import { exportTransactionsCsv } from '../../../services/export/csv';
 import Button from '../../../shared/components/Button/Button';
 import Card from '../../../shared/components/Card/Card';
@@ -25,8 +24,6 @@ type Props = {
   colors: Palette;
   styles: ReturnType<typeof makeStyles>;
   accountBalances: { account: Account; balance: number }[];
-  biometricEnabled: boolean;
-  setBiometricEnabled: (enabled: boolean) => void;
   smsPermissionGranted: boolean;
   dbAction: (action: (db: DbClient) => Promise<void>) => Promise<boolean>;
   toggleSmsDetection: (enabled: boolean) => void;
@@ -56,8 +53,6 @@ export default function SettingsScreen({
   colors,
   styles,
   accountBalances,
-  biometricEnabled,
-  setBiometricEnabled,
   smsPermissionGranted,
   dbAction,
   toggleSmsDetection,
@@ -79,17 +74,6 @@ export default function SettingsScreen({
   onOpenRecurringReminders,
   onOpenTransactions,
 }: Props) {
-  const changeBiometricLock = (enabled: boolean) => {
-    void setBiometricLockEnabled(enabled)
-      .then(() => setBiometricEnabled(enabled))
-      .catch((cause: unknown) =>
-        Alert.alert(
-          'Biometric lock',
-          cause instanceof Error ? cause.message : 'Could not update lock',
-        ),
-      );
-  };
-
   return (
     <ScrollView contentContainerStyle={styles.content}>
       <View style={styles.header}>
@@ -121,21 +105,6 @@ export default function SettingsScreen({
           onSelect={(value) => onThemeChange(value as ThemeMode)}
           styles={styles}
         />
-        <SettingRow
-          label="Biometric app lock"
-          detail={
-            biometricEnabled
-              ? 'Require authentication to open the app'
-              : 'Secure the app with your device biometrics'
-          }
-          styles={styles}
-        >
-          <Switch
-            value={biometricEnabled}
-            onValueChange={changeBiometricLock}
-            trackColor={{ true: colors.accent }}
-          />
-        </SettingRow>
       </Card>
 
       <Card styles={styles}>

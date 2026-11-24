@@ -11,24 +11,7 @@ import {
   listAccounts,
   listBudgets,
   listCategories,
-  generateDueRecurringDepositPending,
-  generateDueMutualFundPending,
-  listFixedDeposits,
-  listInvestmentActivities,
-  listInvestmentModules,
-  listMutualFunds,
-  listMutualFundTransactions,
-  listMutualFundSchedules,
-  listMutualFundPendingEntries,
-  listMutualFundValuations,
-  listRecurringDepositPending,
-  listRecurringDeposits,
-  listRecurringDepositTransactions,
-  listLoans,
-  listPendingSmsTransactions,
   listRecurring,
-  listRepayments,
-  listTransactions,
 } from '../../../core/database/repositories';
 import { toLocalDateString, yearMonthOf } from '../../../shared/utils/dates';
 import { shouldShowLoadingFeedback } from '../../../shared/utils/loadingState';
@@ -46,13 +29,14 @@ export function useKhisafeSnapshot() {
   const [snapshotComplete, setSnapshotComplete] = useState(false);
   const [investmentError, setInvestmentError] = useState<string | null>(null);
   const refreshVersion = useRef(0);
+  const isLockedRef = useRef(false);
   const refreshCoordinator = useRef<ReturnType<typeof createPendingSmsRefreshCoordinator> | null>(
     null,
   );
 
   const refresh = useCallback(async () => {
-    const version = refreshVersion.current;
-    setSnapshotComplete(false);
+    if (isLockedRef.current) return;
+    const version = ++refreshVersion.current;
     setInvestmentError(null);
     try {
       const db = await openDatabase();
@@ -60,38 +44,31 @@ export function useKhisafeSnapshot() {
       const [
         accounts,
         categories,
-        transactions,
-        loans,
-        repayments,
         budgets,
         overallMonthlyBudgetPaise,
         recurring,
         settings,
-        pendingSmsTransactions,
         permissionGranted,
       ] = await Promise.all([
         listAccounts(db),
         listCategories(db),
-        listTransactions(db),
-        listLoans(db),
-        listRepayments(db),
         listBudgets(db),
         getOverallMonthlyBudget(db, currentMonth),
         listRecurring(db),
         getAppSettings(db),
-        listPendingSmsTransactions(db),
         Platform.OS === 'android'
           ? PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECEIVE_SMS)
           : Promise.resolve(false),
       ]);
-      if (version !== refreshVersion.current) return;
+      if (version !== refreshVersion.current || isLockedRef.current) return;
       setSmsPermissionGranted(permissionGranted);
-      const homeSnapshot = {
+
+      const baseSnapshot: KhisafeSnapshot = {
         accounts,
         categories,
-        transactions,
-        loans,
-        repayments,
+        transactions: [],
+        loans: [],
+        repayments: [],
         budgets,
         overallMonthlyBudgetPaise,
         recurring,
@@ -106,81 +83,26 @@ export function useKhisafeSnapshot() {
         smsLastFailureReason: settings.smsLastFailureReason ?? null,
         notificationsEnabled: settings.notificationsEnabled,
         notificationTime: settings.notificationTime,
-        pendingSmsTransactions,
+        pendingSmsTransactions: [],
+        investments: null,
       };
-      setSnapshot((previous) =>
-        version === refreshVersion.current
-          ? { ...homeSnapshot, investments: previous?.investments ?? null }
-          : previous,
-      );
-      setError(null);
-      setBusy((previous) => (version === refreshVersion.current ? false : previous));
 
-      await generateDueRecurringDepositPending(db, toLocalDateString());
-      await generateDueMutualFundPending(db, toLocalDateString());
-      if (version !== refreshVersion.current) return;
-      const [
-        fixedDeposits,
-        recurringDeposits,
-        rdTransactions,
-        rdPending,
-        mutualFunds,
-        mfTransactions,
-        mfSchedules,
-        mfPending,
-        mfValuations,
-        investmentModules,
-        investmentActivities,
-      ] = await Promise.all([
-        listFixedDeposits(db),
-        listRecurringDeposits(db),
-        listRecurringDepositTransactions(db),
-        listRecurringDepositPending(db),
-        listMutualFunds(db),
-        listMutualFundTransactions(db),
-        listMutualFundSchedules(db),
-        listMutualFundPendingEntries(db),
-        listMutualFundValuations(db),
-        listInvestmentModules(db),
-        listInvestmentActivities(db),
-      ]);
-      if (version !== refreshVersion.current) return;
-      setSnapshot((previous) =>
-        previous && version === refreshVersion.current
-          ? {
-              ...previous,
-              investments: {
-                fixedDeposits,
-                recurringDeposits,
-                rdTransactions,
-                rdPending,
-                mutualFunds,
-                mfTransactions,
-                mfSchedules,
-                mfPending,
-                mfValuations,
-                investmentModules,
-                investmentActivities,
-              },
-            }
-          : previous,
-      );
-      setSnapshotComplete(version === refreshVersion.current);
+      setSnapshot(baseSnapshot);
+      setError(null);
+      setSnapshotComplete(true);
+      setBusy(false);
     } catch (cause) {
       if (version === refreshVersion.current) {
         const message = cause instanceof Error ? cause.message : 'Could not load your expense data';
         setError(message);
-        setInvestmentError(message);
+        setBusy(false);
       }
-    } finally {
-      setBusy((previous) => (version === refreshVersion.current ? false : previous));
     }
   }, []);
 
   const requestRefresh = useCallback(() => {
-    refreshVersion.current += 1;
-    return refreshCoordinator.current?.request() ?? Promise.resolve();
-  }, []);
+    return refreshCoordinator.current?.request() ?? refresh();
+  }, [refresh]);
 
   useEffect(() => {
     const coordinator = createPendingSmsRefreshCoordinator(refresh);
@@ -194,8 +116,10 @@ export function useKhisafeSnapshot() {
   useEffect(() => {
     if (!refreshCoordinator.current) return;
 
-    void Promise.resolve().then(() => requestRefresh());
-    const unsubscribe = subscribeToData(() => requestRefresh());
+    void requestRefresh();
+    const unsubscribe = subscribeToData(() => {
+      void requestRefresh();
+    }, ['accounts', 'categories', 'budgets', 'recurring', 'settings', 'all']);
     return unsubscribe;
   }, [requestRefresh]);
 
@@ -205,15 +129,13 @@ export function useKhisafeSnapshot() {
         void requestDeferredSmsReplay().catch(() => {
           console.error('[khisafe-sms] deferred replay request failed');
         });
-        void requestRefresh();
       }
     });
     return () => subscription.remove();
-  }, [requestRefresh]);
+  }, []);
 
   useEffect(() => {
     const subscription = subscribeToPendingSmsChanges(async () => {
-      refreshVersion.current += 1;
       await resetDatabaseConnection();
       void requestRefresh();
     });
@@ -234,6 +156,34 @@ export function useKhisafeSnapshot() {
     return () => clearTimeout(timer);
   }, [busy]);
 
+  const clearSensitiveData = useCallback(() => {
+    ++refreshVersion.current;
+    setSnapshot((prev) =>
+      prev
+        ? {
+            ...prev,
+            accounts: [],
+            categories: [],
+            budgets: [],
+            recurring: [],
+          }
+        : null,
+    );
+  }, []);
+
+  const setLocked = useCallback(
+    (locked: boolean) => {
+      if (isLockedRef.current === locked) return;
+      isLockedRef.current = locked;
+      if (locked) {
+        clearSensitiveData();
+      } else {
+        void requestRefresh();
+      }
+    },
+    [clearSensitiveData, requestRefresh],
+  );
+
   return {
     snapshot,
     busy,
@@ -245,5 +195,7 @@ export function useKhisafeSnapshot() {
     snapshotComplete,
     investmentError,
     refresh: requestRefresh,
+    clearSensitiveData,
+    setLocked,
   };
 }

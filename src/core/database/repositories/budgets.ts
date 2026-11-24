@@ -41,7 +41,7 @@ export async function upsertOverallMonthlyBudget(
      ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
     [`overall_monthly_budget_${input.yearMonth}`, String(input.amountPaise)],
   );
-  await notifyDataChanged();
+  await notifyDataChanged('budgets');
 }
 
 export async function saveMonthlyBudget(
@@ -99,7 +99,7 @@ export async function saveMonthlyBudget(
       );
     }
   });
-  await notifyDataChanged();
+  await notifyDataChanged('budgets');
 }
 
 export async function upsertBudget(
@@ -119,7 +119,7 @@ export async function upsertBudget(
       timestamp,
       existing.id,
     ]);
-    await notifyDataChanged();
+    await notifyDataChanged('budgets');
     return mapBudget({ ...existing, amount_paise: input.amountPaise, updated_at: timestamp });
   }
   const budget: MonthlyBudget = {
@@ -135,6 +135,6 @@ export async function upsertBudget(
      VALUES (?, ?, ?, ?, ?, ?)`,
     [budget.id, budget.categoryId, budget.yearMonth, budget.amountPaise, timestamp, timestamp],
   );
-  await notifyDataChanged();
+  await notifyDataChanged('budgets');
   return budget;
 }

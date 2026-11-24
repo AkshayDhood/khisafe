@@ -31,7 +31,7 @@ export async function addInvestmentModule(
   module: InvestmentModuleType,
 ): Promise<void> {
   await ensureInvestmentModule(db, module);
-  await notifyDataChanged();
+  await notifyDataChanged('investments');
 }
 
 export async function logInvestmentActivity(

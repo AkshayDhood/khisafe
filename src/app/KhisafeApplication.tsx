@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect } from 'react';
 import { useBiometricLock } from '../core/security/hooks/useBiometricLock';
 import { useSharedKhisafeSnapshot } from '../providers/AppProviders';
 import { useApplicationNotifications } from '../initialization/useApplicationNotifications';
@@ -12,10 +12,15 @@ export default function KhisafeApplication({
 }) {
   const navigation = useAppNavigation();
   const snapshotState = useSharedKhisafeSnapshot();
-  const { setError, snapshotComplete, snapshot } = snapshotState;
+  const { setError, snapshotComplete, setLocked } = snapshotState;
   const reportBiometricError = useCallback((message: string) => setError(message), [setError]);
   const biometric = useBiometricLock(reportBiometricError);
-  useApplicationNotifications(snapshotComplete ? snapshot : null, setError);
+
+  useEffect(() => {
+    setLocked(biometric.locked);
+  }, [biometric.locked, setLocked]);
+
+  useApplicationNotifications(!biometric.locked && snapshotComplete, setError);
 
   return (
     <KhisafeMainContent
