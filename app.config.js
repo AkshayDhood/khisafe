@@ -11,19 +11,19 @@ const APP_ENV = process.env.APP_ENV || 'development';
 
 const APP_CONFIG = {
   development: {
-    name: 'Paisa Dev',
-    package: 'com.paisa.app.dev',
-    scheme: 'paisa-dev',
+    name: 'Khisafe Dev',
+    package: 'com.khisafe.app.dev',
+    scheme: 'khisafe-dev',
   },
   staging: {
-    name: 'Paisa Staging',
-    package: 'com.paisa.app.staging',
-    scheme: 'paisa-staging',
+    name: 'Khisafe Staging',
+    package: 'com.khisafe.app.staging',
+    scheme: 'khisafe-staging',
   },
   production: {
-    name: 'Paisa',
-    package: 'com.paisa.app',
-    scheme: 'paisa',
+    name: 'Khisafe',
+    package: 'com.khisafe.app',
+    scheme: 'khisafe',
   },
 };
 
@@ -36,7 +36,7 @@ const currentConfig = APP_CONFIG[APP_ENV];
 module.exports = {
   expo: {
     name: currentConfig.name,
-    slug: 'paisa',
+    slug: 'khisafe',
     scheme: currentConfig.scheme,
     version: '1.0.0',
     platforms: ['android'],
@@ -76,11 +76,11 @@ module.exports = {
           color: '#064E3B',
         },
       ],
-      './plugins/android/withPaisaNative',
-      './plugins/android/withPaisaWidgets',
-      './plugins/android/withPaisaSqlCipher',
-      './plugins/android/withPaisaSecurity',
-      './plugins/android/withPaisaSigning',
+      './plugins/android/withKhisafeNative',
+      './plugins/android/withKhisafeWidgets',
+      './plugins/android/withKhisafeSqlCipher',
+      './plugins/android/withKhisafeSecurity',
+      './plugins/android/withKhisafeSigning',
     ],
 
     extra: {

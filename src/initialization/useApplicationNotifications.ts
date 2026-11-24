@@ -5,10 +5,10 @@ import { syncNotifications } from '../core/notifications/notifications';
 import { buildRecurringDepositReminders } from '../features/investments/services/recurringDeposits';
 import { buildMutualFundReminders } from '../features/investments/services/mutualFunds';
 import { toLocalDateString } from '../shared/utils/dates';
-import type { PaisaSnapshot } from '../shared/types/appTypes';
+import type { KhisafeSnapshot } from '../shared/types/appTypes';
 
 export function useApplicationNotifications(
-  snapshot: PaisaSnapshot | null,
+  snapshot: KhisafeSnapshot | null,
   setError: (message: string | null) => void,
 ) {
   useEffect(() => {

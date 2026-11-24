@@ -7,9 +7,9 @@ import com.facebook.react.uimanager.ReactShadowNode
 import com.facebook.react.uimanager.ViewManager
 import __PACKAGE__.widget.module.WidgetModule
 
-class PaisaSmsPackage : ReactPackage {
+class KhisafeSmsPackage : ReactPackage {
   override fun createNativeModules(reactContext: ReactApplicationContext): List<NativeModule> =
-          listOf(PaisaSmsModule(reactContext), WidgetModule(reactContext), PaisaExportModule(reactContext))
+          listOf(KhisafeSmsModule(reactContext), WidgetModule(reactContext), KhisafeExportModule(reactContext))
 
   override fun createViewManagers(
           reactContext: ReactApplicationContext

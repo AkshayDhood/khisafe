@@ -10,8 +10,8 @@ class BankSmsDatabasePathTest {
     val filesDirectory = File("/data/user/0/__PACKAGE__/files")
 
     assertEquals(
-            File(filesDirectory, "SQLite/paisa.db"),
-            expoSqliteDatabaseFile(filesDirectory, "paisa.db"),
+            File(filesDirectory, "SQLite/khisafe.db"),
+            expoSqliteDatabaseFile(filesDirectory, "khisafe.db"),
     )
   }
 

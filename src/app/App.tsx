@@ -1,10 +1,10 @@
 import { AppProviders } from '../providers/AppProviders';
-import PaisaApplication from './PaisaApplication';
+import KhisafeApplication from './KhisafeApplication';
 
 export default function App({ widgetAddScreen = false }: { widgetAddScreen?: boolean }) {
   return (
     <AppProviders>
-      <PaisaApplication widgetAddScreen={widgetAddScreen} />
+      <KhisafeApplication widgetAddScreen={widgetAddScreen} />
     </AppProviders>
   );
 }

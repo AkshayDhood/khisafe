@@ -1,1 +1,1 @@
-export { default } from './PaisaApplication';
+export { default } from './KhisafeApplication';

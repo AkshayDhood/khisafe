@@ -1,17 +1,17 @@
 import { createContext, useContext, type ReactNode } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { usePaisaSnapshot } from '../features/home/hooks/usePaisaSnapshot';
+import { useKhisafeSnapshot } from '../features/home/hooks/useKhisafeSnapshot';
 
-const SnapshotContext = createContext<ReturnType<typeof usePaisaSnapshot> | null>(null);
+const SnapshotContext = createContext<ReturnType<typeof useKhisafeSnapshot> | null>(null);
 
-export function PaisaSnapshotProvider({ children }: { children: ReactNode }) {
-  const snapshotState = usePaisaSnapshot();
+export function KhisafeSnapshotProvider({ children }: { children: ReactNode }) {
+  const snapshotState = useKhisafeSnapshot();
   return <SnapshotContext.Provider value={snapshotState}>{children}</SnapshotContext.Provider>;
 }
 
-export function useSharedPaisaSnapshot() {
+export function useSharedKhisafeSnapshot() {
   const snapshotState = useContext(SnapshotContext);
-  if (!snapshotState) throw new Error('PaisaSnapshotProvider is missing.');
+  if (!snapshotState) throw new Error('KhisafeSnapshotProvider is missing.');
   return snapshotState;
 }
 

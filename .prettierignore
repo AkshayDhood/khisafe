@@ -6,7 +6,7 @@ dist/
 build/
 coverage/
 apks/
-.paisa/
+.khisafe/
 *.lock
 package-lock.json
 *.p12

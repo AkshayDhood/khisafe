@@ -1,0 +1,2787 @@
+import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { File, Paths } from 'expo-file-system';
+import * as DocumentPicker from 'expo-document-picker';
+import { StatusBar } from 'expo-status-bar';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Alert,
+  FlatList,
+  PermissionsAndroid,
+  Platform,
+  Pressable,
+  ScrollView,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import {
+  addRepayment,
+  addLoanAmount,
+  createAccount,
+  createCategory,
+  createLoan,
+  createRecurring,
+  createTransaction,
+  createFixedDeposit,
+  closeFixedDepositEarly,
+  clearFinancialData,
+  deleteLoan,
+  deleteRepayment,
+  deleteRecurring,
+  deleteTransaction,
+  deleteFixedDeposit,
+  recordRecurringOccurrence,
+  setLoanSettled,
+  LoanDeletionValidationError,
+  settleLoan,
+  setNotificationsEnabled,
+  setNotificationTime,
+  setSmsDetectionEnabled,
+  setThemeMode,
+  deletePendingSmsTransaction,
+  saveMonthlyBudget,
+  confirmPendingSmsTransaction,
+  updatePendingSmsTransaction,
+  updateAccount,
+  updateCategory,
+  updateTransaction,
+  updateFixedDeposit,
+  reinvestFixedDeposit,
+  addInvestmentModule,
+  createRecurringDeposit,
+  updateRecurringDeposit,
+  deleteRecurringDeposit,
+  closeRecurringDeposit,
+  setRecurringDepositNotificationsEnabled,
+  setRecurringDepositPaused,
+  addRecurringDepositInstalment,
+  acceptRecurringDepositPending,
+  updateRecurringDepositPending,
+  skipRecurringDepositPending,
+  deleteRecurringDepositTransaction,
+  createMutualFund,
+  deleteMutualFund,
+  closeMutualFund,
+  setMutualFundSipPaused,
+  setMutualFundNotificationsEnabled,
+  addMutualFundInvestment,
+  updateMutualFundValuation,
+  deleteMutualFundTransaction,
+  updateMutualFund,
+  acceptMutualFundPending,
+  updateMutualFundPending,
+  deleteMutualFundPending,
+} from '../core/database/repositories';
+import type { DbClient } from '../core/database/connection/adapter';
+import { getDatabase as openDatabase } from '../core/database/connection/expoClient';
+import { isSqliteBusyError } from '../core/database/connection/sqliteBusy';
+import {
+  computeAccountBalance,
+  creditCardDues,
+  incomeExpenseTotals,
+  inYearMonth,
+  loanOutstanding,
+  loanTotals,
+  remainingRefundable,
+  repaymentsWithRemainingBalance,
+} from '../features/home/services/accounting';
+import {
+  endOfIsoWeek,
+  endOfMonth,
+  endOfYear,
+  formatDisplayDate,
+  parseDateInput,
+  startOfIsoWeek,
+  startOfMonth,
+  startOfYear,
+  toLocalDateString,
+  yearMonthOf,
+} from '../shared/utils/dates';
+import { formatPaise } from '../shared/utils/format';
+import {
+  getInitialTransactionFilters,
+  transactionDisplaySign,
+  type TransactionKindFilter,
+} from '../features/transactions/utils/transactionFilters';
+import { CATEGORY_COLORS, ICON_IDS } from '../shared/utils/icons';
+import { parseRupeeInput, paiseToRupeeInput } from '../shared/utils/money';
+import { monthlyBudgetFormValues } from '../features/budgets/helpers/budgetPresentation';
+import {
+  resolvePendingSmsReviewTarget,
+  shouldBlockForLoading,
+} from '../features/sms-import/utils/smsReviewNavigation';
+import SmsPageHeader from '../features/sms-import/screens/SmsPageHeader';
+import { getTransactionDefaults } from '../features/transactions/utils/transactionDefaults';
+import {
+  suggestCreditCardAccountId,
+  suggestSmsAccountId,
+} from '../features/sms-import/services/smsAccountSuggestion';
+import type {
+  Account,
+  AccountType,
+  Category,
+  CategoryKind,
+  DateRange,
+  FixedDepositInput,
+  FixedDepositForeclosureInput,
+  LedgerTransaction,
+  Loan,
+  PaymentMethod,
+  RecurringDepositInstalmentInput,
+  RecurringFrequency,
+  RecurringTransaction,
+  TransactionType,
+  ThemeMode,
+} from '../shared/types/domain';
+import type {
+  ConfirmPendingSmsInput,
+  PendingSmsTransaction,
+  SmsTransactionType,
+} from '../core/database/repositories/smsReview';
+import { createBackup, parseAndValidateBackup, restoreBackup } from '../services/backup/backup';
+import { saveExport } from '../services/export/saveExport';
+import { requestNotificationPermission } from '../core/notifications/notifications';
+import { requireNotFutureTransactionDate, ValidationError } from '../shared/utils/validation';
+import {
+  transactionFormOptionsFromFields,
+  validateLoanSettlementForm,
+  validateAdditionalLoanAmountForm,
+  validateRepaymentForm,
+  validateTransactionForm,
+} from '../features/transactions/validation/formValidation';
+import type { FormField, FormRequest } from '../shared/types/appTypes';
+import type { useKhisafeSnapshot } from '../features/home/hooks/useKhisafeSnapshot';
+import type { useBiometricLock } from '../core/security/hooks/useBiometricLock';
+import { iconForCategory, labelForType } from '../shared/presentation';
+import { useWidgetAddNavigation, type useAppNavigation } from '../navigation/useAppNavigation';
+import { visibleLoanHistory } from '../features/loans/services/loanHistory';
+import { useFilteredTransactions } from '../features/transactions/hooks/useFilteredTransactions';
+import { makeStyles } from '../shared/theme/makeStyles';
+import { useTheme } from '../shared/theme/ThemeProvider';
+import Button from '../shared/components/Button/Button';
+import Card from '../shared/components/Card/Card';
+import CalendarDateField from '../app/components/CalendarDateField/CalendarDateField';
+import Chip from '../shared/components/Chip/Chip';
+import EmptyState from '../shared/components/EmptyState/EmptyState';
+import FormSheet from '../app/components/FormSheet/FormSheet';
+import MetricCard from '../shared/components/MetricCard/MetricCard';
+import MoneyAmount from '../shared/components/MoneyAmount/MoneyAmount';
+import SectionHeading from '../shared/components/SectionHeading/SectionHeading';
+import HomeScreen, { HomeLoading } from '../features/home/screens/HomeScreen';
+import InvestmentsScreen from '../features/investments/screens/InvestmentsScreen';
+import RdPendingScreen from '../features/investments/screens/RdPendingScreen';
+import InvestmentActivityScreen from '../features/investments/screens/InvestmentActivityScreen';
+import { makeInvestmentStyles } from '../features/investments/utils/investmentStyles';
+import ReportsScreen from '../features/reports/screens/ReportsScreen';
+import SettingsScreen from '../features/settings/screens/SettingsScreen';
+import { PAYMENT_OPTIONS, ACCOUNT_OPTIONS, TRANSACTION_OPTIONS } from '../shared/utils/constants';
+import BottomNavigation from '../shared/components/BottomNavigation/BottomNavigation';
+
+export default function KhisafeMainContent({
+  widgetAddScreen = false,
+  navigation,
+  snapshotState,
+  biometric,
+}: {
+  widgetAddScreen?: boolean;
+  navigation: ReturnType<typeof useAppNavigation>;
+  snapshotState: ReturnType<typeof useKhisafeSnapshot>;
+  biometric: ReturnType<typeof useBiometricLock>;
+}) {
+  const { themeMode, colors, isDark, updateTheme } = useTheme();
+  const { pathname, isFocused } = navigation;
+  const {
+    id: pendingSmsId,
+    path: redirectionPath,
+    filter: transactionRouteFilter,
+    date: transactionRouteDate,
+    open: investmentOpen,
+  } = navigation.params;
+  const currentDate = toLocalDateString();
+  const initialTransactionFilters = getInitialTransactionFilters(
+    pathname === '/transactions' ? transactionRouteFilter : undefined,
+    pathname === '/transactions' ? transactionRouteDate : undefined,
+    currentDate,
+  );
+  const {
+    snapshot,
+    busy,
+    error,
+    setError,
+    smsPermissionGranted,
+    setSmsPermissionGranted,
+    investmentError,
+    refresh,
+  } = snapshotState;
+  const { locked, biometricEnabled, setBiometricEnabled, unlock } = biometric;
+  const [form, setForm] = useState<FormRequest | null>(null);
+  const [search, setSearch] = useState('');
+  const [transactionTypeFilter, setTransactionTypeFilter] = useState<TransactionKindFilter>(
+    () => initialTransactionFilters.kind,
+  );
+  const [transactionCategoryFilter, setTransactionCategoryFilter] = useState(
+    () => initialTransactionFilters.categoryId,
+  );
+  const [transactionStart, setTransactionStart] = useState(() =>
+    formatDisplayDate(initialTransactionFilters.start),
+  );
+  const [transactionEnd, setTransactionEnd] = useState(() =>
+    formatDisplayDate(initialTransactionFilters.end),
+  );
+  const [minimumAmount, setMinimumAmount] = useState('');
+  const [maximumAmount, setMaximumAmount] = useState('');
+  const [showAllCategories, setShowAllCategories] = useState(false);
+  const [showAllBudgets, setShowAllBudgets] = useState(false);
+  const [nestedInvestment, setNestedInvestment] = useState(() => {
+    const target = Array.isArray(investmentOpen) ? investmentOpen[0] : investmentOpen;
+    return target === 'fd' || target === 'rd' || target === 'mf' || !!target?.match(/^(fd|rd|mf):/);
+  });
+  const [expandedRepaymentLoans, setExpandedRepaymentLoans] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [expandedAdditionalLoans, setExpandedAdditionalLoans] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [reportPeriod, setReportPeriod] = useState<'day' | 'week' | 'month' | 'year' | 'custom'>(
+    'month',
+  );
+  const [customStart, setCustomStart] = useState(
+    formatDisplayDate(startOfMonth(toLocalDateString())),
+  );
+  const [customEnd, setCustomEnd] = useState(formatDisplayDate(toLocalDateString()));
+  const [processingSmsIds, setProcessingSmsIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [showFullBalance, setShowFullBalance] = useState(false);
+  const processingSmsIdsRef = useRef(new Set<string>());
+  const {
+    showTransactions,
+    showLoansDetails,
+    showSmsReview,
+    showRecurringReminders,
+    showRdPending,
+    showInvestmentActivity,
+    isWidgetAddRoute,
+    tab,
+  } = navigation;
+
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const investmentFeatureStyles = useMemo(() => makeInvestmentStyles(colors), [colors]);
+
+  const openForm = useCallback(
+    (
+      title: string,
+      fields: FormField[],
+      onSubmit: FormRequest['onSubmit'],
+      options?: Pick<
+        FormRequest,
+        | 'description'
+        | 'submitLabel'
+        | 'secondaryActionLabel'
+        | 'onSecondaryAction'
+        | 'initialValues'
+        | 'transactionForm'
+        | 'smsReviewForm'
+        | 'validate'
+        | 'validateSecondary'
+      >,
+    ) => {
+      setForm({ key: Date.now(), title, fields, onSubmit, ...options });
+    },
+    [setForm],
+  );
+
+  const dbAction = useCallback(
+    async (action: (db: DbClient) => Promise<void>) => {
+      try {
+        await action(await openDatabase());
+        await refresh();
+        return true;
+      } catch (cause) {
+        if (cause instanceof LoanDeletionValidationError) {
+          Alert.alert('Cannot delete loan', cause.message);
+        } else if (cause instanceof ValidationError) {
+          Alert.alert('Please check the details', cause.message);
+        } else if (isSqliteBusyError(cause)) {
+          Alert.alert('Could not update safely', 'The local database is busy. Please try again.');
+        } else {
+          Alert.alert(
+            'Could not update safely',
+            'The transaction could not be deleted or changed. No partial update was saved.',
+          );
+        }
+        return false;
+      }
+    },
+    [refresh],
+  );
+
+  const toggleSmsDetection = async (enabled: boolean) => {
+    if (!enabled) {
+      await dbAction((db) => setSmsDetectionEnabled(db, false));
+      return;
+    }
+    if (Platform.OS !== 'android') {
+      Alert.alert('Android only', 'Incoming bank SMS detection is available on Android.');
+      return;
+    }
+    try {
+      const permission = await PermissionsAndroid.request(
+        PermissionsAndroid.PERMISSIONS.RECEIVE_SMS,
+        {
+          title: 'Allow bank transaction SMS detection',
+          message:
+            'Khisafe uses this permission only to parse incoming bank transaction alerts on this phone. It does not read your inbox or save message text or OTPs.',
+          buttonPositive: 'Allow',
+          buttonNegative: 'Not now',
+        },
+      );
+      const granted = permission === PermissionsAndroid.RESULTS.GRANTED;
+      setSmsPermissionGranted(granted);
+      if (!granted) {
+        Alert.alert(
+          'Permission not granted',
+          permission === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN
+            ? 'Allow SMS permission in Android app settings before enabling transaction detection.'
+            : 'Transaction SMS detection remains off until you allow SMS permission.',
+        );
+        return;
+      }
+      if (Number(Platform.Version) >= 33) {
+        const notificationPermission = await PermissionsAndroid.request(
+          PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS,
+        );
+        if (notificationPermission !== PermissionsAndroid.RESULTS.GRANTED) {
+          Alert.alert(
+            'Notifications disabled',
+            'SMS detection can still be enabled, but Khisafe will not notify you when a bank alert is ready for review.',
+          );
+        }
+      }
+      await dbAction((db) => setSmsDetectionEnabled(db, true));
+    } catch (cause) {
+      Alert.alert(
+        'Could not enable SMS detection',
+        cause instanceof Error ? cause.message : 'Please try again.',
+      );
+    }
+  };
+
+  const toggleNotifications = async (enabled: boolean) => {
+    if (!enabled) {
+      await dbAction((db) => setNotificationsEnabled(db, false));
+      return;
+    }
+    try {
+      if (!(await requestNotificationPermission())) {
+        Alert.alert(
+          'Notifications unavailable',
+          'Allow notifications in device settings to receive reminders.',
+        );
+        return;
+      }
+      await dbAction((db) => setNotificationsEnabled(db, true));
+    } catch (cause) {
+      Alert.alert(
+        'Notifications unavailable',
+        cause instanceof Error ? cause.message : 'Could not request notification permission.',
+      );
+    }
+  };
+
+  const editNotificationTime = () => {
+    if (!snapshot) return;
+    openForm(
+      'Notification time',
+      [{ key: 'time', label: 'Daily time (24-hour HH:mm)', placeholder: '09:00' }],
+      async (values) => {
+        await setNotificationTime(await openDatabase(), values.time?.trim() ?? '');
+      },
+      {
+        submitLabel: 'Save time',
+        initialValues: { time: snapshot.notificationTime },
+      },
+    );
+  };
+
+  const confirmClearFinancialData = () => {
+    Alert.alert(
+      'Clear all financial data?',
+      'This permanently deletes transactions, loans, repayments, budgets, reminders, pending SMS reviews, and custom account/category data. Default accounts and categories will be recreated; app preferences and the database schema will be kept.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Clear data',
+          style: 'destructive',
+          onPress: () => void dbAction(clearFinancialData),
+        },
+      ],
+    );
+  };
+
+  function startTransactionForm(transaction?: LedgerTransaction): void {
+    if (!snapshot) return;
+    const accounts = snapshot.accounts.filter((account) => !account.isArchived);
+    const defaults = getTransactionDefaults({
+      transactions: snapshot.transactions,
+      categories: snapshot.categories,
+      accounts,
+      defaultExpenseAccountId: snapshot.defaultExpenseAccountId,
+      defaultIncomeAccountId: snapshot.defaultIncomeAccountId,
+    });
+    const type = transaction?.type ?? defaults.type;
+    const getCategories = (value: string) => {
+      if (value === 'income')
+        return snapshot.categories.filter((item) => item.kind === 'income' && !item.isArchived);
+      if (value === 'expense' || value === 'refund') {
+        return snapshot.categories.filter((item) => item.kind === 'expense' && !item.isArchived);
+      }
+      return [];
+    };
+    const initialCategory =
+      transaction?.categoryId ?? defaults.categoryId ?? getCategories(type)[0]?.id ?? '';
+    const refundableExpenses = snapshot.transactions.filter(
+      (item) => item.type === 'expense' && remainingRefundable(item, snapshot.transactions) > 0,
+    );
+    const fields: FormField[] = [
+      ...(!transaction ? [{ key: 'type', label: 'Type', options: TRANSACTION_OPTIONS }] : []),
+      { key: 'amount', label: 'Amount (₹)', placeholder: '0.00', keyboardType: 'numeric' },
+      {
+        key: 'categoryId',
+        label: 'Category',
+        options: snapshot.categories
+          .filter((item) => !item.isArchived)
+          .map((item) => ({ label: item.name, value: item.id, type: item.kind })),
+      },
+      {
+        key: 'linkedTransactionId',
+        label: 'Original expense',
+        options: refundableExpenses.map((item) => ({
+          label: `${snapshot.categories.find((category) => category.id === item.categoryId)?.name ?? 'Expense'} · ${formatDisplayDate(item.localDate)}`,
+          value: item.id,
+        })),
+      },
+      {
+        key: 'accountId',
+        label: 'Account',
+        options: accounts.map((item) => ({ label: item.name, value: item.id, type: item.type })),
+      },
+      {
+        key: 'counterpartyAccountId',
+        label: 'To account',
+        options: accounts.map((item) => ({ label: item.name, value: item.id, type: item.type })),
+      },
+      { key: 'paymentMethod', label: 'Payment method', options: PAYMENT_OPTIONS },
+      {
+        key: 'localDate',
+        label: 'Date (DD MMM YYYY)',
+        placeholder: formatDisplayDate(toLocalDateString()),
+      },
+      {
+        key: 'localTime',
+        label: 'Time (HH:mm)',
+        placeholder: new Date().toTimeString().slice(0, 5),
+      },
+      { key: 'merchant', label: 'Merchant / payee', placeholder: 'Optional' },
+      { key: 'note', label: 'Note (optional)', placeholder: 'Add a note', multiline: true },
+    ];
+    const validate = (values: Record<string, string>) =>
+      validateTransactionForm(
+        values,
+        transactionFormOptionsFromFields(fields),
+        toLocalDateString(),
+      );
+    openForm(
+      transaction ? 'Edit transaction' : 'Add transaction',
+      fields,
+      async (values) => {
+        const validationError = validate(values);
+        if (validationError) throw new ValidationError(validationError);
+        const db = await openDatabase();
+        const input = {
+          type: (transaction?.type ?? values.type ?? 'expense') as TransactionType,
+          amountPaise: parseRupeeInput(values.amount),
+          categoryId: ['income', 'expense'].includes(transaction?.type ?? values.type ?? 'expense')
+            ? values.categoryId || transaction?.categoryId || null
+            : null,
+          accountId: values.accountId || null,
+          counterpartyAccountId: values.counterpartyAccountId || null,
+          paymentMethod: (values.paymentMethod as PaymentMethod) || null,
+          localDate: parseDateInput(values.localDate),
+          localTime: values.localTime?.trim() || null,
+          note: values.note?.trim() || null,
+          merchant: values.merchant?.trim() || null,
+          ...((transaction?.type ?? values.type) === 'refund'
+            ? {
+                linkedTransactionId:
+                  values.linkedTransactionId || transaction?.linkedTransactionId || null,
+              }
+            : {}),
+        };
+        requireNotFutureTransactionDate(input.type, input.localDate, toLocalDateString());
+        if (transaction) {
+          await updateTransaction(db, transaction.id, input);
+        } else {
+          await createTransaction(db, input);
+        }
+      },
+      {
+        transactionForm: true,
+        smsReviewForm: true,
+        validate,
+        description:
+          'Amounts are stored as whole paise. Transfers and card payments are not counted as spending.',
+        submitLabel: transaction ? 'Save changes' : 'Save transaction',
+        initialValues: {
+          ...(transaction
+            ? {
+                amount: paiseToRupeeInput(transaction.amountPaise),
+                type: transaction.type,
+                categoryId: initialCategory,
+                linkedTransactionId: transaction.linkedTransactionId ?? '',
+                accountId: transaction.accountId ?? '',
+                counterpartyAccountId: transaction.counterpartyAccountId ?? '',
+                paymentMethod: transaction.paymentMethod ?? 'cash',
+                localDate: formatDisplayDate(transaction.localDate),
+                localTime: transaction.localTime ?? '',
+                merchant: transaction.merchant ?? '',
+                note: transaction.note ?? '',
+              }
+            : {
+                type: type,
+                amount: '',
+                categoryId: initialCategory,
+                linkedTransactionId: refundableExpenses[0]?.id ?? '',
+                accountId: defaults.accountId,
+                counterpartyAccountId: '',
+                paymentMethod: defaults.paymentMethod,
+                localDate: formatDisplayDate(toLocalDateString()),
+                localTime: new Date().toTimeString().slice(0, 5),
+                merchant: '',
+                note: '',
+              }),
+        },
+      },
+    );
+  }
+
+  useEffect(() => {
+    try {
+      for (const entry of Paths.cache.list()) {
+        if (
+          entry instanceof File &&
+          (/(?:^khisafe-\d{4}-\d{2}-\d{2}\.json$|^khisafe-\d{4}-\d{2}-\d{2}\.json$)/.test(
+            entry.name,
+          ) ||
+            /^expense-transactions-\d{4}-\d{2}-\d{2}\.csv$/.test(entry.name))
+        ) {
+          entry.delete();
+        }
+      }
+    } catch {
+      console.warn('[khisafe-export] stale_file_cleanup_failed');
+    }
+  }, []);
+
+  useWidgetAddNavigation(
+    widgetAddScreen,
+    isWidgetAddRoute,
+    isFocused,
+    !!snapshot,
+    locked,
+    startTransactionForm,
+  );
+
+  const navigateToTransactionPreset = (preset: 'today-spending' | 'credit-card-dues') =>
+    navigation.openTransactionPreset(preset, currentDate);
+
+  const navigateToLoansDetails = (path: 'lent' | 'borrowed' | 'settled') =>
+    navigation.openLoansDetailsPreset(path);
+
+  const currentMonth = yearMonthOf(currentDate);
+  const monthRange: DateRange = { start: startOfMonth(currentDate), end: endOfMonth(currentDate) };
+  const transactions = snapshot?.transactions ?? null;
+  const totals = transactions
+    ? incomeExpenseTotals(transactions, {
+        start: startOfMonth(currentDate),
+        end: endOfMonth(currentDate),
+      })
+    : null;
+  const dailyTotals = transactions
+    ? incomeExpenseTotals(transactions, { start: currentDate, end: currentDate })
+    : null;
+  const currentMonthTransactions = transactions
+    ? transactions.filter((item) => inYearMonth(item.localDate, currentMonth))
+    : [];
+  const accountBalances = snapshot
+    ? snapshot.accounts.map((account) => ({
+        account,
+        balance: computeAccountBalance(account, currentMonthTransactions, snapshot.loans),
+      }))
+    : [];
+  const lentAndBorrowed = snapshot
+    ? loanTotals(snapshot.loans, snapshot.repayments)
+    : { lentPaise: 0, borrowedPaise: 0 };
+  const dues = snapshot
+    ? creditCardDues(snapshot.accounts, snapshot.transactions, snapshot.loans)
+    : 0;
+  const categoryMap = useMemo(
+    () => new Map(snapshot?.categories.map((category) => [category.id, category]) ?? []),
+    [snapshot?.categories],
+  );
+  const accountMap = useMemo(
+    () => new Map(snapshot?.accounts.map((account) => [account.id, account]) ?? []),
+    [snapshot?.accounts],
+  );
+  const loanDirectionMap = new Map(snapshot?.loans.map((loan) => [loan.id, loan.direction]) ?? []);
+  const activeTransactions = useFilteredTransactions(
+    snapshot?.transactions ?? null,
+    snapshot?.categories ?? [],
+    snapshot?.accounts ?? [],
+    currentDate,
+    {
+      search,
+      kind: transactionTypeFilter,
+      categoryId: transactionCategoryFilter,
+      start: transactionStart,
+      end: transactionEnd,
+      minimumAmount,
+      maximumAmount,
+    },
+  );
+
+  async function exportFile(filename: string, content: string, mimeType: string): Promise<void> {
+    try {
+      const saved = await saveExport(filename, content, mimeType);
+      if (saved && Platform.OS === 'android') {
+        Alert.alert('Export saved', 'The file was saved to your selected location.');
+      }
+    } catch (cause) {
+      Alert.alert(
+        'Export failed',
+        cause instanceof Error ? cause.message : 'Could not create the export file',
+      );
+    }
+  }
+
+  async function exportBackup(): Promise<void> {
+    try {
+      const db = await openDatabase();
+      const payload = await createBackup(db);
+      await exportFile(
+        `khisafe-${currentDate}.json`,
+        JSON.stringify(payload, null, 2),
+        'application/json',
+      );
+    } catch (cause) {
+      Alert.alert(
+        'Backup failed',
+        cause instanceof Error ? cause.message : 'Could not create backup',
+      );
+    }
+  }
+
+  async function importBackup(): Promise<void> {
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ['application/json', 'text/json'],
+        copyToCacheDirectory: true,
+      });
+      if (result.canceled) return;
+      const selectedFile = new File(result.assets[0].uri);
+      let backup: ReturnType<typeof parseAndValidateBackup>;
+      try {
+        backup = parseAndValidateBackup(selectedFile.textSync());
+      } finally {
+        try {
+          if (selectedFile.uri.startsWith(Paths.cache.uri) && selectedFile.exists) {
+            selectedFile.delete();
+          }
+        } catch {
+          console.warn('[khisafe-import] temporary_file_cleanup_failed');
+        }
+      }
+      Alert.alert(
+        'Replace local data?',
+        'Restoring replaces all current accounts and transactions.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Restore backup',
+            style: 'destructive',
+            onPress: () => {
+              void (async () => {
+                try {
+                  await updateTheme((db) => restoreBackup(db, backup));
+                  await refresh();
+                } catch (cause) {
+                  Alert.alert(
+                    'Restore incomplete',
+                    `The backup may have been restored, but the operation did not finish: ${
+                      cause instanceof Error ? cause.message : 'Please try again.'
+                    }`,
+                  );
+                  await refresh();
+                }
+              })();
+            },
+          },
+        ],
+      );
+    } catch (cause) {
+      Alert.alert(
+        'Restore failed',
+        cause instanceof Error ? cause.message : 'Backup could not be read',
+      );
+    }
+  }
+
+  const addAccount = () =>
+    openForm(
+      'Add account',
+      [
+        { key: 'name', label: 'Account name', placeholder: 'e.g. Main bank' },
+        { key: 'type', label: 'Account type', options: ACCOUNT_OPTIONS },
+        {
+          key: 'openingBalance',
+          label: 'Opening balance (₹)',
+          placeholder: '0.00',
+          keyboardType: 'numeric',
+        },
+        {
+          key: 'creditLimit',
+          label: 'Credit limit (₹, optional)',
+          placeholder: '0.00',
+          keyboardType: 'numeric',
+        },
+      ],
+      async (values) => {
+        const db = await openDatabase();
+        await createAccount(db, {
+          name: values.name,
+          type: values.type as AccountType,
+          openingBalancePaise: parseRupeeInput(values.openingBalance || '0', true),
+          creditLimitPaise:
+            values.type === 'credit_card' && values.creditLimit
+              ? parseRupeeInput(values.creditLimit, true)
+              : null,
+        });
+      },
+      {
+        submitLabel: 'Add account',
+        initialValues: { type: 'cash', openingBalance: '0', creditLimit: '' },
+      },
+    );
+
+  const addCategory = () =>
+    openForm(
+      'Add category',
+      [
+        { key: 'name', label: 'Category name', placeholder: 'Enter a name' },
+        {
+          key: 'kind',
+          label: 'Category type',
+          options: [
+            { label: 'Expense', value: 'expense' },
+            { label: 'Income', value: 'income' },
+          ],
+        },
+        { key: 'icon', label: 'Icon', options: ICON_IDS.map((value) => ({ label: value, value })) },
+        {
+          key: 'color',
+          label: 'Color',
+          options: CATEGORY_COLORS.map((value) => ({ label: value, value })),
+        },
+      ],
+      async (values) => {
+        const db = await openDatabase();
+        await createCategory(db, {
+          name: values.name,
+          kind: values.kind as CategoryKind,
+          icon: values.icon,
+          color: values.color,
+        });
+      },
+      {
+        submitLabel: 'Add category',
+        initialValues: { kind: 'expense', icon: 'other', color: CATEGORY_COLORS[0] },
+      },
+    );
+
+  const addBudget = () => {
+    if (!snapshot) return;
+    const savedCategoryIds = new Set(snapshot.budgets.map((budget) => budget.categoryId));
+    const expenseCategories = snapshot.categories.filter(
+      (item) => item.kind === 'expense' && (!item.isArchived || savedCategoryIds.has(item.id)),
+    );
+    openForm(
+      'Edit monthly budget',
+      [
+        {
+          key: 'overall',
+          label: 'Overall monthly cap (₹)',
+          placeholder: 'Optional',
+          keyboardType: 'numeric',
+        },
+        ...expenseCategories.map((category) => ({
+          key: `budget:${category.id}`,
+          label: `${category.name}${category.isArchived ? ' (archived)' : ''} budget (₹)`,
+          placeholder: 'Optional',
+          keyboardType: 'numeric' as const,
+        })),
+      ],
+      async (values) => {
+        const db = await openDatabase();
+        const overall = values.overall?.trim();
+        await saveMonthlyBudget(db, {
+          yearMonth: currentMonth,
+          overallAmountPaise: overall ? parseRupeeInput(overall) : null,
+          categoryBudgets: expenseCategories.map((category) => {
+            const amount = values[`budget:${category.id}`]?.trim();
+            return {
+              categoryId: category.id,
+              amountPaise: amount ? parseRupeeInput(amount) : null,
+            };
+          }),
+        });
+      },
+      {
+        description: `Budget for ${new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numeric' }).format(new Date())}. Leave a field blank to remove its limit.`,
+        submitLabel: 'Save budget',
+        initialValues: monthlyBudgetFormValues(
+          snapshot.budgets,
+          snapshot.overallMonthlyBudgetPaise,
+        ),
+      },
+    );
+  };
+
+  const addLoan = () => {
+    if (!snapshot) return;
+    const accounts = snapshot.accounts.filter(
+      (item) => !item.isArchived && item.type !== 'credit_card',
+    );
+    openForm(
+      'Add loan',
+      [
+        {
+          key: 'direction',
+          label: 'Loan type',
+          options: [
+            { label: 'Money lent', value: 'lent' },
+            { label: 'Money borrowed', value: 'borrowed' },
+          ],
+        },
+        { key: 'personName', label: "Person's name", placeholder: 'Name' },
+        { key: 'amount', label: 'Principal (₹)', placeholder: '0.00', keyboardType: 'numeric' },
+        {
+          key: 'accountId',
+          label: 'Account',
+          options: accounts.map((item) => ({ label: item.name, value: item.id })),
+        },
+        {
+          key: 'localDate',
+          label: 'Date (DD MMM YYYY)',
+          placeholder: formatDisplayDate(currentDate),
+        },
+        { key: 'dueDate', label: 'Due date (optional, DD MMM YYYY)', placeholder: 'DD MMM YYYY' },
+        {
+          key: 'notes',
+          label: 'Comment (optional)',
+          placeholder: 'Add a comment',
+          multiline: true,
+        },
+      ],
+      async (values) => {
+        const db = await openDatabase();
+        await createLoan(db, {
+          direction: values.direction as 'lent' | 'borrowed',
+          personName: values.personName,
+          principalPaise: parseRupeeInput(values.amount),
+          localDate: values.localDate ? parseDateInput(values.localDate) : currentDate,
+          dueDate: values.dueDate?.trim() ? parseDateInput(values.dueDate) : null,
+          accountId: values.accountId,
+          notes: values.notes?.trim() || null,
+        });
+      },
+      {
+        submitLabel: 'Save loan',
+        initialValues: {
+          direction: 'lent',
+          localDate: formatDisplayDate(currentDate),
+          accountId: accounts[0]?.id ?? '',
+        },
+      },
+    );
+  };
+
+  const addRepaymentForm = (loan: Loan) => {
+    if (!snapshot) return;
+    const accounts = snapshot.accounts.filter(
+      (item) => !item.isArchived && item.type !== 'credit_card',
+    );
+    const accountIds = accounts.map((item) => item.id);
+    const outstandingPaise = loanOutstanding(
+      loan,
+      snapshot.repayments.filter((repayment) => repayment.loanId === loan.id),
+    );
+    const validate = (values: Record<string, string>) =>
+      validateRepaymentForm(values, accountIds, outstandingPaise, toLocalDateString());
+    const validateSettlement = (values: Record<string, string>) =>
+      validateLoanSettlementForm(values, accountIds, toLocalDateString());
+    openForm(
+      'Record repayment',
+      [
+        { key: 'amount', label: 'Amount (₹)', placeholder: '0.00', keyboardType: 'numeric' },
+        {
+          key: 'accountId',
+          label: 'Account',
+          options: accounts.map((item) => ({ label: item.name, value: item.id })),
+        },
+        {
+          key: 'localDate',
+          label: 'Date (DD MMM YYYY)',
+          placeholder: formatDisplayDate(currentDate),
+        },
+        { key: 'note', label: 'Note (optional)', placeholder: 'Add a note' },
+      ],
+      async (values) => {
+        const validationError = validate(values);
+        if (validationError) throw new ValidationError(validationError);
+        const db = await openDatabase();
+        await addRepayment(db, {
+          loanId: loan.id,
+          amountPaise: parseRupeeInput(values.amount),
+          accountId: values.accountId,
+          localDate: parseDateInput(values.localDate),
+          note: values.note?.trim() || null,
+        });
+      },
+      {
+        submitLabel: 'Save repayment',
+        validate,
+        validateSecondary: validateSettlement,
+        secondaryActionLabel: 'Settle remaining balance',
+        onSecondaryAction: async (values) => {
+          const validationError = validateSettlement(values);
+          if (validationError) throw new ValidationError(validationError);
+          await settleLoan(await openDatabase(), {
+            loanId: loan.id,
+            accountId: values.accountId ?? '',
+            localDate: parseDateInput(values.localDate),
+            note: values.note?.trim() || 'Loan settlement',
+          });
+        },
+        initialValues: {
+          localDate: formatDisplayDate(currentDate),
+          accountId: accounts[0]?.id ?? '',
+        },
+      },
+    );
+  };
+
+  const addLoanAmountForm = (loan: Loan) => {
+    if (!snapshot) return;
+    const accounts = snapshot.accounts.filter(
+      (item) => !item.isArchived && item.type !== 'credit_card',
+    );
+    const accountIds = accounts.map((item) => item.id);
+    const validate = (values: Record<string, string>) =>
+      validateAdditionalLoanAmountForm(values, accountIds, toLocalDateString());
+    openForm(
+      loan.direction === 'borrowed' ? 'Add borrowed amount' : 'Add loan amount',
+      [
+        { key: 'amount', label: 'Amount (₹)', placeholder: '0.00', keyboardType: 'numeric' },
+        {
+          key: 'accountId',
+          label: 'Account',
+          options: accounts.map((item) => ({ label: item.name, value: item.id })),
+        },
+        {
+          key: 'localDate',
+          label: 'Date (DD MMM YYYY)',
+          placeholder: formatDisplayDate(currentDate),
+        },
+        { key: 'note', label: 'Note (optional)', placeholder: 'Add a note' },
+      ],
+      async (values) => {
+        const validationError = validate(values);
+        if (validationError) throw new ValidationError(validationError);
+        await addLoanAmount(await openDatabase(), {
+          loanId: loan.id,
+          amountPaise: parseRupeeInput(values.amount),
+          accountId: values.accountId,
+          localDate: parseDateInput(values.localDate),
+          note: values.note?.trim() || null,
+        });
+      },
+      {
+        submitLabel: loan.direction === 'borrowed' ? 'Add borrowed amount' : 'Add amount',
+        validate,
+        initialValues: {
+          localDate: formatDisplayDate(currentDate),
+          accountId: accounts.some((item) => item.id === loan.accountId)
+            ? loan.accountId
+            : (accounts[0]?.id ?? ''),
+        },
+      },
+    );
+  };
+
+  const editSmsReviewItem = (item: PendingSmsTransaction) => {
+    if (!snapshot) return;
+    const activeAccounts = snapshot.accounts.filter((account) => !account.isArchived);
+    const refundableExpenses = snapshot.transactions.filter(
+      (transaction) =>
+        transaction.type === 'expense' &&
+        remainingRefundable(transaction, snapshot.transactions) > 0,
+    );
+    const initialType = item.type;
+    const matchingRefund = refundableExpenses.find(
+      (transaction) =>
+        transaction.id === item.linkedTransactionId ||
+        (transaction.amountPaise === item.amountPaise &&
+          transaction.localDate === item.localDate &&
+          remainingRefundable(transaction, snapshot.transactions) >= item.amountPaise),
+    );
+    const initialCategory =
+      item.categoryId ??
+      (initialType === 'income'
+        ? snapshot.categories.find((category) => category.kind === 'income' && !category.isArchived)
+            ?.id
+        : initialType === 'refund'
+          ? matchingRefund?.categoryId
+          : snapshot.categories.find(
+              (category) => category.kind === 'expense' && !category.isArchived,
+            )?.id);
+    const fields: FormField[] = [
+      { key: 'type', label: 'Transaction type', options: TRANSACTION_OPTIONS },
+      { key: 'amount', label: 'Amount (₹)', placeholder: '0.00', keyboardType: 'numeric' },
+      {
+        key: 'categoryId',
+        label: 'Category',
+        options: snapshot.categories
+          .filter((category) => !category.isArchived)
+          .map((category) => ({ label: category.name, value: category.id, type: category.kind })),
+      },
+      {
+        key: 'linkedTransactionId',
+        label: 'Original expense',
+        options: refundableExpenses.map((transaction) => ({
+          label: `${transaction.merchant ?? 'Expense'} · ${formatDisplayDate(transaction.localDate)}`,
+          value: transaction.id,
+        })),
+      },
+      {
+        key: 'accountId',
+        label:
+          item.type === 'transfer'
+            ? 'From account'
+            : item.type === 'credit_card_payment'
+              ? 'Pay from account'
+              : 'Account',
+        options: activeAccounts.map((account) => ({
+          label: account.name,
+          value: account.id,
+          type: account.type,
+        })),
+      },
+      {
+        key: 'counterpartyAccountId',
+        label: item.type === 'credit_card_payment' ? 'Credit card' : 'To account',
+        options: activeAccounts.map((account) => ({
+          label: account.name,
+          value: account.id,
+          type: account.type,
+        })),
+      },
+      { key: 'paymentMethod', label: 'Payment method', options: PAYMENT_OPTIONS },
+      {
+        key: 'localDate',
+        label: 'Date (DD MMM YYYY)',
+        placeholder: formatDisplayDate(item.localDate),
+      },
+      { key: 'localTime', label: 'Time (HH:mm:ss)', placeholder: item.localTime ?? '' },
+      { key: 'merchant', label: 'Merchant / payee', placeholder: 'Optional' },
+    ];
+    openForm(
+      'Edit bank SMS transaction',
+      fields,
+      async (values) => {
+        const type = (values.type ?? item.type) as SmsTransactionType;
+        const input: ConfirmPendingSmsInput = {
+          type,
+          amountPaise: parseRupeeInput(values.amount),
+          localDate: values.localDate ? parseDateInput(values.localDate) : item.localDate,
+          localTime: values.localTime?.trim() || null,
+          merchant: values.merchant?.trim() || null,
+          paymentMethod: ['income', 'expense', 'refund'].includes(type)
+            ? (values.paymentMethod as PaymentMethod) || null
+            : null,
+          categoryId: ['income', 'expense'].includes(type) ? values.categoryId || null : null,
+          accountId: values.accountId || null,
+          counterpartyAccountId: ['transfer', 'credit_card_payment'].includes(type)
+            ? values.counterpartyAccountId || null
+            : null,
+          linkedTransactionId: type === 'refund' ? values.linkedTransactionId || null : null,
+        };
+        await updatePendingSmsTransaction(await openDatabase(), item.id, input);
+        await refresh();
+      },
+      {
+        transactionForm: true,
+        smsReviewForm: true,
+        description:
+          'Only parsed transaction details are kept. Review the amount, account, category, and refund link before confirming.',
+        submitLabel: 'Save review details',
+        initialValues: {
+          type: initialType,
+          amount: paiseToRupeeInput(item.amountPaise),
+          categoryId: initialCategory ?? '',
+          linkedTransactionId: matchingRefund?.id ?? '',
+          accountId:
+            item.accountId ??
+            suggestSmsAccountId(activeAccounts, {
+              type: item.type,
+              paymentMethod: item.paymentMethod,
+              maskedAccount: item.maskedAccount,
+              defaultIncomeAccountId: snapshot.defaultIncomeAccountId,
+              defaultExpenseAccountId: snapshot.defaultExpenseAccountId,
+            }) ??
+            '',
+          paymentMethod: item.paymentMethod ?? 'bank_transfer',
+          counterpartyAccountId:
+            item.counterpartyAccountId ??
+            (item.type === 'credit_card_payment'
+              ? (suggestCreditCardAccountId(activeAccounts, item.maskedAccount) ?? '')
+              : item.type === 'transfer'
+                ? activeAccounts.find(
+                    (account) => account.type !== 'credit_card' && account.id !== item.accountId,
+                  )?.id
+                : undefined) ??
+            '',
+          localDate: formatDisplayDate(item.localDate),
+          localTime: item.localTime ?? '',
+          merchant: item.merchant ?? '',
+        },
+      },
+    );
+  };
+
+  const smsConfirmationInput = (item: PendingSmsTransaction): ConfirmPendingSmsInput => {
+    if (!snapshot) {
+      throw new Error('Your data is still loading');
+    }
+    const accountId =
+      item.accountId ??
+      suggestSmsAccountId(snapshot.accounts, {
+        type: item.type,
+        paymentMethod: item.paymentMethod,
+        maskedAccount: item.maskedAccount,
+        defaultIncomeAccountId: snapshot.defaultIncomeAccountId,
+        defaultExpenseAccountId: snapshot.defaultExpenseAccountId,
+      });
+    const counterpartyAccountId =
+      item.counterpartyAccountId ??
+      (item.type === 'credit_card_payment'
+        ? suggestCreditCardAccountId(snapshot.accounts, item.maskedAccount)
+        : item.type === 'transfer'
+          ? snapshot.accounts.find(
+              (account) =>
+                !account.isArchived && account.type !== 'credit_card' && account.id !== accountId,
+            )?.id
+          : null) ??
+      null;
+    const matchingRefunds = snapshot.transactions.filter(
+      (transaction) =>
+        transaction.type === 'expense' &&
+        transaction.amountPaise === item.amountPaise &&
+        transaction.localDate === item.localDate &&
+        remainingRefundable(transaction, snapshot.transactions) >= item.amountPaise,
+    );
+    const linkedTransactionId =
+      item.linkedTransactionId ??
+      (matchingRefunds.length === 1 ? (matchingRefunds[0]?.id ?? null) : null);
+    const linkedExpense = linkedTransactionId
+      ? snapshot.transactions.find((transaction) => transaction.id === linkedTransactionId)
+      : undefined;
+    const categoryId =
+      item.type === 'refund'
+        ? (linkedExpense?.categoryId ?? item.categoryId)
+        : (item.categoryId ??
+          snapshot.categories.find(
+            (category) =>
+              !category.isArchived &&
+              category.kind === (item.type === 'income' ? 'income' : 'expense'),
+          )?.id ??
+          null);
+    const account = snapshot.accounts.find((candidate) => candidate.id === accountId);
+    return {
+      type: item.type,
+      amountPaise: item.amountPaise,
+      localDate: item.localDate,
+      localTime: item.localTime,
+      merchant: item.merchant,
+      paymentMethod: ['income', 'expense', 'refund'].includes(item.type)
+        ? (item.paymentMethod ?? (account?.type === 'cash' ? 'cash' : 'bank_transfer'))
+        : null,
+      categoryId: ['income', 'expense'].includes(item.type) ? categoryId : null,
+      accountId,
+      counterpartyAccountId,
+      linkedTransactionId,
+    };
+  };
+
+  const smsReviewIsReady = (input: ConfirmPendingSmsInput): boolean => {
+    if (!input.accountId) return false;
+    if ((input.type === 'income' || input.type === 'expense') && !input.categoryId) return false;
+    if ((input.type === 'income' || input.type === 'expense') && !input.paymentMethod) return false;
+    if (input.type === 'refund' && !input.linkedTransactionId) return false;
+    if (
+      (input.type === 'transfer' || input.type === 'credit_card_payment') &&
+      !input.counterpartyAccountId
+    )
+      return false;
+    return true;
+  };
+
+  const runPendingSmsAction = (id: string, action: (db: DbClient) => Promise<void>) => {
+    if (processingSmsIdsRef.current.has(id)) return;
+    processingSmsIdsRef.current.add(id);
+    setProcessingSmsIds(new Set(processingSmsIdsRef.current));
+    void dbAction(action).finally(() => {
+      processingSmsIdsRef.current.delete(id);
+      setProcessingSmsIds(new Set(processingSmsIdsRef.current));
+    });
+  };
+
+  const confirmSmsReviewItem = (item: PendingSmsTransaction) => {
+    let input: ConfirmPendingSmsInput;
+    try {
+      input = smsConfirmationInput(item);
+    } catch (cause) {
+      Alert.alert(
+        'Could not confirm',
+        cause instanceof Error ? cause.message : 'Please try again.',
+      );
+      return;
+    }
+    if (!smsReviewIsReady(input)) {
+      Alert.alert(
+        'Complete the review',
+        'Tap Edit to select the required accounts, category, or original expense.',
+      );
+      return;
+    }
+    const duplicate = snapshot?.transactions.some(
+      (transaction) =>
+        transaction.type === input.type &&
+        transaction.amountPaise === input.amountPaise &&
+        transaction.localDate === input.localDate &&
+        (!input.accountId || transaction.accountId === input.accountId),
+    );
+    const save = () =>
+      runPendingSmsAction(item.id, (db) => confirmPendingSmsTransaction(db, item.id, input));
+    if (duplicate) {
+      Alert.alert(
+        'Possible duplicate',
+        'A transaction with the same type, amount, date, and account is already recorded.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Save anyway', onPress: save },
+        ],
+      );
+    } else {
+      save();
+    }
+  };
+
+  const renderSmsReview = () => {
+    if (!snapshot) return null;
+    const target = resolvePendingSmsReviewTarget(snapshot.pendingSmsTransactions, pendingSmsId);
+    const pendingItems = pendingSmsId ? (target ? [target] : []) : snapshot.pendingSmsTransactions;
+    const targetWasRemoved = Boolean(pendingSmsId && !target);
+    return (
+      <View style={styles.flex}>
+        <SmsPageHeader
+          title="Bank SMS Review"
+          backLabel="Back to settings"
+          styles={styles}
+          colors={colors}
+        />
+        <ScrollView contentContainerStyle={styles.content}>
+          <Text style={styles.bodyText}>
+            Confirm each parsed alert before it enters your ledger. Message text and OTPs are not
+            stored.
+          </Text>
+          {targetWasRemoved ? (
+            <Text style={styles.smallMuted}>
+              This SMS item has already been reviewed or removed.
+            </Text>
+          ) : null}
+          {pendingItems.length === 0 ? (
+            <EmptyState
+              title={targetWasRemoved ? 'Review item unavailable' : 'No transactions to review'}
+              body={
+                targetWasRemoved
+                  ? 'It is no longer in the pending review queue.'
+                  : 'New parsed bank alerts will appear here while detection is enabled.'
+              }
+            />
+          ) : (
+            pendingItems.map((item) => {
+              const input = smsConfirmationInput(item);
+              const duplicate = snapshot.transactions.some(
+                (transaction) =>
+                  transaction.type === input.type &&
+                  transaction.amountPaise === input.amountPaise &&
+                  transaction.localDate === input.localDate &&
+                  (!input.accountId || transaction.accountId === input.accountId),
+              );
+              const account = snapshot.accounts.find(
+                (candidate) => candidate.id === input.accountId,
+              );
+              const category = input.categoryId
+                ? snapshot.categories.find((candidate) => candidate.id === input.categoryId)
+                : undefined;
+              const isProcessing = processingSmsIds.has(item.id);
+              return (
+                <Card key={item.id} styles={styles}>
+                  <View style={styles.rowBetween}>
+                    <MoneyAmount
+                      amountPaise={item.amountPaise}
+                      hideAmounts={snapshot.hideAmounts}
+                      style={styles.sectionTitle}
+                    />
+                    <Text style={styles.smallMuted}>
+                      {formatDisplayDate(item.localDate)}
+                      {item.localTime ? ` · ${item.localTime}` : ''}
+                    </Text>
+                  </View>
+                  <Text style={styles.bodyText}>{item.merchant ?? labelForType(item.type)}</Text>
+                  <Text style={styles.smallMuted}>
+                    Suggested: {labelForType(item.type)} · {account?.name ?? 'Choose an account'} ·
+                    Confidence {item.confidence}%
+                    {item.maskedAccount ? ` · Account ${item.maskedAccount}` : ''}
+                    {item.referenceId ? ` · Ref ${item.referenceId}` : ''}
+                    {duplicate ? ' · Possible duplicate' : ''}
+                  </Text>
+                  <Text style={styles.smallMuted}>
+                    {category ? `${category.name} · ` : ''}
+                    {input.paymentMethod?.replace('_', ' ') ?? 'Choose payment method'}
+                  </Text>
+                  {item.confidence < 75 ? (
+                    <Text style={styles.smallMuted}>
+                      Low confidence — verify the details before confirming.
+                    </Text>
+                  ) : null}
+                  <View style={styles.loanActions}>
+                    <Button
+                      label="Accept"
+                      // This handler runs on user interaction; the ref prevents duplicate SMS processing.
+                      // eslint-disable-next-line react-hooks/refs
+                      onPress={() => confirmSmsReviewItem(item)}
+                      disabled={isProcessing}
+                      styles={styles}
+                      colors={colors}
+                    />
+                    <Button
+                      label="Edit"
+                      secondary
+                      onPress={() => editSmsReviewItem(item)}
+                      disabled={isProcessing}
+                      styles={styles}
+                      colors={colors}
+                    />
+                    <Button
+                      label="Delete"
+                      secondary
+                      onPress={() =>
+                        runPendingSmsAction(item.id, (db) =>
+                          deletePendingSmsTransaction(db, item.id),
+                        )
+                      }
+                      disabled={isProcessing}
+                      styles={styles}
+                      colors={colors}
+                    />
+                  </View>
+                </Card>
+              );
+            })
+          )}
+          {targetWasRemoved ? (
+            <Button
+              label="View all pending reviews"
+              secondary
+              onPress={navigation.showAllSmsReviews}
+              styles={styles}
+              colors={colors}
+            />
+          ) : null}
+        </ScrollView>
+      </View>
+    );
+  };
+
+  const addRecurring = () => {
+    if (!snapshot) return;
+    const expenseCategories = snapshot.categories.filter(
+      (item) => item.kind === 'expense' && !item.isArchived,
+    );
+    const accounts = snapshot.accounts.filter(
+      (item) => !item.isArchived && item.type !== 'credit_card',
+    );
+    openForm(
+      'Add recurring reminder',
+      [
+        {
+          key: 'type',
+          label: 'Transaction type',
+          options: [
+            { label: 'Expense', value: 'expense' },
+            { label: 'Income', value: 'income' },
+          ],
+        },
+        { key: 'amount', label: 'Amount (₹)', placeholder: '0.00', keyboardType: 'numeric' },
+        {
+          key: 'categoryId',
+          label: 'Category',
+          options: snapshot.categories
+            .filter((item) => !item.isArchived)
+            .map((item) => ({
+              label: `${item.name} (${item.kind})`,
+              value: item.id,
+              type: item.kind,
+            })),
+        },
+        {
+          key: 'accountId',
+          label: 'Account',
+          options: accounts.map((item) => ({ label: item.name, value: item.id })),
+        },
+        { key: 'paymentMethod', label: 'Payment method', options: PAYMENT_OPTIONS },
+        {
+          key: 'frequency',
+          label: 'Frequency',
+          options: ['daily', 'weekly', 'monthly', 'yearly'].map((value) => ({
+            label: value,
+            value,
+          })),
+        },
+        {
+          key: 'nextDueDate',
+          label: 'Next due date (DD MMM YYYY)',
+          placeholder: formatDisplayDate(currentDate),
+        },
+        { key: 'notes', label: 'Note (optional)', placeholder: 'Add a note' },
+      ],
+      async (values) => {
+        const db = await openDatabase();
+        if (!(await requestNotificationPermission())) {
+          throw new Error('Allow notifications to set a recurring reminder');
+        }
+        await createRecurring(db, {
+          type: values.type as 'income' | 'expense',
+          amountPaise: parseRupeeInput(values.amount),
+          categoryId: values.categoryId,
+          accountId: values.accountId,
+          paymentMethod: values.paymentMethod as PaymentMethod,
+          frequency: values.frequency as RecurringFrequency,
+          nextDueDate: values.nextDueDate ? parseDateInput(values.nextDueDate) : currentDate,
+          notes: values.notes?.trim() || null,
+        });
+      },
+      {
+        submitLabel: 'Save reminder',
+        initialValues: {
+          type: 'expense',
+          categoryId: expenseCategories[0]?.id ?? '',
+          accountId: accounts[0]?.id ?? '',
+          paymentMethod: 'bank_transfer',
+          frequency: 'monthly',
+          nextDueDate: formatDisplayDate(currentDate),
+        },
+      },
+    );
+  };
+
+  const editAccount = (account: Account) =>
+    openForm(
+      `Edit ${account.name}`,
+      [
+        { key: 'name', label: 'Account name' },
+        { key: 'openingBalance', label: 'Opening balance (₹)', keyboardType: 'numeric' },
+        ...(account.type === 'credit_card'
+          ? [{ key: 'creditLimit', label: 'Credit limit (₹)', keyboardType: 'numeric' as const }]
+          : []),
+      ],
+      async (values) => {
+        const db = await openDatabase();
+        await updateAccount(db, account.id, {
+          name: values.name,
+          openingBalancePaise: parseRupeeInput(values.openingBalance, true),
+          creditLimitPaise:
+            account.type === 'credit_card'
+              ? parseRupeeInput(values.creditLimit || '0', true)
+              : null,
+        });
+      },
+      {
+        submitLabel: 'Save account',
+        initialValues: {
+          name: account.name,
+          openingBalance: paiseToRupeeInput(account.openingBalancePaise),
+          creditLimit:
+            account.creditLimitPaise == null ? '' : paiseToRupeeInput(account.creditLimitPaise),
+        },
+      },
+    );
+
+  const editCategory = (category: Category) =>
+    openForm(
+      `Edit ${category.name}`,
+      [
+        { key: 'name', label: 'Category name' },
+        { key: 'icon', label: 'Icon', options: ICON_IDS.map((value) => ({ label: value, value })) },
+        {
+          key: 'color',
+          label: 'Color',
+          options: CATEGORY_COLORS.map((value) => ({ label: value, value })),
+        },
+      ],
+      async (values) => {
+        const db = await openDatabase();
+        await updateCategory(db, category.id, {
+          name: values.name,
+          icon: values.icon,
+          color: values.color,
+        });
+      },
+      {
+        submitLabel: 'Save category',
+        initialValues: { name: category.name, icon: category.icon, color: category.color },
+      },
+    );
+
+  const confirmRecurring = (item: RecurringTransaction) => {
+    Alert.alert(
+      'Create this transaction?',
+      `${item.type === 'expense' ? 'Expense' : 'Income'} of ${formatPaise(item.amountPaise, snapshot?.hideAmounts)} from ${item.nextDueDate}.`,
+      [
+        { text: 'Not now', style: 'cancel' },
+        {
+          text: 'Create transaction',
+          onPress: () =>
+            void dbAction((db) =>
+              recordRecurringOccurrence(db, item.id, item.nextDueDate).then(() => undefined),
+            ),
+        },
+      ],
+    );
+  };
+
+  if (locked) {
+    return (
+      <SafeAreaView style={styles.centered}>
+        <MaterialCommunityIcons name="lock-outline" size={48} color={colors.accent} />
+        <Text style={styles.title}>Khisafe is locked</Text>
+        <Text style={styles.muted}>Authenticate to see your financial information.</Text>
+        <Button label="Unlock" onPress={() => void unlock()} styles={styles} colors={colors} />
+      </SafeAreaView>
+    );
+  }
+
+  const waitingForInvestments =
+    snapshot !== null &&
+    snapshot.investments === null &&
+    (tab === 'investments' || showRdPending || showInvestmentActivity);
+
+  if (waitingForInvestments && investmentError) {
+    return (
+      <SafeAreaView style={styles.centered}>
+        <Text style={styles.title}>Could not load investments</Text>
+        <Text style={styles.errorText}>{investmentError}</Text>
+        <Button
+          label="Retry"
+          onPress={() => {
+            setError(null);
+            void refresh();
+          }}
+          styles={styles}
+          colors={colors}
+        />
+      </SafeAreaView>
+    );
+  }
+
+  if (
+    shouldBlockForLoading(busy, snapshot !== null) ||
+    waitingForInvestments ||
+    (snapshot !== null && widgetAddScreen && isWidgetAddRoute && !form)
+  ) {
+    const showHomeLoading = pathname === '/';
+
+    const detailRoutes = [
+      { condition: isWidgetAddRoute, title: 'Add transaction' },
+      { condition: showTransactions, title: 'Transactions' },
+      { condition: showLoansDetails, title: 'Loan Details' },
+      { condition: showSmsReview, title: 'Bank SMS Review' },
+      { condition: showRecurringReminders, title: 'Recurring Reminders' },
+      { condition: showRdPending, title: 'Pending installments' },
+      { condition: showInvestmentActivity, title: 'Recent Activity' },
+    ];
+
+    const detailTitle = detailRoutes.find(({ condition }) => condition)?.title;
+    const isDetailPage = detailRoutes.some(({ condition }) => condition);
+    const tabTitles: Record<string, string> = {
+      reports: 'Reports',
+      loans: 'Loans',
+      investments: 'Investments',
+      settings: 'Settings',
+    };
+
+    const title = detailTitle ?? tabTitles[tab] ?? tabTitles.settings;
+    const tabEyebrows: Record<string, string> = {
+      reports: 'INSIGHTS',
+      loans: 'LENDING & BORROWING',
+      investments: 'WEALTH & GROWTH',
+    };
+
+    const eyebrow = tabEyebrows[tab] ?? 'PREFERENCES';
+    return (
+      <SafeAreaView style={styles.appRoot} edges={['top', 'left', 'right']}>
+        <StatusBar style={isDark ? 'light' : 'dark'} />
+        {showHomeLoading ? (
+          <HomeLoading styles={styles} colors={colors} />
+        ) : (
+          <View
+            style={styles.flex}
+            accessibilityLabel={`Loading ${title}`}
+            accessibilityState={{ busy: true }}
+          >
+            {isDetailPage ? (
+              isWidgetAddRoute || showTransactions || showLoansDetails || showRecurringReminders ? (
+                <View style={styles.transactionHeader}>
+                  <Pressable
+                    style={styles.headerIcon}
+                    onPress={isWidgetAddRoute ? navigation.closeWidgetAdd : navigation.goBack}
+                    accessibilityLabel="Back"
+                  >
+                    <MaterialCommunityIcons name="arrow-left" size={22} color={colors.text} />
+                  </Pressable>
+                  <Text style={styles.pageTitle}>{title}</Text>
+                  {isWidgetAddRoute ? (
+                    <View style={styles.headerIcon} />
+                  ) : (
+                    <Pressable style={styles.headerIcon} disabled accessibilityLabel="Add">
+                      <MaterialCommunityIcons name="plus" size={24} color={colors.accent} />
+                    </Pressable>
+                  )}
+                </View>
+              ) : (
+                <SmsPageHeader
+                  title={title}
+                  backLabel={showSmsReview ? 'Back to settings' : 'Back to investments'}
+                  styles={styles}
+                  colors={colors}
+                />
+              )
+            ) : null}
+            <ScrollView contentContainerStyle={styles.content}>
+              {!isDetailPage && !(tab === 'investments' && nestedInvestment) && (
+                <View style={styles.header}>
+                  <View>
+                    <Text style={styles.eyebrow}>{eyebrow}</Text>
+                    <Text style={styles.pageTitle}>{title}</Text>
+                  </View>
+                </View>
+              )}
+              {(snapshot === null || waitingForInvestments) &&
+                [0, 1, 2].map((item) => (
+                  <View key={item} style={styles.card}>
+                    <View
+                      style={{
+                        backgroundColor: colors.surfaceAlt,
+                        borderRadius: 6,
+                        width: '75%',
+                        height: 16,
+                      }}
+                    />
+                    <View
+                      style={{
+                        backgroundColor: colors.surfaceAlt,
+                        borderRadius: 6,
+                        width: '50%',
+                        height: 12,
+                        marginTop: 10,
+                      }}
+                    />
+                  </View>
+                ))}
+            </ScrollView>
+          </View>
+        )}
+        {!isDetailPage && (
+          <BottomNavigation
+            navigation={navigation}
+            styles={styles}
+            onAdd={() => startTransactionForm()}
+            disabled
+          />
+        )}
+      </SafeAreaView>
+    );
+  }
+
+  if (!snapshot) {
+    return (
+      <SafeAreaView style={styles.centered}>
+        <Text style={styles.title}>Could not open your data</Text>
+        <Text style={styles.errorText}>{error ?? 'Please try again.'}</Text>
+        <Button label="Retry" onPress={() => void refresh()} styles={styles} colors={colors} />
+      </SafeAreaView>
+    );
+  }
+
+  const renderTransactionList = (items: LedgerTransaction[], compact = false) => (
+    <View>
+      {items.length === 0 ? (
+        <EmptyState title="No transactions yet" body="Your income and spending will appear here." />
+      ) : (
+        items.map((item) => {
+          const category = item.categoryId ? categoryMap.get(item.categoryId) : undefined;
+          const account = item.accountId ? accountMap.get(item.accountId) : undefined;
+          const loanDirection = item.loanId ? loanDirectionMap.get(item.loanId) : undefined;
+          const sign = transactionDisplaySign(item.type, loanDirection);
+          return (
+            <Pressable
+              key={item.id}
+              accessibilityRole="button"
+              accessibilityLabel={`${labelForType(item.type)}, ${formatPaise(item.amountPaise, snapshot.hideAmounts)}. Tap to edit.`}
+              style={[styles.transactionRow, compact && styles.compactRow]}
+              onPress={() => {
+                if (
+                  item.type === 'loan_given' ||
+                  item.type === 'loan_received' ||
+                  item.type === 'loan_repayment'
+                ) {
+                  Alert.alert(
+                    'Loan record',
+                    'Manage loan records and repayments from the Loans tab.',
+                  );
+                } else {
+                  startTransactionForm(item);
+                }
+              }}
+            >
+              <View
+                style={[styles.categoryDot, { backgroundColor: category?.color ?? colors.accent }]}
+              >
+                <MaterialCommunityIcons
+                  name={iconForCategory(category?.icon)}
+                  size={18}
+                  color="#FFFFFF"
+                />
+              </View>
+              <View style={styles.transactionDescription}>
+                <Text numberOfLines={1} style={styles.rowTitle}>
+                  {category?.name ?? item.merchant ?? labelForType(item.type)}
+                </Text>
+                <Text numberOfLines={1} style={styles.smallMuted}>
+                  {formatDisplayDate(item.localDate)} · {account?.name ?? labelForType(item.type)}
+                  {item.localTime ? ` · ${item.localTime}` : ''}
+                  {item.merchant && item.merchant !== category?.name ? ` · ${item.merchant}` : ''}
+                  {item.note ? ` · ${item.note}` : ''}
+                </Text>
+              </View>
+              <MoneyAmount
+                amountPaise={item.amountPaise}
+                hideAmounts={snapshot.hideAmounts}
+                prefix={sign === '-' ? '−' : sign}
+                style={[
+                  styles.amount,
+                  sign === '+' && styles.positive,
+                  sign === '-' && styles.negative,
+                ]}
+              />
+              {item.type !== 'loan_given' &&
+                item.type !== 'loan_received' &&
+                item.type !== 'loan_repayment' && (
+                  <Pressable
+                    style={styles.iconButton}
+                    accessibilityRole="button"
+                    accessibilityLabel="Delete transaction"
+                    onPress={(event) => {
+                      event.stopPropagation();
+                      Alert.alert(
+                        'Delete transaction?',
+                        'This cannot be undone. Linked refunds and loan records are protected.',
+                        [
+                          { text: 'Cancel', style: 'cancel' },
+                          {
+                            text: 'Delete',
+                            style: 'destructive',
+                            onPress: () => void dbAction((db) => deleteTransaction(db, item.id)),
+                          },
+                        ],
+                      );
+                    }}
+                  >
+                    <MaterialCommunityIcons name="delete-outline" size={18} color={colors.muted} />
+                  </Pressable>
+                )}
+            </Pressable>
+          );
+        })
+      )}
+    </View>
+  );
+
+  const rangeForReport = (): DateRange => {
+    if (reportPeriod === 'day') return { start: currentDate, end: currentDate };
+    if (reportPeriod === 'week')
+      return { start: startOfIsoWeek(currentDate), end: endOfIsoWeek(currentDate) };
+    if (reportPeriod === 'year')
+      return { start: startOfYear(currentDate), end: endOfYear(currentDate) };
+    if (reportPeriod === 'custom') {
+      try {
+        const start = parseDateInput(customStart);
+        const end = parseDateInput(customEnd);
+        return start <= end && start <= currentDate && end <= currentDate
+          ? { start, end }
+          : monthRange;
+      } catch {
+        return monthRange;
+      }
+    }
+    return monthRange;
+  };
+
+  const renderLoans = () => {
+    const renderLoanGroup = (direction: Loan['direction'] | 'settled', title: string) => {
+      const loans = snapshot.loans.filter((item) => {
+        return direction === 'settled'
+          ? item.isSettled
+          : item.direction === direction && !item.isSettled;
+      });
+      const shownLoans = showLoansDetails || direction === 'settled' ? loans : loans.slice(0, 3);
+
+      let loansEmptyTitle: string, loansEmptyBody: string;
+      switch (direction) {
+        case 'settled':
+          loansEmptyTitle = 'No settled loans';
+          loansEmptyBody = 'Fully repaid loans will appear here.';
+          break;
+        case 'lent':
+          loansEmptyTitle = 'No lent loans';
+          loansEmptyBody = 'Add a loan to track repayments and outstanding balances.';
+          break;
+        case 'borrowed':
+          loansEmptyTitle = 'No borrowed loans';
+          loansEmptyBody = 'Add a loan to track repayments and outstanding balances.';
+          break;
+      }
+
+      return (
+        <Card styles={styles}>
+          <SectionHeading
+            title={title}
+            actionLabel={
+              !showLoansDetails && direction !== 'settled' && loans.length > 3
+                ? 'See all'
+                : undefined
+            }
+            onAction={() => navigateToLoansDetails(direction)}
+            styles={styles}
+          />
+          {loans.length === 0 ? (
+            <EmptyState title={loansEmptyTitle} body={loansEmptyBody} />
+          ) : (
+            shownLoans.map((loan) => {
+              const repayments = snapshot.repayments.filter((item) => item.loanId === loan.id);
+              const repaymentsWithBalance = repaymentsWithRemainingBalance(loan, repayments);
+              const outstanding = loanOutstanding(loan, repayments);
+              const addedAmountTransactions = snapshot.transactions.filter(
+                (transaction) =>
+                  transaction.loanId === loan.id &&
+                  transaction.note?.startsWith('Additional amount') &&
+                  transaction.type === (loan.direction === 'lent' ? 'loan_given' : 'loan_received'),
+              );
+              const overdue = loan.dueDate && loan.dueDate < currentDate && outstanding > 0;
+              const settled = loan.isSettled;
+              const historyExpanded = expandedRepaymentLoans.has(loan.id);
+              const additionalExpanded = expandedAdditionalLoans.has(loan.id);
+              const shownAdditional = visibleLoanHistory(
+                addedAmountTransactions,
+                additionalExpanded,
+              );
+              const shownRepayments = visibleLoanHistory(repaymentsWithBalance, historyExpanded);
+              const settledAmount = repayments.reduce(
+                (total, repayment) => total + repayment.amountPaise,
+                0,
+              );
+              return (
+                <View key={loan.id} style={styles.loanCard}>
+                  <View style={styles.rowBetween}>
+                    <View>
+                      <Text style={styles.rowTitle}>{loan.personName}</Text>
+                      {direction === 'settled' ? (
+                        <Text style={styles.smallMuted}>
+                          {loan.direction === 'lent' ? 'Loaned' : 'Borrowed'}
+                        </Text>
+                      ) : null}
+                      <Text style={styles.smallMuted}>
+                        Started {formatDisplayDate(loan.localDate)}
+                        {loan.dueDate ? ` · Due ${formatDisplayDate(loan.dueDate)}` : ''}
+                      </Text>
+                    </View>
+                    <Text
+                      style={[
+                        styles.statusTag,
+                        settled
+                          ? styles.settledTag
+                          : overdue
+                            ? styles.overdueTag
+                            : styles.activeTag,
+                      ]}
+                    >
+                      {settled ? 'Settled' : overdue ? 'Overdue' : 'Active'}
+                    </Text>
+                  </View>
+                  <View style={styles.rowBetween}>
+                    <View>
+                      <Text style={styles.smallMuted}>
+                        {settled ? 'Original amount' : 'Outstanding'}
+                      </Text>
+                      <MoneyAmount
+                        amountPaise={settled ? loan.principalPaise : outstanding}
+                        hideAmounts={snapshot.hideAmounts}
+                        style={styles.loanAmount}
+                      />
+                    </View>
+                    <View style={styles.loanActions}>
+                      <Button
+                        compact
+                        secondary
+                        label="+ Add Amount"
+                        onPress={() => addLoanAmountForm(loan)}
+                        styles={styles}
+                        colors={colors}
+                      />
+                      {outstanding > 0 && !loan.isSettled && (
+                        <Button
+                          small
+                          label="Repayment"
+                          onPress={() => addRepaymentForm(loan)}
+                          styles={styles}
+                          colors={colors}
+                        />
+                      )}
+                      {settled && (
+                        <Button
+                          small
+                          secondary
+                          label="Reopen"
+                          onPress={() => void dbAction((db) => setLoanSettled(db, loan.id, false))}
+                          styles={styles}
+                          colors={colors}
+                        />
+                      )}
+                    </View>
+                  </View>
+                  {settled ? (
+                    <Text style={styles.smallMuted}>
+                      Settled amount: {formatPaise(settledAmount, snapshot.hideAmounts)}
+                    </Text>
+                  ) : null}
+                  {loan.notes ? <Text style={styles.smallMuted}>{loan.notes}</Text> : null}
+                  {!showLoansDetails &&
+                  (repayments.length > 0 || addedAmountTransactions.length > 0) ? (
+                    <Pressable
+                      style={styles.cancelButton}
+                      accessibilityRole="button"
+                      onPress={() => navigateToLoansDetails(direction)}
+                    >
+                      <Text style={styles.cancelText}>View history</Text>
+                    </Pressable>
+                  ) : null}
+                  {showLoansDetails && addedAmountTransactions.length > 0 ? (
+                    <View style={styles.repaymentHistory}>
+                      <Text style={styles.formLabel}>
+                        {loan.direction === 'borrowed'
+                          ? 'Additional borrowed history'
+                          : 'Additional amount history'}
+                      </Text>
+                      {shownAdditional.map((transaction) => (
+                        <View key={transaction.id} style={styles.repaymentRow}>
+                          <View style={styles.transactionDescription}>
+                            <Text style={styles.rowTitle}>
+                              {formatDisplayDate(transaction.localDate)}
+                            </Text>
+                            <Text style={styles.smallMuted}>
+                              {transaction.note?.replace(/^Additional amount:?\s*/, '') ||
+                                accountMap.get(transaction.accountId ?? '')?.name ||
+                                'Additional amount'}
+                            </Text>
+                          </View>
+                          <MoneyAmount
+                            amountPaise={transaction.amountPaise}
+                            hideAmounts={snapshot.hideAmounts}
+                            style={styles.amount}
+                          />
+                        </View>
+                      ))}
+                      {addedAmountTransactions.length > 2 ? (
+                        <Pressable
+                          style={styles.cancelButton}
+                          onPress={() =>
+                            setExpandedAdditionalLoans((current) => {
+                              const next = new Set(current);
+                              if (next.has(loan.id)) next.delete(loan.id);
+                              else next.add(loan.id);
+                              return next;
+                            })
+                          }
+                          accessibilityRole="button"
+                        >
+                          <Text style={styles.cancelText}>
+                            {additionalExpanded ? 'Show less' : 'See All'}
+                          </Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
+                  ) : null}
+                  {showLoansDetails && repayments.length > 0 && (
+                    <View style={styles.repaymentHistory}>
+                      <Text style={styles.formLabel}>Repayment history</Text>
+                      {shownRepayments.map((repayment) => (
+                        <View key={repayment.id} style={styles.repaymentRow}>
+                          <View style={styles.transactionDescription}>
+                            <Text style={styles.rowTitle}>
+                              {formatDisplayDate(repayment.localDate)}
+                            </Text>
+                            <Text style={styles.smallMuted}>
+                              {repayment.note ||
+                                accountMap.get(repayment.accountId)?.name ||
+                                'Repayment account'}
+                            </Text>
+                            <Text style={styles.smallMuted}>
+                              Remaining balance:{' '}
+                              {formatPaise(repayment.remainingBalancePaise, snapshot.hideAmounts)}
+                            </Text>
+                          </View>
+                          <MoneyAmount
+                            amountPaise={repayment.amountPaise}
+                            hideAmounts={snapshot.hideAmounts}
+                            style={styles.amount}
+                          />
+                          <Pressable
+                            style={styles.iconButton}
+                            accessibilityLabel="Delete repayment"
+                            onPress={() =>
+                              Alert.alert(
+                                'Delete repayment?',
+                                'The outstanding loan balance will be recalculated.',
+                                [
+                                  { text: 'Cancel', style: 'cancel' },
+                                  {
+                                    text: 'Delete',
+                                    style: 'destructive',
+                                    onPress: () =>
+                                      void dbAction((db) => deleteRepayment(db, repayment.id)),
+                                  },
+                                ],
+                              )
+                            }
+                          >
+                            <MaterialCommunityIcons
+                              name="delete-outline"
+                              size={19}
+                              color={colors.danger}
+                            />
+                          </Pressable>
+                        </View>
+                      ))}
+                      {repaymentsWithBalance.length > 2 ? (
+                        <Pressable
+                          style={styles.cancelButton}
+                          onPress={() =>
+                            setExpandedRepaymentLoans((current) => {
+                              const next = new Set(current);
+                              if (next.has(loan.id)) next.delete(loan.id);
+                              else next.add(loan.id);
+                              return next;
+                            })
+                          }
+                          accessibilityRole="button"
+                        >
+                          <Text style={styles.cancelText}>
+                            {historyExpanded ? 'Show less' : 'See All'}
+                          </Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
+                  )}
+                  <Pressable
+                    style={styles.loanDelete}
+                    onPress={() =>
+                      Alert.alert(
+                        'Delete loan?',
+                        'Loans with repayment history cannot be deleted.',
+                        [
+                          { text: 'Cancel', style: 'cancel' },
+                          {
+                            text: 'Delete',
+                            style: 'destructive',
+                            onPress: () => void dbAction((db) => deleteLoan(db, loan.id)),
+                          },
+                        ],
+                      )
+                    }
+                    accessibilityRole="button"
+                  >
+                    <Text style={styles.smallMuted}>Delete loan</Text>
+                  </Pressable>
+                </View>
+              );
+            })
+          )}
+        </Card>
+      );
+    };
+
+    const loansDetailsTitle =
+      redirectionPath === 'lent'
+        ? 'Money lent'
+        : redirectionPath === 'borrowed'
+          ? 'Money borrowed'
+          : 'Settled';
+    return (
+      <View style={styles.flex}>
+        {showLoansDetails ? (
+          <View style={styles.transactionHeader}>
+            <Pressable
+              style={styles.headerIcon}
+              onPress={navigation.goBack}
+              accessibilityLabel="Back"
+            >
+              <MaterialCommunityIcons name="arrow-left" size={22} color={colors.text} />
+            </Pressable>
+            <Text style={styles.pageTitle}>{loansDetailsTitle}</Text>
+            <Pressable style={styles.headerIcon} onPress={addLoan} accessibilityLabel="Add loan">
+              <MaterialCommunityIcons name="plus" size={24} color={colors.accent} />
+            </Pressable>
+          </View>
+        ) : null}
+        <ScrollView contentContainerStyle={styles.content}>
+          {!showLoansDetails ? (
+            <>
+              <View style={styles.header}>
+                <View>
+                  <Text style={styles.eyebrow}>LENDING & BORROWING</Text>
+                  <Text style={styles.pageTitle}>Loans</Text>
+                </View>
+                <Button label="＋ Add loan" onPress={addLoan} styles={styles} colors={colors} />
+              </View>
+              <View style={styles.metricGrid}>
+                <MetricCard
+                  title="Money lent"
+                  amountPaise={lentAndBorrowed.lentPaise}
+                  hideAmounts={snapshot.hideAmounts}
+                  icon="arrow-up-right"
+                  styles={styles}
+                />
+                <MetricCard
+                  title="Money borrowed"
+                  amountPaise={lentAndBorrowed.borrowedPaise}
+                  hideAmounts={snapshot.hideAmounts}
+                  icon="arrow-down-left"
+                  styles={styles}
+                />
+              </View>
+            </>
+          ) : null}
+          {showLoansDetails
+            ? redirectionPath === 'lent' && renderLoanGroup('lent', 'Money lent')
+            : renderLoanGroup('lent', 'Money lent')}
+          {showLoansDetails
+            ? redirectionPath === 'borrowed' && renderLoanGroup('borrowed', 'Money borrowed')
+            : renderLoanGroup('borrowed', 'Money borrowed')}
+          {showLoansDetails
+            ? redirectionPath === 'settled' && renderLoanGroup('settled', 'Settled')
+            : renderLoanGroup('settled', 'Settled')}
+        </ScrollView>
+      </View>
+    );
+  };
+
+  const rdActions = {
+    onAcceptPending: async (id: string) => {
+      await acceptRecurringDepositPending(await openDatabase(), id);
+      await refresh();
+    },
+    onEditPending: async (id: string, input: RecurringDepositInstalmentInput) => {
+      await updateRecurringDepositPending(await openDatabase(), id, input);
+      await refresh();
+    },
+    onSkipPending: async (id: string) => {
+      await skipRecurringDepositPending(await openDatabase(), id);
+      await refresh();
+    },
+  };
+
+  const renderRdPending = () => {
+    if (!snapshot?.investments) return null;
+    const { investments } = snapshot;
+    const rdId = Array.isArray(pendingSmsId) ? pendingSmsId[0] : pendingSmsId;
+    return (
+      <RdPendingScreen
+        pending={
+          rdId ? investments.rdPending.filter((item) => item.rdId === rdId) : investments.rdPending
+        }
+        deposits={investments.recurringDeposits}
+        hideAmounts={snapshot.hideAmounts}
+        colors={colors}
+        styles={styles}
+        featureStyles={investmentFeatureStyles}
+        onAccept={rdActions.onAcceptPending}
+        onEdit={rdActions.onEditPending}
+        onSkip={rdActions.onSkipPending}
+      />
+    );
+  };
+
+  const renderInvestmentActivity = () => {
+    if (!snapshot?.investments) return null;
+    return (
+      <InvestmentActivityScreen
+        activities={snapshot.investments.investmentActivities}
+        hideAmounts={snapshot.hideAmounts}
+        colors={colors}
+        styles={styles}
+        featureStyles={investmentFeatureStyles}
+        onSelect={navigation.openInvestment}
+      />
+    );
+  };
+
+  const investments = snapshot.investments;
+  const renderInvestments = () =>
+    investments && (
+      <InvestmentsScreen
+        key={Array.isArray(investmentOpen) ? investmentOpen[0] : (investmentOpen ?? 'home')}
+        openTarget={Array.isArray(investmentOpen) ? investmentOpen[0] : investmentOpen}
+        onNestedChange={setNestedInvestment}
+        modules={investments.investmentModules}
+        activities={investments.investmentActivities}
+        recurringDeposits={investments.recurringDeposits}
+        rdTransactions={investments.rdTransactions}
+        rdPending={investments.rdPending}
+        mutualFunds={investments.mutualFunds}
+        mfTransactions={investments.mfTransactions}
+        mfSchedules={investments.mfSchedules}
+        mfPending={investments.mfPending}
+        mfValuations={investments.mfValuations}
+        globalNotificationsEnabled={snapshot.notificationsEnabled}
+        onAddModule={async (module) => {
+          await addInvestmentModule(await openDatabase(), module);
+          await refresh();
+        }}
+        onSeeAllActivity={navigation.openInvestmentActivity}
+        onSelectActivity={navigation.openInvestment}
+        onCreateRd={async (input) => {
+          await createRecurringDeposit(await openDatabase(), input);
+          await refresh();
+        }}
+        onUpdateRd={async (id, input) => {
+          await updateRecurringDeposit(await openDatabase(), id, input);
+          await refresh();
+        }}
+        onDeleteRd={async (id) => {
+          await deleteRecurringDeposit(await openDatabase(), id);
+          await refresh();
+        }}
+        onCloseRd={async (id) => {
+          await closeRecurringDeposit(await openDatabase(), id);
+          await refresh();
+        }}
+        onTogglePause={async (id, paused) => {
+          await setRecurringDepositPaused(await openDatabase(), id, paused);
+          await refresh();
+        }}
+        onAddInstalment={async (id, input) => {
+          await addRecurringDepositInstalment(await openDatabase(), id, input);
+          await refresh();
+        }}
+        onToggleNotifications={async (id, enabled) => {
+          await setRecurringDepositNotificationsEnabled(await openDatabase(), id, enabled);
+          await refresh();
+        }}
+        onDeleteTransaction={async (id) => {
+          await deleteRecurringDepositTransaction(await openDatabase(), id);
+          await refresh();
+        }}
+        onSeeAllPending={navigation.openRdPending}
+        {...rdActions}
+        onCreateMf={async (input) => {
+          await createMutualFund(await openDatabase(), input);
+          await refresh();
+        }}
+        onDeleteMf={async (id) => {
+          await deleteMutualFund(await openDatabase(), id);
+          await refresh();
+        }}
+        onCloseMf={async (id) => {
+          await closeMutualFund(await openDatabase(), id);
+          await refresh();
+        }}
+        onToggleMfPause={async (id, paused) => {
+          await setMutualFundSipPaused(await openDatabase(), id, paused);
+          await refresh();
+        }}
+        onToggleMfNotifications={async (id, enabled) => {
+          await setMutualFundNotificationsEnabled(await openDatabase(), id, enabled);
+          await refresh();
+        }}
+        onAddMfInvestment={async (id, input) => {
+          await addMutualFundInvestment(await openDatabase(), id, input);
+          await refresh();
+        }}
+        onUpdateMfValuation={async (id, currentValuePaise, valuationDate) => {
+          await updateMutualFundValuation(
+            await openDatabase(),
+            id,
+            currentValuePaise,
+            valuationDate,
+          );
+          await refresh();
+        }}
+        onDeleteMfTransaction={async (id) => {
+          await deleteMutualFundTransaction(await openDatabase(), id);
+          await refresh();
+        }}
+        onAcceptMfPending={async (id) => {
+          await acceptMutualFundPending(await openDatabase(), id);
+          await refresh();
+        }}
+        onEditMfPending={async (id, input) => {
+          await updateMutualFundPending(await openDatabase(), id, input);
+          await refresh();
+        }}
+        onDeleteMfPending={async (id) => {
+          await deleteMutualFundPending(await openDatabase(), id);
+          await refresh();
+        }}
+        onSkipMfPending={async (id) => {
+          await deleteMutualFundPending(await openDatabase(), id);
+          await refresh();
+        }}
+        onUpdateMf={async (id, input) => {
+          await updateMutualFund(await openDatabase(), id, input);
+          await refresh();
+        }}
+        deposits={investments.fixedDeposits}
+        hideAmounts={snapshot.hideAmounts}
+        colors={colors}
+        styles={styles}
+        onCreate={async (input: FixedDepositInput) => {
+          await createFixedDeposit(await openDatabase(), input);
+          await refresh();
+        }}
+        onUpdate={async (id, input) => {
+          await updateFixedDeposit(await openDatabase(), id, input);
+          await refresh();
+        }}
+        onDelete={async (id) => {
+          await deleteFixedDeposit(await openDatabase(), id);
+          await refresh();
+        }}
+        onCloseEarly={async (id, input: FixedDepositForeclosureInput) => {
+          await closeFixedDepositEarly(await openDatabase(), id, input);
+          await refresh();
+        }}
+        onReinvest={async (id, input: FixedDepositInput) => {
+          await reinvestFixedDeposit(await openDatabase(), id, input);
+          await refresh();
+        }}
+      />
+    );
+
+  const renderRecurringReminders = () => (
+    <View style={styles.flex}>
+      <View style={styles.transactionHeader}>
+        <Pressable style={styles.headerIcon} onPress={navigation.goBack} accessibilityLabel="Back">
+          <MaterialCommunityIcons name="arrow-left" size={22} color={colors.text} />
+        </Pressable>
+        <Text style={styles.pageTitle}>Recurring Reminders</Text>
+        <Pressable
+          style={styles.headerIcon}
+          onPress={addRecurring}
+          accessibilityLabel="Add recurring reminder"
+        >
+          <MaterialCommunityIcons name="plus" size={24} color={colors.accent} />
+        </Pressable>
+      </View>
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        {snapshot.recurring.length === 0 ? (
+          <EmptyState
+            title="No recurring reminders"
+            body="Add a reminder for a recurring income or expense."
+          />
+        ) : (
+          <Card styles={styles}>
+            {snapshot.recurring.map((item, index) => (
+              <View
+                key={item.id}
+                style={{
+                  ...styles.reminderRow,
+                  borderTopWidth: index === 0 ? 0 : styles.reminderRow.borderTopWidth,
+                }}
+              >
+                <Pressable
+                  style={styles.transactionDescription}
+                  onPress={() => {
+                    if (item.isActive && item.nextDueDate <= currentDate) confirmRecurring(item);
+                  }}
+                >
+                  <Text style={styles.rowTitle}>
+                    {item.notes || categoryMap.get(item.categoryId)?.name || 'Recurring'}
+                  </Text>
+                  <Text style={styles.smallMuted}>
+                    {item.frequency} · next {formatDisplayDate(item.nextDueDate)}
+                    {!item.isActive
+                      ? ' · Inactive'
+                      : item.nextDueDate <= currentDate
+                        ? ' · Tap to create'
+                        : ''}
+                  </Text>
+                </Pressable>
+                <MoneyAmount
+                  amountPaise={item.amountPaise}
+                  hideAmounts={snapshot.hideAmounts}
+                  style={styles.amount}
+                />
+                <Pressable
+                  onPress={() =>
+                    Alert.alert(
+                      'Remove reminder?',
+                      'This will not delete any transactions already created.',
+                      [
+                        { text: 'Cancel', style: 'cancel' },
+                        {
+                          text: 'Remove',
+                          style: 'destructive',
+                          onPress: () =>
+                            void dbAction(async (db) => {
+                              await deleteRecurring(db, item.id);
+                            }),
+                        },
+                      ],
+                    )
+                  }
+                  style={styles.iconButton}
+                  accessibilityLabel="Remove reminder"
+                >
+                  <MaterialCommunityIcons name="close" size={20} color={colors.muted} />
+                </Pressable>
+              </View>
+            ))}
+          </Card>
+        )}
+      </ScrollView>
+    </View>
+  );
+
+  return (
+    <SafeAreaView style={styles.appRoot} edges={['top', 'left', 'right']}>
+      <StatusBar style={isDark ? 'light' : 'dark'} />
+      {error ? (
+        <Pressable style={styles.errorBanner} onPress={() => setError(null)}>
+          <Text style={styles.errorBannerText}>{error} · Tap to dismiss</Text>
+        </Pressable>
+      ) : null}
+      <View style={styles.screen}>
+        {showRecurringReminders ? (
+          renderRecurringReminders()
+        ) : showRdPending ? (
+          renderRdPending()
+        ) : showInvestmentActivity ? (
+          renderInvestmentActivity()
+        ) : showSmsReview ? (
+          renderSmsReview()
+        ) : showLoansDetails ? (
+          renderLoans()
+        ) : showTransactions ? (
+          <View style={styles.flex}>
+            <View style={styles.transactionHeader}>
+              <Pressable
+                style={styles.headerIcon}
+                onPress={navigation.goBack}
+                accessibilityLabel="Back"
+              >
+                <MaterialCommunityIcons name="arrow-left" size={22} color={colors.text} />
+              </Pressable>
+              <Text style={styles.pageTitle}>Transactions</Text>
+              <Pressable
+                style={styles.headerIcon}
+                onPress={() => startTransactionForm()}
+                accessibilityLabel="Add transaction"
+              >
+                <MaterialCommunityIcons name="plus" size={24} color={colors.accent} />
+              </Pressable>
+            </View>
+            <View style={styles.transactionFilters}>
+              <TextInput
+                style={styles.searchInput}
+                value={search}
+                onChangeText={setSearch}
+                placeholder="Search notes, merchants, categories, accounts"
+                placeholderTextColor={colors.muted}
+                accessibilityLabel="Search transactions"
+              />
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.filterRow}
+              >
+                <Chip
+                  label="All"
+                  selected={transactionTypeFilter === 'all'}
+                  onPress={() => setTransactionTypeFilter('all')}
+                  styles={styles}
+                />
+                <Chip
+                  label="Expense"
+                  selected={transactionTypeFilter === 'expense'}
+                  onPress={() => setTransactionTypeFilter('expense')}
+                  styles={styles}
+                />
+                <Chip
+                  label="Income"
+                  selected={transactionTypeFilter === 'income'}
+                  onPress={() => setTransactionTypeFilter('income')}
+                  styles={styles}
+                />
+                <Chip
+                  label="Loans"
+                  selected={transactionTypeFilter === 'loans'}
+                  onPress={() => setTransactionTypeFilter('loans')}
+                  styles={styles}
+                />
+                <Chip
+                  label="Credit card dues"
+                  selected={transactionTypeFilter === 'credit_card_dues'}
+                  onPress={() => setTransactionTypeFilter('credit_card_dues')}
+                  styles={styles}
+                />
+              </ScrollView>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.filterRow}
+              >
+                <Chip
+                  label="Any category"
+                  selected={transactionCategoryFilter === 'all'}
+                  onPress={() => setTransactionCategoryFilter('all')}
+                  styles={styles}
+                />
+                {snapshot.categories.map((category) => (
+                  <Chip
+                    key={category.id}
+                    label={category.name}
+                    selected={transactionCategoryFilter === category.id}
+                    onPress={() => setTransactionCategoryFilter(category.id)}
+                    styles={styles}
+                  />
+                ))}
+              </ScrollView>
+              <View style={styles.amountFilterRow}>
+                <TextInput
+                  style={[styles.searchInput, styles.amountFilterInput]}
+                  value={minimumAmount}
+                  onChangeText={setMinimumAmount}
+                  placeholder="Min ₹"
+                  placeholderTextColor={colors.muted}
+                  keyboardType="decimal-pad"
+                  accessibilityLabel="Minimum transaction amount"
+                />
+                <TextInput
+                  style={[styles.searchInput, styles.amountFilterInput]}
+                  value={maximumAmount}
+                  onChangeText={setMaximumAmount}
+                  placeholder="Max ₹"
+                  placeholderTextColor={colors.muted}
+                  keyboardType="decimal-pad"
+                  accessibilityLabel="Maximum transaction amount"
+                />
+              </View>
+              <View style={styles.dateFilterRow}>
+                <CalendarDateField
+                  value={transactionStart}
+                  onChange={setTransactionStart}
+                  label="From"
+                  allowClear={false}
+                  colors={colors}
+                  styles={styles}
+                />
+                <CalendarDateField
+                  value={transactionEnd}
+                  onChange={setTransactionEnd}
+                  label="To"
+                  allowClear={false}
+                  colors={colors}
+                  styles={styles}
+                />
+              </View>
+            </View>
+            {activeTransactions.length === 0 ? (
+              <ScrollView contentContainerStyle={styles.transactionResults}>
+                {renderTransactionList([])}
+              </ScrollView>
+            ) : (
+              <FlatList
+                data={activeTransactions}
+                keyExtractor={(item) => item.id}
+                renderItem={({ item }) => renderTransactionList([item])}
+                contentContainerStyle={styles.transactionResults}
+                initialNumToRender={15}
+                maxToRenderPerBatch={10}
+                windowSize={7}
+                removeClippedSubviews={true}
+              />
+            )}
+          </View>
+        ) : (
+          <View style={styles.flex}>
+            {tab === 'home' ? (
+              <HomeScreen
+                snapshot={snapshot}
+                styles={styles}
+                colors={colors}
+                accountBalances={accountBalances}
+                totals={totals}
+                dailyTotals={dailyTotals}
+                dues={dues}
+                lentAndBorrowed={lentAndBorrowed}
+                monthRange={monthRange}
+                currentDate={currentDate}
+                categoryMap={categoryMap}
+                showAllCategories={showAllCategories}
+                showAllBudgets={showAllBudgets}
+                showFullBalance={showFullBalance}
+                toggleShowAllCategories={() => setShowAllCategories((shown) => !shown)}
+                toggleShowAllBudgets={() => setShowAllBudgets((shown) => !shown)}
+                toggleShowFullBalance={() => setShowFullBalance((shown) => !shown)}
+                navigateToTransactionPreset={navigateToTransactionPreset}
+                navigateToLoansDetails={navigateToLoansDetails}
+                confirmRecurring={confirmRecurring}
+                addBudget={addBudget}
+                onOpenTransactions={navigation.openTransactions}
+                onOpenSettings={navigation.openSettings}
+                onOpenSmsReview={navigation.openSmsReview}
+                onManageRecurring={navigation.openRecurringReminders}
+                renderTransactionList={renderTransactionList}
+              />
+            ) : tab === 'reports' ? (
+              <ReportsScreen
+                transactions={snapshot.transactions}
+                hideAmounts={snapshot.hideAmounts}
+                styles={styles}
+                colors={colors}
+                reportPeriod={reportPeriod}
+                setReportPeriod={setReportPeriod}
+                customStart={customStart}
+                setCustomStart={setCustomStart}
+                customEnd={customEnd}
+                setCustomEnd={setCustomEnd}
+                currentDate={currentDate}
+                range={rangeForReport()}
+                categoryMap={categoryMap}
+                lentAndBorrowed={lentAndBorrowed}
+                dues={dues}
+              />
+            ) : tab === 'loans' ? (
+              renderLoans()
+            ) : tab === 'investments' ? (
+              renderInvestments()
+            ) : (
+              <SettingsScreen
+                snapshot={snapshot}
+                themeMode={themeMode}
+                onThemeChange={(mode: ThemeMode) => {
+                  void (async () => {
+                    try {
+                      await updateTheme((db) => setThemeMode(db, mode), mode);
+                      await refresh();
+                    } catch (cause) {
+                      Alert.alert(
+                        'Theme update incomplete',
+                        `The theme may have changed, but could not be fully saved: ${
+                          cause instanceof Error ? cause.message : 'Please try again.'
+                        }`,
+                      );
+                      await refresh();
+                    }
+                  })();
+                }}
+                colors={colors}
+                styles={styles}
+                accountBalances={accountBalances}
+                biometricEnabled={biometricEnabled}
+                setBiometricEnabled={setBiometricEnabled}
+                smsPermissionGranted={smsPermissionGranted}
+                dbAction={dbAction}
+                toggleSmsDetection={toggleSmsDetection}
+                toggleNotifications={toggleNotifications}
+                editNotificationTime={editNotificationTime}
+                addBudget={addBudget}
+                addAccount={addAccount}
+                editAccount={editAccount}
+                addCategory={addCategory}
+                editCategory={editCategory}
+                exportBackup={exportBackup}
+                importBackup={importBackup}
+                exportFile={exportFile}
+                openDatabase={openDatabase}
+                currentDate={currentDate}
+                confirmClearFinancialData={confirmClearFinancialData}
+                onOpenSmsReview={navigation.openSmsReview}
+                onOpenCustomSmsRules={navigation.openCustomSmsRules}
+                onOpenRecurringReminders={navigation.openRecurringReminders}
+                onOpenTransactions={navigation.openTransactions}
+              />
+            )}
+          </View>
+        )}
+      </View>
+      {!showTransactions &&
+        !showLoansDetails &&
+        !showSmsReview &&
+        !showRecurringReminders &&
+        !showRdPending &&
+        !showInvestmentActivity &&
+        !(tab === 'investments' && nestedInvestment) && (
+          <BottomNavigation
+            navigation={navigation}
+            styles={styles}
+            onAdd={() => startTransactionForm()}
+          />
+        )}
+      {form && (
+        <FormSheet
+          key={form.key}
+          request={form}
+          colors={colors}
+          styles={styles}
+          onClose={() => {
+            setForm(null);
+            if (widgetAddScreen && isWidgetAddRoute) {
+              navigation.closeWidgetAdd();
+            }
+          }}
+        />
+      )}
+    </SafeAreaView>
+  );
+}

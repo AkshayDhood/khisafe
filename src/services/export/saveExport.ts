@@ -12,7 +12,8 @@ export async function saveExport(
   mimeType: string,
 ): Promise<boolean> {
   if (Platform.OS === 'android') {
-    const module: ExportModule | undefined = NativeModules.PaisaExportModule;
+    const module: ExportModule | undefined = (NativeModules.KhisafeExportModule ??
+      NativeModules.KhisafeExportModule) as ExportModule | undefined;
     if (!module) throw new Error('Document export is unavailable. Rebuild the Android app.');
     return module.saveDocument(filename, mimeType, content);
   }

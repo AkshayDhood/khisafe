@@ -14,7 +14,7 @@ import __PACKAGE__.sms.bridge.PendingSmsChange
 import __PACKAGE__.sms.receiver.BankSmsReceiver
 import __PACKAGE__.sms.receiver.SmsDatabaseReadiness
 
-class PaisaSmsModule(private val reactContext: ReactApplicationContext) :
+class KhisafeSmsModule(private val reactContext: ReactApplicationContext) :
         ReactContextBaseJavaModule(reactContext) {
   private var listenerCount = 0
   private var receiverRegistered = false
@@ -40,7 +40,7 @@ class PaisaSmsModule(private val reactContext: ReactApplicationContext) :
             }
           }
 
-  override fun getName(): String = "PaisaSmsModule"
+  override fun getName(): String = "KhisafeSmsModule"
 
   @ReactMethod
   fun markDatabaseNotReady(promise: Promise) {

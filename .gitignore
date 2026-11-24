@@ -63,7 +63,7 @@ yarn-error.*
 *.keystore
 
 # Production signing credentials
-/paisa-signings/
+/khisafe-signings/
 
 /apks/
 

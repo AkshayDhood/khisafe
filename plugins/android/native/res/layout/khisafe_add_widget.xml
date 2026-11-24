@@ -1,10 +1,10 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
   android:layout_width="match_parent"
   android:layout_height="match_parent"
-  android:background="@drawable/paisa_add_widget_background"
-  android:contentDescription="@string/paisa_add_widget_description">
+  android:background="@drawable/khisafe_add_widget_background"
+  android:contentDescription="@string/khisafe_add_widget_description">
   <TextView
-    android:id="@+id/paisa_add_widget_button"
+    android:id="@+id/khisafe_add_widget_button"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:gravity="center"

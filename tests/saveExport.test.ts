@@ -7,7 +7,7 @@ jest.mock('expo-sharing', () => ({ isAvailableAsync: jest.fn(), shareAsync: jest
 
 describe('Android document export', () => {
   const native = NativeModules as typeof NativeModules & {
-    PaisaExportModule?: {
+    KhisafeExportModule?: {
       saveDocument: (name: string, mime: string, content: string) => Promise<boolean>;
     };
   };
@@ -15,7 +15,7 @@ describe('Android document export', () => {
 
   afterEach(() => {
     Platform.OS = originalPlatform;
-    delete native.PaisaExportModule;
+    delete native.KhisafeExportModule;
   });
 
   it('passes the name, MIME type and exact content to the picker', async () => {
@@ -23,7 +23,7 @@ describe('Android document export', () => {
     const saveDocument = jest
       .fn<(name: string, mime: string, content: string) => Promise<boolean>>()
       .mockResolvedValue(true);
-    native.PaisaExportModule = { saveDocument };
+    native.KhisafeExportModule = { saveDocument };
     await expect(saveExport('ledger.csv', '₹1\r\n', 'text/csv')).resolves.toBe(true);
     expect(saveDocument).toHaveBeenCalledWith('ledger.csv', 'text/csv', '₹1\r\n');
   });
@@ -34,7 +34,7 @@ describe('Android document export', () => {
       .fn<(name: string, mime: string, content: string) => Promise<boolean>>()
       .mockResolvedValueOnce(false)
       .mockRejectedValueOnce(new Error('Permission denied'));
-    native.PaisaExportModule = { saveDocument };
+    native.KhisafeExportModule = { saveDocument };
     await expect(saveExport('backup.json', '{}', 'application/json')).resolves.toBe(false);
     await expect(saveExport('backup.json', '{}', 'application/json')).rejects.toThrow(
       'Permission denied',

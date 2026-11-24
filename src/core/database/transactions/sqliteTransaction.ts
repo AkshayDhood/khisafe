@@ -22,7 +22,7 @@ function failureCode(error: unknown): string {
 }
 
 function logFailure(stage: string, error: unknown): void {
-  console.error(`[paisa-sqlite] stage=${stage} result=failure code=${failureCode(error)}`);
+  console.error(`[khisafe-sqlite] stage=${stage} result=failure code=${failureCode(error)}`);
 }
 
 export function withSerializedSqliteTransaction<T>(

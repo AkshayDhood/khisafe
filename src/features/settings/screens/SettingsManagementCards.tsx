@@ -13,7 +13,7 @@ import ChoiceRow from '../../../app/components/ChoiceRow/ChoiceRow';
 import EmptyState from '../../../shared/components/EmptyState/EmptyState';
 import MoneyAmount from '../../../shared/components/MoneyAmount/MoneyAmount';
 import SectionHeading from '../../../shared/components/SectionHeading/SectionHeading';
-import type { PaisaSnapshot } from '../../../shared/types/appTypes';
+import type { KhisafeSnapshot } from '../../../shared/types/appTypes';
 import type { Account, Category } from '../../../shared/types/domain';
 import type { Palette, makeStyles } from '../../../shared/theme/makeStyles';
 
@@ -21,7 +21,7 @@ type Styles = ReturnType<typeof makeStyles>;
 type DbAction = (action: (db: DbClient) => Promise<void>) => Promise<boolean>;
 
 type AccountsCardProps = {
-  snapshot: PaisaSnapshot;
+  snapshot: KhisafeSnapshot;
   styles: Styles;
   colors: Palette;
   accountBalances: { account: Account; balance: number }[];
@@ -115,7 +115,7 @@ export function AccountsSettingsCard({
 }
 
 type CategoriesCardProps = {
-  snapshot: PaisaSnapshot;
+  snapshot: KhisafeSnapshot;
   styles: Styles;
   colors: Palette;
   dbAction: DbAction;

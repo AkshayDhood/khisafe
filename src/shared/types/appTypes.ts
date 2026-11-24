@@ -21,7 +21,7 @@ import type {
 } from './domain';
 import type { PendingSmsTransaction } from '../../core/database/repositories/smsReview';
 
-export type PaisaSnapshot = {
+export type KhisafeSnapshot = {
   accounts: Account[];
   categories: Category[];
   transactions: LedgerTransaction[];

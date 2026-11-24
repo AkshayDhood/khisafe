@@ -23,9 +23,9 @@ internal data class DatabaseKeyRotation(val oldVersion: Int, val newVersion: Int
 internal class DatabaseKeyStore(
         context: Context,
         private val databaseName: String,
-        private val namespace: String = "paisa",
+        private val namespace: String = "khisafe",
 ) {
-  private val directory = File(context.noBackupFilesDir, "paisa-database-keys")
+  private val directory = File(context.noBackupFilesDir, "khisafe-database-keys")
   private val activeVersionFile = File(directory, "${fileToken(databaseName)}.active")
   private val rotationFile = File(directory, "${fileToken(databaseName)}.rotation")
   private val initializedFile = File(directory, "${fileToken(databaseName)}.initialized")
@@ -35,7 +35,7 @@ internal class DatabaseKeyStore(
     if (activeVersion != null) return loadVersion(activeVersion)
 
     if (rotationFile.exists() || initializedFile.exists()) {
-      throw PaisaDatabaseException(
+      throw KhisafeDatabaseException(
               "DATABASE_KEY_CORRUPT",
               "The encrypted database key metadata is incomplete.",
       )
@@ -43,7 +43,7 @@ internal class DatabaseKeyStore(
     val orphanedVersions = envelopeVersions()
     if (orphanedVersions.isNotEmpty()) {
       if (!allowCreate || orphanedVersions.size != 1) {
-        throw PaisaDatabaseException(
+        throw KhisafeDatabaseException(
                 "DATABASE_KEY_CORRUPT",
                 "The encrypted database key metadata is incomplete.",
         )
@@ -51,7 +51,7 @@ internal class DatabaseKeyStore(
       return loadVersion(orphanedVersions.single()).also { writeActiveVersion(it.version) }
     }
     if (!allowCreate) {
-      throw PaisaDatabaseException(
+      throw KhisafeDatabaseException(
               "DATABASE_KEY_MISSING",
               "The encrypted database key is missing.",
       )
@@ -65,7 +65,7 @@ internal class DatabaseKeyStore(
   fun loadVersion(version: Int): DatabaseKeyMaterial {
     val envelopeFile = envelopeFile(version)
     if (!envelopeFile.isFile) {
-      throw PaisaDatabaseException(
+      throw KhisafeDatabaseException(
               "DATABASE_KEY_MISSING",
               "The encrypted database key is missing.",
       )
@@ -85,7 +85,7 @@ internal class DatabaseKeyStore(
                 nonce to ciphertext
               }
             } catch (error: Exception) {
-              throw PaisaDatabaseException(
+              throw KhisafeDatabaseException(
                       "DATABASE_KEY_CORRUPT",
                       "The encrypted database key metadata is invalid.",
                       error,
@@ -101,7 +101,7 @@ internal class DatabaseKeyStore(
                 doFinal(envelope.second)
               }
             } catch (error: Exception) {
-              throw PaisaDatabaseException(
+              throw KhisafeDatabaseException(
                       "DATABASE_KEY_CORRUPT",
                       "The encrypted database key could not be authenticated.",
                       error,
@@ -110,7 +110,7 @@ internal class DatabaseKeyStore(
 
     if (!isValidDatabaseKey(plaintext)) {
       plaintext.fill(0)
-      throw PaisaDatabaseException(
+      throw KhisafeDatabaseException(
               "DATABASE_KEY_CORRUPT",
               "The encrypted database key has an invalid format.",
       )
@@ -131,7 +131,7 @@ internal class DatabaseKeyStore(
         DatabaseKeyRotation(oldVersion, newVersion)
       }
     } catch (error: Exception) {
-      throw PaisaDatabaseException(
+      throw KhisafeDatabaseException(
               "DATABASE_KEY_CORRUPT",
               "The database key rotation record is invalid.",
               error,
@@ -223,7 +223,7 @@ internal class DatabaseKeyStore(
       return DatabaseKeyMaterial(version, key)
     } catch (error: Exception) {
       key.fill(0)
-      throw PaisaDatabaseException(
+      throw KhisafeDatabaseException(
               "DATABASE_KEY_CREATE_FAILED",
               "A secure database key could not be created.",
               error,
@@ -234,14 +234,14 @@ internal class DatabaseKeyStore(
   private fun getWrappingKey(version: Int): SecretKey =
           try {
             androidKeyStore().getKey(wrappingKeyAlias(version), null) as? SecretKey
-                    ?: throw PaisaDatabaseException(
+                    ?: throw KhisafeDatabaseException(
                             "DATABASE_KEY_MISSING",
                             "The Android Keystore database key is missing.",
                     )
-          } catch (error: PaisaDatabaseException) {
+          } catch (error: KhisafeDatabaseException) {
             throw error
           } catch (error: Exception) {
-            throw PaisaDatabaseException(
+            throw KhisafeDatabaseException(
                     "DATABASE_KEY_UNAVAILABLE",
                     "The Android Keystore database key is unavailable.",
                     error,
@@ -269,7 +269,7 @@ internal class DatabaseKeyStore(
         generateKey()
       }
     } catch (error: Exception) {
-      throw PaisaDatabaseException(
+      throw KhisafeDatabaseException(
               "DATABASE_KEY_CREATE_FAILED",
               "The Android Keystore wrapping key could not be created.",
               error,
@@ -281,7 +281,7 @@ internal class DatabaseKeyStore(
           try {
             KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
           } catch (error: Exception) {
-            throw PaisaDatabaseException(
+            throw KhisafeDatabaseException(
                     "DATABASE_KEY_UNAVAILABLE",
                     "Android Keystore is unavailable.",
                     error,
@@ -304,7 +304,7 @@ internal class DatabaseKeyStore(
         it.readInt().also { version -> require(version > 0 && it.read() == -1) }
       }
     } catch (error: Exception) {
-      throw PaisaDatabaseException(
+      throw KhisafeDatabaseException(
               "DATABASE_KEY_CORRUPT",
               "The active database key version is invalid.",
               error,
@@ -323,7 +323,7 @@ internal class DatabaseKeyStore(
 
   private fun ensureDirectory() {
     if (!directory.exists() && !directory.mkdirs()) {
-      throw PaisaDatabaseException(
+      throw KhisafeDatabaseException(
               "DATABASE_KEY_STORAGE_FAILED",
               "The database key could not be stored securely.",
       )
@@ -339,12 +339,12 @@ internal class DatabaseKeyStore(
         stream.fd.sync()
       }
       Os.rename(temporary.absolutePath, file.absolutePath)
-    } catch (error: PaisaDatabaseException) {
+    } catch (error: KhisafeDatabaseException) {
       temporary.delete()
       throw error
     } catch (error: Exception) {
       temporary.delete()
-      throw PaisaDatabaseException(
+      throw KhisafeDatabaseException(
               "DATABASE_KEY_STORAGE_FAILED",
               "The database key metadata could not be saved.",
               error,
@@ -354,7 +354,7 @@ internal class DatabaseKeyStore(
 
   private fun File.deleteChecked() {
     if (exists() && !delete()) {
-      throw PaisaDatabaseException(
+      throw KhisafeDatabaseException(
               "DATABASE_KEY_STORAGE_FAILED",
               "Obsolete database key metadata could not be removed.",
       )
@@ -383,7 +383,7 @@ internal class DatabaseKeyStore(
   companion object {
     private const val ANDROID_KEYSTORE = "AndroidKeyStore"
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
-    private const val AAD_PREFIX = "paisa-sqlcipher-database-key"
+    private const val AAD_PREFIX = "khisafe-sqlcipher-database-key"
     private const val ENVELOPE_MAGIC = 0x504B4559
     private const val GCM_NONCE_BYTES = 12
     private const val GCM_TAG_BITS = 128
@@ -391,11 +391,11 @@ internal class DatabaseKeyStore(
     private const val MAX_CIPHERTEXT_BYTES = 128
     private const val RANDOM_KEY_BYTES = 32
     private const val DATABASE_KEY_HEX_BYTES = RANDOM_KEY_BYTES * 2
-    private val INITIALIZED_MARKER = "PAISA-SQLCIPHER-READY-1".toByteArray(StandardCharsets.US_ASCII)
+    private val INITIALIZED_MARKER = "KHISAFE-SQLCIPHER-READY-1".toByteArray(StandardCharsets.US_ASCII)
   }
 }
 
-internal class PaisaDatabaseException(
+internal class KhisafeDatabaseException(
         val code: String,
         message: String,
         cause: Throwable? = null,

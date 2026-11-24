@@ -9,14 +9,14 @@ import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import java.nio.charset.StandardCharsets
 
-class PaisaExportModule(private val context: ReactApplicationContext) :
+class KhisafeExportModule(private val context: ReactApplicationContext) :
         ReactContextBaseJavaModule(context) {
   private var pending: Pair<Promise, String>? = null
 
   private val listener = object : BaseActivityEventListener() {
     override fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?) {
       if (requestCode != REQUEST_CREATE_DOCUMENT) return
-      val request = synchronized(this@PaisaExportModule) {
+      val request = synchronized(this@KhisafeExportModule) {
         val current = pending
         pending = null
         current
@@ -47,7 +47,7 @@ class PaisaExportModule(private val context: ReactApplicationContext) :
     context.addActivityEventListener(listener)
   }
 
-  override fun getName(): String = "PaisaExportModule"
+  override fun getName(): String = "KhisafeExportModule"
 
   @ReactMethod
   fun saveDocument(filename: String, mimeType: String, content: String, promise: Promise) {

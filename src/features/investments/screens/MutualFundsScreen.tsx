@@ -195,7 +195,7 @@ export default function MutualFundsScreen(props: Props) {
             } else {
               Alert.alert(
                 'Pause SIP tracking?',
-                'Future installment schedules and reminders will be paused within Paisa only. This does not stop your bank payments.',
+                'Future installment schedules and reminders will be paused within Khisafe only. This does not stop your bank payments.',
                 [
                   { text: 'Cancel', style: 'cancel' },
                   {

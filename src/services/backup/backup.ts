@@ -16,7 +16,8 @@ import { nowIso } from '../../shared/utils/dates';
 import { ValidationError } from '../../shared/utils/validation';
 import { clearDeferredSmsQueue } from '../../core/database/connection/databaseReadiness';
 
-export const BACKUP_FORMAT = 'paisa-backup';
+export const BACKUP_FORMAT = 'khisafe-backup';
+export const LEGACY_BACKUP_FORMAT = 'khisafe-backup';
 export const BACKUP_VERSION = 1;
 
 export type BackupPayload = {
@@ -218,7 +219,7 @@ export function parseAndValidateBackup(raw: string): BackupPayload {
   }
   const backup = parsed as BackupPayload;
   if (backup.format !== BACKUP_FORMAT) {
-    throw new ValidationError('This file is not a Paisa backup');
+    throw new ValidationError('This file is not a Khisafe backup');
   }
   if (backup.version !== BACKUP_VERSION) {
     throw new ValidationError(`Unsupported backup version: ${String(backup.version)}`);

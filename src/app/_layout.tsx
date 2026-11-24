@@ -4,14 +4,14 @@ import { useEffect } from 'react';
 import { getNotificationRoute } from '../navigation/notificationRouting';
 import { AppBackHandler } from '../navigation/AppBackHandler';
 import { ThemeProvider, useTheme } from '../shared/theme/ThemeProvider';
-import { PaisaSnapshotProvider } from '../providers/AppProviders';
+import { KhisafeSnapshotProvider } from '../providers/AppProviders';
 
 export default function RootLayout() {
   return (
     <ThemeProvider>
-      <PaisaSnapshotProvider>
+      <KhisafeSnapshotProvider>
         <RootNavigator />
-      </PaisaSnapshotProvider>
+      </KhisafeSnapshotProvider>
     </ThemeProvider>
   );
 }

@@ -150,7 +150,7 @@ export default function RecurringDepositScreen(props: Props) {
             } else {
               Alert.alert(
                 'Pause RD tracking?',
-                'Future installment schedules and reminders will be paused within Paisa only. This does not stop your bank RD or bank payments.',
+                'Future installment schedules and reminders will be paused within Khisafe only. This does not stop your bank RD or bank payments.',
                 [
                   { text: 'Cancel', style: 'cancel' },
                   {

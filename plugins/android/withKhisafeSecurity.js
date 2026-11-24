@@ -48,7 +48,7 @@ const BACKUP_FILES = [
   "secure_store_data_extraction_rules.xml",
 ];
 
-function withPaisaSecurity(config) {
+function withKhisafeSecurity(config) {
   const appEnv = config.extra?.appEnv ?? "development";
   const isProduction = appEnv === "production";
 
@@ -88,7 +88,7 @@ function withPaisaSecurity(config) {
     const application = manifest.application?.[0];
 
     if (!application) {
-      throw new Error("Paisa Security: Android application node not found");
+      throw new Error("Khisafe Security: Android application node not found");
     }
 
     application.$ = {
@@ -131,7 +131,7 @@ function withPaisaSecurity(config) {
 
         if (!fs.existsSync(source)) {
           throw new Error(
-            `Paisa Security: Missing backup configuration file: ${source}`,
+            `Khisafe Security: Missing backup configuration file: ${source}`,
           );
         }
 
@@ -145,4 +145,4 @@ function withPaisaSecurity(config) {
   return config;
 }
 
-module.exports = withPaisaSecurity;
+module.exports = withKhisafeSecurity;

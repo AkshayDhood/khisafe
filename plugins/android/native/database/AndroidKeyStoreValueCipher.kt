@@ -49,7 +49,7 @@ internal class AndroidKeyStoreValueCipher(
 
   private fun getExistingKey(): SecretKey =
           (keyStore().getKey(alias, null) as? SecretKey)
-                  ?: throw PaisaDatabaseException(
+                  ?: throw KhisafeDatabaseException(
                           "DEFERRED_QUEUE_KEY_MISSING",
                           "The deferred SMS encryption key is missing.",
                   )
@@ -81,7 +81,7 @@ internal class AndroidKeyStoreValueCipher(
           "$aadPrefix|v1|$recordId".toByteArray(StandardCharsets.UTF_8)
 
   companion object {
-    const val ENVELOPE_PREFIX = "paisa-gcm-v1"
+    const val ENVELOPE_PREFIX = "khisafe-gcm-v1"
     private const val ANDROID_KEYSTORE = "AndroidKeyStore"
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
     private const val NONCE_BYTES = 12

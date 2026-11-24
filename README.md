@@ -1,4 +1,4 @@
-# 💰 Paisa
+# 🛡️ Khisafe
 
 <h3 align="center">Your Personal Finance Manager</h3>
 
@@ -18,7 +18,7 @@
 
 ## 📖 About
 
-**Paisa** is a personal finance management application designed to help you manage your money in one place.
+**Khisafe** is a personal finance management application designed to help you manage your money in one place.
 
 Track daily income and expenses, manage accounts and budgets, monitor loans and investments, and get better insights into your financial activities.
 
@@ -66,7 +66,7 @@ Track daily income and expenses, manage accounts and budgets, monitor loans and 
 git clone <repository-url>
 
 # Navigate to project directory
-cd paisa
+cd khisafe
 
 # Install dependencies
 npm install
@@ -111,14 +111,14 @@ npm run android:dev
 
 | Property     | Value               |
 | ------------ | ------------------- |
-| Application  | Paisa               |
+| Application  | Khisafe             |
 | Platform     | Android             |
-| Package      | `com.paisa.app`     |
+| Package      | `com.khisafe.app`   |
 | Currency     | INR (₹)             |
 | Architecture | React Native + Expo |
 
 ---
 
 <p align="center">
-  <b>💰 Paisa – Take control of your money.</b>
+  <b>🛡️ Khisafe – Secure personal finance management.</b>
 </p>

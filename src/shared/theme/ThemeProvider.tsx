@@ -9,11 +9,11 @@ import { getAppSettings } from '../../core/database/repositories/settings';
 import type { ThemeMode } from '../types/domain';
 import { DARK, LIGHT } from './makeStyles';
 
-const THEME_KEY = 'paisa_theme_mode';
+const THEME_KEY = 'khisafe_theme_mode';
 const PENDING = 'pending';
 
 void SplashScreen.preventAutoHideAsync().catch((cause: unknown) => {
-  console.error('[paisa-theme] could not retain splash screen', cause);
+  console.error('[khisafe-theme] could not retain splash screen', cause);
 });
 
 type ThemeContextValue = {
@@ -72,7 +72,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (themeMode === null && error === null) return;
     void SplashScreen.hideAsync().catch((cause: unknown) => {
-      console.error('[paisa-theme] could not hide splash screen', cause);
+      console.error('[khisafe-theme] could not hide splash screen', cause);
     });
   }, [themeMode, error]);
 
@@ -99,7 +99,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
           try {
             setThemeMode((await getAppSettings(await getDatabase())).themeMode);
           } catch (recoveryCause) {
-            console.error('[paisa-theme] could not recover theme after update', recoveryCause);
+            console.error('[khisafe-theme] could not recover theme after update', recoveryCause);
           }
         }
         throw cause;
@@ -113,7 +113,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   if (themeMode === null) {
     if (!error) return null;
     return (
-      <View style={{ flex: 1, backgroundColor: '#064E3B', justifyContent: 'center', padding: 28 }}>
+      <View style={{ flex: 1, backgroundColor: '#101B35', justifyContent: 'center', padding: 28 }}>
         <Text style={{ color: '#FFFFFF', textAlign: 'center' }}>{error}</Text>
         <Pressable
           accessibilityRole="button"

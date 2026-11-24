@@ -22,7 +22,7 @@ import MoneyAmount from '../../../shared/components/MoneyAmount/MoneyAmount';
 import OverallBudgetRow from '../../../app/components/OverallBudgetRow/OverallBudgetRow';
 import SectionHeading from '../../../shared/components/SectionHeading/SectionHeading';
 import SummaryItem from '../../../shared/components/SummaryItem/SummaryItem';
-import type { PaisaSnapshot } from '../../../shared/types/appTypes';
+import type { KhisafeSnapshot } from '../../../shared/types/appTypes';
 import type {
   Account,
   Category,
@@ -34,7 +34,7 @@ import type { Palette, makeStyles } from '../../../shared/theme/makeStyles';
 
 type Totals = { incomePaise: number; expensePaise: number };
 type Props = {
-  snapshot: PaisaSnapshot;
+  snapshot: KhisafeSnapshot;
   styles: ReturnType<typeof makeStyles>;
   colors: Palette;
   accountBalances: { account: Account; balance: number }[];

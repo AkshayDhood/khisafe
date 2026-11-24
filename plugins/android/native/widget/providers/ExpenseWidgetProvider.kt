@@ -9,7 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.RemoteViews
-import __PACKAGE__.database.PaisaDatabaseManager
+import __PACKAGE__.database.KhisafeDatabaseManager
 import __PACKAGE__.sms.receiver.SmsDatabaseReadiness
 import net.zetetic.database.sqlcipher.SQLiteDatabase
 import java.math.RoundingMode
@@ -25,7 +25,7 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
   }
 
   companion object {
-    private const val TAG = "PaisaWidget"
+    private const val TAG = "KhisafeWidget"
 
     fun refreshAll(context: Context) {
       val manager = AppWidgetManager.getInstance(context)
@@ -83,7 +83,7 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
     }
 
     private fun readTotals(context: Context): WidgetTotals? =
-            PaisaDatabaseManager.get(context).withDatabase { db ->
+            KhisafeDatabaseManager.get(context).withDatabase { db ->
         if (!SmsDatabaseReadiness.isReady(context, db)) return@withDatabase null
         val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         val month = today.substring(0, 7)

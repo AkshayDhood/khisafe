@@ -23,22 +23,22 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
-class PaisaDatabaseSecurityTest {
+class KhisafeDatabaseSecurityTest {
   private lateinit var context: android.content.Context
   private lateinit var databaseName: String
   private lateinit var namespace: String
   private lateinit var databaseFile: File
-  private lateinit var manager: PaisaDatabaseManager
+  private lateinit var manager: KhisafeDatabaseManager
   private lateinit var keyStore: DatabaseKeyStore
 
   @Before
   fun setUp() {
     context = InstrumentationRegistry.getInstrumentation().targetContext
     val suffix = UUID.randomUUID().toString().replace("-", "")
-    databaseName = "paisa-sqlcipher-test-$suffix.db"
-    namespace = "paisa.test.$suffix"
+    databaseName = "khisafe-sqlcipher-test-$suffix.db"
+    namespace = "khisafe.test.$suffix"
     databaseFile = File(File(context.filesDir, "SQLite"), databaseName)
-    manager = PaisaDatabaseManager.forTesting(context, databaseName, namespace)
+    manager = KhisafeDatabaseManager.forTesting(context, databaseName, namespace)
     keyStore = DatabaseKeyStore(context, databaseName, namespace)
   }
 
@@ -58,7 +58,7 @@ class PaisaDatabaseSecurityTest {
     val databaseToken = databaseName.map { if (it.isLetterOrDigit()) it else '_' }.joinToString("")
     val wrappedFile = File(
             context.noBackupFilesDir,
-            "paisa-database-keys/$databaseToken.v1.envelope",
+            "khisafe-database-keys/$databaseToken.v1.envelope",
     )
     val alias = "$namespace.$databaseToken.database-wrap.v1"
     val wrappingKey = KeyStore.getInstance("AndroidKeyStore").run {
@@ -242,7 +242,7 @@ class PaisaDatabaseSecurityTest {
                 )
               }
               null
-            } catch (error: PaisaDatabaseException) {
+            } catch (error: KhisafeDatabaseException) {
               error
             }
 
@@ -289,13 +289,13 @@ class PaisaDatabaseSecurityTest {
   @Test
   fun deferredSmsQueueRecordsAreEncryptedAtRestAndLegacyRecordsUpgrade() {
     val suffix = UUID.randomUUID().toString()
-    val preferenceName = "paisa-deferred-sms-test-$suffix"
+    val preferenceName = "khisafe-deferred-sms-test-$suffix"
     val preferences = context.getSharedPreferences(preferenceName, android.content.Context.MODE_PRIVATE)
-    val alias = "paisa.test.deferred.$suffix"
+    val alias = "khisafe.test.deferred.$suffix"
     val persistence =
             EncryptedDeferredSmsPersistence(
                     preferences,
-                    AndroidKeyStoreValueCipher(alias, "paisa-test-deferred"),
+                    AndroidKeyStoreValueCipher(alias, "khisafe-test-deferred"),
             )
     val sensitiveRecord = "merchant=private-bank amount=237500"
 

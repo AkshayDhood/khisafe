@@ -15,7 +15,7 @@ import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
-import __PACKAGE__.database.PaisaDatabaseManager
+import __PACKAGE__.database.KhisafeDatabaseManager
 import __PACKAGE__.sms.receiver.SmsDatabaseReadiness
 import __PACKAGE__.widget.providers.ExpenseWidgetProvider
 import java.math.BigDecimal
@@ -40,7 +40,7 @@ class ExpenseQuickAddActivity : Activity() {
       val keyguard = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
       val intent =
               keyguard.createConfirmDeviceCredentialIntent(
-                      "Unlock Paisa",
+                      "Unlock Khisafe",
                       "Confirm your identity to add an expense",
               )
       if (intent == null) {
@@ -67,13 +67,13 @@ class ExpenseQuickAddActivity : Activity() {
       readPickerItems()
       showForm()
     } catch (error: Exception) {
-      Toast.makeText(this, "Open Paisa once, then try the widget again.", Toast.LENGTH_LONG).show()
+      Toast.makeText(this, "Open Khisafe once, then try the widget again.", Toast.LENGTH_LONG).show()
       finish()
     }
   }
 
   private fun readPickerItems() {
-    PaisaDatabaseManager.get(this).withDatabase { db ->
+    KhisafeDatabaseManager.get(this).withDatabase { db ->
       if (!SmsDatabaseReadiness.isReady(this, db)) {
         throw IllegalStateException("Expense database has not been initialized")
       }
@@ -101,7 +101,7 @@ class ExpenseQuickAddActivity : Activity() {
   }
 
   private fun biometricLockEnabled(): Boolean =
-          PaisaDatabaseManager.get(this).withDatabase { db ->
+          KhisafeDatabaseManager.get(this).withDatabase { db ->
       if (!SmsDatabaseReadiness.isReady(this, db)) return@withDatabase false
       db.rawQuery(
                       "SELECT value FROM app_settings WHERE key = ?",
@@ -221,7 +221,7 @@ class ExpenseQuickAddActivity : Activity() {
     val paymentMethod = if (account.type == "credit_card") "credit_card" else selectedPayment.id
 
     try {
-      PaisaDatabaseManager.get(this).withExclusiveTransaction { db ->
+      KhisafeDatabaseManager.get(this).withExclusiveTransaction { db ->
         if (!SmsDatabaseReadiness.isReady(this, db)) {
           throw IllegalStateException("Expense database has not been initialized")
         }

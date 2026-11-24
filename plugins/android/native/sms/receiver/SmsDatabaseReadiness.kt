@@ -4,7 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.database.sqlite.SQLiteException
 import __PACKAGE__.database.AndroidKeyStoreValueCipher
-import __PACKAGE__.database.PaisaDatabaseException
+import __PACKAGE__.database.KhisafeDatabaseException
 import __PACKAGE__.sms.processing.DeferredSmsPersistence
 import __PACKAGE__.sms.processing.DeferredSmsQueue
 import java.security.GeneralSecurityException
@@ -13,10 +13,10 @@ import net.zetetic.database.sqlcipher.SQLiteDatabase
 
 internal object SmsDatabaseReadiness {
   private const val REQUIRED_SCHEMA_VERSION = __SCHEMA_VERSION__
-  private const val PREFERENCES_NAME = "paisa_sms_runtime"
+  private const val PREFERENCES_NAME = "khisafe_sms_runtime"
   private const val READY_SCHEMA_VERSION_KEY = "ready_schema_version"
   private const val SMS_DETECTION_ENABLED_KEY = "sms_detection_enabled"
-  private const val DEFERRED_QUEUE_KEY_ALIAS = "paisa.deferred.sms.aesgcm.v1"
+  private const val DEFERRED_QUEUE_KEY_ALIAS = "khisafe.deferred.sms.aesgcm.v1"
 
   fun markNotReady(context: Context): Boolean =
           preferences(context).edit().remove(READY_SCHEMA_VERSION_KEY).commit()
@@ -71,7 +71,7 @@ internal object SmsDatabaseReadiness {
                           preferences(context),
                           AndroidKeyStoreValueCipher(
                                   DEFERRED_QUEUE_KEY_ALIAS,
-                                  "paisa-deferred-sms",
+                                  "khisafe-deferred-sms",
                           ),
                   ),
           )
@@ -100,7 +100,7 @@ internal class EncryptedDeferredSmsPersistence(
       null
     } catch (_: IllegalArgumentException) {
       null
-    } catch (error: PaisaDatabaseException) {
+    } catch (error: KhisafeDatabaseException) {
       throw error
     } catch (error: GeneralSecurityException) {
       throw IllegalStateException("Could not decrypt a deferred SMS record", error)

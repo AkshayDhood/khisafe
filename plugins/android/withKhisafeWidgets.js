@@ -8,7 +8,7 @@ const {
 
 const COMPONENTS = {
     receiver: "widget.providers.ExpenseWidgetProvider",
-    addReceiver: "widget.providers.PaisaAddWidgetProvider",
+    addReceiver: "widget.providers.KhisafeAddWidgetProvider",
     activity: "widget.activities.ExpenseQuickAddActivity",
 };
 
@@ -24,16 +24,16 @@ function updateComponentName(entries, targetName, previousSuffix) {
     return true;
 }
 
-function withPaisaWidgets(config) {
+function withKhisafeWidgets(config) {
     const packageName = config.android && config.android.package;
 
     if (!packageName) {
         throw new Error(
-            "Set expo.android.package before enabling Paisa widgets.",
+            "Set expo.android.package before enabling Khisafe widgets.",
         );
     }
 
-    const WIDGET_URL_SCHEME = config.scheme || "paisa";
+    const WIDGET_URL_SCHEME = config.scheme || "khisafe";
     const URL_SCHEME_METADATA = `${packageName}.url_scheme`;
 
     // --------------------------------------------------
@@ -46,7 +46,7 @@ function withPaisaWidgets(config) {
 
         if (!application) {
             throw new Error(
-                "Could not find the Android application manifest entry for Paisa widgets.",
+                "Could not find the Android application manifest entry for Khisafe widgets.",
             );
         }
 
@@ -76,7 +76,7 @@ function withPaisaWidgets(config) {
 
         if (!mainActivity) {
             throw new Error(
-                "Could not find the Android main activity for Paisa widgets.",
+                "Could not find the Android main activity for Khisafe widgets.",
             );
         }
 
@@ -135,7 +135,7 @@ function withPaisaWidgets(config) {
                 $: {
                     "android:name": receiverName,
                     "android:exported": "true",
-                    "android:label": "Paisa",
+                    "android:label": "Khisafe",
                 },
                 "intent-filter": [
                     {
@@ -159,21 +159,21 @@ function withPaisaWidgets(config) {
             });
         }
 
-        // Paisa Add Widget Receiver.
+        // Khisafe Add Widget Receiver.
         const addReceiverName = `${packageName}.${COMPONENTS.addReceiver}`;
 
         if (
             !updateComponentName(
                 application.receiver,
                 addReceiverName,
-                ".widget.PaisaAddWidgetProvider",
+                ".widget.KhisafeAddWidgetProvider",
             )
         ) {
             application.receiver.push({
                 $: {
                     "android:name": addReceiverName,
                     "android:exported": "true",
-                    "android:label": "Paisa +",
+                    "android:label": "Khisafe +",
                 },
                 "intent-filter": [
                     {
@@ -190,7 +190,7 @@ function withPaisaWidgets(config) {
                     {
                         $: {
                             "android:name": "android.appwidget.provider",
-                            "android:resource": "@xml/paisa_add_widget_info",
+                            "android:resource": "@xml/khisafe_add_widget_info",
                         },
                     },
                 ],
@@ -242,9 +242,9 @@ function withPaisaWidgets(config) {
             // --------------------------------------------------
 
             const KNOWN_PACKAGES = [
-                "com.paisa.app",
-                "com.paisa.app.dev",
-                "com.paisa.app.staging",
+                "com.khisafe.app",
+                "com.khisafe.app.dev",
+                "com.khisafe.app.staging",
             ];
 
             for (const knownPackage of KNOWN_PACKAGES) {
@@ -272,7 +272,7 @@ function withPaisaWidgets(config) {
 
             for (const relativePath of [
                 path.join("providers", "ExpenseWidgetProvider.kt"),
-                path.join("providers", "PaisaAddWidgetProvider.kt"),
+                path.join("providers", "KhisafeAddWidgetProvider.kt"),
                 path.join("activities", "ExpenseQuickAddActivity.kt"),
                 path.join("module", "WidgetModule.kt"),
             ]) {
@@ -322,4 +322,4 @@ function withPaisaWidgets(config) {
     ]);
 }
 
-module.exports = withPaisaWidgets;
+module.exports = withKhisafeWidgets;

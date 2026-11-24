@@ -64,12 +64,12 @@ function readCurrentSchemaVersion() {
     return versions[versions.length - 1];
 }
 
-function withPaisaNative(config) {
+function withKhisafeNative(config) {
     const packageName = config.android && config.android.package;
 
     if (!packageName) {
         throw new Error(
-            "Set expo.android.package before enabling Paisa native Android integrations.",
+            "Set expo.android.package before enabling Khisafe native Android integrations.",
         );
     }
 
@@ -88,7 +88,7 @@ function withPaisaNative(config) {
 
         if (!application) {
             throw new Error(
-                "Could not find the Android application manifest entry for Paisa.",
+                "Could not find the Android application manifest entry for Khisafe.",
             );
         }
 
@@ -127,7 +127,7 @@ function withPaisaNative(config) {
             }
         }
 
-        // Required Paisa permissions.
+        // Required Khisafe permissions.
         for (const permission of [
             "android.permission.RECEIVE_SMS",
             "android.permission.POST_NOTIFICATIONS",
@@ -285,9 +285,9 @@ function withPaisaNative(config) {
             // --------------------------------------------------
 
             const KNOWN_PACKAGES = [
-                "com.paisa.app",
-                "com.paisa.app.dev",
-                "com.paisa.app.staging",
+                "com.khisafe.app",
+                "com.khisafe.app.dev",
+                "com.khisafe.app.staging",
             ];
 
             for (const knownPackage of KNOWN_PACKAGES) {
@@ -351,9 +351,9 @@ function withPaisaNative(config) {
                 ["receiver", "BankSmsReceiver.kt"],
                 ["processing", "DeferredSmsQueue.kt"],
                 ["processing", "CustomSmsRuleMatcher.kt"],
-                ["module", "PaisaSmsModule.kt"],
-                ["module", "PaisaExportModule.kt"],
-                ["module", "PaisaSmsPackage.kt"],
+                ["module", "KhisafeSmsModule.kt"],
+                ["module", "KhisafeExportModule.kt"],
+                ["module", "KhisafeSmsPackage.kt"],
             ]) {
                 const source = fs.readFileSync(
                     path.join(sourceRoot, "sms", folder, filename),
@@ -467,12 +467,12 @@ function withPaisaNative(config) {
             );
 
             mainApplication = mainApplication.replace(
-                /^import [^\r\n]*\.sms(?:\.module)?\.PaisaSmsPackage\r?\n/gm,
+                /^import [^\r\n]*\.sms(?:\.module)?\.KhisafeSmsPackage\r?\n/gm,
                 "",
             );
 
             const smsPackageImport =
-                `import ${packageName}.sms.module.PaisaSmsPackage`;
+                `import ${packageName}.sms.module.KhisafeSmsPackage`;
 
             if (!mainApplication.includes(smsPackageImport)) {
                 mainApplication = mainApplication.replace(
@@ -481,10 +481,10 @@ function withPaisaNative(config) {
                 );
             }
 
-            if (!mainApplication.includes("add(PaisaSmsPackage())")) {
+            if (!mainApplication.includes("add(KhisafeSmsPackage())")) {
                 mainApplication = mainApplication.replace(
                     "PackageList(this).packages.apply {\n",
-                    "PackageList(this).packages.apply {\n          add(PaisaSmsPackage())\n",
+                    "PackageList(this).packages.apply {\n          add(KhisafeSmsPackage())\n",
                 );
             }
 
@@ -531,4 +531,4 @@ function withPaisaNative(config) {
     ]);
 }
 
-module.exports = withPaisaNative;
+module.exports = withKhisafeNative;

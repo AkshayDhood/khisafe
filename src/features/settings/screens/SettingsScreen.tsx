@@ -12,14 +12,14 @@ import ChoiceRow from '../../../app/components/ChoiceRow/ChoiceRow';
 import SectionHeading from '../../../shared/components/SectionHeading/SectionHeading';
 import SettingRow from '../../../app/components/SettingRow/SettingRow';
 import { AccountsSettingsCard, CategoriesSettingsCard } from './SettingsManagementCards';
-import type { PaisaSnapshot } from '../../../shared/types/appTypes';
+import type { KhisafeSnapshot } from '../../../shared/types/appTypes';
 import type { Account, Category, ThemeMode } from '../../../shared/types/domain';
 import { smsFailureMessage, smsStatusMessage } from '../../../shared/presentation';
 import { type Palette, makeStyles } from '../../../shared/theme/makeStyles';
 import { shouldShowPendingSmsReview } from '../../sms-import/utils/smsReviewNavigation';
 
 type Props = {
-  snapshot: PaisaSnapshot;
+  snapshot: KhisafeSnapshot;
   themeMode: ThemeMode;
   onThemeChange: (mode: ThemeMode) => void;
   colors: Palette;
@@ -141,7 +141,7 @@ export default function SettingsScreen({
       <Card styles={styles}>
         <SectionHeading title="Bank transaction SMS" styles={styles} />
         <Text style={styles.bodyText}>
-          Detection runs only on this Android phone. Paisa parses incoming transaction alerts
+          Detection runs only on this Android phone. Khisafe parses incoming transaction alerts
           locally, never reads your inbox, and does not save SMS text, OTPs, or sender numbers.
         </Text>
         <SettingRow
@@ -187,7 +187,7 @@ export default function SettingsScreen({
           Last SMS received:{' '}
           {snapshot.smsLastReceivedAt
             ? new Date(Number(snapshot.smsLastReceivedAt)).toLocaleString()
-            : 'No SMS event has reached Paisa yet'}
+            : 'No SMS event has reached Khisafe yet'}
         </Text>
         <Text style={styles.rowTitle}>{smsStatusMessage(snapshot.smsLastProcessingStatus)}</Text>
         {snapshot.smsLastFailureReason ? (
@@ -200,7 +200,7 @@ export default function SettingsScreen({
         ) : snapshot.smsDetectionEnabled && !snapshot.smsLastReceivedAt ? (
           <Text style={styles.smallMuted}>
             If SMS Detection Status remains unchanged after a bank alert, verify that Android
-            delivered SMS_RECEIVED to Paisa.
+            delivered SMS_RECEIVED to Khisafe.
           </Text>
         ) : null}
         {shouldShowPendingSmsReview(snapshot.smsAutoAddTransactionsEnabled) && (

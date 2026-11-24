@@ -41,7 +41,7 @@ export function subscribePendingSmsChanges(
 ): PendingSmsRefreshSubscription {
   if (!nativeModule) return { remove: () => undefined };
   const emitter = createEmitter(nativeModule);
-  return emitter.addListener('paisaPendingSmsChanged', listener);
+  return emitter.addListener('khisafePendingSmsChanged', listener);
 }
 
 export function createPendingSmsRefreshCoordinator(

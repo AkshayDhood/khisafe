@@ -10,15 +10,15 @@ import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.ReadableArray
 import com.facebook.react.bridge.ReadableType
 import com.facebook.react.bridge.WritableMap
-import __PACKAGE__.database.PaisaDatabaseException
-import __PACKAGE__.database.PaisaDatabaseManager
+import __PACKAGE__.database.KhisafeDatabaseException
+import __PACKAGE__.database.KhisafeDatabaseManager
 import __PACKAGE__.database.bindSqlValue
 import __PACKAGE__.database.cursorValue
 import __PACKAGE__.database.executeSqlScript
 
-class PaisaSqlCipherDatabaseModule(context: ReactApplicationContext) :
+class KhisafeSqlCipherDatabaseModule(context: ReactApplicationContext) :
         ReactContextBaseJavaModule(context) {
-  private val manager = PaisaDatabaseManager.get(context.applicationContext)
+  private val manager = KhisafeDatabaseManager.get(context.applicationContext)
 
   override fun getName(): String = MODULE_NAME
 
@@ -179,7 +179,7 @@ class PaisaSqlCipherDatabaseModule(context: ReactApplicationContext) :
 
   private fun reject(promise: Promise, operation: String, failure: Throwable) {
     val causes = generateSequence(failure) { it.cause }.toList()
-    val databaseError = causes.filterIsInstance<PaisaDatabaseException>().firstOrNull()
+    val databaseError = causes.filterIsInstance<KhisafeDatabaseException>().firstOrNull()
     if (databaseError != null) {
       promise.reject(databaseError.code, databaseError.message)
       return
@@ -202,7 +202,7 @@ class PaisaSqlCipherDatabaseModule(context: ReactApplicationContext) :
   }
 
   companion object {
-    private const val MODULE_NAME = "PaisaSqlCipherDatabase"
+    private const val MODULE_NAME = "KhisafeSqlCipherDatabase"
     private const val MIN_SAFE_INTEGER = -9007199254740991.0
     private const val MAX_SAFE_INTEGER = 9007199254740991.0
   }
@@ -213,11 +213,11 @@ private val EXEC_CONTEXT_PATTERN = Regex("^[A-Za-z0-9_]{1,40}$")
 private fun safeExecContext(context: String?): String =
         context?.takeIf { EXEC_CONTEXT_PATTERN.matches(it) } ?: "exec"
 
-class PaisaSqlCipherDatabasePackage : com.facebook.react.ReactPackage {
+class KhisafeSqlCipherDatabasePackage : com.facebook.react.ReactPackage {
   override fun createNativeModules(
           reactContext: ReactApplicationContext,
   ): List<com.facebook.react.bridge.NativeModule> =
-          listOf(PaisaSqlCipherDatabaseModule(reactContext))
+          listOf(KhisafeSqlCipherDatabaseModule(reactContext))
 
   override fun createViewManagers(
           reactContext: ReactApplicationContext,

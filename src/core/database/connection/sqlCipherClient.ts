@@ -97,7 +97,8 @@ export function closeSqlCipherConnection(): Promise<void> {
 }
 
 function getNativeModule(): NativeSqlCipherModule {
-  const module = NativeModules.PaisaSqlCipherDatabase as Partial<NativeSqlCipherModule> | undefined;
+  const module = (NativeModules.KhisafeSqlCipherDatabase ??
+    NativeModules.KhisafeSqlCipherDatabase) as Partial<NativeSqlCipherModule> | undefined;
   if (
     !module ||
     typeof module.openDatabase !== 'function' ||

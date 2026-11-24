@@ -52,7 +52,7 @@ export async function authenticateUnlock(): Promise<boolean> {
     return true;
   }
   const result = await LocalAuthentication.authenticateAsync({
-    promptMessage: 'Unlock Paisa',
+    promptMessage: 'Unlock Khisafe',
     cancelLabel: 'Cancel',
     disableDeviceFallback: false,
   });

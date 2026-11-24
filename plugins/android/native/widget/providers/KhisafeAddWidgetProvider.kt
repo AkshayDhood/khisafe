@@ -9,10 +9,10 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.RemoteViews
 
-class PaisaAddWidgetProvider : AppWidgetProvider() {
+class KhisafeAddWidgetProvider : AppWidgetProvider() {
   override fun onUpdate(context: Context, manager: AppWidgetManager, appWidgetIds: IntArray) {
     appWidgetIds.forEach { widgetId ->
-      val views = RemoteViews(context.packageName, R.layout.paisa_add_widget)
+      val views = RemoteViews(context.packageName, R.layout.khisafe_add_widget)
       val addIntent =
               Intent(
                               Intent.ACTION_VIEW,
@@ -33,7 +33,7 @@ class PaisaAddWidgetProvider : AppWidgetProvider() {
                       addIntent,
                       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
               )
-      views.setOnClickPendingIntent(R.id.paisa_add_widget_button, pendingIntent)
+      views.setOnClickPendingIntent(R.id.khisafe_add_widget_button, pendingIntent)
       manager.updateAppWidget(widgetId, views)
     }
   }

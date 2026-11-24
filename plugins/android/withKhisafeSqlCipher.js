@@ -12,10 +12,10 @@ const ANDROID_TEST_DEPENDENCIES = [
   "androidTestImplementation 'androidx.test.ext:junit:1.2.1'",
 ];
 
-function withPaisaSqlCipher(config) {
+function withKhisafeSqlCipher(config) {
   const packageName = config.android && config.android.package;
   if (!packageName) {
-    throw new Error("Set expo.android.package before enabling Paisa SQLCipher.");
+    throw new Error("Set expo.android.package before enabling Khisafe SQLCipher.");
   }
 
   config = withAppBuildGradle(config, (modConfig) => {
@@ -32,7 +32,7 @@ function withPaisaSqlCipher(config) {
     if (!contents.includes('testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"')) {
       const targetSdkLine = "targetSdkVersion rootProject.ext.targetSdkVersion\n";
       if (!contents.includes(targetSdkLine)) {
-        throw new Error("Paisa SQLCipher: could not locate Android defaultConfig targetSdkVersion.");
+        throw new Error("Khisafe SQLCipher: could not locate Android defaultConfig targetSdkVersion.");
       }
       contents = contents.replace(
         targetSdkLine,
@@ -91,7 +91,7 @@ function withPaisaSqlCipher(config) {
 
 function copyKotlinTree(sourceRoot, destinationRoot, packageName) {
   if (!fs.existsSync(sourceRoot)) {
-    throw new Error(`Paisa SQLCipher: native source directory is missing: ${sourceRoot}`);
+    throw new Error(`Khisafe SQLCipher: native source directory is missing: ${sourceRoot}`);
   }
   for (const entry of fs.readdirSync(sourceRoot, { withFileTypes: true })) {
     const source = path.join(sourceRoot, entry.name);
@@ -111,27 +111,27 @@ function copyKotlinTree(sourceRoot, destinationRoot, packageName) {
 
 function registerPackage(mainApplicationPath, packageName) {
   if (!fs.existsSync(mainApplicationPath)) {
-    throw new Error(`Paisa SQLCipher: MainApplication.kt not found: ${mainApplicationPath}`);
+    throw new Error(`Khisafe SQLCipher: MainApplication.kt not found: ${mainApplicationPath}`);
   }
   let contents = fs.readFileSync(mainApplicationPath, "utf8");
-  const importLine = `import ${packageName}.database.module.PaisaSqlCipherDatabasePackage`;
+  const importLine = `import ${packageName}.database.module.KhisafeSqlCipherDatabasePackage`;
   if (!contents.includes(importLine)) {
     contents = contents.replace(
       "import expo.modules.ExpoReactHostFactory\n",
       `import expo.modules.ExpoReactHostFactory\n${importLine}\n`,
     );
   }
-  if (!contents.includes("add(PaisaSqlCipherDatabasePackage())")) {
+  if (!contents.includes("add(KhisafeSqlCipherDatabasePackage())")) {
     const registrationPoint = "PackageList(this).packages.apply {\n";
     if (!contents.includes(registrationPoint)) {
-      throw new Error("Paisa SQLCipher: could not locate the native package registration point.");
+      throw new Error("Khisafe SQLCipher: could not locate the native package registration point.");
     }
     contents = contents.replace(
       registrationPoint,
-      `${registrationPoint}          add(PaisaSqlCipherDatabasePackage())\n`,
+      `${registrationPoint}          add(KhisafeSqlCipherDatabasePackage())\n`,
     );
   }
   fs.writeFileSync(mainApplicationPath, contents, "utf8");
 }
 
-module.exports = withPaisaSqlCipher;
+module.exports = withKhisafeSqlCipher;

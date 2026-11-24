@@ -15,7 +15,7 @@ let activeDatabase: Promise<DbClient> | null = null;
 
 async function openDatabaseConnection(): Promise<DbClient> {
   if (Platform.OS !== 'android') {
-    throw new Error('The encrypted Paisa database is available only on Android');
+    throw new Error('The encrypted Khisafe database is available only on Android');
   }
   let client: DbClient | null = null;
   try {
@@ -43,7 +43,7 @@ async function openDatabaseConnection(): Promise<DbClient> {
       try {
         await closeSqlCipherConnection();
       } catch {
-        console.warn('[paisa-sqlite] initialization_close_failed');
+        console.warn('[khisafe-sqlite] initialization_close_failed');
       }
     }
     throw cause;

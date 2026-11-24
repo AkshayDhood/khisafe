@@ -16,7 +16,7 @@ import net.zetetic.database.sqlcipher.SQLiteConnection
 import net.zetetic.database.sqlcipher.SQLiteDatabase
 import net.zetetic.database.sqlcipher.SQLiteDatabaseHook
 
-internal class PaisaDatabaseManager private constructor(
+internal class KhisafeDatabaseManager private constructor(
         context: Context,
         private val databaseName: String,
         namespace: String,
@@ -32,12 +32,12 @@ internal class PaisaDatabaseManager private constructor(
   private val deferredCommands = ArrayDeque<Command<*>>()
   private val transactionFrames = ArrayDeque<TransactionFrame>()
   private val transactionWatchdog = Executors.newSingleThreadScheduledExecutor { runnable ->
-    Thread(runnable, "PaisaDatabaseWatchdog").apply { isDaemon = true }
+    Thread(runnable, "KhisafeDatabaseWatchdog").apply { isDaemon = true }
   }
   @Volatile private var database: SQLiteDatabase? = null
 
   init {
-    Thread(::runCommands, "PaisaSqlCipherDatabase").apply {
+    Thread(::runCommands, "KhisafeSqlCipherDatabase").apply {
       isDaemon = true
       start()
     }
@@ -56,7 +56,7 @@ internal class PaisaDatabaseManager private constructor(
             val parent = transactionFrames.lastOrNull()
             if (parentTransactionId == null) {
               if (parent != null) {
-                throw PaisaDatabaseException(
+                throw KhisafeDatabaseException(
                         "DATABASE_TRANSACTION_INVALID",
                         "A database transaction is already active.",
                 )
@@ -64,7 +64,7 @@ internal class PaisaDatabaseManager private constructor(
               db.beginTransaction()
             } else {
               if (parent?.id != parentTransactionId || parent.failed) {
-                throw PaisaDatabaseException(
+                throw KhisafeDatabaseException(
                         "DATABASE_TRANSACTION_INVALID",
                         "The parent database transaction is not active.",
                 )
@@ -89,7 +89,7 @@ internal class PaisaDatabaseManager private constructor(
             val frame = requireTopTransaction(transactionId)
             if (frame.failed) {
               rollbackTopTransaction(db, frame)
-              throw PaisaDatabaseException(
+              throw KhisafeDatabaseException(
                       "DATABASE_TRANSACTION_FAILED",
                       "A failed database transaction was rolled back.",
               )
@@ -153,7 +153,7 @@ internal class PaisaDatabaseManager private constructor(
   fun rotateDatabaseKeyAsync(): CompletableFuture<Unit> =
           submit(null) { db ->
             if (transactionFrames.isNotEmpty()) {
-              throw PaisaDatabaseException(
+              throw KhisafeDatabaseException(
                       "DATABASE_TRANSACTION_ACTIVE",
                       "The database key cannot be rotated during a transaction.",
               )
@@ -252,7 +252,7 @@ internal class PaisaDatabaseManager private constructor(
     database?.takeIf { it.isOpen }?.let { return it }
     SqlCipherRuntime.load()
     if (!databaseDirectory.exists() && !databaseDirectory.mkdirs()) {
-      throw PaisaDatabaseException(
+      throw KhisafeDatabaseException(
               "DATABASE_STORAGE_FAILED",
               "The encrypted database directory could not be created.",
       )
@@ -263,13 +263,13 @@ internal class PaisaDatabaseManager private constructor(
     val plaintext = hasMain && hasPlaintextHeader(databaseFile)
     val hasDatabaseArtifacts = hasMain || hasSidecars(databaseFile)
     if (!hasMain && hasDatabaseArtifacts) {
-      throw PaisaDatabaseException(
+      throw KhisafeDatabaseException(
               "DATABASE_FILE_MISSING",
               "The database file is missing while database sidecars remain.",
       )
     }
     if (!hasMain && keyStore.isInitialized()) {
-      throw PaisaDatabaseException(
+      throw KhisafeDatabaseException(
               "DATABASE_FILE_MISSING",
               "The initialized encrypted database is missing.",
       )
@@ -279,7 +279,7 @@ internal class PaisaDatabaseManager private constructor(
     try {
       if (plaintext) {
         if (keyStore.isInitialized()) {
-          throw PaisaDatabaseException(
+          throw KhisafeDatabaseException(
                   "DATABASE_FORMAT_INVALID",
                   "An initialized encrypted database unexpectedly appears to be plaintext.",
           )
@@ -307,7 +307,7 @@ internal class PaisaDatabaseManager private constructor(
 
   private fun createEncryptedDatabase(key: ByteArray): SQLiteDatabase {
     if (hasSidecars(databaseFile)) {
-      throw PaisaDatabaseException(
+      throw KhisafeDatabaseException(
               "DATABASE_FILE_MISSING",
               "Database sidecars exist without a database file.",
       )
@@ -355,7 +355,7 @@ internal class PaisaDatabaseManager private constructor(
       val oldMaterial = keyStore.loadVersion(rotation.oldVersion)
       try {
         val oldDatabase = tryOpenEncryptedDatabase(databaseFile, oldMaterial.bytes)
-                ?: throw PaisaDatabaseException(
+                ?: throw KhisafeDatabaseException(
                         "DATABASE_KEY_CORRUPT",
                         "The database could not be opened with either rotation key.",
                 )
@@ -367,7 +367,7 @@ internal class PaisaDatabaseManager private constructor(
     }
 
     return tryOpenEncryptedDatabase(databaseFile, key)
-            ?: throw PaisaDatabaseException(
+            ?: throw KhisafeDatabaseException(
                     "DATABASE_OPEN_FAILED",
                     "The encrypted database could not be opened.",
             )
@@ -375,7 +375,7 @@ internal class PaisaDatabaseManager private constructor(
 
   private fun migratePlaintextDatabase(key: ByteArray) {
     if (!databaseFile.isFile || databaseFile.length() == 0L) {
-      throw PaisaDatabaseException(
+      throw KhisafeDatabaseException(
               "DATABASE_MIGRATION_SOURCE_INVALID",
               "The existing plaintext database is empty or unavailable.",
       )
@@ -387,14 +387,14 @@ internal class PaisaDatabaseManager private constructor(
             sourceBytes.coerceAtMost(Long.MAX_VALUE / MINIMUM_MIGRATION_SPACE_MULTIPLIER) *
                     MINIMUM_MIGRATION_SPACE_MULTIPLIER
     if (databaseDirectory.usableSpace < requiredSpace) {
-      throw PaisaDatabaseException(
+      throw KhisafeDatabaseException(
               "DATABASE_MIGRATION_NO_SPACE",
               "There is not enough free space to safely encrypt the existing database.",
       )
     }
     if (stageFile.exists()) deleteDatabaseFiles(stageFile)
     if (!stageFile.createNewFile()) {
-      throw PaisaDatabaseException(
+      throw KhisafeDatabaseException(
               "DATABASE_MIGRATION_STAGE_FAILED",
               "The encrypted database staging file could not be created.",
       )
@@ -425,7 +425,7 @@ internal class PaisaDatabaseManager private constructor(
         val exportResult =
                 source.rawQuery("SELECT sqlcipher_export('encrypted')", null).use { cursor ->
                   if (!cursor.moveToFirst()) {
-                    throw PaisaDatabaseException(
+                    throw KhisafeDatabaseException(
                             "DATABASE_MIGRATION_FAILED",
                             "The encrypted database export did not complete.",
                     )
@@ -433,7 +433,7 @@ internal class PaisaDatabaseManager private constructor(
                   cursor.getInt(0)
                 }
         if (exportResult != 0) {
-          throw PaisaDatabaseException(
+          throw KhisafeDatabaseException(
                   "DATABASE_MIGRATION_FAILED",
                   "The encrypted database export did not complete.",
           )
@@ -441,10 +441,10 @@ internal class PaisaDatabaseManager private constructor(
       } finally {
         source.execSQL("DETACH DATABASE encrypted")
       }
-    } catch (error: PaisaDatabaseException) {
+    } catch (error: KhisafeDatabaseException) {
       throw error
     } catch (error: Exception) {
-      throw PaisaDatabaseException(
+      throw KhisafeDatabaseException(
               "DATABASE_MIGRATION_FAILED",
               "The existing database could not be encrypted.",
               error,
@@ -465,7 +465,7 @@ internal class PaisaDatabaseManager private constructor(
                       DATABASE_HOOK,
               )
             } catch (error: Exception) {
-              throw PaisaDatabaseException(
+              throw KhisafeDatabaseException(
                       "DATABASE_MIGRATION_FAILED",
                       "The encrypted database export could not be reopened.",
                       error,
@@ -481,16 +481,16 @@ internal class PaisaDatabaseManager private constructor(
                       readRowCounts(staged, sourceSchema) != sourceCounts ||
                       readForeignKeyViolations(staged) != sourceForeignKeyViolations
       ) {
-        throw PaisaDatabaseException(
+        throw KhisafeDatabaseException(
                 "DATABASE_MIGRATION_VERIFY_FAILED",
                 "The encrypted database did not preserve the existing schema and records.",
         )
       }
       checkpointWal(staged)
-    } catch (error: PaisaDatabaseException) {
+    } catch (error: KhisafeDatabaseException) {
       throw error
     } catch (error: Exception) {
-      throw PaisaDatabaseException(
+      throw KhisafeDatabaseException(
               "DATABASE_MIGRATION_VERIFY_FAILED",
               "The encrypted database failed verification.",
               error,
@@ -501,19 +501,19 @@ internal class PaisaDatabaseManager private constructor(
 
     deleteSidecars(databaseFile)
     if (!databaseFile.renameTo(plaintextBackupFile)) {
-      throw PaisaDatabaseException(
+      throw KhisafeDatabaseException(
               "DATABASE_MIGRATION_FAILED",
               "The plaintext database could not be preserved for rollback.",
       )
     }
     if (!stageFile.renameTo(databaseFile)) {
       if (!plaintextBackupFile.renameTo(databaseFile)) {
-        throw PaisaDatabaseException(
+        throw KhisafeDatabaseException(
                 "DATABASE_MIGRATION_RECOVERY_REQUIRED",
                 "The database migration was interrupted; the preserved database needs recovery.",
         )
       }
-      throw PaisaDatabaseException(
+      throw KhisafeDatabaseException(
               "DATABASE_MIGRATION_FAILED",
               "The encrypted database could not be installed.",
       )
@@ -522,7 +522,7 @@ internal class PaisaDatabaseManager private constructor(
     val finalDatabase = tryOpenEncryptedDatabase(databaseFile, key)
     if (finalDatabase == null) {
       restorePlaintextBackup()
-      throw PaisaDatabaseException(
+      throw KhisafeDatabaseException(
               "DATABASE_MIGRATION_VERIFY_FAILED",
               "The installed encrypted database could not be reopened.",
       )
@@ -538,7 +538,7 @@ internal class PaisaDatabaseManager private constructor(
             }
     if (verificationFailure != null) {
       restorePlaintextBackup()
-      throw PaisaDatabaseException(
+      throw KhisafeDatabaseException(
               "DATABASE_MIGRATION_VERIFY_FAILED",
               "The installed encrypted database failed its final integrity check.",
               verificationFailure,
@@ -550,7 +550,7 @@ internal class PaisaDatabaseManager private constructor(
     if (plaintextBackupFile.exists()) {
       if (databaseFile.exists()) {
         if (hasPlaintextHeader(databaseFile)) {
-          throw PaisaDatabaseException(
+          throw KhisafeDatabaseException(
                   "DATABASE_MIGRATION_RECOVERY_REQUIRED",
                   "Multiple plaintext database copies require recovery.",
           )
@@ -567,7 +567,7 @@ internal class PaisaDatabaseManager private constructor(
         }
         if (failedFile.exists()) deleteDatabaseFiles(failedFile)
         if (!databaseFile.renameTo(failedFile)) {
-          throw PaisaDatabaseException(
+          throw KhisafeDatabaseException(
                   "DATABASE_MIGRATION_RECOVERY_REQUIRED",
                   "The incomplete encrypted database could not be preserved.",
           )
@@ -588,7 +588,7 @@ internal class PaisaDatabaseManager private constructor(
         deleteDatabaseFiles(stageFile)
       }
       if (!plaintextBackupFile.renameTo(databaseFile)) {
-        throw PaisaDatabaseException(
+        throw KhisafeDatabaseException(
                 "DATABASE_MIGRATION_RECOVERY_REQUIRED",
                 "The preserved plaintext database could not be restored.",
         )
@@ -597,7 +597,7 @@ internal class PaisaDatabaseManager private constructor(
       if (databaseFile.exists() && hasPlaintextHeader(databaseFile)) {
         deleteDatabaseFiles(stageFile)
       } else if (!databaseFile.exists()) {
-        throw PaisaDatabaseException(
+        throw KhisafeDatabaseException(
                 "DATABASE_MIGRATION_RECOVERY_REQUIRED",
                 "An incomplete encrypted migration has no recoverable source database.",
         )
@@ -643,7 +643,7 @@ internal class PaisaDatabaseManager private constructor(
   private fun restorePlaintextBackup() {
     if (failedFile.exists()) deleteDatabaseFiles(failedFile)
     if (!databaseFile.renameTo(failedFile) || !plaintextBackupFile.renameTo(databaseFile)) {
-      throw PaisaDatabaseException(
+      throw KhisafeDatabaseException(
               "DATABASE_MIGRATION_RECOVERY_REQUIRED",
               "The encrypted database could not be rolled back to the preserved plaintext copy.",
       )
@@ -662,7 +662,7 @@ internal class PaisaDatabaseManager private constructor(
                     DATABASE_HOOK,
             )
           } catch (error: Exception) {
-            throw PaisaDatabaseException(
+            throw KhisafeDatabaseException(
                     "DATABASE_MIGRATION_SOURCE_INVALID",
                     "The existing database could not be opened for safe migration.",
                     error,
@@ -673,7 +673,7 @@ internal class PaisaDatabaseManager private constructor(
     db.setForeignKeyConstraintsEnabled(true)
     val journalMode = pragmaString(db, "PRAGMA journal_mode").lowercase()
     if (journalMode != "wal") {
-      throw PaisaDatabaseException(
+      throw KhisafeDatabaseException(
               "DATABASE_WAL_UNAVAILABLE",
               "The encrypted database is not using write-ahead logging.",
       )
@@ -689,7 +689,7 @@ internal class PaisaDatabaseManager private constructor(
   private fun verifyIntegrity(db: SQLiteDatabase) {
     val result = pragmaString(db, "PRAGMA integrity_check")
     if (result != "ok") {
-      throw PaisaDatabaseException(
+      throw KhisafeDatabaseException(
               "DATABASE_INTEGRITY_FAILED",
               "The database integrity check failed.",
       )
@@ -699,7 +699,7 @@ internal class PaisaDatabaseManager private constructor(
   private fun checkpointWal(db: SQLiteDatabase) {
     db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { cursor ->
       if (!cursor.moveToFirst() || cursor.getInt(0) != 0) {
-        throw PaisaDatabaseException(
+        throw KhisafeDatabaseException(
                 "DATABASE_CHECKPOINT_FAILED",
                 "The database write-ahead log could not be checkpointed.",
         )
@@ -776,10 +776,10 @@ internal class PaisaDatabaseManager private constructor(
     } catch (error: Exception) {
       database?.close()
       database = null
-      throw if (error is PaisaDatabaseException) {
+      throw if (error is KhisafeDatabaseException) {
         error
       } else {
-        PaisaDatabaseException(
+        KhisafeDatabaseException(
                 "DATABASE_KEY_ROTATION_FAILED",
                 "The database encryption key could not be rotated.",
                 error,
@@ -847,7 +847,7 @@ internal class PaisaDatabaseManager private constructor(
     listOf("-wal", "-shm", "-journal").forEach { suffix ->
       val sidecar = File(file.path + suffix)
       if (sidecar.exists() && !sidecar.delete()) {
-        throw PaisaDatabaseException(
+        throw KhisafeDatabaseException(
                 "DATABASE_MIGRATION_FAILED",
                 "The old database sidecars could not be checkpointed and removed.",
         )
@@ -863,7 +863,7 @@ internal class PaisaDatabaseManager private constructor(
     listOf("", "-wal", "-shm", "-journal").forEach { suffix ->
       val artifact = File(file.path + suffix)
       if (artifact.exists() && !artifact.delete()) {
-        throw PaisaDatabaseException(
+        throw KhisafeDatabaseException(
                 "DATABASE_CLEANUP_FAILED",
                 "A verified obsolete database file could not be removed.",
         )
@@ -879,7 +879,7 @@ internal class PaisaDatabaseManager private constructor(
         input.read(header) == header.size && header.contentEquals(SQLITE_HEADER)
       }
     } catch (error: Exception) {
-      throw PaisaDatabaseException(
+      throw KhisafeDatabaseException(
               "DATABASE_FILE_READ_FAILED",
               "The database file format could not be inspected.",
               error,
@@ -899,10 +899,10 @@ internal class PaisaDatabaseManager private constructor(
             cursor.getInt(0)
           }
 
-  private fun savepointName(id: String): String = "paisa_${id.replace("-", "")}"
+  private fun savepointName(id: String): String = "khisafe_${id.replace("-", "")}"
 
   private fun invalidTransaction() =
-          PaisaDatabaseException(
+          KhisafeDatabaseException(
                   "DATABASE_TRANSACTION_INVALID",
                   "The database transaction is no longer active.",
           )
@@ -915,7 +915,7 @@ internal class PaisaDatabaseManager private constructor(
             throw cause
           } catch (error: InterruptedException) {
             Thread.currentThread().interrupt()
-            throw PaisaDatabaseException(
+            throw KhisafeDatabaseException(
                     "DATABASE_OPERATION_INTERRUPTED",
                     "The database operation was interrupted.",
                     error,
@@ -960,20 +960,20 @@ internal class PaisaDatabaseManager private constructor(
     private const val MINIMUM_MIGRATION_SPACE_MULTIPLIER = 3
     private const val TRANSACTION_TIMEOUT_MINUTES = 5L
     private val SQLITE_HEADER = "SQLite format 3\u0000".toByteArray(StandardCharsets.US_ASCII)
-    @Volatile private var instance: PaisaDatabaseManager? = null
+    @Volatile private var instance: KhisafeDatabaseManager? = null
 
-    fun get(context: Context): PaisaDatabaseManager =
+    fun get(context: Context): KhisafeDatabaseManager =
             instance ?: synchronized(this) {
               instance
-                      ?: PaisaDatabaseManager(context, DATABASE_NAME, context.packageName).also {
+                      ?: KhisafeDatabaseManager(context, DATABASE_NAME, context.packageName).also {
                         instance = it
                       }
             }
 
     internal fun forTesting(context: Context, databaseName: String, namespace: String) =
-            PaisaDatabaseManager(context, databaseName, namespace)
+            KhisafeDatabaseManager(context, databaseName, namespace)
 
-    private const val DATABASE_NAME = "paisa.db"
+    private const val DATABASE_NAME = "khisafe.db"
   }
 }
 
@@ -1026,7 +1026,7 @@ internal fun executeSqlScript(db: SQLiteDatabase, sql: String, context: String =
         db.execSQL(statement)
       }
     } catch (error: SQLException) {
-      throw PaisaDatabaseException(
+      throw KhisafeDatabaseException(
               "DATABASE_SQL_SCRIPT_FAILED",
               "Database script $context failed at statement ${index + 1}.",
               error,

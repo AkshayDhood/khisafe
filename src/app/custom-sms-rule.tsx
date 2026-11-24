@@ -6,11 +6,11 @@ import { useTheme } from '../shared/theme/ThemeProvider';
 import { ValidationError } from '../shared/utils/validation';
 import CustomSmsRuleEditScreen from '../features/sms-import/screens/CustomSmsRuleEditScreen';
 import type { DbClient } from '../core/database/connection/adapter';
-import { AppProviders, useSharedPaisaSnapshot } from '../providers/AppProviders';
+import { AppProviders, useSharedKhisafeSnapshot } from '../providers/AppProviders';
 
 export default function CustomSmsRuleEditRoute() {
   const { colors } = useTheme();
-  const { refresh } = useSharedPaisaSnapshot();
+  const { refresh } = useSharedKhisafeSnapshot();
 
   const styles = makeStyles(colors);
 

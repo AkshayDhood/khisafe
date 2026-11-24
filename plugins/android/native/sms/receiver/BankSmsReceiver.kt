@@ -25,7 +25,7 @@ import __PACKAGE__.sms.processing.DeferredSmsQueue
 import __PACKAGE__.sms.processing.DeferredSmsReplayResult
 import __PACKAGE__.sms.processing.DeferredSmsTransaction
 import __PACKAGE__.sms.processing.maskSmsReferenceId
-import __PACKAGE__.database.PaisaDatabaseManager
+import __PACKAGE__.database.KhisafeDatabaseManager
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -212,7 +212,7 @@ class BankSmsReceiver : BroadcastReceiver() {
           parsed: ParsedBankTransaction,
           matchText: String = parsed.merchant.orEmpty(),
   ): SmsProcessingResult {
-    val manager = PaisaDatabaseManager.get(context)
+    val manager = KhisafeDatabaseManager.get(context)
     if (!isDatabaseReady(context, manager)) {
       return SmsProcessingResult(SmsProcessingDisposition.NOT_READY)
     }
@@ -414,7 +414,7 @@ class BankSmsReceiver : BroadcastReceiver() {
   }
 
   private fun readSmsDetectionSetting(context: Context): Boolean? =
-          PaisaDatabaseManager.get(context).withDatabase { db ->
+          KhisafeDatabaseManager.get(context).withDatabase { db ->
             configureSmsDatabase(db)
             readSmsDetectionSetting(db)
           }
@@ -449,7 +449,7 @@ class BankSmsReceiver : BroadcastReceiver() {
             .use { cursor -> cursor.moveToFirst() }
   }
 
-  private fun isDatabaseReady(context: Context, manager: PaisaDatabaseManager): Boolean {
+  private fun isDatabaseReady(context: Context, manager: KhisafeDatabaseManager): Boolean {
     return try {
       manager.withDatabase { db ->
         configureSmsDatabase(db)
@@ -715,7 +715,7 @@ class BankSmsReceiver : BroadcastReceiver() {
             transactionId: String,
             fingerprint: String,
     ): Boolean =
-            PaisaDatabaseManager.get(context).withDatabase { db ->
+            KhisafeDatabaseManager.get(context).withDatabase { db ->
               configureSmsDatabase(db)
               db.rawQuery(
                               "SELECT 1 FROM transactions t JOIN app_settings s ON s.value = t.id WHERE t.id = ? AND s.key = ?",
@@ -729,7 +729,7 @@ class BankSmsReceiver : BroadcastReceiver() {
           pendingId: String,
           fingerprint: String
   ): Boolean =
-          PaisaDatabaseManager.get(context).withDatabase { db ->
+          KhisafeDatabaseManager.get(context).withDatabase { db ->
       configureSmsDatabase(db)
       db.rawQuery(
                       "SELECT 1 FROM $PENDING_TABLE WHERE id = ? AND fingerprint = ? AND status = 'pending'",
@@ -744,7 +744,7 @@ class BankSmsReceiver : BroadcastReceiver() {
           status: String,
           failureReason: String
   ) {
-    val manager = PaisaDatabaseManager.get(context)
+    val manager = KhisafeDatabaseManager.get(context)
     if (!isDatabaseReady(context, manager)) return
     try {
       manager.withExclusiveTransaction { db ->
@@ -788,7 +788,7 @@ class BankSmsReceiver : BroadcastReceiver() {
                       android.content.pm.PackageManager.GET_META_DATA
               )
 
-      val scheme = appInfo.metaData?.getString(URL_SCHEME_METADATA) ?: "paisa"
+      val scheme = appInfo.metaData?.getString(URL_SCHEME_METADATA) ?: "khisafe"
 
       val deepLink = Uri.parse("$scheme:///sms-review")
 
@@ -824,13 +824,13 @@ class BankSmsReceiver : BroadcastReceiver() {
               }
       val notification =
               builder.setSmallIcon(context.applicationInfo.icon)
-                      .setContentTitle("Paisa transaction detected")
-                      .setContentText("Open Paisa to review a detected bank transaction.")
+                      .setContentTitle("Khisafe transaction detected")
+                      .setContentText("Open Khisafe to review a detected bank transaction.")
                       .setVisibility(Notification.VISIBILITY_PRIVATE)
                       .setPublicVersion(
                               publicBuilder
                                       .setSmallIcon(context.applicationInfo.icon)
-                                      .setContentTitle("Paisa")
+                                      .setContentTitle("Khisafe")
                                       .setContentText("A transaction is ready to review.")
                                       .setVisibility(Notification.VISIBILITY_PUBLIC)
                                       .build(),
@@ -864,7 +864,7 @@ class BankSmsReceiver : BroadcastReceiver() {
                       context.packageName,
                       android.content.pm.PackageManager.GET_META_DATA,
               )
-      val scheme = appInfo.metaData?.getString(URL_SCHEME_METADATA) ?: "paisa"
+      val scheme = appInfo.metaData?.getString(URL_SCHEME_METADATA) ?: "khisafe"
       val launchIntent =
               Intent(Intent.ACTION_VIEW, Uri.parse("$scheme:///transactions")).apply {
                 setClassName(context.packageName, "${context.packageName}.MainActivity")
@@ -909,7 +909,7 @@ class BankSmsReceiver : BroadcastReceiver() {
                       .setVisibility(Notification.VISIBILITY_PRIVATE)
                       .setPublicVersion(
                               publicBuilder.setSmallIcon(context.applicationInfo.icon)
-                                      .setContentTitle("Paisa")
+                                      .setContentTitle("Khisafe")
                                       .setContentText("A transaction was added successfully.")
                                       .setVisibility(Notification.VISIBILITY_PUBLIC)
                                       .build(),
@@ -922,7 +922,7 @@ class BankSmsReceiver : BroadcastReceiver() {
   }
 
   companion object {
-    private const val TAG = "PaisaSmsReceiver"
+    private const val TAG = "KhisafeSmsReceiver"
     private const val PENDING_TABLE = "pending_sms_transactions"
     private const val SMS_SETTING_KEY = "sms_detection_enabled"
     private const val AUTO_ADD_SETTING_KEY = "sms_auto_add_transactions_enabled"
