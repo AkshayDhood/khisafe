@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Pressable, Text, View } from 'react-native';
 import type { Palette } from '../../../shared/theme/makeStyles';
@@ -8,7 +9,7 @@ import { formatPaise } from '../../../shared/utils/format';
 import { investmentActivityLabel } from '../services/recurringDeposits';
 import { makeInvestmentStyles } from '../utils/investmentStyles';
 
-export default function InvestmentActivityRow({
+function InvestmentActivityRow({
   activity,
   hideAmounts,
   colors,
@@ -62,3 +63,5 @@ export default function InvestmentActivityRow({
     </Pressable>
   );
 }
+
+export default memo(InvestmentActivityRow);

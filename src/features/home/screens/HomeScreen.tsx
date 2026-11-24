@@ -1,5 +1,5 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import type { ReactNode } from 'react';
+import { memo, useMemo, type ReactNode } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { budgetProgressFromSpent, categoryExpenseTotals } from '../services/accounting';
 import {
@@ -65,7 +65,7 @@ type Props = {
   pendingSmsCount?: number;
 };
 
-function HomeHeader({
+const HomeHeader = memo(function HomeHeader({
   styles,
   colors,
   onOpenTransactions,
@@ -87,7 +87,9 @@ function HomeHeader({
           style={styles.headerIcon}
           onPress={onOpenTransactions}
           disabled={!onOpenTransactions}
+          accessibilityRole="button"
           accessibilityLabel="All transactions"
+          hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
         >
           <MaterialCommunityIcons name="magnify" size={23} color={colors.text} />
         </Pressable>
@@ -95,14 +97,16 @@ function HomeHeader({
           style={styles.headerIcon}
           onPress={onOpenSettings}
           disabled={!onOpenSettings}
+          accessibilityRole="button"
           accessibilityLabel="Settings"
+          hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
         >
           <MaterialCommunityIcons name="cog-outline" size={22} color={colors.text} />
         </Pressable>
       </View>
     </View>
   );
-}
+});
 
 export function HomeLoading({
   styles,
@@ -193,18 +197,41 @@ export default function HomeScreen({
 }: Props) {
   const categoryTotals =
     categoryTotalsProp ?? categoryExpenseTotals(snapshot.transactions, monthRange);
-  const topCategories = [...categoryTotals.entries()]
-    .filter(([, amount]) => amount > 0)
-    .sort((left, right) => right[1] - left[1]);
-  const shownCategories = showAllCategories ? topCategories : topCategories.slice(0, 3);
-  const budgetPreview = monthlyBudgetPreview(
-    snapshot.budgets,
-    snapshot.overallMonthlyBudgetPaise,
-    showAllBudgets,
+  const topCategories = useMemo(
+    () =>
+      [...categoryTotals.entries()]
+        .filter(([, amount]) => amount > 0)
+        .sort((left, right) => right[1] - left[1]),
+    [categoryTotals],
   );
-  const recurringPreview = getHomeRecurringReminderPreview(snapshot.recurring);
-  const pendingSmsCount =
-    pendingSmsCountProp ?? pendingSmsReviewCount(snapshot.pendingSmsTransactions);
+  const shownCategories = useMemo(
+    () => (showAllCategories ? topCategories : topCategories.slice(0, 3)),
+    [showAllCategories, topCategories],
+  );
+  const budgetPreview = useMemo(
+    () =>
+      monthlyBudgetPreview(
+        snapshot.budgets,
+        snapshot.overallMonthlyBudgetPaise,
+        showAllBudgets,
+      ),
+    [snapshot.budgets, snapshot.overallMonthlyBudgetPaise, showAllBudgets],
+  );
+  const recurringPreview = useMemo(
+    () => getHomeRecurringReminderPreview(snapshot.recurring),
+    [snapshot.recurring],
+  );
+  const pendingSmsCount = useMemo(
+    () => pendingSmsCountProp ?? pendingSmsReviewCount(snapshot.pendingSmsTransactions),
+    [pendingSmsCountProp, snapshot.pendingSmsTransactions],
+  );
+  const availableBalance = useMemo(
+    () =>
+      accountBalances
+        .filter(({ account }) => account.type !== 'credit_card' && !account.isArchived)
+        .reduce((sum, item) => sum + item.balance, 0),
+    [accountBalances],
+  );
   return (
     <View style={styles.flex}>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
@@ -217,11 +244,13 @@ export default function HomeScreen({
 
         <View style={styles.balanceCard}>
           <Text style={styles.balanceLabel}>Available balance</Text>
-          <Pressable onPress={toggleShowFullBalance}>
+          <Pressable
+            onPress={toggleShowFullBalance}
+            accessibilityRole="button"
+            accessibilityLabel="Toggle balance visibility"
+          >
             <MoneyAmount
-              amountPaise={accountBalances
-                .filter(({ account }) => account.type !== 'credit_card' && !account.isArchived)
-                .reduce((sum, item) => sum + item.balance, 0)}
+              amountPaise={availableBalance}
               hideAmounts={snapshot.hideAmounts}
               compact={!showFullBalance}
               style={styles.balanceValue}

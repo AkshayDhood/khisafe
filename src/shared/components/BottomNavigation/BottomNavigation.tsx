@@ -1,10 +1,11 @@
+import { memo } from 'react';
 import { Pressable, View } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { makeStyles } from '../../theme/makeStyles';
 import { useAppNavigation } from '../../../navigation/useAppNavigation';
 import TabButton from '../TabButton/TabButton';
 
-export default function BottomNavigation({
+function BottomNavigation({
   navigation,
   styles,
   onAdd,
@@ -63,3 +64,5 @@ export default function BottomNavigation({
     </View>
   );
 }
+
+export default memo(BottomNavigation);

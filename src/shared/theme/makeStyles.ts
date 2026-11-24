@@ -67,8 +67,8 @@ export function makeStyles(c: Palette) {
       justifyContent: 'space-between',
     },
     headerIcon: {
-      width: 42,
-      height: 42,
+      width: 44,
+      height: 44,
       borderRadius: 14,
       backgroundColor: c.surface,
       alignItems: 'center',
@@ -169,7 +169,7 @@ export function makeStyles(c: Palette) {
       gap: 2,
       minWidth: 0,
     },
-    revealAmountButton: { width: 23, height: 24, alignItems: 'center', justifyContent: 'center' },
+    revealAmountButton: { minWidth: 36, minHeight: 36, alignItems: 'center', justifyContent: 'center' },
     rowBetween: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -274,6 +274,18 @@ export function makeStyles(c: Palette) {
       fontSize: 12,
     },
     transactionResults: { paddingHorizontal: 18, paddingTop: 4, paddingBottom: 8 },
+    dateSeparator: {
+      paddingTop: 14,
+      paddingBottom: 6,
+      paddingHorizontal: 2,
+    },
+    dateSeparatorText: {
+      fontSize: 11,
+      fontWeight: '700',
+      letterSpacing: 0.8,
+      textTransform: 'uppercase',
+      color: c.muted,
+    },
     datePickerField: {
       flex: 1,
       minWidth: 0,
@@ -474,8 +486,8 @@ export function makeStyles(c: Palette) {
       borderColor: c.border,
     },
     iconButton: {
-      width: 36,
-      height: 36,
+      minWidth: 40,
+      minHeight: 40,
       borderRadius: 12,
       alignItems: 'center',
       justifyContent: 'center',

@@ -91,6 +91,7 @@ import {
   repaymentsWithRemainingBalance,
 } from '../features/home/services/accounting';
 import {
+  addDays,
   endOfIsoWeek,
   endOfMonth,
   endOfYear,
@@ -460,7 +461,7 @@ export default function KhisafeMainContent({
       transaction?.categoryId ?? defaults.categoryId ?? getCategories(type)[0]?.id ?? '';
     const fields: FormField[] = [
       ...(!transaction ? [{ key: 'type', label: 'Type', options: TRANSACTION_OPTIONS }] : []),
-      { key: 'amount', label: 'Amount (₹)', placeholder: '0.00', keyboardType: 'numeric' },
+      { key: 'amount', label: 'Amount (₹)', placeholder: '0.00', keyboardType: 'decimal-pad' },
       {
         key: 'categoryId',
         label: 'Category',
@@ -842,13 +843,13 @@ export default function KhisafeMainContent({
           key: 'openingBalance',
           label: 'Opening balance (₹)',
           placeholder: '0.00',
-          keyboardType: 'numeric',
+          keyboardType: 'decimal-pad',
         },
         {
           key: 'creditLimit',
           label: 'Credit limit (₹, optional)',
           placeholder: '0.00',
-          keyboardType: 'numeric',
+          keyboardType: 'decimal-pad',
         },
       ],
       async (values) => {
@@ -917,13 +918,13 @@ export default function KhisafeMainContent({
           key: 'overall',
           label: 'Overall monthly cap (₹)',
           placeholder: 'Optional',
-          keyboardType: 'numeric',
+          keyboardType: 'decimal-pad',
         },
         ...expenseCategories.map((category) => ({
           key: `budget:${category.id}`,
           label: `${category.name}${category.isArchived ? ' (archived)' : ''} budget (₹)`,
           placeholder: 'Optional',
-          keyboardType: 'numeric' as const,
+          keyboardType: 'decimal-pad' as const,
         })),
       ],
       async (values) => {
@@ -969,7 +970,7 @@ export default function KhisafeMainContent({
           ],
         },
         { key: 'personName', label: "Person's name", placeholder: 'Name' },
-        { key: 'amount', label: 'Principal (₹)', placeholder: '0.00', keyboardType: 'numeric' },
+        { key: 'amount', label: 'Principal (₹)', placeholder: '0.00', keyboardType: 'decimal-pad' },
         {
           key: 'accountId',
           label: 'Account',
@@ -1029,7 +1030,7 @@ export default function KhisafeMainContent({
     openForm(
       'Record repayment',
       [
-        { key: 'amount', label: 'Amount (₹)', placeholder: '0.00', keyboardType: 'numeric' },
+        { key: 'amount', label: 'Amount (₹)', placeholder: '0.00', keyboardType: 'decimal-pad' },
         {
           key: 'accountId',
           label: 'Account',
@@ -1088,7 +1089,7 @@ export default function KhisafeMainContent({
     openForm(
       loan.direction === 'borrowed' ? 'Add borrowed amount' : 'Add loan amount',
       [
-        { key: 'amount', label: 'Amount (₹)', placeholder: '0.00', keyboardType: 'numeric' },
+        { key: 'amount', label: 'Amount (₹)', placeholder: '0.00', keyboardType: 'decimal-pad' },
         {
           key: 'accountId',
           label: 'Account',
@@ -1162,7 +1163,7 @@ export default function KhisafeMainContent({
             )?.id);
     const fields: FormField[] = [
       { key: 'type', label: 'Transaction type', options: TRANSACTION_OPTIONS },
-      { key: 'amount', label: 'Amount (₹)', placeholder: '0.00', keyboardType: 'numeric' },
+      { key: 'amount', label: 'Amount (₹)', placeholder: '0.00', keyboardType: 'decimal-pad' },
       {
         key: 'categoryId',
         label: 'Category',
@@ -1573,7 +1574,7 @@ export default function KhisafeMainContent({
             { label: 'Income', value: 'income' },
           ],
         },
-        { key: 'amount', label: 'Amount (₹)', placeholder: '0.00', keyboardType: 'numeric' },
+        { key: 'amount', label: 'Amount (₹)', placeholder: '0.00', keyboardType: 'decimal-pad' },
         {
           key: 'categoryId',
           label: 'Category',
@@ -1641,9 +1642,9 @@ export default function KhisafeMainContent({
       `Edit ${account.name}`,
       [
         { key: 'name', label: 'Account name' },
-        { key: 'openingBalance', label: 'Opening balance (₹)', keyboardType: 'numeric' },
+        { key: 'openingBalance', label: 'Opening balance (₹)', keyboardType: 'decimal-pad' },
         ...(account.type === 'credit_card'
-          ? [{ key: 'creditLimit', label: 'Credit limit (₹)', keyboardType: 'numeric' as const }]
+          ? [{ key: 'creditLimit', label: 'Credit limit (₹)', keyboardType: 'decimal-pad' as const }]
           : []),
       ],
       async (values) => {
@@ -2752,7 +2753,13 @@ export default function KhisafeMainContent({
                 />
               </View>
             </View>
-            {activeTransactions.length === 0 ? (
+            {paginatedTransactions.loading && activeTransactions.length === 0 ? (
+              <View style={[styles.flex, { paddingHorizontal: 18, paddingTop: 16 }]}>
+                <View style={[styles.card, { padding: 24, alignItems: 'center', gap: 10 }]}>
+                  <Text style={styles.muted}>Loading transactions…</Text>
+                </View>
+              </View>
+            ) : activeTransactions.length === 0 ? (
               <ScrollView contentContainerStyle={styles.transactionResults}>
                 {renderTransactionList([])}
               </ScrollView>
@@ -2760,12 +2767,31 @@ export default function KhisafeMainContent({
               <FlatList
                 data={activeTransactions}
                 keyExtractor={(item) => item.id}
-                renderItem={({ item }) => renderTransactionList([item])}
+                renderItem={({ item, index }) => {
+                  const showDateHeader =
+                    index === 0 || activeTransactions[index - 1]?.localDate !== item.localDate;
+                  return (
+                    <View key={item.id}>
+                      {showDateHeader ? (
+                        <View style={styles.dateSeparator}>
+                          <Text style={styles.dateSeparatorText}>
+                            {item.localDate === currentDate
+                              ? 'Today'
+                              : item.localDate === addDays(currentDate, -1)
+                                ? 'Yesterday'
+                                : formatDisplayDate(item.localDate)}
+                          </Text>
+                        </View>
+                      ) : null}
+                      {renderTransactionList([item])}
+                    </View>
+                  );
+                }}
                 contentContainerStyle={styles.transactionResults}
                 initialNumToRender={15}
                 maxToRenderPerBatch={10}
                 windowSize={7}
-                removeClippedSubviews={true}
+                removeClippedSubviews={Platform.OS === 'android'}
                 onEndReached={() => {
                   if (paginatedTransactions.hasMore && !paginatedTransactions.loading) {
                     void paginatedTransactions.loadMore();

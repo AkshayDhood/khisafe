@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import type { Category, DateRange, LedgerTransaction } from '../../../shared/types/domain';
 import type { Palette, makeStyles } from '../../../shared/theme/makeStyles';
@@ -65,19 +66,28 @@ export default function ReportsScreen({
   lentAndBorrowed = { lentPaise: 0, borrowedPaise: 0 },
   dues = 0,
 }: Props) {
-  const reportTotals = reportData
-    ? reportData.reportTotals
-    : incomeExpenseTotals(transactions, range);
-  const categories = reportData
-    ? reportData.categories.filter(([, amount]) => amount !== 0)
-    : [...categoryExpenseTotals(transactions, range).entries()]
-        .filter(([, amount]) => amount !== 0)
-        .sort((left, right) => right[1] - left[1]);
-  const methods = reportData
-    ? reportData.methods
-    : [...paymentMethodBreakdown(transactions, range).entries()].sort(
-        (left, right) => right[1] - left[1],
-      );
+  const reportTotals = useMemo(
+    () => (reportData ? reportData.reportTotals : incomeExpenseTotals(transactions, range)),
+    [reportData, transactions, range],
+  );
+  const categories = useMemo(
+    () =>
+      reportData
+        ? reportData.categories.filter(([, amount]) => amount !== 0)
+        : [...categoryExpenseTotals(transactions, range).entries()]
+            .filter(([, amount]) => amount !== 0)
+            .sort((left, right) => right[1] - left[1]),
+    [reportData, transactions, range],
+  );
+  const methods = useMemo(
+    () =>
+      reportData
+        ? reportData.methods
+        : [...paymentMethodBreakdown(transactions, range).entries()].sort(
+            (left, right) => right[1] - left[1],
+          ),
+    [reportData, transactions, range],
+  );
   const periodLabels: Record<ReportPeriod, string> = {
     day: 'Today',
     week: 'This week',
@@ -85,7 +95,7 @@ export default function ReportsScreen({
     year: 'This year',
     custom: 'Custom period',
   };
-  const customValid = (() => {
+  const customValid = useMemo(() => {
     try {
       const start = parseDateInput(customStart);
       const end = parseDateInput(customEnd);
@@ -93,24 +103,31 @@ export default function ReportsScreen({
     } catch {
       return false;
     }
-  })();
-  const trend = reportData
-    ? reportData.trend
-    : Array.from({ length: 6 }, (_, index) => {
-        const monthStart = addMonths(startOfMonth(currentDate), index - 5);
-        const monthEnd = endOfMonth(monthStart);
-        const monthTotal = incomeExpenseTotals(transactions, {
-          start: monthStart,
-          end: monthEnd,
-        }).expensePaise;
-        return {
-          label: new Intl.DateTimeFormat('en-IN', { month: 'short' }).format(
-            parseLocalDate(monthStart),
-          ),
-          amount: monthTotal,
-        };
-      });
-  const trendMaximum = Math.max(1, ...trend.map((item) => item.amount));
+  }, [customStart, customEnd, currentDate]);
+  const trend = useMemo(
+    () =>
+      reportData
+        ? reportData.trend
+        : Array.from({ length: 6 }, (_, index) => {
+            const monthStart = addMonths(startOfMonth(currentDate), index - 5);
+            const monthEnd = endOfMonth(monthStart);
+            const monthTotal = incomeExpenseTotals(transactions, {
+              start: monthStart,
+              end: monthEnd,
+            }).expensePaise;
+            return {
+              label: new Intl.DateTimeFormat('en-IN', { month: 'short' }).format(
+                parseLocalDate(monthStart),
+              ),
+              amount: monthTotal,
+            };
+          }),
+    [reportData, transactions, currentDate],
+  );
+  const trendMaximum = useMemo(
+    () => Math.max(1, ...trend.map((item) => item.amount)),
+    [trend],
+  );
   const effectiveLentAndBorrowed = reportData?.lentAndBorrowed ?? lentAndBorrowed;
   const effectiveDues = reportData?.dues ?? dues;
 

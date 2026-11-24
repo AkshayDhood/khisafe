@@ -43,7 +43,10 @@ export default function FormSheet({
   const secondaryValidationError = request.validateSecondary?.(values) ?? null;
   const updateValue = (key: string, value: string) => {
     setHasEdited(true);
-    setValues((current) => ({ ...current, [key]: value }));
+    const sanitized = /amount|rate|paise|price|rupee|limit|balance/i.test(key)
+      ? value.replace(/,/g, '.')
+      : value;
+    setValues((current) => ({ ...current, [key]: sanitized }));
   };
   const visibleFields = request.fields.filter((field) => {
     if (field.key === 'categoryId') return selectedType === 'income' || selectedType === 'expense';
@@ -156,7 +159,7 @@ export default function FormSheet({
     <Modal visible animationType="slide" transparent onRequestClose={onClose}>
       <KeyboardAvoidingView
         style={styles.modalBackdrop}
-        behavior={Platform.OS === 'android' ? undefined : 'padding'}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <Animated.View style={[styles.formSheet, swipe.sheetStyle]}>
           <View {...swipe.panHandlers}>
@@ -168,13 +171,20 @@ export default function FormSheet({
                   <Text style={styles.smallMuted}>{request.description}</Text>
                 ) : null}
               </View>
-              <Pressable style={styles.iconButton} onPress={onClose} accessibilityLabel="Close">
+              <Pressable
+                style={styles.iconButton}
+                onPress={onClose}
+                accessibilityRole="button"
+                accessibilityLabel="Close"
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              >
                 <MaterialCommunityIcons name="close" size={23} color={colors.muted} />
               </Pressable>
             </View>
           </View>
           <ScrollView
             keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.formContent}
           >
             {visibleFields.map((field) => (
@@ -255,7 +265,12 @@ export default function FormSheet({
                     placeholderTextColor={colors.muted}
                     value={values[field.key] ?? ''}
                     onChangeText={(text) => updateValue(field.key, text)}
-                    keyboardType={field.keyboardType}
+                    keyboardType={
+                      field.keyboardType ??
+                      (/amount|rate|paise|price|rupee|limit|balance/i.test(field.key)
+                        ? 'decimal-pad'
+                        : undefined)
+                    }
                     multiline={field.multiline}
                     accessibilityLabel={field.label}
                     autoCapitalize={
@@ -294,7 +309,13 @@ export default function FormSheet({
                 />
               </>
             ) : null}
-            <Pressable style={styles.cancelButton} onPress={onClose}>
+            <Pressable
+              style={styles.cancelButton}
+              onPress={onClose}
+              accessibilityRole="button"
+              accessibilityLabel="Cancel"
+              hitSlop={{ top: 6, bottom: 6, left: 12, right: 12 }}
+            >
               <Text style={styles.cancelText}>Cancel</Text>
             </Pressable>
           </ScrollView>

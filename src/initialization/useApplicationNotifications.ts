@@ -91,10 +91,17 @@ export function useApplicationNotifications(
 
     void performSync();
 
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
     const unsubscribe = onDataChanged(() => {
-      void performSync();
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        void performSync();
+      }, 300);
     }, ['loans', 'recurring', 'investments', 'settings', 'all']);
 
-    return unsubscribe;
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      unsubscribe();
+    };
   }, [active, setError]);
 }

@@ -1,9 +1,10 @@
+import { memo } from 'react';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Pressable, Text } from 'react-native';
 import { makeStyles } from '../../theme/makeStyles';
 import { useTheme } from '../../theme/ThemeProvider';
 
-export default function TabButton({
+function TabButton({
   label,
   icon,
   selected,
@@ -38,3 +39,5 @@ export default function TabButton({
     </Pressable>
   );
 }
+
+export default memo(TabButton);
