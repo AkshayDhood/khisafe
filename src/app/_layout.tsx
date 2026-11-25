@@ -1,6 +1,7 @@
 import { Stack, useRouter } from 'expo-router';
 import * as Notifications from 'expo-notifications';
 import { useEffect } from 'react';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { getNotificationRoute } from '../navigation/notificationRouting';
 import { AppBackHandler } from '../navigation/AppBackHandler';
 import { ThemeProvider, useTheme } from '../shared/theme/ThemeProvider';
@@ -8,11 +9,13 @@ import { KhisafeSnapshotProvider } from '../providers/AppProviders';
 
 export default function RootLayout() {
   return (
-    <ThemeProvider>
-      <KhisafeSnapshotProvider>
-        <RootNavigator />
-      </KhisafeSnapshotProvider>
-    </ThemeProvider>
+    <SafeAreaProvider>
+      <ThemeProvider>
+        <KhisafeSnapshotProvider>
+          <RootNavigator />
+        </KhisafeSnapshotProvider>
+      </ThemeProvider>
+    </SafeAreaProvider>
   );
 }
 

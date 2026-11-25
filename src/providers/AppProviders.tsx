@@ -1,5 +1,4 @@
 import { createContext, useContext, type ReactNode } from 'react';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useKhisafeSnapshot } from '../features/home/hooks/useKhisafeSnapshot';
 
 const SnapshotContext = createContext<ReturnType<typeof useKhisafeSnapshot> | null>(null);
@@ -20,5 +19,5 @@ type AppProvidersProps = {
 };
 
 export function AppProviders({ children }: AppProvidersProps) {
-  return <SafeAreaProvider>{children}</SafeAreaProvider>;
+  return <>{children}</>;
 }
