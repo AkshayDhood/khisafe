@@ -49,18 +49,21 @@ export default function FormSheet({
     setValues((current) => ({ ...current, [key]: sanitized }));
   };
   const visibleFields = request.fields.filter((field) => {
-    if (field.key === 'categoryId') return selectedType === 'income' || selectedType === 'expense';
-    if (field.key === 'localTime') return false;
-    if (field.key === 'linkedTransactionId') return selectedType === 'refund';
-    if (field.key === 'counterpartyAccountId')
-      return selectedType === 'transfer' || selectedType === 'credit_card_payment';
-    if (field.key === 'paymentMethod')
-      return selectedType === 'income' || selectedType === 'expense' || selectedType === 'refund';
+    if (request.transactionForm) {
+      if (field.key === 'categoryId')
+        return selectedType === 'income' || selectedType === 'expense';
+      if (field.key === 'localTime') return false;
+      if (field.key === 'linkedTransactionId') return selectedType === 'refund';
+      if (field.key === 'counterpartyAccountId')
+        return selectedType === 'transfer' || selectedType === 'credit_card_payment';
+      if (field.key === 'paymentMethod')
+        return selectedType === 'income' || selectedType === 'expense' || selectedType === 'refund';
+    }
     return true;
   });
   const optionsFor = (field: FormField): Choice[] => {
     const options = field.options ?? [];
-    if (field.key === 'categoryId') {
+    if (request.transactionForm && field.key === 'categoryId') {
       const expectedKind = selectedType === 'income' ? 'income' : 'expense';
       return options.filter((option) => !option.type || option.type === expectedKind);
     }

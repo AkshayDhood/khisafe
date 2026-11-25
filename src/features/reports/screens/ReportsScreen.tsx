@@ -220,25 +220,23 @@ export default function ReportsScreen({
       </Card>
       <Card styles={styles}>
         <SectionHeading title="Six-month spending trend" styles={styles} />
-        {trend.map((item, index) => (
-          <View key={`${item.label}-${index}`} style={styles.trendRow}>
-            <Text style={styles.smallMuted}>{item.label}</Text>
-            <View style={styles.trendBarTrack}>
-              <View
-                style={[
-                  styles.trendBar,
-                  { width: `${Math.max(2, (Math.max(0, item.amount) / trendMaximum) * 100)}%` },
-                ]}
+        {trend.map((item, index) => {
+          const ratio = trendMaximum > 0 ? Math.min(1, Math.max(0, item.amount) / trendMaximum) : 0;
+          return (
+            <View key={`${item.label}-${index}`} style={styles.trendRow}>
+              <Text style={styles.trendMonthLabel}>{item.label}</Text>
+              <View style={styles.trendBarTrack}>
+                <View style={[styles.trendBar, { width: `${ratio * 100}%` }]} />
+              </View>
+              <MoneyAmount
+                amountPaise={item.amount}
+                hideAmounts={hideAmounts}
+                compact
+                style={styles.trendAmount}
               />
             </View>
-            <MoneyAmount
-              amountPaise={item.amount}
-              hideAmounts={hideAmounts}
-              compact
-              style={styles.trendAmount}
-            />
-          </View>
-        ))}
+          );
+        })}
       </Card>
       <Card styles={styles}>
         <SectionHeading title="Payment methods" styles={styles} />

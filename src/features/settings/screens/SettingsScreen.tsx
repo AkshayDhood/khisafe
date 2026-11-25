@@ -10,9 +10,14 @@ import Card from '../../../shared/components/Card/Card';
 import ChoiceRow from '../../../app/components/ChoiceRow/ChoiceRow';
 import SectionHeading from '../../../shared/components/SectionHeading/SectionHeading';
 import SettingRow from '../../../app/components/SettingRow/SettingRow';
-import { AccountsSettingsCard, CategoriesSettingsCard } from './SettingsManagementCards';
+import {
+  AccountsSettingsCard,
+  CategoriesSettingsCard,
+  VaultCategoriesSettingsCard,
+} from './SettingsManagementCards';
 import type { KhisafeSnapshot } from '../../../shared/types/appTypes';
 import type { Account, Category, ThemeMode } from '../../../shared/types/domain';
+import type { VaultCategory } from '../../../core/vault/types';
 import { smsFailureMessage, smsStatusMessage } from '../../../shared/presentation';
 import { type Palette, makeStyles } from '../../../shared/theme/makeStyles';
 import { shouldShowPendingSmsReview } from '../../sms-import/utils/smsReviewNavigation';
@@ -44,6 +49,13 @@ type Props = {
   onOpenCustomSmsRules: () => void;
   onOpenRecurringReminders: () => void;
   onOpenTransactions: () => void;
+  module?: 'finance' | 'vault';
+  vaultCategories?: VaultCategory[];
+  addVaultCategory?: () => void;
+  editVaultCategory?: (category: VaultCategory) => void;
+  deleteVaultCategory?: (category: VaultCategory) => void;
+  birthdayNotificationsEnabled?: boolean;
+  toggleBirthdayNotifications?: (enabled: boolean) => void;
 };
 
 export default function SettingsScreen({
@@ -73,7 +85,116 @@ export default function SettingsScreen({
   onOpenCustomSmsRules,
   onOpenRecurringReminders,
   onOpenTransactions,
+  module = 'finance',
+  vaultCategories,
+  addVaultCategory,
+  editVaultCategory,
+  deleteVaultCategory,
+  birthdayNotificationsEnabled,
+  toggleBirthdayNotifications,
 }: Props) {
+  if (module === 'vault') {
+    return (
+      <ScrollView contentContainerStyle={styles.content}>
+        <View style={styles.header}>
+          <View>
+            <Text style={styles.eyebrow}>PREFERENCES</Text>
+            <Text style={styles.pageTitle}>Settings</Text>
+          </View>
+        </View>
+
+        <VaultCategoriesSettingsCard
+          vaultCategories={vaultCategories ?? []}
+          styles={styles}
+          colors={colors}
+          addVaultCategory={addVaultCategory ?? (() => {})}
+          editVaultCategory={editVaultCategory ?? (() => {})}
+          deleteVaultCategory={deleteVaultCategory ?? (() => {})}
+        />
+
+        <Card styles={styles}>
+          <SectionHeading title="Theme" styles={styles} />
+          <ChoiceRow
+            choices={['system', 'light', 'dark'].map((value) => ({
+              label: value[0].toUpperCase() + value.slice(1),
+              value,
+            }))}
+            selected={themeMode}
+            onSelect={(value) => onThemeChange(value as ThemeMode)}
+            styles={styles}
+          />
+        </Card>
+
+        <Card styles={styles}>
+          <SectionHeading title="Notifications" styles={styles} />
+          <SettingRow
+            label="Enable notifications"
+            detail={
+              snapshot.notificationsEnabled
+                ? 'Reminders are scheduled at the selected time'
+                : 'Notifications are off'
+            }
+            styles={styles}
+          >
+            <Switch
+              value={snapshot.notificationsEnabled}
+              onValueChange={toggleNotifications}
+              trackColor={{ true: colors.accent }}
+            />
+          </SettingRow>
+          <SettingRow
+            label="Birthday notifications"
+            detail="Reminders for upcoming birthdays"
+            styles={styles}
+          >
+            <Switch
+              value={birthdayNotificationsEnabled ?? true}
+              disabled={!snapshot.notificationsEnabled}
+              onValueChange={toggleBirthdayNotifications ?? (() => {})}
+              trackColor={{ true: colors.accent }}
+            />
+          </SettingRow>
+          <Button
+            label={`Daily reminder time · ${snapshot.notificationTime}`}
+            secondary
+            onPress={editNotificationTime}
+            styles={styles}
+            colors={colors}
+          />
+        </Card>
+
+        <Card styles={styles}>
+          <SectionHeading title="Backup & restore" styles={styles} />
+          <Button
+            label="Create full backup"
+            onPress={() => void exportBackup()}
+            styles={styles}
+            colors={colors}
+          />
+          <Button
+            label="Restore from backup"
+            secondary
+            styles={styles}
+            colors={colors}
+            onPress={() =>
+              Alert.alert(
+                'Restore local data?',
+                'Choose a backup file. Restoring replaces current app data.',
+                [
+                  { text: 'Cancel', style: 'cancel' },
+                  { text: 'Choose file', onPress: () => void importBackup() },
+                ],
+              )
+            }
+          />
+          <Text style={styles.smallMuted}>
+            Backups and exports are saved locally to the location you choose.
+          </Text>
+        </Card>
+      </ScrollView>
+    );
+  }
+
   return (
     <ScrollView contentContainerStyle={styles.content}>
       <View style={styles.header}>

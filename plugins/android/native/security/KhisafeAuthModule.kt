@@ -177,6 +177,7 @@ class KhisafeAuthModule(private val reactContext: ReactApplicationContext) :
         putString("wrappingAlgorithm", result.wrappingAlgorithm)
         putString("wrappingIv", result.wrappingIv)
         putString("wrappingTag", result.wrappingTag)
+        putString("createdAt", result.createdAt)
         putString("status", result.status)
       }
       promise.resolve(map)

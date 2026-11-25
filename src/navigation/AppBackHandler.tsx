@@ -1,4 +1,4 @@
-import { useFocusEffect, usePathname, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, usePathname, useRouter } from 'expo-router';
 import { createContext, useCallback, useContext, useEffect, useRef, type ReactNode } from 'react';
 import { BackHandler, Platform } from 'react-native';
 import { isRootTabRoute } from './routeState';
@@ -11,6 +11,7 @@ const BackHandlerContext = createContext<RegisterBackHandler | null>(null);
 export function AppBackHandler({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
+  const searchParams = useLocalSearchParams<{ module?: string | string[] }>();
   const handlers = useRef(new Map<symbol, BackHandlerEntry>());
   const register = useCallback<RegisterBackHandler>((entry) => {
     const key = Symbol();
@@ -32,6 +33,30 @@ export function AppBackHandler({ children }: { children: ReactNode }) {
         active.onBack();
       } else if (pathname === '/') {
         BackHandler.exitApp();
+      } else if (
+        pathname === '/settings' &&
+        (searchParams.module === 'vault' ||
+          (Array.isArray(searchParams.module) && searchParams.module.includes('vault')))
+      ) {
+        if (router.canGoBack()) {
+          router.back();
+        } else {
+          router.replace('/vault');
+        }
+      } else if (pathname === '/settings') {
+        if (router.canGoBack()) {
+          router.back();
+        } else {
+          router.replace('/');
+        }
+      } else if (pathname === '/vault') {
+        router.replace('/');
+      } else if (pathname.startsWith('/vault/')) {
+        if (router.canGoBack()) {
+          router.back();
+        } else {
+          router.replace('/vault');
+        }
       } else if (isRootTabRoute(pathname) || !router.canGoBack()) {
         router.replace('/');
       } else {
@@ -50,7 +75,7 @@ export function AppBackHandler({ children }: { children: ReactNode }) {
       clearTimeout(timer);
       subscription.remove();
     };
-  }, [pathname, router]);
+  }, [pathname, router, searchParams]);
 
   return <BackHandlerContext.Provider value={register}>{children}</BackHandlerContext.Provider>;
 }

@@ -20,6 +20,7 @@ export type AppRouteState = {
   showRdPending: boolean;
   showInvestmentActivity: boolean;
   isWidgetAddRoute: boolean;
+  showVault: boolean;
   tab: AppTab;
 };
 
@@ -41,6 +42,7 @@ export function getAppRouteState(pathname: string): AppRouteState {
   const showRdPending = pathname === '/rd-pending';
   const showInvestmentActivity = pathname === '/investment-activity';
   const isWidgetAddRoute = pathname === '/add';
+  const showVault = pathname === '/vault';
   const tab: AppTab =
     pathname === '/reports'
       ? 'reports'
@@ -60,6 +62,7 @@ export function getAppRouteState(pathname: string): AppRouteState {
     showRdPending,
     showInvestmentActivity,
     isWidgetAddRoute,
+    showVault,
     tab,
   };
 }

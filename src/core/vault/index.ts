@@ -14,10 +14,21 @@ export {
 } from './crypto/vaultCipher';
 export * from './repositories';
 export {
+  type VaultSessionState,
+  getVaultSessionState,
+  isVaultExplicitlyLocked,
+  isVaultSessionUnlocked,
+  resetVaultSessionState,
   ensureVaultKeyInitialized,
+  ensureVaultUnlocked,
   unlockVault,
   lockVault,
   clearDecryptedVaultCache,
+  getDecryptedVaultCache,
+  setDecryptedVaultCache,
+  deleteDecryptedVaultCache,
+  hasDecryptedVaultCache,
+  getDecryptedVaultCacheSize,
   saveVaultItemWithFields,
   getVaultItemWithDecryptedFields,
   deleteVaultItemCompletely,

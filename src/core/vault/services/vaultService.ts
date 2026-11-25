@@ -1,6 +1,12 @@
 import type { DbClient } from '../../database/connection/adapter';
 import type { VaultItem, VaultItemInput } from '../types';
 import { decryptVaultField, encryptVaultField, isVaultUnlocked } from '../crypto/vaultCipher';
+import { ensureVaultUnlocked, isVaultExplicitlyLocked } from './vaultKeyService';
+import {
+  deleteDecryptedVaultCache,
+  getDecryptedVaultCache,
+  setDecryptedVaultCache,
+} from './vaultCacheService';
 import {
   getVaultItemById,
   hardDeleteVaultItem,
@@ -13,19 +19,20 @@ import {
   upsertVaultItemData,
 } from '../repositories/vaultItemDataRepository';
 
-// Ephemeral in-memory decrypted cache, cleared immediately on lock.
-const inMemoryDecryptedCache = new Map<string, Record<string, string>>();
-
-export function clearDecryptedVaultCache(): void {
-  inMemoryDecryptedCache.clear();
-}
-
 export async function saveVaultItemWithFields(
   db: DbClient,
   itemInput: VaultItemInput,
   fields: Record<string, string>,
 ): Promise<VaultItem> {
-  const unlocked = await isVaultUnlocked();
+  const explicitlyLocked = isVaultExplicitlyLocked();
+  if (explicitlyLocked) {
+    throw new Error('Vault is locked. Cannot encrypt or save sensitive item data.');
+  }
+
+  let unlocked = await isVaultUnlocked();
+  if (!unlocked) {
+    unlocked = await ensureVaultUnlocked(db);
+  }
   if (!unlocked) {
     throw new Error('Vault is locked. Cannot encrypt or save sensitive item data.');
   }
@@ -45,7 +52,7 @@ export async function saveVaultItemWithFields(
     }
 
     // Update ephemeral cache
-    inMemoryDecryptedCache.set(item.id, { ...fields });
+    setDecryptedVaultCache(item.id, fields);
 
     return item;
   });
@@ -55,13 +62,27 @@ export async function getVaultItemWithDecryptedFields(
   db: DbClient,
   id: string,
 ): Promise<{ item: VaultItem; fields: Record<string, string> } | null> {
-  const unlocked = await isVaultUnlocked();
+  const explicitlyLocked = isVaultExplicitlyLocked();
+  if (explicitlyLocked) {
+    throw new Error('Vault is locked. Cannot decrypt sensitive item data.');
+  }
+
+  let unlocked = await isVaultUnlocked();
+  if (!unlocked) {
+    unlocked = await ensureVaultUnlocked(db);
+  }
   if (!unlocked) {
     throw new Error('Vault is locked. Cannot decrypt sensitive item data.');
   }
 
   const item = await getVaultItemById(db, id);
   if (!item) return null;
+
+  // Ephemeral cache hit avoids unnecessary decryption operations
+  const cached = getDecryptedVaultCache(id);
+  if (cached) {
+    return { item, fields: cached };
+  }
 
   const dataRows = await listVaultItemDataForItem(db, id);
   const fields: Record<string, string> = {};
@@ -77,13 +98,13 @@ export async function getVaultItemWithDecryptedFields(
     fields[row.fieldKey] = plaintext;
   }
 
-  inMemoryDecryptedCache.set(id, fields);
+  setDecryptedVaultCache(id, fields);
 
   return { item, fields };
 }
 
 export async function deleteVaultItemCompletely(db: DbClient, id: string): Promise<void> {
-  inMemoryDecryptedCache.delete(id);
+  deleteDecryptedVaultCache(id);
   await db.withExclusiveTransaction(async (txDb) => {
     await deleteAllVaultItemDataForItem(txDb, id);
     await hardDeleteVaultItem(txDb, id);

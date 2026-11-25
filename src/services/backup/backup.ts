@@ -16,6 +16,14 @@ import { nowIso } from '../../shared/utils/dates';
 import { ValidationError } from '../../shared/utils/validation';
 import { clearDeferredSmsQueue } from '../../core/database/connection/databaseReadiness';
 import { refreshWidgetAfterCommit } from '../../core/database/repositories/transactions';
+import type {
+  VaultCategoryRow,
+  VaultItemRow,
+  VaultItemDataRow,
+  VaultKeyMetadataRow,
+  VaultSettingRow,
+} from '../../core/vault/types';
+import { createId } from '../../shared/utils/ids';
 
 export const BACKUP_FORMAT = 'khisafe-backup';
 export const LEGACY_BACKUP_FORMAT = 'khisafe-backup';
@@ -45,6 +53,11 @@ export type BackupPayload = {
     mf_recurring_schedules?: Record<string, unknown>[];
     mf_pending_entries?: Record<string, unknown>[];
     mf_valuations?: Record<string, unknown>[];
+    vault_categories?: VaultCategoryRow[];
+    vault_items?: VaultItemRow[];
+    vault_item_data?: VaultItemDataRow[];
+    vault_key_metadata?: VaultKeyMetadataRow[];
+    vault_settings?: VaultSettingRow[];
     app_settings: { key: string; value: string }[];
   };
 };
@@ -203,6 +216,11 @@ export async function createBackup(db: DbClient): Promise<BackupPayload> {
       mf_pending_entries: await db.all('SELECT * FROM mf_pending_entries'),
       mf_valuations: await db.all('SELECT * FROM mf_valuations'),
       investment_activities: await db.all('SELECT * FROM investment_activities'),
+      vault_categories: await db.all<VaultCategoryRow>('SELECT * FROM vault_categories'),
+      vault_items: await db.all<VaultItemRow>('SELECT * FROM vault_items'),
+      vault_item_data: await db.all<VaultItemDataRow>('SELECT * FROM vault_item_data'),
+      vault_key_metadata: await db.all<VaultKeyMetadataRow>('SELECT * FROM vault_key_metadata'),
+      vault_settings: await db.all<VaultSettingRow>('SELECT * FROM vault_settings'),
       app_settings: Object.entries(settings).map(([key, value]) => ({ key, value })),
     },
   };
@@ -252,6 +270,28 @@ export function parseAndValidateBackup(raw: string): BackupPayload {
       throw new ValidationError(`Backup contains invalid ${key}`);
     }
     backup.data[key] ??= [];
+  }
+  if (backup.data.vault_categories !== undefined && !Array.isArray(backup.data.vault_categories)) {
+    throw new ValidationError('Backup contains invalid vault categories');
+  }
+
+  if (backup.data.vault_items !== undefined && !Array.isArray(backup.data.vault_items)) {
+    throw new ValidationError('Backup contains invalid vault items');
+  }
+
+  if (backup.data.vault_item_data !== undefined && !Array.isArray(backup.data.vault_item_data)) {
+    throw new ValidationError('Backup contains invalid vault item data');
+  }
+
+  if (
+    backup.data.vault_key_metadata !== undefined &&
+    !Array.isArray(backup.data.vault_key_metadata)
+  ) {
+    throw new ValidationError('Backup contains invalid vault key metadata');
+  }
+
+  if (backup.data.vault_settings !== undefined && !Array.isArray(backup.data.vault_settings)) {
+    throw new ValidationError('Backup contains invalid vault settings');
   }
   for (const account of backup.data.accounts) {
     if (!account.id || !account.name || !account.type) {
@@ -498,6 +538,100 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
          FROM fixed_deposits`,
       );
     }
+
+    const hasVaultBackup =
+      backup.data.vault_categories !== undefined ||
+      backup.data.vault_items !== undefined ||
+      backup.data.vault_item_data !== undefined ||
+      backup.data.vault_key_metadata !== undefined ||
+      backup.data.vault_settings !== undefined;
+
+    if (hasVaultBackup) {
+      await transactionDb.run('DELETE FROM vault_item_data');
+      await transactionDb.run('DELETE FROM vault_items');
+      await transactionDb.run('DELETE FROM vault_categories');
+      await transactionDb.run('DELETE FROM vault_key_metadata');
+      await transactionDb.run('DELETE FROM vault_settings');
+
+      for (const row of backup.data.vault_categories ?? []) {
+        await transactionDb.run(
+          `INSERT INTO vault_categories (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)`,
+          [row.id, row.name, row.created_at, row.updated_at],
+        );
+      }
+      for (const row of backup.data.vault_items ?? []) {
+        await transactionDb.run(
+          `INSERT INTO vault_items (
+            id, type, title, category_id, is_archived, is_deleted, deleted_at, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            row.id,
+            row.type,
+            row.title,
+            row.category_id ?? null,
+            row.is_archived ?? 0,
+            row.is_deleted ?? 0,
+            row.deleted_at ?? null,
+            row.created_at,
+            row.updated_at,
+          ],
+        );
+      }
+      for (const row of backup.data.vault_item_data ?? []) {
+        await transactionDb.run(
+          `INSERT INTO vault_item_data (
+            id, item_id, field_key, ciphertext, iv, auth_tag, key_version, algorithm, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            row.id,
+            row.item_id,
+            row.field_key,
+            row.ciphertext,
+            row.iv,
+            row.auth_tag,
+            row.key_version,
+            row.algorithm,
+            row.created_at,
+            row.updated_at,
+          ],
+        );
+      }
+      for (const row of backup.data.vault_key_metadata ?? []) {
+        await transactionDb.run(
+          `INSERT INTO vault_key_metadata (
+            version, wrapped_dek, wrapping_algorithm, wrapping_iv, wrapping_tag, created_at, status
+          ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [
+            row.version,
+            row.wrapped_dek,
+            row.wrapping_algorithm,
+            row.wrapping_iv,
+            row.wrapping_tag,
+            row.created_at,
+            row.status,
+          ],
+        );
+      }
+      for (const row of backup.data.vault_settings ?? []) {
+        await transactionDb.run(
+          `INSERT INTO vault_settings (key, value, created_at, updated_at) VALUES (?, ?, ?, ?)`,
+          [row.key, row.value, row.created_at, row.updated_at],
+        );
+      }
+
+      const vCatCount = await transactionDb.get<{ count: number }>(
+        'SELECT COUNT(*) as count FROM vault_categories',
+      );
+      if (!vCatCount || vCatCount.count === 0) {
+        const timestamp = nowIso();
+        for (const name of ['Personal', 'Work', 'Banking', 'Important']) {
+          await transactionDb.run(
+            'INSERT INTO vault_categories (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)',
+            [createId(), name, timestamp, timestamp],
+          );
+        }
+      }
+    }
   });
   await clearDeferredSmsQueue();
   await db.withExclusiveTransaction((transactionDb) =>
@@ -505,4 +639,5 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
   );
   refreshWidgetAfterCommit();
   await notifyDataChanged();
+  await notifyDataChanged('vault');
 }

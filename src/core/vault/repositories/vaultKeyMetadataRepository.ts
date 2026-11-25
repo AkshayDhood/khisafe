@@ -35,6 +35,7 @@ export async function insertVaultKeyMetadata(
   db: DbClient,
   metadata: VaultKeyMetadata,
 ): Promise<void> {
+  const createdAt = metadata.createdAt || new Date().toISOString();
   await db.run(
     `
     INSERT INTO vault_key_metadata (
@@ -47,7 +48,7 @@ export async function insertVaultKeyMetadata(
       metadata.wrappingAlgorithm,
       metadata.wrappingIv,
       metadata.wrappingTag,
-      metadata.createdAt,
+      createdAt,
       metadata.status,
     ],
   );

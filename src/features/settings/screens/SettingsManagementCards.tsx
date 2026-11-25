@@ -16,6 +16,8 @@ import SectionHeading from '../../../shared/components/SectionHeading/SectionHea
 import type { KhisafeSnapshot } from '../../../shared/types/appTypes';
 import type { Account, Category } from '../../../shared/types/domain';
 import type { Palette, makeStyles } from '../../../shared/theme/makeStyles';
+import type { VaultCategory } from '../../../core/vault/types';
+import { isDefaultVaultCategory } from '../../../core/vault/repositories/vaultCategoriesRepository';
 
 type Styles = ReturnType<typeof makeStyles>;
 type DbAction = (action: (db: DbClient) => Promise<void>) => Promise<boolean>;
@@ -203,6 +205,82 @@ export function CategoriesSettingsCard({
           ) : null}
         </View>
       ))}
+    </Card>
+  );
+}
+
+type VaultCategoriesCardProps = {
+  vaultCategories: VaultCategory[];
+  styles: Styles;
+  colors: Palette;
+  addVaultCategory: () => void;
+  editVaultCategory: (category: VaultCategory) => void;
+  deleteVaultCategory: (category: VaultCategory) => void;
+};
+
+export function VaultCategoriesSettingsCard({
+  vaultCategories,
+  styles,
+  colors,
+  addVaultCategory,
+  editVaultCategory,
+  deleteVaultCategory,
+}: VaultCategoriesCardProps) {
+  return (
+    <Card styles={styles}>
+      <SectionHeading
+        title="Categories"
+        actionLabel="Add"
+        onAction={addVaultCategory}
+        styles={styles}
+      />
+      {vaultCategories.length === 0 ? (
+        <EmptyState
+          title="No categories"
+          body="Add a category to organize your secure notes and passwords."
+        />
+      ) : (
+        vaultCategories.map((category) => {
+          const isDefault = isDefaultVaultCategory(category.name);
+          return (
+            <View key={category.id} style={styles.manageRow}>
+              <View style={styles.transactionDescription}>
+                <Text style={styles.rowTitle}>{category.name}</Text>
+                {isDefault ? <Text style={styles.smallMuted}>Default category</Text> : null}
+              </View>
+              <Pressable
+                onPress={() => editVaultCategory(category)}
+                style={styles.iconButton}
+                accessibilityLabel={`Edit ${category.name}`}
+              >
+                <MaterialCommunityIcons name="pencil-outline" size={19} color={colors.accent} />
+              </Pressable>
+              {!isDefault ? (
+                <Pressable
+                  onPress={() =>
+                    Alert.alert(
+                      'Delete category?',
+                      'Items in this category will become uncategorized. Associated notes or passwords will not be deleted.',
+                      [
+                        { text: 'Cancel', style: 'cancel' },
+                        {
+                          text: 'Delete',
+                          style: 'destructive',
+                          onPress: () => deleteVaultCategory(category),
+                        },
+                      ],
+                    )
+                  }
+                  style={styles.iconButton}
+                  accessibilityLabel={`Delete ${category.name}`}
+                >
+                  <MaterialCommunityIcons name="delete-outline" size={19} color={colors.danger} />
+                </Pressable>
+              ) : null}
+            </View>
+          );
+        })
+      )}
     </Card>
   );
 }

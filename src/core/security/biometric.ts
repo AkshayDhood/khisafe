@@ -2,8 +2,6 @@ import * as LocalAuthentication from 'expo-local-authentication';
 import Constants from 'expo-constants';
 import { NativeModules, Platform } from 'react-native';
 
-const { KhisafeAuthModule } = NativeModules;
-
 export function getAppEnv(): string {
   const extraEnv = Constants.expoConfig?.extra?.appEnv;
   if (typeof extraEnv === 'string' && extraEnv.trim()) {
@@ -28,12 +26,13 @@ export function isDevelopmentEnv(): boolean {
  * - If device has no secure lock: disabled in every environment.
  */
 export async function isDeviceAuthenticationRequired(): Promise<boolean> {
-  if (Platform.OS === 'android' && KhisafeAuthModule?.isAuthenticationRequired) {
+  const authModule = NativeModules?.KhisafeAuthModule;
+  if (Platform.OS === 'android' && authModule?.isAuthenticationRequired) {
     try {
-      const required = await KhisafeAuthModule.isAuthenticationRequired();
+      const required = await authModule.isAuthenticationRequired();
       return Boolean(required);
-    } catch {
-      // Fallback below
+    } catch (error) {
+      console.warn('[auth] native isAuthenticationRequired error, attempting fallback', error);
     }
   }
 
@@ -44,7 +43,8 @@ export async function isDeviceAuthenticationRequired(): Promise<boolean> {
   try {
     const level = await LocalAuthentication.getEnrolledLevelAsync();
     return level !== LocalAuthentication.SecurityLevel.NONE;
-  } catch {
+  } catch (error) {
+    console.warn('[auth] LocalAuthentication getEnrolledLevelAsync error', error);
     return false;
   }
 }
@@ -57,17 +57,36 @@ export async function isDeviceAuthenticationRequired(): Promise<boolean> {
  * Authorizes both the app unlock and the Android Keystore Vault key in a single user event.
  */
 export async function authenticateUnlock(): Promise<boolean> {
+  const isDev = isDevelopmentEnv();
   const required = await isDeviceAuthenticationRequired();
+  const authModule = NativeModules?.KhisafeAuthModule;
+
   if (!required) {
+    if (Platform.OS === 'android' && typeof authModule?.authenticate === 'function') {
+      try {
+        const nativeResult = await authModule.authenticate({
+          promptMessage: 'Unlock Khisafe',
+          subtitle: 'Authenticate to access your ledger and secure vault',
+        });
+        if (nativeResult === false) {
+          return false;
+        }
+      } catch (nativeError) {
+        if (!isDev) {
+          console.warn('[auth] native authenticate error in non-dev environment', nativeError);
+          return false;
+        }
+      }
+    }
     return true;
   }
 
   // Use native KhisafeAuthModule on Android to ensure the same biometric/credential
   // authentication authorizes both app unlock and the Android Keystore Vault key without
   // introducing a second authentication prompt.
-  if (Platform.OS === 'android' && typeof KhisafeAuthModule?.authenticate === 'function') {
+  if (Platform.OS === 'android' && typeof authModule?.authenticate === 'function') {
     try {
-      const nativeResult = await KhisafeAuthModule.authenticate({
+      const nativeResult = await authModule.authenticate({
         promptMessage: 'Unlock Khisafe',
         subtitle: 'Authenticate to access your ledger and secure vault',
       });
@@ -84,5 +103,5 @@ export async function authenticateUnlock(): Promise<boolean> {
     disableDeviceFallback: false,
   });
 
-  return result.success === true;
+  return result?.success === true;
 }

@@ -34,6 +34,15 @@ export function validateVaultItemInput(input: Partial<VaultItemInput>): void {
   }
 }
 
+export function validateBirthdayReminderDays(days: number): number {
+  if (!Number.isInteger(days) || days < 0 || days > 30) {
+    throw new VaultValidationError(
+      'Birthday reminder days before must be an integer between 0 and 30 days',
+    );
+  }
+  return days;
+}
+
 export function validateVaultCategoryName(name: string): string {
   if (!name || typeof name !== 'string' || !name.trim()) {
     throw new VaultValidationError('Vault category name cannot be empty');

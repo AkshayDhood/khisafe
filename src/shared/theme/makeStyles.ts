@@ -250,6 +250,12 @@ export function makeStyles(c: Palette) {
       gap: 10,
     },
     trendRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 7 },
+    trendMonthLabel: {
+      width: 36,
+      color: c.muted,
+      fontSize: 12,
+      fontWeight: '600',
+    },
     trendBarTrack: {
       flex: 1,
       height: 8,

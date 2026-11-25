@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState } from 'react-native';
+import { AppState, type AppStateStatus } from 'react-native';
 import { authenticateUnlock, isDevelopmentEnv, isDeviceAuthenticationRequired } from '../biometric';
 import { lockVault, unlockVault } from '../../vault/services/vaultKeyService';
-import { clearDecryptedVaultCache } from '../../vault/services/vaultService';
+import { clearDecryptedVaultCache } from '../../vault/services/vaultCacheService';
 import { getDatabase } from '../../database/connection/expoClient';
 
 let sharedUnlocked = false;
 let authCheckedAtStartup = false;
 let isAuthenticating = false;
+let activeLockPromise: Promise<void> | null = null;
 
 export function useBiometricLock(onError: (message: string) => void) {
   const [locked, setLockedState] = useState(() => !isDevelopmentEnv() && !sharedUnlocked);
@@ -17,8 +18,10 @@ export function useBiometricLock(onError: (message: string) => void) {
     setLockedState(isLocked);
     if (isLocked) {
       sharedUnlocked = false;
-      void lockVault();
       clearDecryptedVaultCache();
+      activeLockPromise = lockVault().catch((err) => {
+        console.warn('[vault] lockVault error', err);
+      });
     }
   }, []);
 
@@ -26,6 +29,16 @@ export function useBiometricLock(onError: (message: string) => void) {
     if (isAuthenticating) return false;
     isAuthenticating = true;
     try {
+      // If a lock operation is currently running in background, await it before authenticating
+      // so the native cipher is in a clean locked state before onAuthenticationSucceeded is triggered.
+      if (activeLockPromise) {
+        try {
+          await activeLockPromise;
+        } finally {
+          activeLockPromise = null;
+        }
+      }
+
       const unlocked = await authenticateUnlock();
       sharedUnlocked = unlocked;
       setLockedState(!unlocked);
@@ -33,14 +46,16 @@ export function useBiometricLock(onError: (message: string) => void) {
       if (unlocked) {
         try {
           const db = await getDatabase();
-          await unlockVault(db);
+          await unlockVault(db, { fromAuthentication: true });
         } catch (vaultError) {
           // Vault encryption/keystore failure must never block normal finance functionality
           console.warn('[vault] post-auth unlock warning', vaultError);
         }
       } else {
-        void lockVault();
         clearDecryptedVaultCache();
+        activeLockPromise = lockVault().catch((err) => {
+          console.warn('[vault] lockVault error', err);
+        });
       }
 
       return unlocked;
@@ -64,14 +79,18 @@ export function useBiometricLock(onError: (message: string) => void) {
         authRequiredRef.current = required;
         if (required) {
           sharedUnlocked = false;
-          setLocked(true);
+          setLockedState(true);
+          clearDecryptedVaultCache();
+          activeLockPromise = lockVault().catch((err) => {
+            console.warn('[vault] startup lock error', err);
+          });
           await unlock();
         } else {
           sharedUnlocked = true;
           setLockedState(false);
           try {
             const db = await getDatabase();
-            await unlockVault(db);
+            await unlockVault(db, { fromAuthentication: true });
           } catch {
             // Non-secure environments allow access without lock
           }
@@ -84,18 +103,20 @@ export function useBiometricLock(onError: (message: string) => void) {
     return () => {
       active = false;
     };
-  }, [unlock, onError, setLocked]);
+  }, [unlock, onError]);
 
   useEffect(() => {
     let wasBackgrounded = false;
-    const subscription = AppState.addEventListener('change', async (state) => {
-      if (state !== 'active') {
+    const subscription = AppState.addEventListener('change', async (state: AppStateStatus) => {
+      // On Android, transient alerts, keyboards, and dialogs can trigger 'inactive'.
+      // Only treat actual 'background' state as application backgrounding.
+      if (state === 'background') {
         if (!isAuthenticating && authRequiredRef.current) {
           wasBackgrounded = true;
           sharedUnlocked = false;
           setLocked(true);
         }
-      } else if (wasBackgrounded) {
+      } else if (state === 'active' && wasBackgrounded) {
         wasBackgrounded = false;
         if (!isAuthenticating) {
           const required = await isDeviceAuthenticationRequired();
@@ -107,6 +128,12 @@ export function useBiometricLock(onError: (message: string) => void) {
           } else {
             sharedUnlocked = true;
             setLockedState(false);
+            try {
+              const db = await getDatabase();
+              await unlockVault(db, { fromAuthentication: true });
+            } catch {
+              // Non-secure environments allow access without lock
+            }
           }
         }
       }

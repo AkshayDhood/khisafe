@@ -6,7 +6,8 @@ export type NotificationRoute =
   | '/rd-pending'
   | '/loans'
   | '/investments'
-  | { pathname: '/investments'; params: { open: string } };
+  | { pathname: '/investments'; params: { open: string } }
+  | '/vault';
 
 export function getNotificationRoute(
   data: Record<string, unknown> | null | undefined,
@@ -29,6 +30,8 @@ export function getNotificationRoute(
       const mfId = typeof data?.mfId === 'string' ? data.mfId : null;
       return mfId ? { pathname: '/investments', params: { open: `mf:${mfId}` } } : '/investments';
     }
+    case 'birthday':
+      return '/vault';
     default:
       return null;
   }

@@ -57,7 +57,11 @@ export async function nativeIsVaultUnlocked(): Promise<boolean> {
 export async function nativeGenerateVaultKey(version = 1): Promise<VaultKeyMetadata> {
   const module = getNativeAuthModule();
   if (!module) throw new Error('Native KhisafeAuthModule is unavailable');
-  return module.generateVaultKey(version);
+  const result = await module.generateVaultKey(version);
+  return {
+    ...result,
+    createdAt: result.createdAt || new Date().toISOString(),
+  };
 }
 
 export async function nativeUnlockVault(metadata: VaultKeyMetadata): Promise<boolean> {

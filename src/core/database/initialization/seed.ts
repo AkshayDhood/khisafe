@@ -71,6 +71,19 @@ export async function seedIfEmpty(db: DbClient): Promise<void> {
   await ensureSetting(db, 'default_income_account_id', '');
   await ensureSetting(db, 'sms_detection_enabled', '0');
   await ensureSetting(db, 'sms_auto_add_transactions_enabled', '0');
+
+  const vaultCategoryCount = await db.get<{ count: number }>(
+    'SELECT COUNT(*) as count FROM vault_categories',
+  );
+  if (!vaultCategoryCount || vaultCategoryCount.count === 0) {
+    const timestamp = nowIso();
+    for (const name of ['Personal', 'Work', 'Banking', 'Important']) {
+      await db.run(
+        'INSERT INTO vault_categories (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)',
+        [createId(), name, timestamp, timestamp],
+      );
+    }
+  }
 }
 
 async function seedCategories(

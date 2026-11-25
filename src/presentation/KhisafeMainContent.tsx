@@ -185,6 +185,29 @@ import InvestmentActivityScreen from '../features/investments/screens/Investment
 import { makeInvestmentStyles } from '../features/investments/utils/investmentStyles';
 import ReportsScreen from '../features/reports/screens/ReportsScreen';
 import SettingsScreen from '../features/settings/screens/SettingsScreen';
+import VaultHomeScreen, {
+  type VaultItemWithDetails,
+} from '../features/vault/screens/VaultHomeScreen';
+import {
+  listVaultCategories,
+  insertVaultCategory,
+  updateVaultCategory,
+  deleteVaultCategory,
+  listVaultItems,
+  saveVaultItemWithFields,
+  getVaultItemWithDecryptedFields,
+  deleteVaultItemCompletely,
+  ensureVaultUnlocked,
+  isVaultUnlocked,
+  isVaultExplicitlyLocked,
+  getVaultSetting,
+  setVaultSetting,
+  validateBirthdayReminderDays,
+  seedVaultCategoriesIfEmpty,
+  type VaultCategory,
+  type VaultItemType,
+} from '../core/vault';
+import { onDataChanged, notifyDataChanged } from '../core/database/initialization/notify';
 import { PAYMENT_OPTIONS, ACCOUNT_OPTIONS, TRANSACTION_OPTIONS } from '../shared/utils/constants';
 import BottomNavigation from '../shared/components/BottomNavigation/BottomNavigation';
 
@@ -270,8 +293,79 @@ export default function KhisafeMainContent({
     showRdPending,
     showInvestmentActivity,
     isWidgetAddRoute,
+    showVault,
     tab,
   } = navigation;
+
+  const [vaultCategories, setVaultCategories] = useState<VaultCategory[]>([]);
+  const [vaultItems, setVaultItems] = useState<VaultItemWithDetails[]>([]);
+  const [vaultBirthdayNotificationsEnabled, setVaultBirthdayNotificationsEnabled] = useState(true);
+
+  const refreshVaultData = useCallback(async () => {
+    try {
+      const db = await openDatabase();
+      await seedVaultCategoriesIfEmpty(db);
+      const [cats, items, bdaySetting] = await Promise.all([
+        listVaultCategories(db),
+        listVaultItems(db, { includeArchived: false, includeDeleted: false }),
+        getVaultSetting(db, 'birthday_notifications_enabled'),
+      ]);
+      setVaultCategories(cats);
+      setVaultBirthdayNotificationsEnabled(bdaySetting !== '0');
+
+      if (!locked && !isVaultExplicitlyLocked()) {
+        try {
+          await ensureVaultUnlocked(db);
+        } catch {
+          // Soft fail for preview if key requires authentication
+        }
+      }
+
+      const unlocked = !locked && !isVaultExplicitlyLocked() && (await isVaultUnlocked());
+      if (unlocked) {
+        const itemsWithDetails: VaultItemWithDetails[] = [];
+        for (const item of items) {
+          try {
+            const data = await getVaultItemWithDecryptedFields(db, item.id);
+            itemsWithDetails.push({
+              ...item,
+              content: data?.fields.content,
+              username: data?.fields.username,
+              password: data?.fields.password,
+              url: data?.fields.url,
+              notes: data?.fields.notes,
+              birthDate: data?.fields.birth_date ?? data?.fields.date_of_birth,
+              reminderDaysBefore:
+                data?.fields.reminder_days_before !== undefined
+                  ? parseInt(data.fields.reminder_days_before, 10)
+                  : 0,
+              reminderEnabled: data?.fields.reminder_enabled !== '0',
+            });
+          } catch {
+            itemsWithDetails.push({ ...item });
+          }
+        }
+        setVaultItems(itemsWithDetails);
+      } else {
+        setVaultItems(items.map((i) => ({ ...i })));
+      }
+    } catch (err) {
+      console.warn('[vault] load error', err);
+    }
+  }, [locked]);
+
+  useEffect(() => {
+    if (!locked && !isVaultExplicitlyLocked()) {
+      void refreshVaultData();
+    }
+  }, [locked, refreshVaultData]);
+
+  useEffect(() => {
+    const unsubscribe = onDataChanged(() => {
+      void refreshVaultData();
+    }, ['vault', 'all']);
+    return () => unsubscribe();
+  }, [refreshVaultData]);
 
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const investmentFeatureStyles = useMemo(() => makeInvestmentStyles(colors), [colors]);
@@ -373,7 +467,12 @@ export default function KhisafeMainContent({
 
   const toggleNotifications = async (enabled: boolean) => {
     if (!enabled) {
-      await dbAction((db) => setNotificationsEnabled(db, false));
+      await dbAction(async (db) => {
+        await setNotificationsEnabled(db, false);
+        await setVaultSetting(db, 'birthday_notifications_enabled', '0');
+      });
+      setVaultBirthdayNotificationsEnabled(false);
+      await notifyDataChanged('vault');
       return;
     }
     try {
@@ -1717,6 +1816,386 @@ export default function KhisafeMainContent({
     );
   };
 
+  const addVaultCategory = useCallback(() => {
+    openForm(
+      'Add vault category',
+      [{ key: 'name', label: 'Category name', placeholder: 'Enter name' }],
+      async (values) => {
+        const db = await openDatabase();
+        await insertVaultCategory(db, values.name);
+        await refreshVaultData();
+        await notifyDataChanged('vault');
+      },
+      { submitLabel: 'Add category' },
+    );
+  }, [openForm, refreshVaultData]);
+
+  const editVaultCategory = useCallback(
+    (category: VaultCategory) => {
+      openForm(
+        'Edit vault category',
+        [{ key: 'name', label: 'Category name' }],
+        async (values) => {
+          const db = await openDatabase();
+          await updateVaultCategory(db, category.id, values.name);
+          await refreshVaultData();
+          await notifyDataChanged('vault');
+        },
+        { submitLabel: 'Save category', initialValues: { name: category.name } },
+      );
+    },
+    [openForm, refreshVaultData],
+  );
+
+  const deleteVaultCategoryAction = useCallback(
+    (category: VaultCategory) => {
+      void dbAction(async (db) => {
+        await deleteVaultCategory(db, category.id);
+        await refreshVaultData();
+        await notifyDataChanged('vault');
+      });
+    },
+    [dbAction, refreshVaultData],
+  );
+
+  const toggleVaultBirthdayNotifications = useCallback(
+    (enabled: boolean) => {
+      void dbAction(async (db) => {
+        await setVaultSetting(db, 'birthday_notifications_enabled', enabled ? '1' : '0');
+        setVaultBirthdayNotificationsEnabled(enabled);
+        await notifyDataChanged('vault');
+      });
+    },
+    [dbAction],
+  );
+
+  const addVaultItem = useCallback(
+    (type?: VaultItemType) => {
+      const itemType = type ?? 'NOTE';
+      if (itemType === 'NOTE') {
+        openForm(
+          'Add Secure Note',
+          [
+            { key: 'title', label: 'Title', placeholder: 'Note title' },
+            {
+              key: 'categoryId',
+              label: 'Category',
+              options: [
+                { label: 'Uncategorized', value: '' },
+                ...vaultCategories.map((c) => ({ label: c.name, value: c.id })),
+              ],
+            },
+            { key: 'content', label: 'Content', placeholder: 'Secret notes…', multiline: true },
+          ],
+          async (values) => {
+            const db = await openDatabase();
+            await saveVaultItemWithFields(
+              db,
+              {
+                type: 'NOTE',
+                title: values.title,
+                categoryId: values.categoryId || null,
+              },
+              { content: values.content ?? '' },
+            );
+            await refreshVaultData();
+            await notifyDataChanged('vault');
+          },
+          {
+            submitLabel: 'Save Note',
+            initialValues: { categoryId: '' },
+            validate: (values) => (!values.title?.trim() ? 'Title is required' : null),
+          },
+        );
+      } else if (itemType === 'PASSWORD') {
+        openForm(
+          'Add Password',
+          [
+            { key: 'title', label: 'Account / Title', placeholder: 'e.g. Google, GitHub, WiFi' },
+            {
+              key: 'categoryId',
+              label: 'Category',
+              options: [
+                { label: 'Uncategorized', value: '' },
+                ...vaultCategories.map((c) => ({ label: c.name, value: c.id })),
+              ],
+            },
+            { key: 'username', label: 'Username / Email', placeholder: 'user@example.com' },
+            { key: 'password', label: 'Password', placeholder: 'Password' },
+            { key: 'url', label: 'Website / App URL', placeholder: 'https://' },
+            { key: 'notes', label: 'Notes', placeholder: 'Additional info', multiline: true },
+          ],
+          async (values) => {
+            const db = await openDatabase();
+            await saveVaultItemWithFields(
+              db,
+              {
+                type: 'PASSWORD',
+                title: values.title,
+                categoryId: values.categoryId || null,
+              },
+              {
+                username: values.username ?? '',
+                password: values.password ?? '',
+                url: values.url ?? '',
+                notes: values.notes ?? '',
+              },
+            );
+            await refreshVaultData();
+            await notifyDataChanged('vault');
+          },
+          {
+            submitLabel: 'Save Password',
+            initialValues: { categoryId: '' },
+            validate: (values) => (!values.title?.trim() ? 'Title is required' : null),
+          },
+        );
+      } else if (itemType === 'BIRTHDAY') {
+        openForm(
+          'Add Birthday',
+          [
+            { key: 'title', label: 'Person name', placeholder: 'e.g. John Doe' },
+            {
+              key: 'categoryId',
+              label: 'Category',
+              options: [
+                { label: 'Uncategorized', value: '' },
+                ...vaultCategories.map((c) => ({ label: c.name, value: c.id })),
+              ],
+            },
+            { key: 'birthDate', label: 'Date of Birth (YYYY-MM-DD)', placeholder: '1995-10-25' },
+            {
+              key: 'reminderEnabled',
+              label: 'Reminder',
+              options: [
+                { label: 'Enabled', value: '1' },
+                { label: 'Disabled', value: '0' },
+              ],
+            },
+            {
+              key: 'reminderDaysBefore',
+              label: 'Reminder days before (0–30)',
+              placeholder: '0 (on birthday) to 30 days',
+              keyboardType: 'numeric',
+            },
+          ],
+          async (values) => {
+            const db = await openDatabase();
+            const daysBefore = parseInt(values.reminderDaysBefore ?? '0', 10);
+            validateBirthdayReminderDays(daysBefore);
+            await saveVaultItemWithFields(
+              db,
+              {
+                type: 'BIRTHDAY',
+                title: values.title,
+                categoryId: values.categoryId || null,
+              },
+              {
+                birth_date: values.birthDate,
+                reminder_enabled: values.reminderEnabled ?? '1',
+                reminder_days_before: String(daysBefore),
+              },
+            );
+            await refreshVaultData();
+            await notifyDataChanged('vault');
+          },
+          {
+            submitLabel: 'Save Birthday',
+            initialValues: { categoryId: '', reminderEnabled: '1', reminderDaysBefore: '0' },
+            validate: (values) => {
+              if (!values.title?.trim()) return 'Name is required';
+              if (!values.birthDate?.trim()) return 'Date of birth is required';
+              const days = parseInt(values.reminderDaysBefore ?? '0', 10);
+              if (isNaN(days) || days < 0 || days > 30) {
+                return 'Reminder days before must be between 0 and 30';
+              }
+              return null;
+            },
+          },
+        );
+      }
+    },
+    [openForm, refreshVaultData, vaultCategories],
+  );
+
+  const editVaultItem = useCallback(
+    (item: VaultItemWithDetails) => {
+      if (item.type === 'NOTE') {
+        openForm(
+          'Edit Secure Note',
+          [
+            { key: 'title', label: 'Title' },
+            {
+              key: 'categoryId',
+              label: 'Category',
+              options: [
+                { label: 'Uncategorized', value: '' },
+                ...vaultCategories.map((c) => ({ label: c.name, value: c.id })),
+              ],
+            },
+            { key: 'content', label: 'Content', multiline: true },
+          ],
+          async (values) => {
+            const db = await openDatabase();
+            await saveVaultItemWithFields(
+              db,
+              {
+                id: item.id,
+                type: 'NOTE',
+                title: values.title,
+                categoryId: values.categoryId || null,
+              },
+              { content: values.content ?? '' },
+            );
+            await refreshVaultData();
+            await notifyDataChanged('vault');
+          },
+          {
+            submitLabel: 'Save Note',
+            initialValues: {
+              title: item.title,
+              categoryId: item.categoryId ?? '',
+              content: item.content ?? '',
+            },
+            validate: (values) => (!values.title?.trim() ? 'Title is required' : null),
+          },
+        );
+      } else if (item.type === 'PASSWORD') {
+        openForm(
+          'Edit Password',
+          [
+            { key: 'title', label: 'Account / Title' },
+            {
+              key: 'categoryId',
+              label: 'Category',
+              options: [
+                { label: 'Uncategorized', value: '' },
+                ...vaultCategories.map((c) => ({ label: c.name, value: c.id })),
+              ],
+            },
+            { key: 'username', label: 'Username / Email' },
+            { key: 'password', label: 'Password' },
+            { key: 'url', label: 'Website / App URL' },
+            { key: 'notes', label: 'Notes', multiline: true },
+          ],
+          async (values) => {
+            const db = await openDatabase();
+            await saveVaultItemWithFields(
+              db,
+              {
+                id: item.id,
+                type: 'PASSWORD',
+                title: values.title,
+                categoryId: values.categoryId || null,
+              },
+              {
+                username: values.username ?? '',
+                password: values.password ?? '',
+                url: values.url ?? '',
+                notes: values.notes ?? '',
+              },
+            );
+            await refreshVaultData();
+            await notifyDataChanged('vault');
+          },
+          {
+            submitLabel: 'Save Password',
+            initialValues: {
+              title: item.title,
+              categoryId: item.categoryId ?? '',
+              username: item.username ?? '',
+              password: item.password ?? '',
+              url: item.url ?? '',
+              notes: item.notes ?? '',
+            },
+            validate: (values) => (!values.title?.trim() ? 'Title is required' : null),
+          },
+        );
+      } else if (item.type === 'BIRTHDAY') {
+        openForm(
+          'Edit Birthday',
+          [
+            { key: 'title', label: 'Person name' },
+            {
+              key: 'categoryId',
+              label: 'Category',
+              options: [
+                { label: 'Uncategorized', value: '' },
+                ...vaultCategories.map((c) => ({ label: c.name, value: c.id })),
+              ],
+            },
+            { key: 'birthDate', label: 'Date of Birth (YYYY-MM-DD)' },
+            {
+              key: 'reminderEnabled',
+              label: 'Reminder',
+              options: [
+                { label: 'Enabled', value: '1' },
+                { label: 'Disabled', value: '0' },
+              ],
+            },
+            {
+              key: 'reminderDaysBefore',
+              label: 'Reminder days before (0–30)',
+              keyboardType: 'numeric',
+            },
+          ],
+          async (values) => {
+            const db = await openDatabase();
+            const daysBefore = parseInt(values.reminderDaysBefore ?? '0', 10);
+            validateBirthdayReminderDays(daysBefore);
+            await saveVaultItemWithFields(
+              db,
+              {
+                id: item.id,
+                type: 'BIRTHDAY',
+                title: values.title,
+                categoryId: values.categoryId || null,
+              },
+              {
+                birth_date: values.birthDate,
+                reminder_enabled: values.reminderEnabled ?? '1',
+                reminder_days_before: String(daysBefore),
+              },
+            );
+            await refreshVaultData();
+            await notifyDataChanged('vault');
+          },
+          {
+            submitLabel: 'Save Birthday',
+            initialValues: {
+              title: item.title,
+              categoryId: item.categoryId ?? '',
+              birthDate: item.birthDate ?? '',
+              reminderEnabled: item.reminderEnabled === false ? '0' : '1',
+              reminderDaysBefore: String(item.reminderDaysBefore ?? 0),
+            },
+            validate: (values) => {
+              if (!values.title?.trim()) return 'Name is required';
+              if (!values.birthDate?.trim()) return 'Date of birth is required';
+              const days = parseInt(values.reminderDaysBefore ?? '0', 10);
+              if (isNaN(days) || days < 0 || days > 30) {
+                return 'Reminder days before must be between 0 and 30';
+              }
+              return null;
+            },
+          },
+        );
+      }
+    },
+    [openForm, refreshVaultData, vaultCategories],
+  );
+
+  const deleteVaultItem = useCallback(
+    (item: VaultItemWithDetails) => {
+      void dbAction(async (db) => {
+        await deleteVaultItemCompletely(db, item.id);
+        await refreshVaultData();
+        await notifyDataChanged('vault');
+      });
+    },
+    [dbAction, refreshVaultData],
+  );
+
   if (locked) {
     return (
       <SafeAreaView style={styles.centered}>
@@ -2814,7 +3293,19 @@ export default function KhisafeMainContent({
           </View>
         ) : (
           <View style={styles.flex}>
-            {tab === 'home' ? (
+            {showVault ? (
+              <VaultHomeScreen
+                items={vaultItems}
+                categories={vaultCategories}
+                styles={styles}
+                colors={colors}
+                onOpenFinance={navigation.openFinance}
+                onOpenSettings={() => navigation.openSettings('vault')}
+                onAddItem={addVaultItem}
+                onEditItem={editVaultItem}
+                onDeleteItem={deleteVaultItem}
+              />
+            ) : tab === 'home' ? (
               <HomeScreen
                 snapshot={snapshot}
                 styles={styles}
@@ -2838,7 +3329,8 @@ export default function KhisafeMainContent({
                 confirmRecurring={confirmRecurring}
                 addBudget={addBudget}
                 onOpenTransactions={navigation.openTransactions}
-                onOpenSettings={navigation.openSettings}
+                onOpenVault={navigation.openVault}
+                onOpenSettings={() => navigation.openSettings('finance')}
                 onOpenSmsReview={navigation.openSmsReview}
                 onManageRecurring={navigation.openRecurringReminders}
                 renderTransactionList={renderTransactionList}
@@ -2873,6 +3365,13 @@ export default function KhisafeMainContent({
               <SettingsScreen
                 snapshot={snapshot}
                 themeMode={themeMode}
+                module={navigation.params?.module === 'vault' ? 'vault' : 'finance'}
+                vaultCategories={vaultCategories}
+                addVaultCategory={addVaultCategory}
+                editVaultCategory={editVaultCategory}
+                deleteVaultCategory={deleteVaultCategoryAction}
+                birthdayNotificationsEnabled={vaultBirthdayNotificationsEnabled}
+                toggleBirthdayNotifications={toggleVaultBirthdayNotifications}
                 onThemeChange={(mode: ThemeMode) => {
                   void (async () => {
                     try {
@@ -2923,6 +3422,7 @@ export default function KhisafeMainContent({
         !showRecurringReminders &&
         !showRdPending &&
         !showInvestmentActivity &&
+        !showVault &&
         !(tab === 'investments' && nestedInvestment) && (
           <BottomNavigation
             navigation={navigation}

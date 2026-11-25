@@ -69,6 +69,24 @@ export async function updateVaultCategory(
   return existing;
 }
 
+export const DEFAULT_VAULT_CATEGORIES = ['Personal', 'Work', 'Banking', 'Important'] as const;
+
+export function isDefaultVaultCategory(name: string): boolean {
+  return DEFAULT_VAULT_CATEGORIES.includes(name as (typeof DEFAULT_VAULT_CATEGORIES)[number]);
+}
+
+export async function seedVaultCategoriesIfEmpty(db: DbClient): Promise<VaultCategory[]> {
+  const existing = await listVaultCategories(db);
+  if (existing.length > 0) return existing;
+
+  const created: VaultCategory[] = [];
+  for (const name of DEFAULT_VAULT_CATEGORIES) {
+    created.push(await insertVaultCategory(db, name));
+  }
+  return created;
+}
+
 export async function deleteVaultCategory(db: DbClient, id: string): Promise<void> {
+  await db.run('UPDATE vault_items SET category_id = NULL WHERE category_id = ?', [id]);
   await db.run('DELETE FROM vault_categories WHERE id = ?', [id]);
 }

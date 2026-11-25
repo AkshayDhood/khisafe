@@ -16,6 +16,7 @@ export function useAppNavigation() {
     filter?: string | string[];
     date?: string | string[];
     open?: string | string[];
+    module?: string | string[];
   }>();
 
   return {
@@ -23,10 +24,32 @@ export function useAppNavigation() {
     isFocused,
     params,
     ...getAppRouteState(pathname),
-    goBack: () => (router.canGoBack() ? router.back() : router.replace('/')),
+    goBack: () => {
+      const isSettings = pathname === '/settings';
+      const isVaultSettings =
+        isSettings &&
+        (params.module === 'vault' ||
+          (Array.isArray(params.module) && params.module.includes('vault')));
+      if (isVaultSettings) {
+        return router.canGoBack() ? router.back() : router.replace('/vault');
+      }
+      if (isSettings) {
+        return router.canGoBack() ? router.back() : router.replace('/');
+      }
+      if (pathname === '/vault') {
+        return router.replace('/');
+      }
+      if (pathname.startsWith('/vault/')) {
+        return router.canGoBack() ? router.back() : router.replace('/vault');
+      }
+      return router.canGoBack() ? router.back() : router.replace('/');
+    },
     selectTab: (tab: AppTab) => router.replace(TAB_ROUTES[tab]),
     openTransactions: () => router.push('/transactions'),
-    openSettings: () => router.push('/settings'),
+    openVault: () => router.push('/vault'),
+    openFinance: () => (router.canGoBack() ? router.back() : router.replace('/')),
+    openSettings: (module?: 'finance' | 'vault') =>
+      router.push(module ? { pathname: '/settings', params: { module } } : '/settings'),
     openSmsReview: () => router.push('/sms-review'),
     showAllSmsReviews: () => router.replace('/sms-review'),
     openRecurringReminders: () => router.push('/recurring-reminders'),

@@ -56,6 +56,7 @@ type Props = {
   confirmRecurring: (item: RecurringTransaction) => void;
   addBudget: () => void;
   onOpenTransactions: () => void;
+  onOpenVault?: () => void;
   onOpenSettings: () => void;
   onOpenSmsReview: () => void;
   onManageRecurring: () => void;
@@ -69,11 +70,13 @@ const HomeHeader = memo(function HomeHeader({
   styles,
   colors,
   onOpenTransactions,
+  onOpenVault,
   onOpenSettings,
 }: {
   styles: ReturnType<typeof makeStyles>;
   colors: Palette;
   onOpenTransactions?: () => void;
+  onOpenVault?: () => void;
   onOpenSettings?: () => void;
 }) {
   return (
@@ -92,6 +95,16 @@ const HomeHeader = memo(function HomeHeader({
           hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
         >
           <MaterialCommunityIcons name="magnify" size={23} color={colors.text} />
+        </Pressable>
+        <Pressable
+          style={styles.headerIcon}
+          onPress={onOpenVault}
+          disabled={!onOpenVault}
+          accessibilityRole="button"
+          accessibilityLabel="Vault"
+          hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+        >
+          <MaterialCommunityIcons name="shield-lock-outline" size={22} color={colors.text} />
         </Pressable>
         <Pressable
           style={styles.headerIcon}
@@ -187,6 +200,7 @@ export default function HomeScreen({
   confirmRecurring,
   addBudget,
   onOpenTransactions,
+  onOpenVault,
   onOpenSettings,
   onOpenSmsReview,
   onManageRecurring,
@@ -235,6 +249,7 @@ export default function HomeScreen({
           styles={styles}
           colors={colors}
           onOpenTransactions={onOpenTransactions}
+          onOpenVault={onOpenVault}
           onOpenSettings={onOpenSettings}
         />
 

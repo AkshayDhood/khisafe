@@ -8,6 +8,7 @@ export type DataChangeScope =
   | 'sms'
   | 'settings'
   | 'recurring'
+  | 'vault'
   | 'all';
 
 type Listener = (scope?: DataChangeScope) => void | Promise<void>;

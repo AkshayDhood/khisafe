@@ -17,6 +17,14 @@ import {
 import { buildRecurringDepositReminders } from '../features/investments/services/recurringDeposits';
 import { buildMutualFundReminders } from '../features/investments/services/mutualFunds';
 import { toLocalDateString } from '../shared/utils/dates';
+import {
+  getAllVaultSettings,
+  getVaultItemWithDecryptedFields,
+  isVaultExplicitlyLocked,
+  isVaultUnlocked,
+  listVaultItems,
+} from '../core/vault';
+import type { BirthdayReminderInput } from '../core/notifications/notificationReminders';
 
 export function useApplicationNotifications(
   active: boolean,
@@ -45,6 +53,8 @@ export function useApplicationNotifications(
           mutualFunds,
           mfSchedules,
           mfPending,
+          vaultSettings,
+          birthdayItems,
         ] = await Promise.all([
           listCategories(db),
           listLoans(db),
@@ -55,10 +65,45 @@ export function useApplicationNotifications(
           listMutualFunds(db),
           listMutualFundSchedules(db),
           listMutualFundPendingEntries(db),
+          getAllVaultSettings(db),
+          listVaultItems(db, { type: 'BIRTHDAY', includeArchived: false, includeDeleted: false }),
         ]);
 
         const categoryNames = new Map(categories.map((c) => [c.id, c.name]));
         const today = toLocalDateString();
+
+        let birthdayReminders: BirthdayReminderInput[] | null = null;
+        const isExplicitlyLocked = isVaultExplicitlyLocked();
+        const vaultUnlocked = !isExplicitlyLocked && (await isVaultUnlocked());
+        if (vaultUnlocked) {
+          const reminders: BirthdayReminderInput[] = [];
+          for (const item of birthdayItems) {
+            try {
+              const data = await getVaultItemWithDecryptedFields(db, item.id);
+              if (data) {
+                const birthDate = data.fields.birth_date ?? data.fields.date_of_birth ?? '';
+                const reminderDaysBefore = parseInt(data.fields.reminder_days_before ?? '0', 10);
+                const reminderEnabled = data.fields.reminder_enabled !== '0';
+                if (birthDate) {
+                  reminders.push({
+                    birthdayId: item.id,
+                    name: item.title,
+                    birthDate,
+                    reminderDaysBefore: isNaN(reminderDaysBefore) ? 0 : reminderDaysBefore,
+                    reminderEnabled,
+                  });
+                }
+              }
+            } catch {
+              // Gracefully handle item read failure
+            }
+          }
+          birthdayReminders = reminders;
+        } else {
+          birthdayReminders = null;
+        }
+
+        const birthdayNotificationsEnabled = vaultSettings.birthday_notifications_enabled !== '0';
 
         await syncNotifications(
           db,
@@ -81,6 +126,8 @@ export function useApplicationNotifications(
             today,
             globalEnabled: settings.notificationsEnabled,
           }),
+          birthdayReminders,
+          birthdayNotificationsEnabled,
         );
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : 'Could not schedule reminders');
@@ -97,7 +144,7 @@ export function useApplicationNotifications(
       debounceTimer = setTimeout(() => {
         void performSync();
       }, 300);
-    }, ['loans', 'recurring', 'investments', 'settings', 'all']);
+    }, ['loans', 'recurring', 'investments', 'settings', 'all', 'vault']);
 
     return () => {
       if (debounceTimer) clearTimeout(debounceTimer);

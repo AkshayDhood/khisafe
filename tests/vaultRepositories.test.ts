@@ -29,11 +29,11 @@ import {
   setVaultSetting,
 } from '../src/core/vault/repositories/vaultSettingsRepository';
 import {
-  clearDecryptedVaultCache,
   deleteVaultItemCompletely,
   getVaultItemWithDecryptedFields,
   saveVaultItemWithFields,
 } from '../src/core/vault/services/vaultService';
+import { clearDecryptedVaultCache } from '../src/core/vault/services/vaultCacheService';
 import { unlockVault, lockVault } from '../src/core/vault/services/vaultKeyService';
 import { encryptVaultField } from '../src/core/vault/crypto/vaultCipher';
 import {

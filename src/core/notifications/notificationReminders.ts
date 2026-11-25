@@ -1,5 +1,6 @@
 import { loanOutstanding } from '../../features/home/services/accounting';
-import { parseLocalDate } from '../../shared/utils/dates';
+import { addDays, parseLocalDate } from '../../shared/utils/dates';
+import { validateBirthdayReminderDays } from '../vault/validation/vaultValidation';
 import type { RecurringDepositReminder } from '../../features/investments/services/recurringDeposits';
 import type {
   Loan,
@@ -38,6 +39,108 @@ export type MFSipSchedule = {
   triggerDate: Date;
   fundName: string;
 };
+
+export type BirthdayReminderInput = {
+  birthdayId: string;
+  name: string;
+  birthDate: string;
+  reminderDaysBefore: number;
+  reminderEnabled: boolean;
+};
+
+export type BirthdayReminderSchedule = {
+  key: string;
+  birthdayId: string;
+  name: string;
+  reminderDate: string;
+  birthdayDate: string;
+  daysBefore: number;
+  triggerDate: Date;
+};
+
+export function isLeapYear(year: number): boolean {
+  return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+}
+
+export function buildBirthdayReminderSchedules(input: {
+  birthdays: BirthdayReminderInput[];
+  time: string;
+  today: string;
+  now: Date;
+  globalEnabled: boolean;
+  birthdayNotificationsEnabled: boolean;
+}): BirthdayReminderSchedule[] {
+  if (!input.globalEnabled || !input.birthdayNotificationsEnabled) {
+    return [];
+  }
+
+  const parsedTime = parseReminderTime(input.time);
+  if (!parsedTime) return [];
+
+  const schedules: BirthdayReminderSchedule[] = [];
+
+  for (const item of input.birthdays) {
+    if (!item.reminderEnabled) continue;
+
+    const daysBefore = validateBirthdayReminderDays(item.reminderDaysBefore);
+    const parts = item.birthDate.split('-');
+    const month = Number(parts[parts.length - 2]);
+    const day = Number(parts[parts.length - 1]);
+    if (!month || !day || month < 1 || month > 12 || day < 1 || day > 31) continue;
+
+    const currentYear = Number(input.today.slice(0, 4));
+    let occurrencesForThisBirthday = 0;
+
+    for (const year of [currentYear, currentYear + 1, currentYear + 2]) {
+      let actualDay = day;
+      if (month === 2 && day === 29 && !isLeapYear(year)) {
+        actualDay = 28;
+      }
+      const paddedMonth = String(month).padStart(2, '0');
+      const paddedDay = String(actualDay).padStart(2, '0');
+      const birthdayDate = `${year}-${paddedMonth}-${paddedDay}`;
+      const reminderDate = addDays(birthdayDate, -daysBefore);
+
+      const triggerDate = parseLocalDate(reminderDate);
+      triggerDate.setHours(parsedTime.hour, parsedTime.minute, 0, 0);
+
+      if (reminderDate > input.today) {
+        schedules.push({
+          key: `${item.birthdayId}:${reminderDate}`,
+          birthdayId: item.birthdayId,
+          name: item.name,
+          reminderDate,
+          birthdayDate,
+          daysBefore,
+          triggerDate,
+        });
+        occurrencesForThisBirthday++;
+        if (occurrencesForThisBirthday >= 2) {
+          break;
+        }
+      } else if (reminderDate === input.today) {
+        if (triggerDate.getTime() <= input.now.getTime()) {
+          triggerDate.setTime(input.now.getTime() + 60_000);
+        }
+        schedules.push({
+          key: `${item.birthdayId}:${reminderDate}`,
+          birthdayId: item.birthdayId,
+          name: item.name,
+          reminderDate,
+          birthdayDate,
+          daysBefore,
+          triggerDate,
+        });
+        occurrencesForThisBirthday++;
+        if (occurrencesForThisBirthday >= 2) {
+          break;
+        }
+      }
+    }
+  }
+
+  return schedules;
+}
 
 export type ReminderWindowSchedule = {
   key: string;

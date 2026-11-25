@@ -61,13 +61,13 @@ class VaultKeyManager private constructor(private val context: Context) {
     val dekBytes = ByteArray(DEK_BYTES)
     secureRandom.nextBytes(dekBytes)
 
-    val wrappingIv = ByteArray(GCM_NONCE_BYTES)
-    secureRandom.nextBytes(wrappingIv)
-
     val kek = getOrCreateKek()
+    val cipher = Cipher.getInstance(TRANSFORMATION)
     val encryptedPayload = try {
-      val cipher = Cipher.getInstance(TRANSFORMATION)
-      cipher.init(Cipher.ENCRYPT_MODE, kek, GCMParameterSpec(GCM_TAG_BITS, wrappingIv))
+      // Android Keystore KEK is configured with setRandomizedEncryptionRequired(true).
+      // When randomized encryption is required, the cipher MUST generate its own IV.
+      // Supplying a caller-provided IV causes InvalidAlgorithmParameterException: "Caller-provided IV not permitted".
+      cipher.init(Cipher.ENCRYPT_MODE, kek)
       cipher.updateAAD(aadForDekWrap(version))
       cipher.doFinal(dekBytes)
     } catch (e: UserNotAuthenticatedException) {
@@ -75,6 +75,10 @@ class VaultKeyManager private constructor(private val context: Context) {
     } catch (e: KeyPermanentlyInvalidatedException) {
       throw VaultKeyPermanentlyInvalidatedException("Vault Keystore key was permanently invalidated", e)
     }
+
+    val wrappingIv = cipher.iv
+      ?: throw IllegalStateException("Android Keystore cipher failed to generate IV for DEK wrapping")
+    require(wrappingIv.size == GCM_NONCE_BYTES) { "Invalid generated wrapping IV length: ${wrappingIv.size}" }
 
     // In GCM mode, cipher.doFinal appends the 16-byte authentication tag
     val ciphertextBytes = encryptedPayload.copyOfRange(0, encryptedPayload.size - GCM_TAG_BYTES)
@@ -89,12 +93,14 @@ class VaultKeyManager private constructor(private val context: Context) {
     // Clean up temporary local buffer
     dekBytes.fill(0)
 
+    val now = java.time.Instant.now().toString()
     return VaultWrappedDekResult(
       version = version,
       wrappedDek = Base64.encodeToString(ciphertextBytes, Base64.NO_WRAP),
       wrappingAlgorithm = ALGORITHM_AES_256_GCM,
       wrappingIv = Base64.encodeToString(wrappingIv, Base64.NO_WRAP),
       wrappingTag = Base64.encodeToString(tagBytes, Base64.NO_WRAP),
+      createdAt = now,
       status = "active"
     )
   }
@@ -109,6 +115,14 @@ class VaultKeyManager private constructor(private val context: Context) {
     wrappingIvBase64: String,
     wrappingTagBase64: String
   ): Boolean {
+    val keyguard = appContext.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+    val isSecure = keyguard?.isDeviceSecure == true
+    val isDev = AppEnvironment.isDevelopment(appContext)
+
+    if (!isDev && isSecure && !isSessionAuthenticated) {
+      throw VaultUserNotAuthenticatedException("User authentication required to unlock Vault key")
+    }
+
     val ciphertext = Base64.decode(wrappedDekBase64, Base64.NO_WRAP)
     val iv = Base64.decode(wrappingIvBase64, Base64.NO_WRAP)
     val tag = Base64.decode(wrappingTagBase64, Base64.NO_WRAP)
@@ -350,7 +364,8 @@ data class VaultWrappedDekResult(
   val wrappingAlgorithm: String,
   val wrappingIv: String,
   val wrappingTag: String,
-  val status: String
+  val createdAt: String = java.time.Instant.now().toString(),
+  val status: String = "active"
 )
 
 data class VaultFieldCipherResult(
