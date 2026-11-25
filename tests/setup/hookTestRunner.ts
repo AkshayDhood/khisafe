@@ -32,6 +32,8 @@ export function createHookHarness<P, R>(hook: (props: P) => R, initialProps: P) 
     useCallback: <T extends (...args: never[]) => unknown>(callback: T, _deps?: unknown[]): T =>
       callback,
     useMemo: <T>(factory: () => T, _deps?: unknown[]): T => factory(),
+    useContext: <T>(ctx: React.Context<T>): T =>
+      (ctx as unknown as { _currentValue: T })._currentValue,
     useEffect: (effect: () => (() => void) | void, deps?: unknown[]) => {
       const idx = hookIndex++;
       const prevDeps = effectDepsMap.get(idx);

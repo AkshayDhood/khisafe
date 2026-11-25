@@ -1,0 +1,401 @@
+import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { useState } from 'react';
+import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
+import Card from '../../../shared/components/Card/Card';
+import type { Palette, makeStyles } from '../../../shared/theme/makeStyles';
+import type { makeInvestmentStyles } from '../../investments/utils/investmentStyles';
+import type { VaultItemWithDetails } from './VaultHomeScreen';
+import { formatDisplayDate, parseDateInput } from '../../../shared/utils/dates';
+import { useLocalBackHandler } from '../../../navigation/AppBackHandler';
+
+type Props = {
+  item: VaultItemWithDetails;
+  categoryName?: string;
+  colors: Palette;
+  styles: ReturnType<typeof makeStyles>;
+  featureStyles: ReturnType<typeof makeInvestmentStyles>;
+  onBack: () => void;
+  onEdit: () => void;
+  onDelete: () => void;
+};
+
+function formatBirthdayDisplay(birthDateString?: string | null): string {
+  if (!birthDateString || !birthDateString.trim()) return '—';
+  const trimmed = birthDateString.trim();
+  try {
+    const canonical = parseDateInput(trimmed);
+    return formatDisplayDate(canonical);
+  } catch {
+    return trimmed;
+  }
+}
+
+function calculateBirthdayDetails(birthDateString?: string | null) {
+  if (!birthDateString || !birthDateString.trim()) return null;
+  try {
+    let canonical = birthDateString.trim();
+    try {
+      canonical = parseDateInput(canonical);
+    } catch {
+      // If parseDateInput fails, keep raw string
+    }
+    const today = new Date();
+    const parts = canonical.split('-');
+    if (parts.length !== 3) return null;
+    const birthYear = parseInt(parts[0], 10);
+    const birthMonth = parseInt(parts[1], 10) - 1;
+    const birthDay = parseInt(parts[2], 10);
+    if (isNaN(birthYear) || isNaN(birthMonth) || isNaN(birthDay)) return null;
+
+    let age = today.getFullYear() - birthYear;
+    const hasHadBirthdayThisYear =
+      today.getMonth() > birthMonth ||
+      (today.getMonth() === birthMonth && today.getDate() >= birthDay);
+    if (!hasHadBirthdayThisYear) {
+      age -= 1;
+    }
+    return { age: Math.max(0, age) };
+  } catch {
+    return null;
+  }
+}
+
+export default function VaultItemDetailScreen({
+  item,
+  categoryName,
+  colors,
+  styles,
+  featureStyles,
+  onBack,
+  onEdit,
+  onDelete,
+}: Props) {
+  // Passwords must remain masked by default for security
+  const [showPassword, setShowPassword] = useState(false);
+
+  // System back button closes details and returns to Vault list
+  useLocalBackHandler(true, 2, onBack);
+
+  const handleDelete = () => {
+    Alert.alert(`Delete ${item.title}?`, 'This item will be permanently removed from your vault.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: onDelete,
+      },
+    ]);
+  };
+
+  const getItemMeta = () => {
+    switch (item.type) {
+      case 'NOTE':
+        return {
+          headerTitle: 'Note details',
+          icon: 'notebook-outline' as const,
+          badgeLabel: 'Secure Note',
+        };
+      case 'PASSWORD':
+        return {
+          headerTitle: 'Password details',
+          icon: 'key-outline' as const,
+          badgeLabel: 'Password',
+        };
+      case 'BIRTHDAY':
+        return {
+          headerTitle: 'Birthday details',
+          icon: 'cake-variant-outline' as const,
+          badgeLabel: 'Birthday',
+        };
+      default:
+        return {
+          headerTitle: 'Vault details',
+          icon: 'shield-outline' as const,
+          badgeLabel: 'Vault Item',
+        };
+    }
+  };
+
+  const meta = getItemMeta();
+  const birthdayInfo = item.type === 'BIRTHDAY' ? calculateBirthdayDetails(item.birthDate) : null;
+
+  return (
+    <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      {/* Header matching Investment Details reference pattern */}
+      <View style={styles.header}>
+        <Pressable
+          style={styles.headerIcon}
+          accessibilityRole="button"
+          accessibilityLabel="Back to Vault"
+          onPress={onBack}
+        >
+          <MaterialCommunityIcons name="arrow-left" size={22} color={colors.text} />
+        </Pressable>
+        <Text style={styles.pageTitle}>{meta.headerTitle}</Text>
+        <View style={featureStyles.headerActions}>
+          <Pressable
+            style={styles.headerIcon}
+            accessibilityRole="button"
+            accessibilityLabel={`Edit ${item.title}`}
+            onPress={onEdit}
+          >
+            <MaterialCommunityIcons name="pencil-outline" size={21} color={colors.accent} />
+          </Pressable>
+          <Pressable
+            style={styles.headerIcon}
+            accessibilityRole="button"
+            accessibilityLabel={`Delete ${item.title}`}
+            onPress={handleDelete}
+          >
+            <MaterialCommunityIcons name="delete-outline" size={21} color={colors.danger} />
+          </Pressable>
+        </View>
+      </View>
+
+      <Card styles={styles}>
+        {/* Top Summary / Identification Row */}
+        <View style={featureStyles.detailBankRow}>
+          <View style={featureStyles.bankIcon}>
+            <MaterialCommunityIcons name={meta.icon} size={24} color={colors.accent} />
+          </View>
+          <View style={featureStyles.flex}>
+            <Text style={styles.sectionTitle} numberOfLines={2}>
+              {item.title}
+            </Text>
+            <Text style={styles.smallMuted}>{categoryName || 'Uncategorized'}</Text>
+          </View>
+          <View style={[featureStyles.statusTag, { backgroundColor: colors.accentSoft }]}>
+            <Text style={[featureStyles.statusText, { color: colors.accent }]}>
+              {meta.badgeLabel}
+            </Text>
+          </View>
+        </View>
+
+        {/* Note Type Content */}
+        {item.type === 'NOTE' && (
+          <View style={{ marginTop: 18 }}>
+            <Text style={[styles.eyebrow, { marginBottom: 8 }]}>NOTE CONTENT</Text>
+            <View
+              style={{
+                backgroundColor: colors.surfaceAlt,
+                borderColor: colors.border,
+                borderWidth: 1,
+                borderRadius: 14,
+                padding: 14,
+                minHeight: 80,
+              }}
+            >
+              <Text
+                selectable
+                style={{
+                  color: colors.text,
+                  fontSize: 14,
+                  lineHeight: 22,
+                }}
+              >
+                {item.content || 'No content provided'}
+              </Text>
+            </View>
+          </View>
+        )}
+
+        {/* Password Type Content */}
+        {item.type === 'PASSWORD' && (
+          <View style={{ marginTop: 14 }}>
+            {/* Username / Email Row */}
+            <View
+              style={[
+                featureStyles.detailValueItem,
+                featureStyles.detailFullWidth,
+                { paddingTop: 12 },
+              ]}
+            >
+              <Text style={featureStyles.depositMetricLabel}>USERNAME / EMAIL</Text>
+              <Text
+                selectable
+                style={[
+                  featureStyles.depositValue,
+                  { fontSize: 16, marginTop: 2 },
+                  !item.username && { color: colors.muted, fontStyle: 'italic' },
+                ]}
+              >
+                {item.username || 'Not provided'}
+              </Text>
+            </View>
+
+            {/* Password Row with Show/Hide toggle */}
+            <View
+              style={[
+                featureStyles.detailValueItem,
+                featureStyles.detailFullWidth,
+                { paddingTop: 12 },
+              ]}
+            >
+              <Text style={featureStyles.depositMetricLabel}>PASSWORD</Text>
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  marginTop: 2,
+                }}
+              >
+                <Text
+                  selectable={showPassword}
+                  style={[
+                    featureStyles.depositValue,
+                    { fontSize: 16, flex: 1, marginRight: 8 },
+                    !showPassword && { letterSpacing: 2 },
+                  ]}
+                >
+                  {showPassword ? item.password || '—' : '••••••••••••'}
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
+                  style={styles.headerIcon}
+                  onPress={() => setShowPassword((prev) => !prev)}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  <MaterialCommunityIcons
+                    name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+                    size={22}
+                    color={colors.accent}
+                  />
+                </Pressable>
+              </View>
+            </View>
+
+            {/* Optional Website / App URL */}
+            {Boolean(item.url?.trim()) && (
+              <View
+                style={[
+                  featureStyles.detailValueItem,
+                  featureStyles.detailFullWidth,
+                  { paddingTop: 12 },
+                ]}
+              >
+                <Text style={featureStyles.depositMetricLabel}>WEBSITE / APP URL</Text>
+                <Text
+                  selectable
+                  style={[
+                    featureStyles.depositValue,
+                    { fontSize: 15, color: colors.accent, marginTop: 2 },
+                  ]}
+                >
+                  {item.url}
+                </Text>
+              </View>
+            )}
+
+            {/* Optional Notes */}
+            {Boolean(item.notes?.trim()) && (
+              <View style={{ marginTop: 14 }}>
+                <Text style={[styles.eyebrow, { marginBottom: 6 }]}>NOTES</Text>
+                <View
+                  style={{
+                    backgroundColor: colors.surfaceAlt,
+                    borderColor: colors.border,
+                    borderWidth: 1,
+                    borderRadius: 12,
+                    padding: 12,
+                  }}
+                >
+                  <Text
+                    selectable
+                    style={{
+                      color: colors.text,
+                      fontSize: 13,
+                      lineHeight: 20,
+                    }}
+                  >
+                    {item.notes}
+                  </Text>
+                </View>
+              </View>
+            )}
+          </View>
+        )}
+
+        {/* Birthday Type Content */}
+        {item.type === 'BIRTHDAY' && (
+          <View style={{ marginTop: 14 }}>
+            <View style={featureStyles.detailsGrid}>
+              <View style={featureStyles.detailValueItem}>
+                <Text style={featureStyles.depositMetricLabel}>DATE OF BIRTH</Text>
+                <Text style={[featureStyles.depositValue, { fontSize: 16, marginTop: 2 }]}>
+                  {formatBirthdayDisplay(item.birthDate)}
+                </Text>
+              </View>
+
+              <View style={featureStyles.detailValueItem}>
+                <Text style={featureStyles.depositMetricLabel}>CURRENT AGE</Text>
+                <Text style={[featureStyles.depositValue, { fontSize: 16, marginTop: 2 }]}>
+                  {birthdayInfo ? `${birthdayInfo.age} years old` : '—'}
+                </Text>
+              </View>
+
+              <View style={[featureStyles.detailValueItem, featureStyles.detailFullWidth]}>
+                <Text style={featureStyles.depositMetricLabel}>REMINDER STATUS</Text>
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 8,
+                    marginTop: 4,
+                  }}
+                >
+                  <MaterialCommunityIcons
+                    name={
+                      item.reminderEnabled !== false ? 'bell-check-outline' : 'bell-off-outline'
+                    }
+                    size={20}
+                    color={item.reminderEnabled !== false ? colors.accent : colors.muted}
+                  />
+                  <Text
+                    style={{
+                      color: item.reminderEnabled !== false ? colors.text : colors.muted,
+                      fontSize: 14,
+                      fontWeight: '700',
+                    }}
+                  >
+                    {item.reminderEnabled === false
+                      ? 'Reminders disabled'
+                      : (item.reminderDaysBefore ?? 0) === 0
+                        ? 'Reminders on · On birthday at 9:00 AM'
+                        : `Reminders on · ${item.reminderDaysBefore} day${(item.reminderDaysBefore ?? 0) > 1 ? 's' : ''} before at 9:00 AM`}
+                  </Text>
+                </View>
+              </View>
+            </View>
+          </View>
+        )}
+
+        {/* Metadata Footer Grid */}
+        <View style={[featureStyles.detailsGrid, { marginTop: 18 }]}>
+          <View style={featureStyles.detailValueItem}>
+            <Text style={featureStyles.depositMetricLabel}>CATEGORY</Text>
+            <Text style={[styles.smallMuted, { marginTop: 2 }]}>
+              {categoryName || 'Uncategorized'}
+            </Text>
+          </View>
+
+          <View style={featureStyles.detailValueItem}>
+            <Text style={featureStyles.depositMetricLabel}>LAST UPDATED</Text>
+            <Text style={[styles.smallMuted, { marginTop: 2 }]}>
+              {item.updatedAt
+                ? (() => {
+                    try {
+                      return formatDisplayDate(parseDateInput(item.updatedAt.slice(0, 10)));
+                    } catch {
+                      return item.updatedAt.slice(0, 10);
+                    }
+                  })()
+                : '—'}
+            </Text>
+          </View>
+        </View>
+      </Card>
+    </ScrollView>
+  );
+}

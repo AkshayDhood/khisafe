@@ -75,7 +75,7 @@ export function validateVaultSettingKey(key: string): string {
 }
 
 export function validateEncryptedPayload(payload: EncryptedPayload): void {
-  if (!payload.ciphertext || typeof payload.ciphertext !== 'string') {
+  if (typeof payload.ciphertext !== 'string') {
     throw new VaultValidationError('Ciphertext payload is required and must be a valid string');
   }
   if (!payload.iv || typeof payload.iv !== 'string') {

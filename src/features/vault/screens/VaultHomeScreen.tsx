@@ -9,6 +9,8 @@ import SectionHeading from '../../../shared/components/SectionHeading/SectionHea
 import type { VaultCategory, VaultItemType } from '../../../core/vault/types';
 import type { Palette, makeStyles } from '../../../shared/theme/makeStyles';
 import { makeInvestmentStyles } from '../../investments/utils/investmentStyles';
+import VaultItemDetailScreen from './VaultItemDetailScreen';
+import { formatDisplayDate, parseDateInput } from '../../../shared/utils/dates';
 
 export type VaultItemWithDetails = {
   id: string;
@@ -38,6 +40,7 @@ type Props = {
   onAddItem: (type?: VaultItemType) => void;
   onEditItem: (item: VaultItemWithDetails) => void;
   onDeleteItem: (item: VaultItemWithDetails) => void;
+  initialSelectedId?: string | null;
 };
 
 export const VaultHomeHeader = memo(function VaultHomeHeader({
@@ -102,7 +105,9 @@ export default function VaultHomeScreen({
   onAddItem,
   onEditItem,
   onDeleteItem,
+  initialSelectedId = null,
 }: Props) {
+  const [selectedItemId, setSelectedItemId] = useState<string | null>(initialSelectedId);
   const [showSearch, setShowSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [typeModal, setTypeModal] = useState(false);
@@ -116,6 +121,11 @@ export default function VaultHomeScreen({
   const categoryMap = useMemo(() => {
     return new Map(categories.map((c) => [c.id, c.name]));
   }, [categories]);
+
+  const selectedItem = useMemo(
+    () => (selectedItemId ? (items.find((i) => i.id === selectedItemId) ?? null) : null),
+    [items, selectedItemId],
+  );
 
   const filteredItems = useMemo(() => {
     return items.filter((item) => {
@@ -151,6 +161,25 @@ export default function VaultHomeScreen({
         return 'shield-outline';
     }
   };
+
+  if (selectedItem) {
+    const catName = selectedItem.categoryId ? categoryMap.get(selectedItem.categoryId) : undefined;
+    return (
+      <VaultItemDetailScreen
+        item={selectedItem}
+        categoryName={catName}
+        colors={colors}
+        styles={styles}
+        featureStyles={featureStyles}
+        onBack={() => setSelectedItemId(null)}
+        onEdit={() => onEditItem(selectedItem)}
+        onDelete={() => {
+          onDeleteItem(selectedItem);
+          setSelectedItemId(null);
+        }}
+      />
+    );
+  }
 
   return (
     <>
@@ -289,13 +318,25 @@ export default function VaultHomeScreen({
                         : days === 0
                           ? 'On birthday'
                           : `${days} day${days > 1 ? 's' : ''} before`;
-                    detail = `${detail} · ${item.birthDate} · ${reminderText}`;
+                    let dateDisplay = item.birthDate;
+                    try {
+                      dateDisplay = formatDisplayDate(parseDateInput(item.birthDate));
+                    } catch {
+                      dateDisplay = item.birthDate;
+                    }
+                    detail = `${detail} · ${dateDisplay} · ${reminderText}`;
                   } else if (item.type === 'PASSWORD' && item.username) {
                     detail = `${detail} · ${item.username}`;
                   }
 
                   return (
-                    <View key={item.id} style={styles.manageRow}>
+                    <Pressable
+                      key={item.id}
+                      style={styles.manageRow}
+                      onPress={() => setSelectedItemId(item.id)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`View details for ${item.title}`}
+                    >
                       <View style={{ marginRight: 10 }}>
                         <MaterialCommunityIcons name={iconName} size={22} color={colors.accent} />
                       </View>
@@ -304,7 +345,10 @@ export default function VaultHomeScreen({
                         <Text style={styles.smallMuted}>{detail}</Text>
                       </View>
                       <Pressable
-                        onPress={() => onEditItem(item)}
+                        onPress={(e) => {
+                          e.stopPropagation();
+                          onEditItem(item);
+                        }}
                         style={styles.iconButton}
                         accessibilityLabel={`Edit ${item.title}`}
                       >
@@ -315,7 +359,8 @@ export default function VaultHomeScreen({
                         />
                       </Pressable>
                       <Pressable
-                        onPress={() =>
+                        onPress={(e) => {
+                          e.stopPropagation();
                           Alert.alert(
                             `Delete ${item.title}?`,
                             'This item will be permanently removed from your vault.',
@@ -327,8 +372,8 @@ export default function VaultHomeScreen({
                                 onPress: () => onDeleteItem(item),
                               },
                             ],
-                          )
-                        }
+                          );
+                        }}
                         style={styles.iconButton}
                         accessibilityLabel={`Delete ${item.title}`}
                       >
@@ -338,7 +383,7 @@ export default function VaultHomeScreen({
                           color={colors.danger}
                         />
                       </Pressable>
-                    </View>
+                    </Pressable>
                   );
                 })
               )}

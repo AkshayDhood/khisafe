@@ -8,6 +8,7 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  Switch,
   Text,
   TextInput,
   View,
@@ -49,6 +50,9 @@ export default function FormSheet({
     setValues((current) => ({ ...current, [key]: sanitized }));
   };
   const visibleFields = request.fields.filter((field) => {
+    if (field.key === 'reminderDaysBefore') {
+      return values.reminderEnabled !== '0' && values.reminderEnabled !== 'false';
+    }
     if (request.transactionForm) {
       if (field.key === 'categoryId')
         return selectedType === 'income' || selectedType === 'expense';
@@ -192,96 +196,130 @@ export default function FormSheet({
           >
             {visibleFields.map((field) => (
               <View key={field.key}>
-                <Text style={styles.formLabel}>
-                  {field.key === 'accountId' && selectedType === 'credit_card_payment'
-                    ? 'Pay from account'
-                    : field.key === 'accountId' && selectedType === 'transfer'
-                      ? 'From account'
-                      : field.key === 'counterpartyAccountId' && selectedType === 'transfer'
-                        ? 'To account'
-                        : field.key === 'counterpartyAccountId'
-                          ? 'Credit card'
-                          : field.label}
-                </Text>
-                {field.options ? (
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={styles.choiceRow}
+                {field.isToggle ? (
+                  <View
+                    style={[
+                      styles.rowBetween,
+                      {
+                        paddingVertical: 10,
+                        marginBottom: 6,
+                        borderBottomWidth: 1,
+                        borderColor: colors.border,
+                      },
+                    ]}
                   >
-                    {optionsFor(field).map((option) =>
-                      field.key === 'color' ? (
-                        <Pressable
-                          key={option.value}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Color ${option.value}`}
-                          accessibilityState={{ selected: values[field.key] === option.value }}
-                          onPress={() => chooseOption(field, option)}
-                          style={{
-                            width: 32,
-                            height: 32,
-                            borderRadius: 16,
-                            borderWidth: 3,
-                            ...categoryColorSwatchStyle(
-                              option.value,
-                              values[field.key] === option.value,
-                              colors.accent,
-                              colors.border,
-                            ),
-                          }}
-                        />
-                      ) : (
-                        <Chip
-                          key={option.value}
-                          label={option.label}
-                          selected={values[field.key] === option.value}
-                          onPress={() => chooseOption(field, option)}
+                    <View style={{ flex: 1, paddingRight: 12 }}>
+                      <Text style={styles.formLabel}>{field.label}</Text>
+                      {field.placeholder ? (
+                        <Text style={styles.smallMuted}>{field.placeholder}</Text>
+                      ) : null}
+                    </View>
+                    <Switch
+                      value={values[field.key] === '1' || values[field.key] === 'true'}
+                      onValueChange={(val) => updateValue(field.key, val ? '1' : '0')}
+                      trackColor={{ false: colors.border, true: colors.accent }}
+                      thumbColor="#FFFFFF"
+                    />
+                  </View>
+                ) : (
+                  <>
+                    <Text style={styles.formLabel}>
+                      {field.key === 'accountId' && selectedType === 'credit_card_payment'
+                        ? 'Pay from account'
+                        : field.key === 'accountId' && selectedType === 'transfer'
+                          ? 'From account'
+                          : field.key === 'counterpartyAccountId' && selectedType === 'transfer'
+                            ? 'To account'
+                            : field.key === 'counterpartyAccountId'
+                              ? 'Credit card'
+                              : field.label}
+                    </Text>
+                    {field.options ? (
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        contentContainerStyle={styles.choiceRow}
+                      >
+                        {optionsFor(field).map((option) =>
+                          field.key === 'color' ? (
+                            <Pressable
+                              key={option.value}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Color ${option.value}`}
+                              accessibilityState={{ selected: values[field.key] === option.value }}
+                              onPress={() => chooseOption(field, option)}
+                              style={{
+                                width: 32,
+                                height: 32,
+                                borderRadius: 16,
+                                borderWidth: 3,
+                                ...categoryColorSwatchStyle(
+                                  option.value,
+                                  values[field.key] === option.value,
+                                  colors.accent,
+                                  colors.border,
+                                ),
+                              }}
+                            />
+                          ) : (
+                            <Chip
+                              key={option.value}
+                              label={option.label}
+                              selected={values[field.key] === option.value}
+                              onPress={() => chooseOption(field, option)}
+                              styles={styles}
+                            />
+                          ),
+                        )}
+                      </ScrollView>
+                    ) : /date/i.test(field.key) ? (
+                      field.key === 'localDate' ? (
+                        <TransactionDateTimeField
+                          date={values.localDate ?? ''}
+                          time={values.localTime ?? ''}
+                          onDateChange={(value) => updateValue('localDate', value)}
+                          onTimeChange={(value) => updateValue('localTime', value)}
+                          colors={colors}
                           styles={styles}
                         />
-                      ),
+                      ) : (
+                        <CalendarDateField
+                          value={values[field.key] ?? ''}
+                          onChange={(value) => updateValue(field.key, value)}
+                          label={field.placeholder ?? field.label}
+                          allowFuture={
+                            field.allowFuture ??
+                            (field.key === 'dueDate' ||
+                              field.key === 'nextDueDate' ||
+                              field.key === 'birthDate')
+                          }
+                          colors={colors}
+                          styles={styles}
+                        />
+                      )
+                    ) : (
+                      <TextInput
+                        style={[styles.textInput, field.multiline && styles.multilineInput]}
+                        placeholder={field.placeholder}
+                        placeholderTextColor={colors.muted}
+                        value={values[field.key] ?? ''}
+                        onChangeText={(text) => updateValue(field.key, text)}
+                        keyboardType={
+                          field.keyboardType ??
+                          (/amount|rate|paise|price|rupee|limit|balance/i.test(field.key)
+                            ? 'decimal-pad'
+                            : undefined)
+                        }
+                        multiline={field.multiline}
+                        accessibilityLabel={field.label}
+                        autoCapitalize={
+                          field.key.includes('Date') || field.key.includes('date')
+                            ? 'none'
+                            : 'sentences'
+                        }
+                      />
                     )}
-                  </ScrollView>
-                ) : /date/i.test(field.key) ? (
-                  field.key === 'localDate' ? (
-                    <TransactionDateTimeField
-                      date={values.localDate ?? ''}
-                      time={values.localTime ?? ''}
-                      onDateChange={(value) => updateValue('localDate', value)}
-                      onTimeChange={(value) => updateValue('localTime', value)}
-                      colors={colors}
-                      styles={styles}
-                    />
-                  ) : (
-                    <CalendarDateField
-                      value={values[field.key] ?? ''}
-                      onChange={(value) => updateValue(field.key, value)}
-                      label={field.placeholder ?? field.label}
-                      allowFuture={field.key === 'dueDate' || field.key === 'nextDueDate'}
-                      colors={colors}
-                      styles={styles}
-                    />
-                  )
-                ) : (
-                  <TextInput
-                    style={[styles.textInput, field.multiline && styles.multilineInput]}
-                    placeholder={field.placeholder}
-                    placeholderTextColor={colors.muted}
-                    value={values[field.key] ?? ''}
-                    onChangeText={(text) => updateValue(field.key, text)}
-                    keyboardType={
-                      field.keyboardType ??
-                      (/amount|rate|paise|price|rupee|limit|balance/i.test(field.key)
-                        ? 'decimal-pad'
-                        : undefined)
-                    }
-                    multiline={field.multiline}
-                    accessibilityLabel={field.label}
-                    autoCapitalize={
-                      field.key.includes('Date') || field.key.includes('date')
-                        ? 'none'
-                        : 'sentences'
-                    }
-                  />
+                  </>
                 )}
               </View>
             ))}

@@ -66,6 +66,8 @@ export type FormField = {
   keyboardType?: 'default' | 'numeric' | 'decimal-pad';
   options?: Choice[];
   multiline?: boolean;
+  isToggle?: boolean;
+  allowFuture?: boolean;
 };
 
 export type FormRequest = {
