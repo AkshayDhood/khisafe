@@ -226,6 +226,12 @@ export function VaultCategoriesSettingsCard({
   editVaultCategory,
   deleteVaultCategory,
 }: VaultCategoriesCardProps) {
+  const sortedCategories = [...vaultCategories].sort((a, b) => {
+    if (isDefaultVaultCategory(a.name)) return -1;
+    if (isDefaultVaultCategory(b.name)) return 1;
+    return a.name.localeCompare(b.name);
+  });
+
   return (
     <Card styles={styles}>
       <SectionHeading
@@ -234,13 +240,13 @@ export function VaultCategoriesSettingsCard({
         onAction={addVaultCategory}
         styles={styles}
       />
-      {vaultCategories.length === 0 ? (
+      {sortedCategories.length === 0 ? (
         <EmptyState
           title="No categories"
           body="Add a category to organize your secure notes and passwords."
         />
       ) : (
-        vaultCategories.map((category) => {
+        sortedCategories.map((category) => {
           const isDefault = isDefaultVaultCategory(category.name);
           return (
             <View key={category.id} style={styles.manageRow}>
@@ -248,19 +254,21 @@ export function VaultCategoriesSettingsCard({
                 <Text style={styles.rowTitle}>{category.name}</Text>
                 {isDefault ? <Text style={styles.smallMuted}>Default category</Text> : null}
               </View>
-              <Pressable
-                onPress={() => editVaultCategory(category)}
-                style={styles.iconButton}
-                accessibilityLabel={`Edit ${category.name}`}
-              >
-                <MaterialCommunityIcons name="pencil-outline" size={19} color={colors.accent} />
-              </Pressable>
+              {!isDefault ? (
+                <Pressable
+                  onPress={() => editVaultCategory(category)}
+                  style={styles.iconButton}
+                  accessibilityLabel={`Edit ${category.name}`}
+                >
+                  <MaterialCommunityIcons name="pencil-outline" size={19} color={colors.accent} />
+                </Pressable>
+              ) : null}
               {!isDefault ? (
                 <Pressable
                   onPress={() =>
                     Alert.alert(
-                      'Delete category?',
-                      'Items in this category will become uncategorized. Associated notes or passwords will not be deleted.',
+                      `Delete "${category.name}"?`,
+                      `All Vault items currently assigned to "${category.name}" will be moved to Uncategorized.`,
                       [
                         { text: 'Cancel', style: 'cancel' },
                         {

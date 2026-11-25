@@ -3,6 +3,7 @@ import { createId } from '../../../shared/utils/ids';
 import { nowIso } from '../../../shared/utils/dates';
 import type { VaultItem, VaultItemInput, VaultItemRow, VaultItemType } from '../types';
 import { validateVaultItemInput } from '../validation/vaultValidation';
+import { ensureDefaultVaultCategory } from './vaultCategoriesRepository';
 
 function mapVaultItemRow(row: VaultItemRow): VaultItem {
   return {
@@ -26,6 +27,12 @@ export async function insertVaultItem(db: DbClient, input: VaultItemInput): Prom
   const isDeleted = input.isDeleted ? 1 : 0;
   const deletedAt = input.deletedAt ?? (isDeleted ? timestamp : null);
 
+  let categoryId = input.categoryId ?? null;
+  if (!categoryId) {
+    const defaultCat = await ensureDefaultVaultCategory(db);
+    categoryId = defaultCat.id;
+  }
+
   await db.run(
     `
     INSERT INTO vault_items (
@@ -36,7 +43,7 @@ export async function insertVaultItem(db: DbClient, input: VaultItemInput): Prom
       id,
       input.type,
       input.title.trim(),
-      input.categoryId ?? null,
+      categoryId,
       isArchived,
       isDeleted,
       deletedAt,
@@ -49,7 +56,7 @@ export async function insertVaultItem(db: DbClient, input: VaultItemInput): Prom
     id,
     type: input.type,
     title: input.title.trim(),
-    categoryId: input.categoryId ?? null,
+    categoryId,
     isArchived: Boolean(isArchived),
     isDeleted: Boolean(isDeleted),
     deletedAt,
@@ -118,8 +125,12 @@ export async function updateVaultItem(
 
   const updatedType = updates.type ?? existing.type;
   const updatedTitle = (updates.title ?? existing.title).trim();
-  const updatedCategoryId =
+  let updatedCategoryId =
     updates.categoryId !== undefined ? updates.categoryId : existing.categoryId;
+  if (!updatedCategoryId) {
+    const defaultCat = await ensureDefaultVaultCategory(db);
+    updatedCategoryId = defaultCat.id;
+  }
   const isArchived =
     updates.isArchived !== undefined ? (updates.isArchived ? 1 : 0) : existing.isArchived ? 1 : 0;
   const isDeleted =

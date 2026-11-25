@@ -204,6 +204,7 @@ import {
   setVaultSetting,
   validateBirthdayReminderDays,
   seedVaultCategoriesIfEmpty,
+  isDefaultVaultCategory,
   type VaultCategory,
   type VaultItemType,
 } from '../core/vault';
@@ -1835,12 +1836,22 @@ export default function KhisafeMainContent({
         await refreshVaultData();
         await notifyDataChanged('vault');
       },
-      { submitLabel: 'Add category' },
+      {
+        submitLabel: 'Add category',
+        validate: (values) => {
+          if (!values.name?.trim()) return 'Category name is required';
+          if (isDefaultVaultCategory(values.name)) {
+            return 'Category "Uncategorized" already exists as the default category';
+          }
+          return null;
+        },
+      },
     );
   }, [openForm, refreshVaultData]);
 
   const editVaultCategory = useCallback(
     (category: VaultCategory) => {
+      if (isDefaultVaultCategory(category.name)) return;
       openForm(
         'Edit vault category',
         [{ key: 'name', label: 'Category name' }],
@@ -1850,7 +1861,17 @@ export default function KhisafeMainContent({
           await refreshVaultData();
           await notifyDataChanged('vault');
         },
-        { submitLabel: 'Save category', initialValues: { name: category.name } },
+        {
+          submitLabel: 'Save category',
+          initialValues: { name: category.name },
+          validate: (values) => {
+            if (!values.name?.trim()) return 'Category name is required';
+            if (isDefaultVaultCategory(values.name)) {
+              return 'Cannot rename category to "Uncategorized"';
+            }
+            return null;
+          },
+        },
       );
     },
     [openForm, refreshVaultData],
@@ -1881,6 +1902,10 @@ export default function KhisafeMainContent({
   const addVaultItem = useCallback(
     (type?: VaultItemType) => {
       const itemType = type ?? 'NOTE';
+      const defaultCat = vaultCategories.find((c) => isDefaultVaultCategory(c.name));
+      const defaultCatId = defaultCat?.id ?? '';
+      const categoryOptions = vaultCategories.map((c) => ({ label: c.name, value: c.id }));
+
       if (itemType === 'NOTE') {
         openForm(
           'Add Secure Note',
@@ -1889,10 +1914,7 @@ export default function KhisafeMainContent({
             {
               key: 'categoryId',
               label: 'Category',
-              options: [
-                { label: 'Uncategorized', value: '' },
-                ...vaultCategories.map((c) => ({ label: c.name, value: c.id })),
-              ],
+              options: categoryOptions,
             },
             { key: 'content', label: 'Content', placeholder: 'Secret notes…', multiline: true },
           ],
@@ -1903,7 +1925,7 @@ export default function KhisafeMainContent({
               {
                 type: 'NOTE',
                 title: values.title,
-                categoryId: values.categoryId || null,
+                categoryId: values.categoryId || defaultCatId || null,
               },
               { content: values.content ?? '' },
             );
@@ -1912,7 +1934,7 @@ export default function KhisafeMainContent({
           },
           {
             submitLabel: 'Save Note',
-            initialValues: { categoryId: '' },
+            initialValues: { categoryId: defaultCatId },
             validate: (values) => (!values.title?.trim() ? 'Title is required' : null),
           },
         );
@@ -1924,10 +1946,7 @@ export default function KhisafeMainContent({
             {
               key: 'categoryId',
               label: 'Category',
-              options: [
-                { label: 'Uncategorized', value: '' },
-                ...vaultCategories.map((c) => ({ label: c.name, value: c.id })),
-              ],
+              options: categoryOptions,
             },
             { key: 'username', label: 'Username / Email', placeholder: 'user@example.com' },
             { key: 'password', label: 'Password', placeholder: 'Password' },
@@ -1946,7 +1965,7 @@ export default function KhisafeMainContent({
               {
                 type: 'PASSWORD',
                 title: values.title.trim(),
-                categoryId: values.categoryId || null,
+                categoryId: values.categoryId || defaultCatId || null,
               },
               {
                 username: values.username?.trim() ?? '',
@@ -1960,7 +1979,13 @@ export default function KhisafeMainContent({
           },
           {
             submitLabel: 'Save Password',
-            initialValues: { categoryId: '', username: '', password: '', url: '', notes: '' },
+            initialValues: {
+              categoryId: defaultCatId,
+              username: '',
+              password: '',
+              url: '',
+              notes: '',
+            },
             validate: (values) => {
               if (!values.title?.trim()) return 'Account / Title is required';
               if (!values.password?.trim()) return 'Password is required';
@@ -1976,10 +2001,7 @@ export default function KhisafeMainContent({
             {
               key: 'categoryId',
               label: 'Category',
-              options: [
-                { label: 'Uncategorized', value: '' },
-                ...vaultCategories.map((c) => ({ label: c.name, value: c.id })),
-              ],
+              options: categoryOptions,
             },
             {
               key: 'birthDate',
@@ -2018,7 +2040,7 @@ export default function KhisafeMainContent({
               {
                 type: 'BIRTHDAY',
                 title: values.title.trim(),
-                categoryId: values.categoryId || null,
+                categoryId: values.categoryId || defaultCatId || null,
               },
               {
                 birth_date: birthDateValue,
@@ -2031,7 +2053,11 @@ export default function KhisafeMainContent({
           },
           {
             submitLabel: 'Save Birthday',
-            initialValues: { categoryId: '', reminderEnabled: '1', reminderDaysBefore: '0' },
+            initialValues: {
+              categoryId: defaultCatId,
+              reminderEnabled: '1',
+              reminderDaysBefore: '0',
+            },
             validate: (values) => {
               if (!values.title?.trim()) return 'Name is required';
               if (!values.birthDate?.trim()) return 'Date of birth is required';
@@ -2054,6 +2080,11 @@ export default function KhisafeMainContent({
 
   const editVaultItem = useCallback(
     (item: VaultItemWithDetails) => {
+      const defaultCat = vaultCategories.find((c) => isDefaultVaultCategory(c.name));
+      const defaultCatId = defaultCat?.id ?? '';
+      const categoryOptions = vaultCategories.map((c) => ({ label: c.name, value: c.id }));
+      const initialCategoryId = item.categoryId ?? defaultCatId;
+
       if (item.type === 'NOTE') {
         openForm(
           'Edit Secure Note',
@@ -2062,10 +2093,7 @@ export default function KhisafeMainContent({
             {
               key: 'categoryId',
               label: 'Category',
-              options: [
-                { label: 'Uncategorized', value: '' },
-                ...vaultCategories.map((c) => ({ label: c.name, value: c.id })),
-              ],
+              options: categoryOptions,
             },
             { key: 'content', label: 'Content', multiline: true },
           ],
@@ -2077,7 +2105,7 @@ export default function KhisafeMainContent({
                 id: item.id,
                 type: 'NOTE',
                 title: values.title,
-                categoryId: values.categoryId || null,
+                categoryId: values.categoryId || defaultCatId || null,
               },
               { content: values.content ?? '' },
             );
@@ -2088,7 +2116,7 @@ export default function KhisafeMainContent({
             submitLabel: 'Save Note',
             initialValues: {
               title: item.title,
-              categoryId: item.categoryId ?? '',
+              categoryId: initialCategoryId,
               content: item.content ?? '',
             },
             validate: (values) => (!values.title?.trim() ? 'Title is required' : null),
@@ -2102,10 +2130,7 @@ export default function KhisafeMainContent({
             {
               key: 'categoryId',
               label: 'Category',
-              options: [
-                { label: 'Uncategorized', value: '' },
-                ...vaultCategories.map((c) => ({ label: c.name, value: c.id })),
-              ],
+              options: categoryOptions,
             },
             { key: 'username', label: 'Username / Email' },
             { key: 'password', label: 'Password' },
@@ -2120,7 +2145,7 @@ export default function KhisafeMainContent({
                 id: item.id,
                 type: 'PASSWORD',
                 title: values.title.trim(),
-                categoryId: values.categoryId || null,
+                categoryId: values.categoryId || defaultCatId || null,
               },
               {
                 username: values.username?.trim() ?? '',
@@ -2136,7 +2161,7 @@ export default function KhisafeMainContent({
             submitLabel: 'Save Password',
             initialValues: {
               title: item.title,
-              categoryId: item.categoryId ?? '',
+              categoryId: initialCategoryId,
               username: item.username ?? '',
               password: item.password ?? '',
               url: item.url ?? '',
@@ -2157,10 +2182,7 @@ export default function KhisafeMainContent({
             {
               key: 'categoryId',
               label: 'Category',
-              options: [
-                { label: 'Uncategorized', value: '' },
-                ...vaultCategories.map((c) => ({ label: c.name, value: c.id })),
-              ],
+              options: categoryOptions,
             },
             {
               key: 'birthDate',
@@ -2200,7 +2222,7 @@ export default function KhisafeMainContent({
                 id: item.id,
                 type: 'BIRTHDAY',
                 title: values.title.trim(),
-                categoryId: values.categoryId || null,
+                categoryId: values.categoryId || defaultCatId || null,
               },
               {
                 birth_date: birthDateValue,
@@ -2215,7 +2237,7 @@ export default function KhisafeMainContent({
             submitLabel: 'Save Birthday',
             initialValues: {
               title: item.title,
-              categoryId: item.categoryId ?? '',
+              categoryId: initialCategoryId,
               birthDate: item.birthDate
                 ? (() => {
                     try {

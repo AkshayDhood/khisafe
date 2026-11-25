@@ -3,6 +3,7 @@ import { CATEGORY_COLORS } from '../../../shared/utils/icons';
 import { createId } from '../../../shared/utils/ids';
 import type { AccountType, CategoryKind } from '../../../shared/types/domain';
 import type { DbClient } from '../connection/adapter';
+import { seedVaultCategoriesIfEmpty } from '../../vault/repositories/vaultCategoriesRepository';
 
 const EXPENSE_CATEGORIES: { name: string; icon: string }[] = [
   { name: 'Groceries', icon: 'cart' },
@@ -72,18 +73,7 @@ export async function seedIfEmpty(db: DbClient): Promise<void> {
   await ensureSetting(db, 'sms_detection_enabled', '0');
   await ensureSetting(db, 'sms_auto_add_transactions_enabled', '0');
 
-  const vaultCategoryCount = await db.get<{ count: number }>(
-    'SELECT COUNT(*) as count FROM vault_categories',
-  );
-  if (!vaultCategoryCount || vaultCategoryCount.count === 0) {
-    const timestamp = nowIso();
-    for (const name of ['Personal', 'Work', 'Banking', 'Important']) {
-      await db.run(
-        'INSERT INTO vault_categories (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)',
-        [createId(), name, timestamp, timestamp],
-      );
-    }
-  }
+  await seedVaultCategoriesIfEmpty(db);
 }
 
 async function seedCategories(

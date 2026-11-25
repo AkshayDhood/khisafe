@@ -7,6 +7,7 @@ import Chip from '../../../shared/components/Chip/Chip';
 import EmptyState from '../../../shared/components/EmptyState/EmptyState';
 import SectionHeading from '../../../shared/components/SectionHeading/SectionHeading';
 import type { VaultCategory, VaultItemType } from '../../../core/vault/types';
+import { isDefaultVaultCategory } from '../../../core/vault';
 import type { Palette, makeStyles } from '../../../shared/theme/makeStyles';
 import { makeInvestmentStyles } from '../../investments/utils/investmentStyles';
 import VaultItemDetailScreen from './VaultItemDetailScreen';
@@ -49,12 +50,16 @@ export const VaultHomeHeader = memo(function VaultHomeHeader({
   onToggleSearch,
   onOpenFinance,
   onOpenSettings,
+  hasItems,
+  onPressAdd,
 }: {
   styles: ReturnType<typeof makeStyles>;
   colors: Palette;
   onToggleSearch: () => void;
   onOpenFinance: () => void;
   onOpenSettings: () => void;
+  hasItems?: boolean;
+  onPressAdd?: () => void;
 }) {
   return (
     <View style={styles.header}>
@@ -63,6 +68,9 @@ export const VaultHomeHeader = memo(function VaultHomeHeader({
         <Text style={styles.pageTitle}>Vault</Text>
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        {hasItems && onPressAdd ? (
+          <Button label="＋ Add" onPress={onPressAdd} styles={styles} colors={colors} small />
+        ) : null}
         <Pressable
           style={styles.headerIcon}
           onPress={onToggleSearch}
@@ -132,10 +140,22 @@ export default function VaultHomeScreen({
       if (selectedType !== 'ALL' && item.type !== selectedType) {
         return false;
       }
-      if (selectedCategoryId === 'UNCATEGORIZED') {
-        if (item.categoryId !== null) return false;
-      } else if (selectedCategoryId !== 'ALL') {
-        if (item.categoryId !== selectedCategoryId) return false;
+      if (selectedCategoryId !== 'ALL') {
+        const selectedCat = categories.find((c) => c.id === selectedCategoryId);
+        const isUncategorizedFilter =
+          selectedCategoryId === 'UNCATEGORIZED' ||
+          (selectedCat && isDefaultVaultCategory(selectedCat.name));
+        if (isUncategorizedFilter) {
+          const uncategorizedCat = categories.find((c) => isDefaultVaultCategory(c.name));
+          const isItemUncategorized =
+            item.categoryId === null ||
+            item.categoryId === 'UNCATEGORIZED' ||
+            (uncategorizedCat && item.categoryId === uncategorizedCat.id) ||
+            item.categoryId === selectedCategoryId;
+          if (!isItemUncategorized) return false;
+        } else if (item.categoryId !== selectedCategoryId) {
+          return false;
+        }
       }
       if (searchQuery.trim()) {
         const query = searchQuery.trim().toLowerCase();
@@ -147,7 +167,7 @@ export default function VaultHomeScreen({
       }
       return true;
     });
-  }, [items, selectedType, selectedCategoryId, searchQuery, categoryMap]);
+  }, [items, selectedType, selectedCategoryId, searchQuery, categoryMap, categories]);
 
   const getItemIcon = (type: VaultItemType): keyof typeof MaterialCommunityIcons.glyphMap => {
     switch (type) {
@@ -279,12 +299,6 @@ export default function VaultHomeScreen({
                     styles={styles}
                   />
                 ))}
-                <Chip
-                  label="Uncategorized"
-                  selected={selectedCategoryId === 'UNCATEGORIZED'}
-                  onPress={() => setSelectedCategoryId('UNCATEGORIZED')}
-                  styles={styles}
-                />
               </View>
             </ScrollView>
 

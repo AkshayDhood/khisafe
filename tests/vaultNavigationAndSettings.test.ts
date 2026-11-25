@@ -19,6 +19,7 @@ import {
   getVaultCategoryById,
   insertVaultCategory,
   listVaultCategories,
+  isDefaultVaultCategory,
 } from '../src/core/vault/repositories/vaultCategoriesRepository';
 import {
   getVaultItemById,
@@ -454,7 +455,13 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     const financeCats = await listCategories(db);
     const vaultCats = await listVaultCategories(db);
 
-    expect(DEFAULT_VAULT_CATEGORIES).toEqual(['Personal', 'Work', 'Banking', 'Important']);
+    expect(DEFAULT_VAULT_CATEGORIES).toEqual([
+      'Uncategorized',
+      'Personal',
+      'Work',
+      'Banking',
+      'Important',
+    ]);
     expect(vaultCats.map((c) => c.name).sort()).toEqual(DEFAULT_VAULT_CATEGORIES.slice().sort());
 
     // Finance categories have kind (income/expense)
@@ -493,11 +500,13 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     await deleteVaultCategory(db, cat.id);
     expect(await getVaultCategoryById(db, cat.id)).toBeNull();
 
-    // Associated item must NOT be deleted, and categoryId must be set to null (uncategorized)
+    // Associated item must NOT be deleted, and categoryId must be reassigned to default Uncategorized category
+    const defaultCat = (await listVaultCategories(db)).find((c) => isDefaultVaultCategory(c.name));
+    expect(defaultCat).toBeDefined();
     const itemAfter = await getVaultItemById(db, item.id);
     expect(itemAfter).not.toBeNull();
     expect(itemAfter?.title).toBe('Confidential Roadmap');
-    expect(itemAfter?.categoryId).toBeNull();
+    expect(itemAfter?.categoryId).toBe(defaultCat?.id);
   });
 
   // 8. Birthday reminder validation (0–30 days)
@@ -944,9 +953,8 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     expect(emptyTreeStrings).toContain('＋ Add to Vault');
 
     // Header when hasItems = false does NOT show small header Add button
-    const renderHeader =
-      (VaultHomeHeader as unknown as { type?: (props: unknown) => unknown }).type ??
-      VaultHomeHeader;
+    const renderHeader = ((VaultHomeHeader as unknown as { type?: (props: unknown) => unknown })
+      .type ?? VaultHomeHeader) as (props: Record<string, unknown>) => unknown;
     const headerEmpty = elements(
       renderHeader({
         styles,
@@ -1050,7 +1058,8 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     expect(noteItem.id).toBeDefined();
     expect(noteItem.title).toBe('Confidential Ideas');
     expect(noteItem.type).toBe('NOTE');
-    expect(noteItem.categoryId).toBeNull();
+    const defaultCat = (await listVaultCategories(db)).find((c) => isDefaultVaultCategory(c.name));
+    expect(noteItem.categoryId).toBe(defaultCat?.id);
 
     // Verify ciphertext is stored in DB (not plaintext!)
     const storedNoteData = await getVaultItemData(db, noteItem.id, 'content');
@@ -1166,7 +1175,10 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
 
   // 17. Categories – Default Uncategorized and Custom Categories
   it('17. defaults new vault items to Uncategorized, allows custom category selection, and prevents Uncategorized duplicates', async () => {
-    // 1. New items default to Uncategorized (categoryId: null)
+    const defaultCat = (await listVaultCategories(db)).find((c) => isDefaultVaultCategory(c.name));
+    expect(defaultCat).toBeDefined();
+
+    // 1. New items default to Uncategorized
     const newNote = await saveVaultItemWithFields(
       db,
       {
@@ -1176,14 +1188,14 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
       },
       { content: 'Sprint planning' },
     );
-    expect(newNote.categoryId).toBeNull();
+    expect(newNote.categoryId).toBe(defaultCat?.id);
 
     const newBirthday = await insertVaultItem(db, {
       type: 'BIRTHDAY',
       title: "Mom's Birthday",
       categoryId: null,
     });
-    expect(newBirthday.categoryId).toBeNull();
+    expect(newBirthday.categoryId).toBe(defaultCat?.id);
 
     // 2. Custom category selection
     const customCat = await insertVaultCategory(db, 'Confidential Projects');
@@ -1198,16 +1210,17 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     );
     expect(projectItem.categoryId).toBe(customCat.id);
 
-    // 3. Verify "Uncategorized" is NOT created as a database category row
+    // 3. Verify "Uncategorized" exists as the default database category row
     const allVaultCategories = await listVaultCategories(db);
     const uncategorizedDbRow = allVaultCategories.find(
       (c) => c.name.toLowerCase() === 'uncategorized',
     );
-    expect(uncategorizedDbRow).toBeUndefined();
+    expect(uncategorizedDbRow).toBeDefined();
+    expect(uncategorizedDbRow?.id).toBe(defaultCat?.id);
 
-    // 4. Verify existing records with categoryId: null are treated as Uncategorized
+    // 4. Verify items assigned to default category are retrieved properly
     const allItems = await listVaultItems(db);
-    const uncategorizedItems = allItems.filter((i) => i.categoryId === null);
+    const uncategorizedItems = allItems.filter((i) => i.categoryId === defaultCat?.id);
     expect(uncategorizedItems.some((i) => i.title === 'Meeting Notes')).toBe(true);
     expect(uncategorizedItems.some((i) => i.title === "Mom's Birthday")).toBe(true);
   });
