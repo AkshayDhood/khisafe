@@ -65,6 +65,7 @@
     "test:stg": "npm run test:js && npm run test:native",
     "test:prod": "npm run test:js && npm run test:native",
     "test:js": "node ./node_modules/jest/bin/jest.js",
+    "test:production-permissions": "node ./scripts/tests/productionPermissions.test.js",
     "test:native": "cd android && ./gradlew testDebugUnitTest && cd ..",
     "format": "node ./node_modules/prettier/bin/prettier.cjs --write .",
     "format:check": "node ./node_modules/prettier/bin/prettier.cjs --check .",

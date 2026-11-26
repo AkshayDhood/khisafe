@@ -9,9 +9,9 @@ module.exports = [
     },
   },
   {
-    files: ['plugins/**/*.js', 'app.config.js'],
+    files: ['plugins/**/*.js', 'scripts/**/*.js', 'app.config.js'],
     languageOptions: {
-      globals: { __dirname: 'readonly' },
+      globals: { __dirname: 'readonly', process: 'readonly' },
     },
   },
 ];
