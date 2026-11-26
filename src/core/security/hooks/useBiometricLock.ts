@@ -12,11 +12,7 @@ import {
 import { AppState, type AppStateStatus } from 'react-native';
 import { authenticateUnlock, isDevelopmentEnv, isDeviceAuthenticationRequired } from '../biometric';
 import { classifyVaultError } from '../../vault/services/vaultErrors';
-import {
-  getVaultRecoveryInfo,
-  lockVault,
-  unlockVault,
-} from '../../vault/services/vaultKeyService';
+import { getVaultRecoveryInfo, lockVault, unlockVault } from '../../vault/services/vaultKeyService';
 import type { VaultRecoveryInfo } from '../../vault/types';
 import { clearDecryptedVaultCache } from '../../vault/services/vaultCacheService';
 import type { DbClient } from '../../database/connection/adapter';

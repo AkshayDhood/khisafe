@@ -50,7 +50,8 @@ export function classifyVaultError(error: unknown): VaultRecoveryInfo {
   }
 
   const rawCode = extractNativeErrorCode(error);
-  const rawMessage = error instanceof Error ? error.message : String(error ?? 'Unknown Vault error');
+  const rawMessage =
+    error instanceof Error ? error.message : String(error ?? 'Unknown Vault error');
 
   switch (rawCode) {
     case 'VAULT_NOT_AUTHENTICATED':
@@ -136,8 +137,7 @@ export function classifyVaultError(error: unknown): VaultRecoveryInfo {
         recoveryRequired: true,
         retryable: false,
         message:
-          rawMessage ||
-          'Vault key metadata uses an unsupported key format or wrapping algorithm.',
+          rawMessage || 'Vault key metadata uses an unsupported key format or wrapping algorithm.',
       };
     case 'VAULT_DECRYPT_FAILED':
     case 'VAULT_DECRYPT_ERROR':

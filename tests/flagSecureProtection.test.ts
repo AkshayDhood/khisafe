@@ -217,7 +217,11 @@ describe('H3 FLAG_SECURE protection (withKhisafeSecurity)', () => {
   });
 
   it.each([
-    { appEnv: 'staging' as const, packageName: 'com.khisafe.app.staging', scheme: 'khisafe-staging' },
+    {
+      appEnv: 'staging' as const,
+      packageName: 'com.khisafe.app.staging',
+      scheme: 'khisafe-staging',
+    },
     { appEnv: 'production' as const, packageName: 'com.khisafe.app', scheme: 'khisafe' },
   ])(
     'applies FLAG_SECURE early in onCreate for both Activities in $appEnv builds without affecting widgets',
@@ -253,7 +257,9 @@ describe('H3 FLAG_SECURE protection (withKhisafeSecurity)', () => {
         mainActivity.indexOf('SplashScreenManager.registerOnActivity'),
       );
       // QuickAddActivity also places FLAG_SECURE before biometricLockEnabled() / UI initialization
-      expect(quickAdd.indexOf('FLAG_SECURE')).toBeLessThan(quickAdd.indexOf('biometricLockEnabled()'));
+      expect(quickAdd.indexOf('FLAG_SECURE')).toBeLessThan(
+        quickAdd.indexOf('biometricLockEnabled()'),
+      );
 
       // Home-screen widgets must remain untouched and free of FLAG_SECURE
       expect(widgetProvider).not.toContain('FLAG_SECURE');

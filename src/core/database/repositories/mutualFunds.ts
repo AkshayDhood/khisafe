@@ -363,9 +363,7 @@ export async function generateDueMutualFundPending(
   db: DbClient,
   today = toLocalDateString(),
 ): Promise<void> {
-  await db.withExclusiveTransaction((tx) =>
-    generateDueMutualFundPendingInTransaction(tx, today),
-  );
+  await db.withExclusiveTransaction((tx) => generateDueMutualFundPendingInTransaction(tx, today));
 }
 
 export async function acceptMutualFundPending(

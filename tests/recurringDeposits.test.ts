@@ -285,7 +285,9 @@ describe('recurring deposit persistence', () => {
     expect(maxConcurrent).toBe(1);
     expect(rd.bankName).toBe(input.bankName);
     expect(rd.instalmentPaise).toBe(100_000);
-    expect((await listRecurringDepositTransactions(db)).filter((tx) => tx.rdId === rd.id)).toHaveLength(12);
+    expect(
+      (await listRecurringDepositTransactions(db)).filter((tx) => tx.rdId === rd.id),
+    ).toHaveLength(12);
     expect(await listInvestmentModules(db)).toEqual(['rd']);
     expect(await listInvestmentActivities(db)).toMatchObject([
       { module: 'rd', investmentId: rd.id, action: 'created', amountPaise: 100_000 },

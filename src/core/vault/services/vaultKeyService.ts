@@ -27,11 +27,7 @@ const SUPPORTED_WRAPPING_ALGORITHM = 'AES-256-GCM';
  * - 'recovery_required': Keystore key invalidated, security upgrade required, or key metadata broken while encrypted records exist.
  */
 export type VaultSessionState =
-  | 'not_initialized'
-  | 'auth_required'
-  | 'unlocked'
-  | 'explicitly_locked'
-  | 'recovery_required';
+  'not_initialized' | 'auth_required' | 'unlocked' | 'explicitly_locked' | 'recovery_required';
 
 let currentSessionState: VaultSessionState = 'auth_required';
 let lastVaultFailure: VaultRecoveryInfo | null = null;

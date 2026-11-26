@@ -170,9 +170,7 @@ export default function VaultHomeScreen({
   const recoveryRequired = Boolean(recoveryInfo?.recoveryRequired);
   const authPromptRequired =
     !recoveryRequired &&
-    (recoveryInfo?.kind === 'auth_required' ||
-      recoveryInfo?.kind === 'locked' ||
-      !unlocked);
+    (recoveryInfo?.kind === 'auth_required' || recoveryInfo?.kind === 'locked' || !unlocked);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(initialSelectedId);
   const [showSearch, setShowSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');

@@ -35,7 +35,11 @@ import {
   restoreBackup,
   type BackupPayload,
 } from '../src/services/backup/backup';
-import { softwareLockVault, softwareResetVault, softwareVaultDriver } from './mocks/softwareVaultCipher';
+import {
+  softwareLockVault,
+  softwareResetVault,
+  softwareVaultDriver,
+} from './mocks/softwareVaultCipher';
 
 async function createInitializedDb(): Promise<DbClient> {
   const db = await createSqlJsClient();
@@ -74,7 +78,12 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
     const password = await saveVaultItemWithFields(
       db,
       { type: 'PASSWORD', title: 'GitHub', categoryId: customCat.id },
-      { username: 'dev@khisafe.local', password: 'correct-horse-battery', url: '', notes: '2FA on phone' },
+      {
+        username: 'dev@khisafe.local',
+        password: 'correct-horse-battery',
+        url: '',
+        notes: '2FA on phone',
+      },
     );
     const birthday = await saveVaultItemWithFields(
       db,
@@ -105,7 +114,9 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
       fields: { content: 'alpha beta gamma — unicode 🔐' },
     });
 
-    const exportedPassword = backup.data.vault_items_portable!.find((item) => item.id === password.id)!;
+    const exportedPassword = backup.data.vault_items_portable!.find(
+      (item) => item.id === password.id,
+    )!;
     expect(exportedPassword.fields).toEqual({
       username: 'dev@khisafe.local',
       password: 'correct-horse-battery',
@@ -113,7 +124,9 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
       notes: '2FA on phone',
     });
 
-    const exportedBirthday = backup.data.vault_items_portable!.find((item) => item.id === birthday.id)!;
+    const exportedBirthday = backup.data.vault_items_portable!.find(
+      (item) => item.id === birthday.id,
+    )!;
     expect(exportedBirthday).toMatchObject({
       is_deleted: 1,
       deleted_at: '2026-10-01T00:00:00.000Z',
@@ -289,7 +302,9 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
       },
     });
 
-    await expect(restoreBackup(destDb, backup)).rejects.toThrow(/recovery or authentication required/i);
+    await expect(restoreBackup(destDb, backup)).rejects.toThrow(
+      /recovery or authentication required/i,
+    );
 
     expect(await getActiveVaultKeyMetadata(destDb)).toEqual(existingKey);
     expect(await getVaultItemById(destDb, existingItem.id)).not.toBeNull();
@@ -298,7 +313,11 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
 
   it('8. locked existing Vault does not get treated as fresh installation', async () => {
     await ensureVaultKeyInitialized(db);
-    await saveVaultItemWithFields(db, { type: 'NOTE', title: 'Backup Item' }, { content: 'secret' });
+    await saveVaultItemWithFields(
+      db,
+      { type: 'NOTE', title: 'Backup Item' },
+      { content: 'secret' },
+    );
     const backup = parseAndValidateBackup(JSON.stringify(await createBackup(db)));
 
     softwareResetVault();
@@ -481,9 +500,9 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
       /device-bound Vault data.*original encryption key is unavailable/i,
     );
     expect(await listAllVaultKeyMetadata(destDb)).toHaveLength(0);
-    expect(await listVaultItems(destDb, { includeArchived: true, includeDeleted: true })).toHaveLength(
-      0,
-    );
+    expect(
+      await listVaultItems(destDb, { includeArchived: true, includeDeleted: true }),
+    ).toHaveLength(0);
   });
 
   it('11. invalid or incomplete V2 payload is rejected', () => {
@@ -537,7 +556,9 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
         fields: {},
       },
     ];
-    expect(() => parseAndValidateBackup(JSON.stringify(badType))).toThrow(/Invalid Vault item type/i);
+    expect(() => parseAndValidateBackup(JSON.stringify(badType))).toThrow(
+      /Invalid Vault item type/i,
+    );
 
     // Dangling category reference
     const danglingCat = JSON.parse(JSON.stringify(baseV2));
@@ -610,9 +631,9 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
     );
 
     expect(await listAllVaultKeyMetadata(destDb)).toHaveLength(0);
-    expect(await listVaultItems(destDb, { includeArchived: true, includeDeleted: true })).toHaveLength(
-      0,
-    );
+    expect(
+      await listVaultItems(destDb, { includeArchived: true, includeDeleted: true }),
+    ).toHaveLength(0);
     expect(await destDb.all('SELECT * FROM vault_item_data')).toHaveLength(0);
     expect(await isVaultUnlocked()).toBe(false);
   });
@@ -1004,7 +1025,11 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
 
   it('20. fresh installation respects explicit Vault lock for Vault restore while permitting V1 finance-only restore', async () => {
     await ensureVaultKeyInitialized(db);
-    await saveVaultItemWithFields(db, { type: 'NOTE', title: 'Portable Secret' }, { content: 'abc' });
+    await saveVaultItemWithFields(
+      db,
+      { type: 'NOTE', title: 'Portable Secret' },
+      { content: 'abc' },
+    );
     const v2Backup = parseAndValidateBackup(JSON.stringify(await createBackup(db)));
 
     softwareResetVault();
@@ -1023,9 +1048,9 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
     expect(getVaultSessionState()).toBe('explicitly_locked');
     expect(await isVaultUnlocked()).toBe(false);
     expect(await listAllVaultKeyMetadata(freshDb)).toHaveLength(0);
-    expect(await listVaultItems(freshDb, { includeArchived: true, includeDeleted: true })).toHaveLength(
-      0,
-    );
+    expect(
+      await listVaultItems(freshDb, { includeArchived: true, includeDeleted: true }),
+    ).toHaveLength(0);
 
     // Finance-only V1 restore remains allowed without altering explicit lock state
     const v1FinanceOnly: BackupPayload = {

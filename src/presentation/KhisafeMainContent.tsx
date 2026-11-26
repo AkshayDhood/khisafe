@@ -1051,10 +1051,7 @@ export default function KhisafeMainContent({
                     setVaultRecoveryInfo(null);
                     await refresh();
                     await refreshVaultData();
-                    Alert.alert(
-                      'Backup restored',
-                      cause.message,
-                    );
+                    Alert.alert('Backup restored', cause.message);
                     return;
                   }
                   setVaultRecoveryInfo(getVaultRecoveryInfo());

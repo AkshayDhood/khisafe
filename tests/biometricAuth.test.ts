@@ -6,7 +6,6 @@ import {
 } from '../src/core/security/biometric';
 import { NativeModules, Platform } from 'react-native';
 import Constants from 'expo-constants';
-import * as LocalAuthentication from 'expo-local-authentication';
 
 jest.mock('expo-constants', () => ({
   expoConfig: {

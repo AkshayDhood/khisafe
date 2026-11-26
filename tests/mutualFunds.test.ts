@@ -756,9 +756,9 @@ describe('Mutual Funds persistence and transactions', () => {
       '2024-08-01',
       '2024-09-01',
     ]);
-    expect(pending.every((entry) => entry.amountPaise === 250_000 && entry.status === 'pending')).toBe(
-      true,
-    );
+    expect(
+      pending.every((entry) => entry.amountPaise === 250_000 && entry.status === 'pending'),
+    ).toBe(true);
 
     const schedule = await db.get<{
       schedule_generated_through: string;

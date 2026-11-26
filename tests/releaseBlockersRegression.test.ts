@@ -117,7 +117,15 @@ describe('Release blocker regressions (P0-3, P0-4)', () => {
       'utf8',
     );
     const queueKt = fs.readFileSync(
-      path.join(ROOT_DIR, 'plugins', 'android', 'native', 'sms', 'processing', 'DeferredSmsQueue.kt'),
+      path.join(
+        ROOT_DIR,
+        'plugins',
+        'android',
+        'native',
+        'sms',
+        'processing',
+        'DeferredSmsQueue.kt',
+      ),
       'utf8',
     );
 

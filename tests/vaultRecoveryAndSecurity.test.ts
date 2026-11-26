@@ -43,7 +43,10 @@ import {
 import * as vaultBarrel from '../src/core/vault';
 import * as notifyModule from '../src/core/database/initialization/notify';
 import { executeRetryVaultUnlock } from '../src/core/security/hooks/useBiometricLock';
-import { listVaultItemDataForItem, countVaultItemDataRows } from '../src/core/vault/repositories/vaultItemDataRepository';
+import {
+  listVaultItemDataForItem,
+  countVaultItemDataRows,
+} from '../src/core/vault/repositories/vaultItemDataRepository';
 import {
   BACKUP_FORMAT,
   BACKUP_VERSION_V1,
@@ -80,7 +83,12 @@ jest.mock('expo-local-authentication', () => ({
 }));
 
 jest.mock('expo-router', () => ({
-  useRouter: () => ({ push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: () => true }),
+  useRouter: () => ({
+    push: jest.fn(),
+    replace: jest.fn(),
+    back: jest.fn(),
+    canGoBack: () => true,
+  }),
   useRoute: () => ({ name: 'index' }),
   useLocalSearchParams: () => ({}),
   useIsFocused: () => true,
@@ -158,7 +166,10 @@ describe('C2 Vault Key Invalidation, Security Upgrade & Recovery Flow', () => {
       ...softwareVaultDriver,
       isVaultUnlocked: async () => false,
       unlockVaultCrypto: async () => {
-        throw makeNativeError('VAULT_NOT_AUTHENTICATED', 'User authentication required to unlock Vault key');
+        throw makeNativeError(
+          'VAULT_NOT_AUTHENTICATED',
+          'User authentication required to unlock Vault key',
+        );
       },
     });
 
@@ -252,7 +263,10 @@ describe('C2 Vault Key Invalidation, Security Upgrade & Recovery Flow', () => {
 
   it('4. classifies VAULT_KEY_MISSING and VAULT_WRAPPED_KEY_CORRUPT as recovery_required', () => {
     const missing = classifyVaultError(
-      makeNativeError('VAULT_KEY_MISSING', 'Vault Key Encryption Key is missing from Android Keystore'),
+      makeNativeError(
+        'VAULT_KEY_MISSING',
+        'Vault Key Encryption Key is missing from Android Keystore',
+      ),
     );
     expect(missing.code).toBe('VAULT_KEY_MISSING');
     expect(missing.kind).toBe('key_missing');
@@ -328,7 +342,9 @@ describe('C2 Vault Key Invalidation, Security Upgrade & Recovery Flow', () => {
 
     // Case C: unsupported algorithm in active metadata
     await updateVaultKeyStatus(db, 1, 'active');
-    await db.run("UPDATE vault_key_metadata SET wrapping_algorithm = 'UNKNOWN-ALGO' WHERE version = 1");
+    await db.run(
+      "UPDATE vault_key_metadata SET wrapping_algorithm = 'UNKNOWN-ALGO' WHERE version = 1",
+    );
     await expect(unlockVault(db, { fromAuthentication: true })).rejects.toThrow(VaultError);
     expect(getVaultSessionState()).toBe('recovery_required');
     expect(getVaultRecoveryInfo()?.code).toBe('VAULT_KEY_UNSUPPORTED');
@@ -504,7 +520,9 @@ describe('C2 Vault Key Invalidation, Security Upgrade & Recovery Flow', () => {
     expect((await listVaultItems(db, {})).length).toBe(2);
 
     // Normal restoreBackup also refuses Case C without explicit recovery flow
-    await expect(restoreBackup(db, v2Backup)).rejects.toThrow('Vault recovery or authentication required');
+    await expect(restoreBackup(db, v2Backup)).rejects.toThrow(
+      'Vault recovery or authentication required',
+    );
 
     // Confirmed recovery restore resets invalidated Vault key/data and restores V2 portable backup cleanly
     setVaultCipherDriver(softwareVaultDriver);
@@ -789,9 +807,9 @@ describe('C2 Vault Key Invalidation, Security Upgrade & Recovery Flow', () => {
     expect(await countVaultItemDataRows(db)).toBe(0);
     expect((await listVaultItems(db, {})).length).toBe(0);
     expect((await listAllVaultKeyMetadata(db)).length).toBe(0);
-    expect((await listTransactions(db)).some((t) => t.note === 'Finance Kept Across Reset Fail')).toBe(
-      true,
-    );
+    expect(
+      (await listTransactions(db)).some((t) => t.note === 'Finance Kept Across Reset Fail'),
+    ).toBe(true);
 
     // Retry reset succeeds once Keystore delete succeeds
     setVaultCipherDriver(softwareVaultDriver);
@@ -1246,7 +1264,10 @@ describe('C2 Vault Key Invalidation, Security Upgrade & Recovery Flow', () => {
       isVaultUnlocked: async () => false,
       generateVaultKeyMetadata: generateSpy,
       unlockVaultCrypto: async () => {
-        throw makeNativeError('VAULT_WRAPPED_KEY_CORRUPT', 'Failed to authenticate wrapped Vault DEK');
+        throw makeNativeError(
+          'VAULT_WRAPPED_KEY_CORRUPT',
+          'Failed to authenticate wrapped Vault DEK',
+        );
       },
     });
 

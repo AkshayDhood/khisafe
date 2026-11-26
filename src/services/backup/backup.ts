@@ -456,10 +456,7 @@ function validateVaultSettingsPayload(settings: unknown): void {
   }
 }
 
-function validatePortableVaultItemsPayload(
-  items: unknown,
-  categoryIds: Set<string> | null,
-): void {
+function validatePortableVaultItemsPayload(items: unknown, categoryIds: Set<string> | null): void {
   if (!Array.isArray(items)) {
     throw new ValidationError('Backup is missing portable Vault items');
   }
@@ -493,7 +490,11 @@ function validatePortableVaultItemsPayload(
     if (item.is_deleted !== 0 && item.is_deleted !== 1) {
       throw new ValidationError('Backup portable Vault item has an invalid is_deleted flag');
     }
-    if (item.deleted_at !== null && item.deleted_at !== undefined && typeof item.deleted_at !== 'string') {
+    if (
+      item.deleted_at !== null &&
+      item.deleted_at !== undefined &&
+      typeof item.deleted_at !== 'string'
+    ) {
       throw new ValidationError('Backup portable Vault item has an invalid deleted_at');
     }
     if (typeof item.created_at !== 'string' || !item.created_at.trim()) {
@@ -649,7 +650,10 @@ function validateBackupPayload(backup: BackupPayload): BackupPayload {
     }
     validatePortableVaultItemsPayload(backup.data.vault_items_portable, categoryIds);
   } else {
-    if (backup.data.vault_categories !== undefined && !Array.isArray(backup.data.vault_categories)) {
+    if (
+      backup.data.vault_categories !== undefined &&
+      !Array.isArray(backup.data.vault_categories)
+    ) {
       throw new ValidationError('Backup contains invalid vault categories');
     }
     if (backup.data.vault_items !== undefined && !Array.isArray(backup.data.vault_items)) {
@@ -741,11 +745,17 @@ function validateBackupPayload(backup: BackupPayload): BackupPayload {
     ) {
       throw new ValidationError('Backup contains an invalid transaction');
     }
-    if (tx.payment_method !== null && tx.payment_method !== undefined && !VALID_PAYMENT_METHODS.has(tx.payment_method)) {
+    if (
+      tx.payment_method !== null &&
+      tx.payment_method !== undefined &&
+      !VALID_PAYMENT_METHODS.has(tx.payment_method)
+    ) {
       throw new ValidationError('Backup transaction has an invalid payment method');
     }
     if (tx.category_id && !categoryIds.has(tx.category_id)) {
-      throw new ValidationError(`Backup transaction references missing category "${tx.category_id}"`);
+      throw new ValidationError(
+        `Backup transaction references missing category "${tx.category_id}"`,
+      );
     }
     if (tx.account_id && !accountIds.has(tx.account_id)) {
       throw new ValidationError(`Backup transaction references missing account "${tx.account_id}"`);
@@ -775,7 +785,9 @@ function validateBackupPayload(backup: BackupPayload): BackupPayload {
       throw new ValidationError('Backup contains an invalid loan repayment');
     }
     if (!loanIds.has(repayment.loan_id)) {
-      throw new ValidationError(`Backup loan repayment references missing loan "${repayment.loan_id}"`);
+      throw new ValidationError(
+        `Backup loan repayment references missing loan "${repayment.loan_id}"`,
+      );
     }
     if (!accountIds.has(repayment.account_id)) {
       throw new ValidationError(
@@ -792,10 +804,7 @@ function validateBackupPayload(backup: BackupPayload): BackupPayload {
   collectUniqueRecordIds(backup.data.monthly_budgets, 'monthly_budget');
   const seenBudgetKeys = new Set<string>();
   for (const budget of backup.data.monthly_budgets) {
-    if (
-      typeof budget.category_id !== 'string' ||
-      !categoryIds.has(budget.category_id)
-    ) {
+    if (typeof budget.category_id !== 'string' || !categoryIds.has(budget.category_id)) {
       throw new ValidationError(
         `Backup monthly budget references missing category "${String(budget.category_id)}"`,
       );
@@ -1187,7 +1196,8 @@ async function prepareVaultRestore(
   const hasVaultPayload =
     backup.version === BACKUP_VERSION
       ? (backup.data.vault_items_portable?.length ?? 0) > 0
-      : (backup.data.vault_items?.length ?? 0) > 0 || (backup.data.vault_item_data?.length ?? 0) > 0;
+      : (backup.data.vault_items?.length ?? 0) > 0 ||
+        (backup.data.vault_item_data?.length ?? 0) > 0;
 
   if (!hasVaultPayload) {
     return {
@@ -1202,9 +1212,8 @@ async function prepareVaultRestore(
 
   const allKeyMeta = await listAllVaultKeyMetadata(db);
   const activeKeyMeta =
-    allKeyMeta
-      .filter((key) => key.status === 'active')
-      .sort((a, b) => b.version - a.version)[0] ?? null;
+    allKeyMeta.filter((key) => key.status === 'active').sort((a, b) => b.version - a.version)[0] ??
+    null;
   const existingDataRow = await db.get<{ count: number }>(
     'SELECT COUNT(*) AS count FROM vault_item_data',
   );
@@ -1550,10 +1559,10 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
 
       // Pass 2 for transactions: apply backup linked_transaction_id (including explicit nulls).
       for (const row of backup.data.transactions) {
-        await transactionDb.run(
-          `UPDATE transactions SET linked_transaction_id = ? WHERE id = ?`,
-          [row.linked_transaction_id ?? null, row.id],
-        );
+        await transactionDb.run(`UPDATE transactions SET linked_transaction_id = ? WHERE id = ?`, [
+          row.linked_transaction_id ?? null,
+          row.id,
+        ]);
       }
 
       for (const row of backup.data.loan_repayments) {
@@ -1602,7 +1611,14 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
                amount_paise = excluded.amount_paise,
                created_at = excluded.created_at,
                updated_at = excluded.updated_at`,
-            [row.id, row.category_id, row.year_month, row.amount_paise, row.created_at, row.updated_at],
+            [
+              row.id,
+              row.category_id,
+              row.year_month,
+              row.amount_paise,
+              row.created_at,
+              row.updated_at,
+            ],
           );
         }
       }
@@ -1736,7 +1752,9 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
           await insertVaultKeyMetadata(transactionDb, preparedVault.freshKeyMetadata);
         }
 
-        const localCats = await transactionDb.all<VaultCategoryRow>('SELECT * FROM vault_categories');
+        const localCats = await transactionDb.all<VaultCategoryRow>(
+          'SELECT * FROM vault_categories',
+        );
         const localCatById = new Map(localCats.map((cat) => [cat.id, cat]));
         const localCatByLowerName = new Map(
           localCats.map((cat) => [cat.name.trim().toLowerCase(), cat]),
@@ -1936,9 +1954,7 @@ export function isRecoveryRestoreInProgress(): boolean {
 }
 
 export function hasPortableVaultItems(backup: BackupPayload): boolean {
-  return (
-    backup.version === BACKUP_VERSION && Array.isArray(backup.data.vault_items_portable)
-  );
+  return backup.version === BACKUP_VERSION && Array.isArray(backup.data.vault_items_portable);
 }
 
 export function hasLegacyDeviceBoundVaultItems(backup: BackupPayload): boolean {
