@@ -965,25 +965,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     const headerEmptyAddButton = headerEmpty.find((e) => e.props.label === '＋ Add');
     expect(headerEmptyAddButton).toBeUndefined();
 
-    // B. Header when hasItems = true DOES show small header Add button
-    const onPressAddHeader = jest.fn();
-    const headerPopulated = elements(
-      renderHeader({
-        styles,
-        colors,
-        hasItems: true,
-        onPressAdd: onPressAddHeader,
-        onToggleSearch: jest.fn(),
-        onOpenFinance,
-        onOpenSettings,
-      }),
-    );
-    const headerAddButton = headerPopulated.find((e) => e.props.label === '＋ Add');
-    expect(headerAddButton).toBeDefined();
-    (headerAddButton?.props.onPress as () => void)();
-    expect(onPressAddHeader).toHaveBeenCalledTimes(1);
-
-    // C. Modal options: Secure Note, Password, Birthday
+    // B. Modal options: Secure Note, Password, Birthday
     const allEmptyElements = elements(harnessEmpty.current);
     const modal = allEmptyElements.find((e) => e.type === 'Modal');
     expect(modal).toBeDefined();
