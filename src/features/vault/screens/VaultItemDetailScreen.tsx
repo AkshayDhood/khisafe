@@ -5,12 +5,15 @@ import Card from '../../../shared/components/Card/Card';
 import type { Palette, makeStyles } from '../../../shared/theme/makeStyles';
 import type { makeInvestmentStyles } from '../../investments/utils/investmentStyles';
 import type { VaultItemWithDetails } from './VaultHomeScreen';
-import { formatDisplayDate, parseDateInput } from '../../../shared/utils/dates';
+import { formatDisplayDate, formatLocalTime12, parseDateInput } from '../../../shared/utils/dates';
 import { useLocalBackHandler } from '../../../navigation/AppBackHandler';
 
 type Props = {
   item: VaultItemWithDetails;
   categoryName?: string;
+  notificationsEnabled?: boolean;
+  birthdayNotificationsEnabled?: boolean;
+  notificationTime?: string;
   colors: Palette;
   styles: ReturnType<typeof makeStyles>;
   featureStyles: ReturnType<typeof makeInvestmentStyles>;
@@ -18,6 +21,33 @@ type Props = {
   onEdit: () => void;
   onDelete: () => void;
 };
+
+export function getBirthdayReminderStatus(input: {
+  globalNotificationsEnabled: boolean;
+  birthdayNotificationsEnabled?: boolean;
+  itemReminderEnabled?: boolean;
+  reminderDaysBefore?: number;
+  notificationTime?: string;
+}): { enabled: boolean; label: string } {
+  const globalEnabled =
+    input.globalNotificationsEnabled && (input.birthdayNotificationsEnabled ?? true);
+  if (!globalEnabled || input.itemReminderEnabled === false) {
+    return { enabled: false, label: 'Reminders disabled' };
+  }
+
+  const formattedTime = formatLocalTime12(input.notificationTime);
+  const timeSuffix = formattedTime ? ` at ${formattedTime}` : '';
+  const daysBefore = input.reminderDaysBefore ?? 0;
+  const scheduleLabel =
+    daysBefore === 0
+      ? 'On birthday'
+      : `${daysBefore} day${daysBefore > 1 ? 's' : ''} before`;
+
+  return {
+    enabled: true,
+    label: `Reminders on · ${scheduleLabel}${timeSuffix}`,
+  };
+}
 
 function formatBirthdayDisplay(birthDateString?: string | null): string {
   if (!birthDateString || !birthDateString.trim()) return '—';
@@ -63,6 +93,9 @@ function calculateBirthdayDetails(birthDateString?: string | null) {
 export default function VaultItemDetailScreen({
   item,
   categoryName,
+  notificationsEnabled = true,
+  birthdayNotificationsEnabled = true,
+  notificationTime,
   colors,
   styles,
   featureStyles,
@@ -337,35 +370,40 @@ export default function VaultItemDetailScreen({
 
               <View style={[featureStyles.detailValueItem, featureStyles.detailFullWidth]}>
                 <Text style={featureStyles.depositMetricLabel}>REMINDER STATUS</Text>
-                <View
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 8,
-                    marginTop: 4,
-                  }}
-                >
-                  <MaterialCommunityIcons
-                    name={
-                      item.reminderEnabled !== false ? 'bell-check-outline' : 'bell-off-outline'
-                    }
-                    size={20}
-                    color={item.reminderEnabled !== false ? colors.accent : colors.muted}
-                  />
-                  <Text
-                    style={{
-                      color: item.reminderEnabled !== false ? colors.text : colors.muted,
-                      fontSize: 14,
-                      fontWeight: '700',
-                    }}
-                  >
-                    {item.reminderEnabled === false
-                      ? 'Reminders disabled'
-                      : (item.reminderDaysBefore ?? 0) === 0
-                        ? 'Reminders on · On birthday at 9:00 AM'
-                        : `Reminders on · ${item.reminderDaysBefore} day${(item.reminderDaysBefore ?? 0) > 1 ? 's' : ''} before at 9:00 AM`}
-                  </Text>
-                </View>
+                {(() => {
+                  const reminderStatus = getBirthdayReminderStatus({
+                    globalNotificationsEnabled: notificationsEnabled,
+                    birthdayNotificationsEnabled,
+                    itemReminderEnabled: item.reminderEnabled,
+                    reminderDaysBefore: item.reminderDaysBefore,
+                    notificationTime,
+                  });
+                  return (
+                    <View
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 8,
+                        marginTop: 4,
+                      }}
+                    >
+                      <MaterialCommunityIcons
+                        name={reminderStatus.enabled ? 'bell-check-outline' : 'bell-off-outline'}
+                        size={20}
+                        color={reminderStatus.enabled ? colors.accent : colors.muted}
+                      />
+                      <Text
+                        style={{
+                          color: reminderStatus.enabled ? colors.text : colors.muted,
+                          fontSize: 14,
+                          fontWeight: '700',
+                        }}
+                      >
+                        {reminderStatus.label}
+                      </Text>
+                    </View>
+                  );
+                })()}
               </View>
             </View>
           </View>

@@ -40,6 +40,9 @@ type Props = {
   recoveryInfo?: VaultRecoveryInfo | null;
   recoveryBusy?: boolean;
   decryptFailureCount?: number;
+  notificationsEnabled?: boolean;
+  birthdayNotificationsEnabled?: boolean;
+  notificationTime?: string;
   styles: ReturnType<typeof makeStyles>;
   colors: Palette;
   onOpenFinance: () => void;
@@ -147,6 +150,9 @@ export default function VaultHomeScreen({
   recoveryInfo = null,
   recoveryBusy = false,
   decryptFailureCount = 0,
+  notificationsEnabled = true,
+  birthdayNotificationsEnabled = true,
+  notificationTime,
   styles,
   colors,
   onOpenFinance,
@@ -235,6 +241,9 @@ export default function VaultHomeScreen({
       <VaultItemDetailScreen
         item={selectedItem}
         categoryName={catName}
+        notificationsEnabled={notificationsEnabled}
+        birthdayNotificationsEnabled={birthdayNotificationsEnabled}
+        notificationTime={notificationTime}
         colors={colors}
         styles={styles}
         featureStyles={featureStyles}

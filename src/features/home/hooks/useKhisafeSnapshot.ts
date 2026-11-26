@@ -16,6 +16,7 @@ import {
   listCategories,
   listRecurring,
 } from '../../../core/database/repositories';
+import { listPendingSmsTransactions } from '../../../core/database/repositories/smsReview';
 import { toLocalDateString, yearMonthOf } from '../../../shared/utils/dates';
 import { shouldShowLoadingFeedback } from '../../../shared/utils/loadingState';
 import { createPendingSmsRefreshCoordinator } from '../../sms-import/utils/smsReviewNavigation';
@@ -49,6 +50,7 @@ export function useKhisafeSnapshot() {
         overallMonthlyBudgetPaise,
         recurring,
         settings,
+        pendingSmsTransactions,
         permissionGranted,
       ] = await Promise.all([
         listAccounts(db),
@@ -57,6 +59,7 @@ export function useKhisafeSnapshot() {
         getOverallMonthlyBudget(db, currentMonth),
         listRecurring(db),
         getAppSettings(db),
+        listPendingSmsTransactions(db),
         Platform.OS === 'android'
           ? PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECEIVE_SMS)
           : Promise.resolve(false),
@@ -84,7 +87,7 @@ export function useKhisafeSnapshot() {
         smsLastFailureReason: settings.smsLastFailureReason ?? null,
         notificationsEnabled: settings.notificationsEnabled,
         notificationTime: settings.notificationTime,
-        pendingSmsTransactions: [],
+        pendingSmsTransactions,
         investments: null,
       };
 
@@ -120,7 +123,7 @@ export function useKhisafeSnapshot() {
     void requestRefresh();
     const unsubscribe = subscribeToData(() => {
       void requestRefresh();
-    }, ['accounts', 'categories', 'budgets', 'recurring', 'settings', 'all']);
+    }, ['accounts', 'categories', 'budgets', 'recurring', 'settings', 'sms', 'all']);
     return unsubscribe;
   }, [requestRefresh]);
 
@@ -130,10 +133,11 @@ export function useKhisafeSnapshot() {
         void requestDeferredSmsReplay().catch(() => {
           console.error('[khisafe-sms] deferred replay request failed');
         });
+        void requestRefresh();
       }
     });
     return () => subscription.remove();
-  }, []);
+  }, [requestRefresh]);
 
   useEffect(() => {
     const subscription = subscribeToPendingSmsChanges(async () => {

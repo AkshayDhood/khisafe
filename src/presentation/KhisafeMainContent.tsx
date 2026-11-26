@@ -3842,6 +3842,9 @@ export default function KhisafeMainContent({
                 recoveryInfo={vaultRecoveryInfo}
                 recoveryBusy={vaultRecoveryBusy}
                 decryptFailureCount={vaultDecryptErrorCount}
+                notificationsEnabled={snapshot.notificationsEnabled}
+                birthdayNotificationsEnabled={vaultBirthdayNotificationsEnabled}
+                notificationTime={snapshot.notificationTime}
                 styles={styles}
                 colors={colors}
                 onOpenFinance={navigation.openFinance}
@@ -3888,6 +3891,7 @@ export default function KhisafeMainContent({
                   categoryTotals={homeData.data?.categoryTotals}
                   recentTransactions={homeData.data?.recentTransactions}
                   pendingSmsCount={homeData.data?.pendingSmsCount}
+                  smsPermissionGranted={smsPermissionGranted}
                 />
               )
             ) : tab === 'reports' ? (

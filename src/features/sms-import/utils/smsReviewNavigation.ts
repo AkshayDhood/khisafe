@@ -2,8 +2,8 @@ export function pendingSmsReviewCount(items: readonly { id: string }[]): number 
   return items.length;
 }
 
-export function shouldShowPendingSmsReview(autoAddTransactionsEnabled: boolean): boolean {
-  return !autoAddTransactionsEnabled;
+export function shouldShowPendingSmsReview(smsPermissionGranted: boolean): boolean {
+  return Boolean(smsPermissionGranted);
 }
 
 export function pendingSmsReviewsChanged(

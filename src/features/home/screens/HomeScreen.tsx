@@ -64,6 +64,7 @@ type Props = {
   categoryTotals?: Map<string, number>;
   recentTransactions?: LedgerTransaction[];
   pendingSmsCount?: number;
+  smsPermissionGranted: boolean;
 };
 
 const HomeHeader = memo(function HomeHeader({
@@ -208,6 +209,7 @@ export default function HomeScreen({
   categoryTotals: categoryTotalsProp,
   recentTransactions,
   pendingSmsCount: pendingSmsCountProp,
+  smsPermissionGranted,
 }: Props) {
   const categoryTotals =
     categoryTotalsProp ?? categoryExpenseTotals(snapshot.transactions, monthRange);
@@ -318,7 +320,7 @@ export default function HomeScreen({
           />
         </View>
 
-        {shouldShowPendingSmsReview(snapshot.smsAutoAddTransactionsEnabled) && (
+        {shouldShowPendingSmsReview(smsPermissionGranted) && (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`Bank SMS Pending Review, ${pendingSmsCount} pending`}

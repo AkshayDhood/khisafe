@@ -69,7 +69,9 @@ import {
   type BirthdayReminderInput,
 } from '../src/core/notifications/notificationReminders';
 import { parseDateInput, formatDisplayDate } from '../src/shared/utils/dates';
-import VaultItemDetailScreen from '../src/features/vault/screens/VaultItemDetailScreen';
+import VaultItemDetailScreen, {
+  getBirthdayReminderStatus,
+} from '../src/features/vault/screens/VaultItemDetailScreen';
 import { type VaultItemWithDetails } from '../src/features/vault/screens/VaultHomeScreen';
 import { LIGHT, makeStyles } from '../src/shared/theme/makeStyles';
 import { makeInvestmentStyles } from '../src/features/investments/utils/investmentStyles';
@@ -605,5 +607,90 @@ describe('Vault Enhancements: Detail Pages, Password Fields & Birthday Calendar'
 
     // Format display for detail screen
     expect(formatDisplayDate(decrypted!.fields.birth_date)).toBe('23 Nov 2026');
+  });
+
+  it('20. displays birthday reminder status using global reminder setting and time across all 4 combinations', () => {
+    // 1. Global ON + Individual ON -> ON + global configured time
+    expect(
+      getBirthdayReminderStatus({
+        globalNotificationsEnabled: true,
+        birthdayNotificationsEnabled: true,
+        itemReminderEnabled: true,
+        reminderDaysBefore: 0,
+        notificationTime: '18:45',
+      }),
+    ).toEqual({
+      enabled: true,
+      label: 'Reminders on · On birthday at 06:45 PM',
+    });
+
+    expect(
+      getBirthdayReminderStatus({
+        globalNotificationsEnabled: true,
+        birthdayNotificationsEnabled: true,
+        itemReminderEnabled: true,
+        reminderDaysBefore: 2,
+        notificationTime: '07:15',
+      }),
+    ).toEqual({
+      enabled: true,
+      label: 'Reminders on · 2 days before at 07:15 AM',
+    });
+
+    // 2. Global ON + Individual OFF -> OFF
+    expect(
+      getBirthdayReminderStatus({
+        globalNotificationsEnabled: true,
+        birthdayNotificationsEnabled: true,
+        itemReminderEnabled: false,
+        reminderDaysBefore: 0,
+        notificationTime: '18:45',
+      }),
+    ).toEqual({
+      enabled: false,
+      label: 'Reminders disabled',
+    });
+
+    // 3. Global OFF + Individual ON -> OFF (no time displayed)
+    expect(
+      getBirthdayReminderStatus({
+        globalNotificationsEnabled: false,
+        birthdayNotificationsEnabled: true,
+        itemReminderEnabled: true,
+        reminderDaysBefore: 0,
+        notificationTime: '18:45',
+      }),
+    ).toEqual({
+      enabled: false,
+      label: 'Reminders disabled',
+    });
+
+    // 4. Global OFF + Individual OFF -> OFF
+    expect(
+      getBirthdayReminderStatus({
+        globalNotificationsEnabled: false,
+        birthdayNotificationsEnabled: false,
+        itemReminderEnabled: false,
+        reminderDaysBefore: 0,
+        notificationTime: '18:45',
+      }),
+    ).toEqual({
+      enabled: false,
+      label: 'Reminders disabled',
+    });
+
+    // Global notifications ON but birthday notifications toggle OFF -> OFF
+    expect(
+      getBirthdayReminderStatus({
+        globalNotificationsEnabled: true,
+        birthdayNotificationsEnabled: false,
+        itemReminderEnabled: true,
+        reminderDaysBefore: 1,
+        notificationTime: '09:00',
+      }),
+    ).toEqual({
+      enabled: false,
+      label: 'Reminders disabled',
+    });
   });
 });

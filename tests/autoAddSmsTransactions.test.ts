@@ -11,6 +11,8 @@ import {
 } from '../src/core/database/repositories/settings';
 import {
   autoAddSmsTransaction,
+  confirmPendingSmsTransaction,
+  deletePendingSmsTransaction,
   listPendingSmsTransactions,
   type ConfirmPendingSmsInput,
 } from '../src/core/database/repositories/smsReview';
@@ -68,7 +70,7 @@ describe('Auto Add SMS transactions', () => {
 
     expect(await listPendingSmsTransactions(db)).toHaveLength(1);
     expect(await listTransactions(db)).toHaveLength(0);
-    expect(shouldShowPendingSmsReview(false)).toBe(true);
+    expect(shouldShowPendingSmsReview(true)).toBe(true);
   });
 
   it('4. Auto Add ON creates a normal transaction', async () => {
@@ -136,38 +138,31 @@ describe('Auto Add SMS transactions', () => {
     expect(after).toEqual(before);
   });
 
-  it('8. Home card hidden when Auto Add ON', () => {
-    expect(shouldShowPendingSmsReview(true)).toBe(false);
+  it('8. Pending SMS review visibility depends on SMS permission across all 4 combinations', () => {
+    const matrix = [
+      { smsPermission: true, autoAdd: true, expected: true },
+      { smsPermission: true, autoAdd: false, expected: true },
+      { smsPermission: false, autoAdd: true, expected: false },
+      { smsPermission: false, autoAdd: false, expected: false },
+    ];
+    for (const row of matrix) {
+      expect(shouldShowPendingSmsReview(row.smsPermission)).toBe(row.expected);
+    }
   });
 
-  it('9. Home card retains original visibility behavior when Auto Add OFF, including zero pending count', () => {
-    expect(shouldShowPendingSmsReview(false)).toBe(true);
+  it('9. Pending SMS count reflects pending, confirmed, and dismissed records', async () => {
+    expect(pendingSmsReviewCount(await listPendingSmsTransactions(db))).toBe(0);
 
-    // Pending count zero does not hide the card when Auto Add is OFF
-    const emptyPendingItems: { id: string }[] = [];
-    expect(pendingSmsReviewCount(emptyPendingItems)).toBe(0);
-    expect(shouldShowPendingSmsReview(false)).toBe(true);
+    await insertPendingSms(db, 'pending-count-1');
+    await insertPendingSms(db, 'pending-count-2');
+    await insertPendingSms(db, 'pending-count-3');
+    expect(pendingSmsReviewCount(await listPendingSmsTransactions(db))).toBe(3);
 
-    const somePendingItems = [{ id: 'p1' }, { id: 'p2' }];
-    expect(pendingSmsReviewCount(somePendingItems)).toBe(2);
-    expect(shouldShowPendingSmsReview(false)).toBe(true);
-  });
+    await confirmPendingSmsTransaction(db, 'pending-count-1', input);
+    expect(pendingSmsReviewCount(await listPendingSmsTransactions(db))).toBe(2);
 
-  it('10. Settings button hidden when Auto Add ON', () => {
-    expect(shouldShowPendingSmsReview(true)).toBe(false);
-  });
-
-  it('11. Settings button retains original visibility behavior when Auto Add OFF, including zero pending count', () => {
-    expect(shouldShowPendingSmsReview(false)).toBe(true);
-
-    // Pending count zero does not hide the button when Auto Add is OFF
-    const emptyPendingItems: { id: string }[] = [];
-    expect(pendingSmsReviewCount(emptyPendingItems)).toBe(0);
-    expect(shouldShowPendingSmsReview(false)).toBe(true);
-
-    const somePendingItems = [{ id: 'p1' }];
-    expect(pendingSmsReviewCount(somePendingItems)).toBe(1);
-    expect(shouldShowPendingSmsReview(false)).toBe(true);
+    await deletePendingSmsTransaction(db, 'pending-count-2');
+    expect(pendingSmsReviewCount(await listPendingSmsTransactions(db))).toBe(1);
   });
 
   it('12. Auto Add notification redirects to Transactions', () => {

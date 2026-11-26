@@ -295,7 +295,7 @@ export default function SettingsScreen({
             delivered SMS_RECEIVED to Khisafe.
           </Text>
         ) : null}
-        {shouldShowPendingSmsReview(snapshot.smsAutoAddTransactionsEnabled) && (
+        {shouldShowPendingSmsReview(smsPermissionGranted) && (
           <Button
             label={`Review pending transactions (${snapshot.pendingSmsTransactions.length})`}
             onPress={onOpenSmsReview}
