@@ -3,6 +3,7 @@ import { useCallback, type ComponentProps } from 'react';
 import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { shouldBlockForLoading } from '../../features/sms-import/utils/smsReviewNavigation';
+import { shouldShowBankOnboarding } from '../../features/onboarding/services/bankOnboardingService';
 import {
   useSharedBiometricLock,
   useSharedKhisafeSnapshot,
@@ -40,7 +41,11 @@ function PersistentTabBar({
   const { nestedInvestment, openAddTransaction } = useTabBarCoordination();
 
   const tab = routeNameToTab(activeRouteName);
-  if (locked || (tab === 'investments' && nestedInvestment)) {
+  if (
+    locked ||
+    (tab === 'investments' && nestedInvestment) ||
+    shouldShowBankOnboarding({ locked, busy, snapshot })
+  ) {
     return null;
   }
 

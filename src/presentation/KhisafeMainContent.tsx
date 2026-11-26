@@ -231,6 +231,8 @@ import {
 import { onDataChanged, notifyDataChanged } from '../core/database/initialization/notify';
 import { PAYMENT_OPTIONS, ACCOUNT_OPTIONS, TRANSACTION_OPTIONS } from '../shared/utils/constants';
 import BottomNavigation from '../shared/components/BottomNavigation/BottomNavigation';
+import BankOnboardingScreen from '../features/onboarding/screens/BankOnboardingScreen';
+import { shouldShowBankOnboarding } from '../features/onboarding/services/bankOnboardingService';
 import { useFinanceDataStore } from '../providers/FinanceDataContext';
 
 let didCleanStaleExportFiles = false;
@@ -2798,6 +2800,27 @@ export default function KhisafeMainContent({
         <Text style={styles.errorText}>{error ?? 'Please try again.'}</Text>
         <Button label="Retry" onPress={() => void refresh()} styles={styles} colors={colors} />
       </View>
+    );
+  }
+
+  if (
+    shouldShowBankOnboarding({
+      locked,
+      busy,
+      snapshot,
+      widgetAddScreen,
+      isWidgetAddRoute,
+    })
+  ) {
+    return (
+      <BankOnboardingScreen
+        colors={colors}
+        styles={styles}
+        insets={insets}
+        inTabNavigator={inTabNavigator}
+        openDatabase={openDatabase}
+        onComplete={refresh}
+      />
     );
   }
 
