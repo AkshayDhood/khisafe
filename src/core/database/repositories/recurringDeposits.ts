@@ -91,17 +91,15 @@ export async function createRecurringDeposit(
         timestamp,
       ],
     );
-    await Promise.all([
-      generateRdPendingOnRdCreate(tx, id),
-      logInvestmentActivity(tx, {
-        module: 'rd',
-        investmentId: id,
-        action: 'created',
-        title: input.bankName.trim(),
-        amountPaise: input.instalmentPaise,
-        activityDate: input.startDate,
-      }),
-    ]);
+    await generateRdPendingOnRdCreate(tx, id);
+    await logInvestmentActivity(tx, {
+      module: 'rd',
+      investmentId: id,
+      action: 'created',
+      title: input.bankName.trim(),
+      amountPaise: input.instalmentPaise,
+      activityDate: input.startDate,
+    });
   });
   await notifyDataChanged('investments');
   return getRd(db, id);

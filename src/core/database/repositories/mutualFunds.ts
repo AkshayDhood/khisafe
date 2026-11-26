@@ -281,7 +281,7 @@ export async function createMutualFund(
       });
 
       // Generate pending entry if due on or before today
-      await generateDueMutualFundPending(tx, today);
+      await generateDueMutualFundPendingInTransaction(tx, today);
     }
   });
 
@@ -289,11 +289,11 @@ export async function createMutualFund(
   return getMutualFund(db, id);
 }
 
-export async function generateDueMutualFundPending(
-  db: DbClient,
-  today = toLocalDateString(),
+async function generateDueMutualFundPendingInTransaction(
+  tx: DbClient,
+  today: string,
 ): Promise<void> {
-  const schedules = await db.all<MutualFundScheduleRow>(
+  const schedules = await tx.all<MutualFundScheduleRow>(
     `SELECT s.* FROM mf_recurring_schedules s
      JOIN mutual_funds f ON f.id = s.mf_id
      WHERE s.status = 'active' AND f.status = 'active'`,
@@ -310,14 +310,14 @@ export async function generateDueMutualFundPending(
     if (dates.length === 0) continue;
 
     for (const scheduledDate of dates) {
-      const existing = await db.get<{ id: string }>(
+      const existing = await tx.get<{ id: string }>(
         'SELECT id FROM mf_pending_entries WHERE mf_id = ? AND scheduled_date = ?',
         [schedule.mf_id, scheduledDate],
       );
       if (!existing) {
         const pendingId = createId();
         const timestamp = nowIso();
-        await db.run(
+        await tx.run(
           `INSERT INTO mf_pending_entries (
             id, mf_id, recurring_schedule_id, amount_paise, scheduled_date, status, created_at, updated_at
           ) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)`,
@@ -341,7 +341,7 @@ export async function generateDueMutualFundPending(
       schedule.end_date,
     );
 
-    await db.run(
+    await tx.run(
       `UPDATE mf_recurring_schedules SET
         schedule_generated_through = ?,
         next_due_date = ?,
@@ -357,6 +357,15 @@ export async function generateDueMutualFundPending(
       ],
     );
   }
+}
+
+export async function generateDueMutualFundPending(
+  db: DbClient,
+  today = toLocalDateString(),
+): Promise<void> {
+  await db.withExclusiveTransaction((tx) =>
+    generateDueMutualFundPendingInTransaction(tx, today),
+  );
 }
 
 export async function acceptMutualFundPending(
@@ -501,7 +510,7 @@ export async function setMutualFundSipPaused(
     ]);
 
     if (!paused) {
-      await generateDueMutualFundPending(tx, today);
+      await generateDueMutualFundPendingInTransaction(tx, today);
     }
   });
 

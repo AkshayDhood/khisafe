@@ -254,6 +254,58 @@ describe('recurring deposit persistence', () => {
     await restoreBackup(restored, parseAndValidateBackup(JSON.stringify(backup)));
     expect(await listRecurringDeposits(restored)).toMatchObject([{ notes: null, isPaused: false }]);
   });
+
+  it('executes transaction queries sequentially during createRecurringDeposit and preserves RD calculations', async () => {
+    let inFlight = 0;
+    let maxConcurrent = 0;
+    const wrapTxClient = (client: DbClient): DbClient => {
+      const track = async <T>(fn: () => Promise<T>): Promise<T> => {
+        inFlight += 1;
+        maxConcurrent = Math.max(maxConcurrent, inFlight);
+        // Yield once so any Promise.all overlap inside the transaction would be detected.
+        await Promise.resolve();
+        try {
+          return await fn();
+        } finally {
+          inFlight -= 1;
+        }
+      };
+      return {
+        exec: (sql, context) => track(() => client.exec(sql, context)),
+        run: (sql, params) => track(() => client.run(sql, params)),
+        get: (sql, params) => track(() => client.get(sql, params)),
+        all: (sql, params) => track(() => client.all(sql, params)),
+        withTransaction: (fn) => client.withTransaction((tx) => fn(wrapTxClient(tx))),
+        withExclusiveTransaction: (fn) =>
+          client.withExclusiveTransaction((tx) => fn(wrapTxClient(tx))),
+      };
+    };
+
+    const rd = await createRecurringDeposit(wrapTxClient(db), input);
+    expect(maxConcurrent).toBe(1);
+    expect(rd.bankName).toBe(input.bankName);
+    expect(rd.instalmentPaise).toBe(100_000);
+    expect((await listRecurringDepositTransactions(db)).filter((tx) => tx.rdId === rd.id)).toHaveLength(12);
+    expect(await listInvestmentModules(db)).toEqual(['rd']);
+    expect(await listInvestmentActivities(db)).toMatchObject([
+      { module: 'rd', investmentId: rd.id, action: 'created', amountPaise: 100_000 },
+    ]);
+  });
+
+  it('rolls back the entire RD creation if logging investment activity fails after RD insert and backfill', async () => {
+    await db.exec(
+      `CREATE TRIGGER fail_rd_activity_insert BEFORE INSERT ON investment_activities
+       WHEN NEW.module = 'rd'
+       BEGIN SELECT RAISE(ABORT, 'activity log rejected'); END`,
+    );
+
+    await expect(createRecurringDeposit(db, input)).rejects.toThrow('activity log rejected');
+
+    expect(await listRecurringDeposits(db)).toHaveLength(0);
+    expect(await listRecurringDepositTransactions(db)).toHaveLength(0);
+    expect(await listInvestmentModules(db)).toHaveLength(0);
+    expect(await listInvestmentActivities(db)).toHaveLength(0);
+  });
 });
 
 describe('recurring deposit routing', () => {

@@ -725,4 +725,88 @@ describe('Mutual Funds persistence and transactions', () => {
     expect(restoredFunds[0].initialAmountPaise).toBe(lumpsumInput.amountPaise);
     expect(restoredFunds[0].currentValuePaise).toBe(120_000);
   });
+
+  it('atomically generates multiple due MF pending entries, avoids duplicates across concurrent/repeated calls, and handles no-due dates', async () => {
+    const sipFund = await createMutualFund(
+      db,
+      {
+        name: 'Parag Parikh Flexi Cap',
+        category: 'flexi_cap',
+        investmentType: 'sip',
+        amountPaise: 250_000,
+        startDate: '2024-06-01',
+      },
+      '2024-06-01',
+    );
+
+    // Before next due date (2024-07-01): no due entries generated
+    await generateDueMutualFundPending(db, '2024-06-15');
+    expect(await listMutualFundPendingEntries(db, sipFund.id)).toHaveLength(0);
+
+    // Advance across 3 due dates (Jul 1, Aug 1, Sep 1) and run concurrently + repeatedly
+    await Promise.all([
+      generateDueMutualFundPending(db, '2024-09-05'),
+      generateDueMutualFundPending(db, '2024-09-05'),
+    ]);
+    await generateDueMutualFundPending(db, '2024-09-05');
+
+    const pending = await listMutualFundPendingEntries(db, sipFund.id);
+    expect(pending.map((entry) => entry.scheduledDate)).toEqual([
+      '2024-07-01',
+      '2024-08-01',
+      '2024-09-01',
+    ]);
+    expect(pending.every((entry) => entry.amountPaise === 250_000 && entry.status === 'pending')).toBe(
+      true,
+    );
+
+    const schedule = await db.get<{
+      schedule_generated_through: string;
+      next_due_date: string;
+      status: string;
+    }>(
+      'SELECT schedule_generated_through, next_due_date, status FROM mf_recurring_schedules WHERE mf_id = ?',
+      [sipFund.id],
+    );
+    expect(schedule).toEqual({
+      schedule_generated_through: '2024-09-01',
+      next_due_date: '2024-10-01',
+      status: 'active',
+    });
+  });
+
+  it('rolls back earlier due MF pending inserts if updating the schedule fails mid-transaction', async () => {
+    const sipFund = await createMutualFund(
+      db,
+      {
+        name: 'Quant Active SIP',
+        category: 'flexi_cap',
+        investmentType: 'sip',
+        amountPaise: 100_000,
+        startDate: '2024-06-01',
+      },
+      '2024-06-01',
+    );
+
+    await db.exec(
+      `CREATE TRIGGER fail_mf_schedule_update BEFORE UPDATE ON mf_recurring_schedules
+       WHEN NEW.mf_id = '${sipFund.id}'
+       BEGIN SELECT RAISE(ABORT, 'schedule update rejected'); END`,
+    );
+
+    await expect(generateDueMutualFundPending(db, '2024-09-05')).rejects.toThrow(
+      'schedule update rejected',
+    );
+
+    // All pending inserts from Jul/Aug/Sep must have been rolled back
+    expect(await listMutualFundPendingEntries(db, sipFund.id)).toHaveLength(0);
+    const schedule = await db.get<{ schedule_generated_through: string; next_due_date: string }>(
+      'SELECT schedule_generated_through, next_due_date FROM mf_recurring_schedules WHERE mf_id = ?',
+      [sipFund.id],
+    );
+    expect(schedule).toEqual({
+      schedule_generated_through: '2024-06-01',
+      next_due_date: '2024-07-01',
+    });
+  });
 });
