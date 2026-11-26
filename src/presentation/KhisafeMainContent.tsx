@@ -23,8 +23,10 @@ import {
   createRecurring,
   createTransaction,
   getTransaction,
+  listTransactions,
   listRefundableExpenses,
   findMatchingRefundExpense,
+  type RefundableExpenseItem,
   hasDuplicateTransaction,
   createFixedDeposit,
   closeFixedDepositEarly,
@@ -86,7 +88,6 @@ import {
   inYearMonth,
   loanOutstanding,
   loanTotals,
-  remainingRefundable,
   repaymentsWithRemainingBalance,
 } from '../features/home/services/accounting';
 import {
@@ -112,7 +113,9 @@ import { CATEGORY_COLORS, ICON_IDS } from '../shared/utils/icons';
 import { parseRupeeInput, paiseToRupeeInput } from '../shared/utils/money';
 import { monthlyBudgetFormValues } from '../features/budgets/helpers/budgetPresentation';
 import {
+  isSmsReviewReady,
   resolvePendingSmsReviewTarget,
+  resolveSmsRefundCategoryId,
   shouldBlockForLoading,
 } from '../features/sms-import/utils/smsReviewNavigation';
 import SmsPageHeader from '../features/sms-import/screens/SmsPageHeader';
@@ -501,6 +504,7 @@ export default function KhisafeMainContent({
         | 'initialValues'
         | 'transactionForm'
         | 'smsReviewForm'
+        | 'refundPicker'
         | 'validate'
         | 'validateSecondary'
       >,
@@ -650,20 +654,28 @@ export default function KhisafeMainContent({
       defaultExpenseAccountId: snapshot.defaultExpenseAccountId,
       defaultIncomeAccountId: snapshot.defaultIncomeAccountId,
     });
-    let refundableExpenses: LedgerTransaction[] = [];
-    try {
-      const db = await openDatabase();
-      refundableExpenses = await listRefundableExpenses(db, 200);
-      if (
-        transaction?.linkedTransactionId &&
-        !refundableExpenses.some((e) => e.id === transaction.linkedTransactionId)
-      ) {
+    let initialRefundExpense: RefundableExpenseItem | null = null;
+    if (transaction?.type === 'refund' && transaction.linkedTransactionId) {
+      try {
+        const db = await openDatabase();
         const linked = await getTransaction(db, transaction.linkedTransactionId);
-        if (linked) refundableExpenses.unshift(linked);
+        if (linked) {
+          const existingRefunds = await listTransactions(db, {
+            types: ['refund'],
+            linkedTransactionId: linked.id,
+          });
+          const refundedPaise = existingRefunds.reduce((sum, r) => sum + r.amountPaise, 0);
+          initialRefundExpense = {
+            ...linked,
+            refundedPaise,
+            remainingRefundablePaise: Math.max(0, linked.amountPaise - refundedPaise),
+          };
+        }
+      } catch {
+        initialRefundExpense = null;
       }
-    } catch {
-      refundableExpenses = [];
     }
+    const categoryNames = new Map(snapshot.categories.map((c) => [c.id, c.name]));
     const type = transaction?.type ?? defaults.type;
     const getCategories = (value: string) => {
       if (value === 'income')
@@ -687,11 +699,7 @@ export default function KhisafeMainContent({
       },
       {
         key: 'linkedTransactionId',
-        label: 'Original expense',
-        options: refundableExpenses.map((item) => ({
-          label: `${snapshot.categories.find((category) => category.id === item.categoryId)?.name ?? 'Expense'} · ${formatDisplayDate(item.localDate)}`,
-          value: item.id,
-        })),
+        label: 'Original expense (optional)',
       },
       {
         key: 'accountId',
@@ -730,12 +738,15 @@ export default function KhisafeMainContent({
         const validationError = validate(values);
         if (validationError) throw new ValidationError(validationError);
         const db = await openDatabase();
+        const currentType = (transaction?.type ?? values.type ?? 'expense') as TransactionType;
+        const linkedId = currentType === 'refund' ? values.linkedTransactionId || null : null;
         const input = {
-          type: (transaction?.type ?? values.type ?? 'expense') as TransactionType,
+          type: currentType,
           amountPaise: parseRupeeInput(values.amount),
-          categoryId: ['income', 'expense'].includes(transaction?.type ?? values.type ?? 'expense')
-            ? values.categoryId || transaction?.categoryId || null
-            : null,
+          categoryId:
+            ['income', 'expense'].includes(currentType) || (currentType === 'refund' && !linkedId)
+              ? values.categoryId || transaction?.categoryId || null
+              : null,
           accountId: values.accountId || null,
           counterpartyAccountId: values.counterpartyAccountId || null,
           paymentMethod: (values.paymentMethod as PaymentMethod) || null,
@@ -743,12 +754,7 @@ export default function KhisafeMainContent({
           localTime: values.localTime?.trim() || null,
           note: values.note?.trim() || null,
           merchant: values.merchant?.trim() || null,
-          ...((transaction?.type ?? values.type) === 'refund'
-            ? {
-                linkedTransactionId:
-                  values.linkedTransactionId || transaction?.linkedTransactionId || null,
-              }
-            : {}),
+          ...(currentType === 'refund' ? { linkedTransactionId: linkedId } : {}),
         };
         requireNotFutureTransactionDate(input.type, input.localDate, toLocalDateString());
         if (transaction) {
@@ -761,6 +767,12 @@ export default function KhisafeMainContent({
       {
         transactionForm: true,
         smsReviewForm: true,
+        refundPicker: {
+          categoryNames,
+          initialSelectedExpense: initialRefundExpense,
+          loadExpenses: async ({ search, offset, limit }) =>
+            listRefundableExpenses(await openDatabase(), { search, offset, limit }),
+        },
         validate,
         description:
           'Amounts are stored as whole paise. Transfers and card payments are not counted as spending.',
@@ -784,7 +796,7 @@ export default function KhisafeMainContent({
                 type: type,
                 amount: '',
                 categoryId: initialCategory,
-                linkedTransactionId: refundableExpenses[0]?.id ?? '',
+                linkedTransactionId: '',
                 accountId: defaults.accountId,
                 counterpartyAccountId: '',
                 paymentMethod: defaults.paymentMethod,
@@ -1540,34 +1552,36 @@ export default function KhisafeMainContent({
   const editSmsReviewItem = async (item: PendingSmsTransaction) => {
     if (!snapshot) return;
     const activeAccounts = snapshot.accounts.filter((account) => !account.isArchived);
-    let refundableExpenses: LedgerTransaction[] = [];
-    try {
-      const db = await openDatabase();
-      refundableExpenses = await listRefundableExpenses(db, 200);
-      if (
-        item.linkedTransactionId &&
-        !refundableExpenses.some((e) => e.id === item.linkedTransactionId)
-      ) {
+    let initialRefundExpense: RefundableExpenseItem | null = null;
+    if (item.linkedTransactionId) {
+      try {
+        const db = await openDatabase();
         const linked = await getTransaction(db, item.linkedTransactionId);
-        if (linked) refundableExpenses.unshift(linked);
+        if (linked) {
+          const existingRefunds = await listTransactions(db, {
+            types: ['refund'],
+            linkedTransactionId: linked.id,
+          });
+          const refundedPaise = existingRefunds.reduce((sum, r) => sum + r.amountPaise, 0);
+          initialRefundExpense = {
+            ...linked,
+            refundedPaise,
+            remainingRefundablePaise: Math.max(0, linked.amountPaise - refundedPaise),
+          };
+        }
+      } catch {
+        initialRefundExpense = null;
       }
-    } catch {
-      refundableExpenses = [];
     }
+    const categoryNames = new Map(snapshot.categories.map((c) => [c.id, c.name]));
     const initialType = item.type;
-    const matchingRefund =
-      refundableExpenses.find((transaction) => transaction.id === item.linkedTransactionId) ??
-      refundableExpenses.find(
-        (transaction) =>
-          transaction.amountPaise === item.amountPaise && transaction.localDate === item.localDate,
-      );
     const initialCategory =
       item.categoryId ??
       (initialType === 'income'
         ? snapshot.categories.find((category) => category.kind === 'income' && !category.isArchived)
             ?.id
         : initialType === 'refund'
-          ? matchingRefund?.categoryId
+          ? (initialRefundExpense?.categoryId ?? '')
           : snapshot.categories.find(
               (category) => category.kind === 'expense' && !category.isArchived,
             )?.id);
@@ -1583,11 +1597,7 @@ export default function KhisafeMainContent({
       },
       {
         key: 'linkedTransactionId',
-        label: 'Original expense',
-        options: refundableExpenses.map((transaction) => ({
-          label: `${transaction.merchant ?? 'Expense'} · ${formatDisplayDate(transaction.localDate)}`,
-          value: transaction.id,
-        })),
+        label: 'Original expense (optional)',
       },
       {
         key: 'accountId',
@@ -1635,7 +1645,11 @@ export default function KhisafeMainContent({
           paymentMethod: ['income', 'expense', 'refund'].includes(type)
             ? (values.paymentMethod as PaymentMethod) || null
             : null,
-          categoryId: ['income', 'expense'].includes(type) ? values.categoryId || null : null,
+          categoryId:
+            ['income', 'expense'].includes(type) ||
+            (type === 'refund' && !values.linkedTransactionId)
+              ? values.categoryId || null
+              : null,
           accountId: values.accountId || null,
           counterpartyAccountId: ['transfer', 'credit_card_payment'].includes(type)
             ? values.counterpartyAccountId || null
@@ -1648,6 +1662,12 @@ export default function KhisafeMainContent({
       {
         transactionForm: true,
         smsReviewForm: true,
+        refundPicker: {
+          categoryNames,
+          initialSelectedExpense: initialRefundExpense,
+          loadExpenses: async ({ search, offset, limit }) =>
+            listRefundableExpenses(await openDatabase(), { search, offset, limit }),
+        },
         description:
           'Only parsed transaction details are kept. Review the amount, account, category, and refund link before confirming.',
         submitLabel: 'Save review details',
@@ -1655,7 +1675,7 @@ export default function KhisafeMainContent({
           type: initialType,
           amount: paiseToRupeeInput(item.amountPaise),
           categoryId: initialCategory ?? '',
-          linkedTransactionId: matchingRefund?.id ?? '',
+          linkedTransactionId: item.linkedTransactionId ?? '',
           accountId:
             item.accountId ??
             suggestSmsAccountId(activeAccounts, {
@@ -1709,22 +1729,10 @@ export default function KhisafeMainContent({
             )?.id
           : null) ??
       null;
-    const matchingRefunds = snapshot.transactions.filter(
-      (transaction) =>
-        transaction.type === 'expense' &&
-        transaction.amountPaise === item.amountPaise &&
-        transaction.localDate === item.localDate &&
-        remainingRefundable(transaction, snapshot.transactions) >= item.amountPaise,
-    );
-    const linkedTransactionId =
-      item.linkedTransactionId ??
-      (matchingRefunds.length === 1 ? (matchingRefunds[0]?.id ?? null) : null);
-    const linkedExpense = linkedTransactionId
-      ? snapshot.transactions.find((transaction) => transaction.id === linkedTransactionId)
-      : undefined;
+    const linkedTransactionId = item.linkedTransactionId ?? null;
     const categoryId =
       item.type === 'refund'
-        ? (linkedExpense?.categoryId ?? item.categoryId)
+        ? resolveSmsRefundCategoryId(item.categoryId, snapshot.categories)
         : (item.categoryId ??
           snapshot.categories.find(
             (category) =>
@@ -1742,25 +1750,18 @@ export default function KhisafeMainContent({
       paymentMethod: ['income', 'expense', 'refund'].includes(item.type)
         ? (item.paymentMethod ?? (account?.type === 'cash' ? 'cash' : 'bank_transfer'))
         : null,
-      categoryId: ['income', 'expense'].includes(item.type) ? categoryId : null,
+      categoryId:
+        ['income', 'expense'].includes(item.type) ||
+        (item.type === 'refund' && !linkedTransactionId)
+          ? categoryId
+          : null,
       accountId,
       counterpartyAccountId,
       linkedTransactionId,
     };
   };
 
-  const smsReviewIsReady = (input: ConfirmPendingSmsInput): boolean => {
-    if (!input.accountId) return false;
-    if ((input.type === 'income' || input.type === 'expense') && !input.categoryId) return false;
-    if ((input.type === 'income' || input.type === 'expense') && !input.paymentMethod) return false;
-    if (input.type === 'refund' && !input.linkedTransactionId) return false;
-    if (
-      (input.type === 'transfer' || input.type === 'credit_card_payment') &&
-      !input.counterpartyAccountId
-    )
-      return false;
-    return true;
-  };
+  const smsReviewIsReady = (input: ConfirmPendingSmsInput): boolean => isSmsReviewReady(input);
 
   const runPendingSmsAction = (id: string, action: (db: DbClient) => Promise<void>) => {
     if (processingSmsIdsRef.current.has(id)) return;
@@ -1804,7 +1805,9 @@ export default function KhisafeMainContent({
     if (!smsReviewIsReady(input)) {
       Alert.alert(
         'Complete the review',
-        'Tap Edit to select the required accounts, category, or original expense.',
+        input.type === 'refund' && !input.linkedTransactionId && !input.categoryId
+          ? 'Tap Edit to select the original expense or choose an active expense category for this refund.'
+          : 'Tap Edit to select the required accounts, category, or original expense.',
       );
       return;
     }

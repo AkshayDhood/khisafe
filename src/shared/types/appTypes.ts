@@ -20,6 +20,7 @@ import type {
   ThemeMode,
 } from './domain';
 import type { PendingSmsTransaction } from '../../core/database/repositories/smsReview';
+import type { RefundableExpenseItem } from '../../core/database/repositories/transactions';
 
 export type KhisafeSnapshot = {
   accounts: Account[];
@@ -70,11 +71,22 @@ export type FormField = {
   allowFuture?: boolean;
 };
 
+export type RefundPickerConfig = {
+  categoryNames: ReadonlyMap<string, string>;
+  initialSelectedExpense?: RefundableExpenseItem | null;
+  loadExpenses: (params: {
+    search: string;
+    offset: number;
+    limit: number;
+  }) => Promise<RefundableExpenseItem[]>;
+};
+
 export type FormRequest = {
   key: number;
   title: string;
   transactionForm?: boolean;
   smsReviewForm?: boolean;
+  refundPicker?: RefundPickerConfig;
   description?: string;
   submitLabel?: string;
   secondaryActionLabel?: string;

@@ -6,6 +6,40 @@ export function shouldShowPendingSmsReview(smsPermissionGranted: boolean): boole
   return Boolean(smsPermissionGranted);
 }
 
+export function resolveSmsRefundCategoryId(
+  itemCategoryId: string | null,
+  categories: readonly { id: string; kind: string; isArchived: boolean }[],
+): string | null {
+  if (!itemCategoryId) return null;
+  const match = categories.find(
+    (category) =>
+      category.id === itemCategoryId && category.kind === 'expense' && !category.isArchived,
+  );
+  return match ? match.id : null;
+}
+
+export function isSmsReviewReady(input: {
+  type: string;
+  accountId: string | null;
+  categoryId: string | null;
+  paymentMethod: string | null;
+  linkedTransactionId: string | null;
+  counterpartyAccountId: string | null;
+}): boolean {
+  if (!input.accountId) return false;
+  if ((input.type === 'income' || input.type === 'expense') && !input.categoryId) return false;
+  if ((input.type === 'income' || input.type === 'expense') && !input.paymentMethod) return false;
+  if (input.type === 'refund' && !input.linkedTransactionId && !input.categoryId) return false;
+  if (input.type === 'refund' && !input.paymentMethod) return false;
+  if (
+    (input.type === 'transfer' || input.type === 'credit_card_payment') &&
+    !input.counterpartyAccountId
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function pendingSmsReviewsChanged(
   current: readonly { id: string; updatedAt: string }[],
   next: readonly { id: string; updatedAt: string }[],

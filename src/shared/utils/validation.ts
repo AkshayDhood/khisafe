@@ -121,11 +121,12 @@ export function validateTransactionInput(input: {
       }
       break;
     case 'refund':
-      if (!input.linkedTransactionId) {
-        throw new ValidationError('Refunds must reference the original expense');
-      }
       if (!account || account.isArchived) {
         throw new ValidationError('Choose the account receiving the refund');
+      }
+      requirePaymentMethod(input.paymentMethod, true);
+      if (!input.linkedTransactionId && !input.categoryId) {
+        throw new ValidationError('Category is required');
       }
       break;
     default:

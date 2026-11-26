@@ -275,12 +275,35 @@ export function refreshWidgetAfterCommit(): void {
   }
 }
 
+export type RefundableExpenseItem = LedgerTransaction & {
+  refundedPaise: number;
+  remainingRefundablePaise: number;
+};
+
 export async function listRefundableExpenses(
   db: DbClient,
-  limit = 200,
-): Promise<LedgerTransaction[]> {
+  limitOrOptions: number | { search?: string; limit?: number; offset?: number } = 30,
+): Promise<RefundableExpenseItem[]> {
+  const options = typeof limitOrOptions === 'number' ? { limit: limitOrOptions } : limitOrOptions;
+  const limit = options.limit && options.limit > 0 ? options.limit : 30;
+  const offset = options.offset && options.offset >= 0 ? options.offset : 0;
+  const search = options.search?.trim().toLowerCase() ?? '';
+
+  const params: (string | number)[] = [];
+  let searchClause = '';
+  if (search) {
+    const term = `%${search}%`;
+    searchClause = `AND (
+      LOWER(COALESCE(e.merchant, '')) LIKE ? OR
+      LOWER(COALESCE(e.note, '')) LIKE ? OR
+      e.category_id IN (SELECT id FROM categories WHERE LOWER(name) LIKE ?)
+    )`;
+    params.push(term, term, term);
+  }
+  params.push(limit, offset);
+
   const sql = `
-    SELECT e.*
+    SELECT e.*, COALESCE(r.refunded_paise, 0) AS refunded_paise
     FROM transactions e
     LEFT JOIN (
       SELECT linked_transaction_id, SUM(amount_paise) AS refunded_paise
@@ -290,11 +313,20 @@ export async function listRefundableExpenses(
     ) r ON e.id = r.linked_transaction_id
     WHERE e.type = 'expense'
       AND (e.amount_paise - COALESCE(r.refunded_paise, 0)) > 0
-    ORDER BY COALESCE(e.transaction_datetime, e.local_date || 'T00:00:00') DESC, e.created_at DESC
-    LIMIT ?
+      ${searchClause}
+    ORDER BY e.transaction_datetime DESC, e.created_at DESC
+    LIMIT ? OFFSET ?
   `;
-  const rows = await db.all<TransactionRow>(sql, [limit]);
-  return rows.map(mapTransaction);
+  const rows = await db.all<TransactionRow & { refunded_paise: number }>(sql, params);
+  return rows.map((row) => {
+    const tx = mapTransaction(row);
+    const refundedPaise = Number(row.refunded_paise ?? 0);
+    return {
+      ...tx,
+      refundedPaise,
+      remainingRefundablePaise: tx.amountPaise - refundedPaise,
+    };
+  });
 }
 
 export async function findMatchingRefundExpense(
@@ -313,12 +345,13 @@ export async function findMatchingRefundExpense(
     ) r ON e.id = r.linked_transaction_id
     WHERE e.type = 'expense'
       AND e.amount_paise = ?
-      AND e.local_date = ?
+      AND e.local_date <= ?
+      AND e.local_date >= date(?, '-14 days')
       AND (e.amount_paise - COALESCE(r.refunded_paise, 0)) >= ?
-    ORDER BY COALESCE(e.transaction_datetime, e.local_date || 'T00:00:00') DESC
+    ORDER BY e.transaction_datetime DESC, e.created_at DESC
     LIMIT 2
   `;
-  const rows = await db.all<TransactionRow>(sql, [amountPaise, localDate, amountPaise]);
+  const rows = await db.all<TransactionRow>(sql, [amountPaise, localDate, localDate, amountPaise]);
   return rows.length === 1 && rows[0] ? mapTransaction(rows[0]) : null;
 }
 
@@ -472,11 +505,17 @@ export async function insertTransaction(
     input.type === 'refund' && input.linkedTransactionId
       ? await getTransaction(db, input.linkedTransactionId)
       : undefined;
-  if (input.type === 'refund' && (!originalExpense || originalExpense.type !== 'expense')) {
+  if (
+    input.type === 'refund' &&
+    input.linkedTransactionId &&
+    (!originalExpense || originalExpense.type !== 'expense')
+  ) {
     throw new ValidationError('Refunds can only be applied to expenses');
   }
   const categoryId =
-    input.type === 'refund' ? (originalExpense?.categoryId ?? null) : (input.categoryId ?? null);
+    input.type === 'refund' && input.linkedTransactionId
+      ? (originalExpense?.categoryId ?? null)
+      : (input.categoryId ?? null);
   const accounts = await listAccounts(db, true);
   const account = accounts.find((item) => item.id === input.accountId);
   const paymentMethod =
@@ -495,7 +534,12 @@ export async function insertTransaction(
     linkedTransactionId: input.linkedTransactionId ?? null,
     accounts,
   });
-  await validateCategory(db, input.type, categoryId);
+  await validateCategory(
+    db,
+    input.type,
+    categoryId,
+    input.type === 'refund' && Boolean(input.linkedTransactionId),
+  );
   if (input.type === 'refund' && input.linkedTransactionId) {
     const original = originalExpense;
     if (!original || original.type !== 'expense') {
@@ -565,16 +609,23 @@ export async function updateTransaction(
         throw new ValidationError('Edit this record from the Loans tab');
       }
       const accounts = await listAccounts(transactionDb, true);
-      const linkedTransactionId = input.linkedTransactionId ?? existing.linkedTransactionId;
+      const linkedTransactionId =
+        input.linkedTransactionId !== undefined
+          ? input.linkedTransactionId
+          : existing.linkedTransactionId;
       const refundOriginal =
         existing.type === 'refund' && linkedTransactionId
           ? await getTransaction(transactionDb, linkedTransactionId)
           : undefined;
-      if (existing.type === 'refund' && (!refundOriginal || refundOriginal.type !== 'expense')) {
+      if (
+        existing.type === 'refund' &&
+        linkedTransactionId &&
+        (!refundOriginal || refundOriginal.type !== 'expense')
+      ) {
         throw new ValidationError('Refunds can only be applied to expenses');
       }
       const categoryId =
-        existing.type === 'refund'
+        existing.type === 'refund' && linkedTransactionId
           ? (refundOriginal?.categoryId ?? null)
           : (input.categoryId ?? null);
       const account = accounts.find((item) => item.id === input.accountId);
@@ -600,7 +651,8 @@ export async function updateTransaction(
         transactionDb,
         input.type,
         categoryId,
-        categoryId === existing.categoryId,
+        categoryId === existing.categoryId ||
+          (existing.type === 'refund' && Boolean(linkedTransactionId)),
       );
       if (existing.type === 'expense') {
         const all = await listTransactions(transactionDb, {
@@ -645,6 +697,14 @@ export async function updateTransaction(
           id,
         ],
       );
+      if (existing.type === 'expense' && categoryId !== existing.categoryId) {
+        await transactionDb.run(
+          `UPDATE transactions
+           SET category_id = ?, updated_at = ?
+           WHERE type = 'refund' AND linked_transaction_id = ?`,
+          [categoryId ?? null, nowIso(), id],
+        );
+      }
     }),
   );
 

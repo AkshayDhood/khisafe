@@ -67,8 +67,21 @@ export function validateTransactionForm(
   } else if (type === 'credit_card_payment') {
     if (account.type === 'credit_card') return 'Pay a credit card from a cash or bank account';
     if (counterparty?.type !== 'credit_card') return 'Choose the credit card being paid';
-  } else if (!options.refundableTransactionIds.includes(values.linkedTransactionId)) {
-    return 'Choose the original expense for this refund';
+  } else if (type === 'refund') {
+    if (values.linkedTransactionId) {
+      if (
+        options.refundableTransactionIds.length > 0 &&
+        !options.refundableTransactionIds.includes(values.linkedTransactionId)
+      ) {
+        return 'Choose the original expense for this refund';
+      }
+    } else {
+      const category = options.categories.find((item) => item.value === values.categoryId);
+      if (!category || category.type !== 'expense') return 'Choose a category';
+    }
+    if (!options.paymentMethods.includes(values.paymentMethod)) {
+      return 'Choose a payment method';
+    }
   }
   return null;
 }

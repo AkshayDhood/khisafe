@@ -651,14 +651,21 @@ class BankSmsReceiver : BroadcastReceiver() {
                                FROM transactions t
                                WHERE t.type = 'expense'
                                  AND t.amount_paise = ?
-                                 AND t.local_date = ?
+                                 AND t.local_date <= ?
+                                 AND t.local_date >= date(?, '-14 days')
                                  AND t.amount_paise - COALESCE((
                                    SELECT SUM(r.amount_paise)
                                    FROM transactions r
                                    WHERE r.type = 'refund' AND r.linked_transaction_id = t.id
                                  ), 0) >= ?
-                               ORDER BY t.created_at""",
-                            arrayOf(amountPaise.toString(), localDate, amountPaise.toString()),
+                               ORDER BY t.created_at
+                               LIMIT 2""",
+                            arrayOf(
+                                    amountPaise.toString(),
+                                    localDate,
+                                    localDate,
+                                    amountPaise.toString(),
+                            ),
                     )
                     .use { cursor ->
                       if (!cursor.moveToFirst()) return@use null

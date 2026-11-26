@@ -20,8 +20,12 @@ import { categoryColorSwatchStyle } from '../../../features/transactions/utils/c
 import Button from '../../../shared/components/Button/Button';
 import CalendarDateField from '../CalendarDateField/CalendarDateField';
 import Chip from '../../../shared/components/Chip/Chip';
+import RefundExpensePicker, {
+  type RefundExpenseCache,
+} from '../RefundExpensePicker/RefundExpensePicker';
 import TransactionDateTimeField from '../TransactionDateTimeField/TransactionDateTimeField';
 import { useSheetSwipe } from '../../../shared/theme/useSheetSwipe';
+import type { RefundableExpenseItem } from '../../../core/database/repositories/transactions';
 
 export default function FormSheet({
   request,
@@ -37,6 +41,14 @@ export default function FormSheet({
   const [values, setValues] = useState<Record<string, string>>(request.initialValues ?? {});
   const [saving, setSaving] = useState(false);
   const [hasEdited, setHasEdited] = useState(false);
+  const [selectedRefundExpense, setSelectedRefundExpense] = useState<RefundableExpenseItem | null>(
+    () => request.refundPicker?.initialSelectedExpense ?? null,
+  );
+  const refundCacheRef = useRef<RefundExpenseCache>({
+    loaded: false,
+    items: [],
+    hasMore: false,
+  });
   const submissionInProgress = useRef(false);
   const swipe = useSheetSwipe(onClose);
   const selectedType = values.type ?? request.initialValues?.type ?? 'expense';
@@ -55,7 +67,11 @@ export default function FormSheet({
     }
     if (request.transactionForm) {
       if (field.key === 'categoryId')
-        return selectedType === 'income' || selectedType === 'expense';
+        return (
+          selectedType === 'income' ||
+          selectedType === 'expense' ||
+          (selectedType === 'refund' && !values.linkedTransactionId)
+        );
       if (field.key === 'localTime') return false;
       if (field.key === 'linkedTransactionId') return selectedType === 'refund';
       if (field.key === 'counterpartyAccountId')
@@ -107,14 +123,14 @@ export default function FormSheet({
       const firstCard = request.fields
         .find((item) => item.key === 'counterpartyAccountId')
         ?.options?.find((candidate) => candidate.type === 'credit_card')?.value;
-      const firstRefundableExpense = request.fields.find(
-        (item) => item.key === 'linkedTransactionId',
-      )?.options?.[0]?.value;
       return {
         ...current,
         type: option.value,
         categoryId: firstCategory ?? '',
-        linkedTransactionId: option.value === 'refund' ? (firstRefundableExpense ?? '') : '',
+        linkedTransactionId:
+          option.value === 'refund'
+            ? current.linkedTransactionId || selectedRefundExpense?.id || ''
+            : '',
         accountId: firstAsset ?? current.accountId ?? '',
         counterpartyAccountId: option.value === 'credit_card_payment' ? (firstCard ?? '') : '',
       };
@@ -234,7 +250,26 @@ export default function FormSheet({
                               ? 'Credit card'
                               : field.label}
                     </Text>
-                    {field.options ? (
+                    {field.key === 'linkedTransactionId' && request.refundPicker ? (
+                      <RefundExpensePicker
+                        selectedExpenseId={values.linkedTransactionId ?? ''}
+                        selectedExpense={selectedRefundExpense}
+                        categoryNames={request.refundPicker.categoryNames}
+                        loadExpenses={request.refundPicker.loadExpenses}
+                        cacheRef={refundCacheRef}
+                        onSelect={(expense) => {
+                          setHasEdited(true);
+                          setSelectedRefundExpense(expense);
+                          setValues((current) => ({
+                            ...current,
+                            linkedTransactionId: expense?.id ?? '',
+                            ...(expense?.categoryId ? { categoryId: expense.categoryId } : {}),
+                          }));
+                        }}
+                        colors={colors}
+                        styles={styles}
+                      />
+                    ) : field.options ? (
                       <ScrollView
                         horizontal
                         showsHorizontalScrollIndicator={false}
