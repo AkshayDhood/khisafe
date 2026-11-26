@@ -40,6 +40,16 @@ export const DARK: Palette = {
 };
 
 export function makeStyles(c: Palette) {
+  const cached = stylesCache.get(c);
+  if (cached) return cached;
+  const created = createStyles(c);
+  stylesCache.set(c, created);
+  return created;
+}
+
+const stylesCache = new WeakMap<Palette, ReturnType<typeof createStyles>>();
+
+function createStyles(c: Palette) {
   return StyleSheet.create({
     appRoot: { flex: 1, backgroundColor: c.background },
     screen: { flex: 1 },

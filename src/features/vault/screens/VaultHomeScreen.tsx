@@ -34,6 +34,7 @@ export type VaultItemWithDetails = {
 type Props = {
   items: VaultItemWithDetails[];
   categories: VaultCategory[];
+  loading?: boolean;
   styles: ReturnType<typeof makeStyles>;
   colors: Palette;
   onOpenFinance: () => void;
@@ -106,6 +107,7 @@ export const VaultHomeHeader = memo(function VaultHomeHeader({
 export default function VaultHomeScreen({
   items,
   categories,
+  loading = false,
   styles,
   colors,
   onOpenFinance,
@@ -225,7 +227,27 @@ export default function VaultHomeScreen({
           </View>
         )}
 
-        {items.length === 0 ? (
+        {loading && items.length === 0 ? (
+          <Card styles={styles}>
+            <View
+              style={{
+                backgroundColor: colors.surfaceAlt,
+                borderRadius: 6,
+                width: '70%',
+                height: 16,
+              }}
+            />
+            <View
+              style={{
+                backgroundColor: colors.surfaceAlt,
+                borderRadius: 6,
+                width: '45%',
+                height: 12,
+                marginTop: 10,
+              }}
+            />
+          </Card>
+        ) : items.length === 0 ? (
           <Card styles={styles}>
             <View style={featureStyles.emptyState}>
               <View style={featureStyles.emptyIcon}>

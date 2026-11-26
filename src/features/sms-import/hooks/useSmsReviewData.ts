@@ -9,14 +9,38 @@ import {
   listCustomSmsRules,
   type CustomSmsRule,
 } from '../../../core/database/repositories/smsRules';
+import { useFinanceDataStore } from '../../../providers/FinanceDataContext';
 
 export function useSmsReviewData(enabled: boolean) {
-  const [pendingSmsTransactions, setPendingSmsTransactions] = useState<PendingSmsTransaction[]>([]);
-  const [customSmsRules, setCustomSmsRules] = useState<CustomSmsRule[]>([]);
-  const [loading, setLoading] = useState(true);
+  const store = useFinanceDataStore();
+  const [pendingSmsTransactions, setPendingSmsTransactions] = useState<PendingSmsTransaction[]>(
+    () => store?.smsReviewData?.pendingSmsTransactions ?? [],
+  );
+  const [customSmsRules, setCustomSmsRules] = useState<CustomSmsRule[]>(
+    () => store?.smsReviewData?.customSmsRules ?? [],
+  );
+  const [loading, setLoading] = useState(() => (store ? store.smsReviewData === null : true));
   const versionRef = useRef(0);
-  const staleRef = useRef(true);
-  const loadedRef = useRef(false);
+  const staleRef = useRef(store?.smsReviewData === null || Boolean(store?.smsReviewStale));
+  const loadedRef = useRef(Boolean(store?.smsReviewData));
+
+  useEffect(() => {
+    if (!store) return;
+    return store.subscribe('sms', () => {
+      if (!store.smsReviewData) {
+        loadedRef.current = false;
+        staleRef.current = true;
+        setPendingSmsTransactions([]);
+        setCustomSmsRules([]);
+      } else {
+        loadedRef.current = true;
+        staleRef.current = store.smsReviewStale;
+        setPendingSmsTransactions(store.smsReviewData.pendingSmsTransactions);
+        setCustomSmsRules(store.smsReviewData.customSmsRules);
+        setLoading(false);
+      }
+    });
+  }, [store]);
 
   const fetchSmsData = useCallback(async () => {
     if (!enabled) return;
@@ -37,22 +61,20 @@ export function useSmsReviewData(enabled: boolean) {
       loadedRef.current = true;
       setPendingSmsTransactions(pending);
       setCustomSmsRules(rules);
+      store?.setSmsReviewResult({ pendingSmsTransactions: pending, customSmsRules: rules });
     } finally {
       if (currentVersion === versionRef.current && enabled) {
         setLoading(false);
       }
     }
-  }, [enabled]);
+  }, [enabled, store]);
 
   useEffect(() => {
     let cancelled = false;
 
-    if (enabled && (staleRef.current || !loadedRef.current)) {
-      queueMicrotask(() => {
-        if (!cancelled && enabled) {
-          void fetchSmsData();
-        }
-      });
+    const isStale = store ? store.smsReviewStale : staleRef.current;
+    if (enabled && (isStale || !loadedRef.current)) {
+      void fetchSmsData();
     }
 
     const unsubscribe = onDataChanged(() => {
@@ -68,7 +90,7 @@ export function useSmsReviewData(enabled: boolean) {
       ++activeVersionRef.current;
       unsubscribe();
     };
-  }, [enabled, fetchSmsData]);
+  }, [enabled, fetchSmsData, store]);
 
   const clearData = useCallback(() => {
     ++versionRef.current;

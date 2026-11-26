@@ -4,7 +4,10 @@ import {
   getDatabase as openDatabase,
   resetDatabaseConnection,
 } from '../../../core/database/connection/expoClient';
-import { onDataChanged as subscribeToData } from '../../../core/database/initialization/notify';
+import {
+  notifyDataChanged,
+  onDataChanged as subscribeToData,
+} from '../../../core/database/initialization/notify';
 import {
   getAppSettings,
   getOverallMonthlyBudget,
@@ -138,6 +141,8 @@ export function useKhisafeSnapshot() {
     const subscription = subscribeToPendingSmsChanges(async () => {
       await resetDatabaseConnection();
       void requestRefresh();
+      await notifyDataChanged('sms');
+      await notifyDataChanged('transactions');
     });
     return () => {
       subscription.remove();

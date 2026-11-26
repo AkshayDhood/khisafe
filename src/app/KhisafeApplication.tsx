@@ -1,30 +1,22 @@
-import { useCallback, useEffect } from 'react';
-import { useBiometricLock } from '../core/security/hooks/useBiometricLock';
-import { useSharedKhisafeSnapshot } from '../providers/AppProviders';
-import { useApplicationNotifications } from '../initialization/useApplicationNotifications';
+import { useSharedBiometricLock, useSharedKhisafeSnapshot } from '../providers/AppProviders';
 import KhisafeMainContent from '../presentation/KhisafeMainContent';
 import { useAppNavigation } from '../navigation/useAppNavigation';
 
 export default function KhisafeApplication({
   widgetAddScreen = false,
+  inTabNavigator = false,
 }: {
   widgetAddScreen?: boolean;
+  inTabNavigator?: boolean;
 }) {
   const navigation = useAppNavigation();
   const snapshotState = useSharedKhisafeSnapshot();
-  const { setError, snapshotComplete, setLocked } = snapshotState;
-  const reportBiometricError = useCallback((message: string) => setError(message), [setError]);
-  const biometric = useBiometricLock(reportBiometricError);
-
-  useEffect(() => {
-    setLocked(biometric.locked);
-  }, [biometric.locked, setLocked]);
-
-  useApplicationNotifications(!biometric.locked && snapshotComplete, setError);
+  const biometric = useSharedBiometricLock();
 
   return (
     <KhisafeMainContent
       widgetAddScreen={widgetAddScreen}
+      inTabNavigator={inTabNavigator}
       navigation={navigation}
       snapshotState={snapshotState}
       biometric={biometric}

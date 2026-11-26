@@ -1,7 +1,6 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { File, Paths } from 'expo-file-system';
 import * as DocumentPicker from 'expo-document-picker';
-import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
@@ -14,7 +13,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   addRepayment,
   addLoanAmount,
@@ -211,19 +210,26 @@ import {
 import { onDataChanged, notifyDataChanged } from '../core/database/initialization/notify';
 import { PAYMENT_OPTIONS, ACCOUNT_OPTIONS, TRANSACTION_OPTIONS } from '../shared/utils/constants';
 import BottomNavigation from '../shared/components/BottomNavigation/BottomNavigation';
+import { useFinanceDataStore } from '../providers/FinanceDataContext';
+
+let didCleanStaleExportFiles = false;
 
 export default function KhisafeMainContent({
   widgetAddScreen = false,
+  inTabNavigator = false,
   navigation,
   snapshotState,
   biometric,
 }: {
   widgetAddScreen?: boolean;
+  inTabNavigator?: boolean;
   navigation: ReturnType<typeof useAppNavigation>;
   snapshotState: ReturnType<typeof useKhisafeSnapshot>;
   biometric: ReturnType<typeof useBiometricLock>;
 }) {
-  const { themeMode, colors, isDark, updateTheme } = useTheme();
+  const { themeMode, colors, updateTheme } = useTheme();
+  const insets = useSafeAreaInsets();
+  const store = useFinanceDataStore();
   const { pathname, isFocused } = navigation;
   const {
     id: pendingSmsId,
@@ -298,9 +304,33 @@ export default function KhisafeMainContent({
     tab,
   } = navigation;
 
-  const [vaultCategories, setVaultCategories] = useState<VaultCategory[]>([]);
-  const [vaultItems, setVaultItems] = useState<VaultItemWithDetails[]>([]);
-  const [vaultBirthdayNotificationsEnabled, setVaultBirthdayNotificationsEnabled] = useState(true);
+  const [vaultCategories, setVaultCategories] = useState<VaultCategory[]>(
+    () => store?.vaultData?.categories ?? [],
+  );
+  const [vaultItems, setVaultItems] = useState<VaultItemWithDetails[]>(
+    () => store?.vaultData?.items ?? [],
+  );
+  const [vaultBirthdayNotificationsEnabled, setVaultBirthdayNotificationsEnabled] = useState(
+    () => store?.vaultData?.birthdayNotificationsEnabled ?? true,
+  );
+  const [vaultLoaded, setVaultLoaded] = useState(() => Boolean(store?.vaultData));
+
+  useEffect(() => {
+    if (!store) return;
+    return store.subscribe('vault', () => {
+      if (!store.vaultData) {
+        setVaultCategories([]);
+        setVaultItems([]);
+        setVaultBirthdayNotificationsEnabled(true);
+        setVaultLoaded(false);
+      } else {
+        setVaultCategories(store.vaultData.categories);
+        setVaultItems(store.vaultData.items);
+        setVaultBirthdayNotificationsEnabled(store.vaultData.birthdayNotificationsEnabled);
+        setVaultLoaded(true);
+      }
+    });
+  }, [store]);
 
   const refreshVaultData = useCallback(async () => {
     try {
@@ -311,8 +341,9 @@ export default function KhisafeMainContent({
         listVaultItems(db, { includeArchived: false, includeDeleted: false }),
         getVaultSetting(db, 'birthday_notifications_enabled'),
       ]);
+      const bdayEnabled = bdaySetting !== '0';
       setVaultCategories(cats);
-      setVaultBirthdayNotificationsEnabled(bdaySetting !== '0');
+      setVaultBirthdayNotificationsEnabled(bdayEnabled);
 
       if (!locked && !isVaultExplicitlyLocked()) {
         try {
@@ -323,6 +354,7 @@ export default function KhisafeMainContent({
       }
 
       const unlocked = !locked && !isVaultExplicitlyLocked() && (await isVaultUnlocked());
+      let resolvedItems: VaultItemWithDetails[];
       if (unlocked) {
         const itemsWithDetails: VaultItemWithDetails[] = [];
         for (const item of items) {
@@ -355,27 +387,39 @@ export default function KhisafeMainContent({
             itemsWithDetails.push({ ...item });
           }
         }
-        setVaultItems(itemsWithDetails);
+        resolvedItems = itemsWithDetails;
       } else {
-        setVaultItems(items.map((i) => ({ ...i })));
+        resolvedItems = items.map((i) => ({ ...i }));
       }
+      setVaultItems(resolvedItems);
+      setVaultLoaded(true);
+      store?.setVaultResult({
+        categories: cats,
+        items: resolvedItems,
+        birthdayNotificationsEnabled: bdayEnabled,
+        unlocked,
+      });
     } catch (err) {
       console.warn('[vault] load error', err);
+      setVaultLoaded(true);
     }
-  }, [locked]);
+  }, [locked, store]);
 
   useEffect(() => {
-    if (!locked && !isVaultExplicitlyLocked()) {
-      void refreshVaultData();
+    if (!locked && !isVaultExplicitlyLocked() && (showVault || tab === 'settings')) {
+      if (!store?.vaultData || store.vaultStale) {
+        void refreshVaultData();
+      }
     }
-  }, [locked, refreshVaultData]);
+  }, [locked, refreshVaultData, showVault, store, tab]);
 
   useEffect(() => {
+    if (!showVault && tab !== 'settings') return;
     const unsubscribe = onDataChanged(() => {
       void refreshVaultData();
     }, ['vault', 'all']);
     return () => unsubscribe();
-  }, [refreshVaultData]);
+  }, [refreshVaultData, showVault, tab]);
 
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const investmentFeatureStyles = useMemo(() => makeInvestmentStyles(colors), [colors]);
@@ -536,7 +580,8 @@ export default function KhisafeMainContent({
     if (!snapshot) return;
     const accounts = snapshot.accounts.filter((account) => !account.isArchived);
     const defaults = getTransactionDefaults({
-      transactions: homeData.data?.recentTransactions ?? snapshot.transactions,
+      transactions:
+        homeData.data?.recentTransactions ?? store?.recentCache?.items ?? snapshot.transactions,
       categories: snapshot.categories,
       accounts,
       defaultExpenseAccountId: snapshot.defaultExpenseAccountId,
@@ -691,6 +736,8 @@ export default function KhisafeMainContent({
   }
 
   useEffect(() => {
+    if (didCleanStaleExportFiles) return;
+    didCleanStaleExportFiles = true;
     try {
       for (const entry of Paths.cache.list()) {
         if (
@@ -749,7 +796,7 @@ export default function KhisafeMainContent({
     return monthRange;
   })();
 
-  const homeData = useHomeData(!locked && isFocused && tab === 'home');
+  const homeData = useHomeData(!locked && isFocused && pathname === '/');
   const paginatedTransactions = usePaginatedTransactions(
     !locked && isFocused && showTransactions,
     snapshot?.categories ?? [],
@@ -2281,21 +2328,46 @@ export default function KhisafeMainContent({
     [dbAction, refreshVaultData],
   );
 
+  const startTransactionFormRef = useRef(startTransactionForm);
+  useEffect(() => {
+    startTransactionFormRef.current = startTransactionForm;
+  });
+
+  useEffect(() => {
+    if (!store || !inTabNavigator || !isFocused) return;
+    store.registerAddTransaction(() => {
+      void startTransactionFormRef.current();
+    });
+  }, [inTabNavigator, isFocused, store]);
+
+  useEffect(() => {
+    if (!store || !inTabNavigator) return;
+    if (tab === 'investments' && isFocused) {
+      store.setNestedInvestment(nestedInvestment);
+    } else if (isFocused) {
+      store.setNestedInvestment(false);
+    }
+  }, [inTabNavigator, isFocused, nestedInvestment, store, tab]);
+
   if (locked) {
     return (
-      <SafeAreaView style={styles.centered}>
+      <View
+        style={[
+          styles.centered,
+          !inTabNavigator && {
+            paddingTop: insets.top + 28,
+            paddingLeft: insets.left + 28,
+            paddingRight: insets.right + 28,
+          },
+        ]}
+      >
         <MaterialCommunityIcons name="lock-outline" size={48} color={colors.accent} />
         <Text style={styles.title}>Khisafe is locked</Text>
         <Text style={styles.muted}>Authenticate to see your financial information.</Text>
         <Button label="Unlock" onPress={() => void unlock()} styles={styles} colors={colors} />
-      </SafeAreaView>
+      </View>
     );
   }
-
-  const waitingForInvestments =
-    (tab === 'investments' || showRdPending || showInvestmentActivity) &&
-    investmentsData.loading &&
-    investmentsData.data === null;
 
   if (
     (tab === 'investments' || showRdPending || showInvestmentActivity) &&
@@ -2303,7 +2375,16 @@ export default function KhisafeMainContent({
     investmentsData.data === null
   ) {
     return (
-      <SafeAreaView style={styles.centered}>
+      <View
+        style={[
+          styles.centered,
+          !inTabNavigator && {
+            paddingTop: insets.top + 28,
+            paddingLeft: insets.left + 28,
+            paddingRight: insets.right + 28,
+          },
+        ]}
+      >
         <Text style={styles.title}>Could not load investments</Text>
         <Text style={styles.errorText}>{investmentsData.error}</Text>
         <Button
@@ -2314,13 +2395,20 @@ export default function KhisafeMainContent({
           styles={styles}
           colors={colors}
         />
-      </SafeAreaView>
+      </View>
     );
   }
 
+  const safeAreaInsetsStyle = !inTabNavigator
+    ? {
+        paddingTop: insets.top,
+        paddingLeft: insets.left,
+        paddingRight: insets.right,
+      }
+    : undefined;
+
   if (
     shouldBlockForLoading(busy, snapshot !== null) ||
-    waitingForInvestments ||
     (snapshot !== null && widgetAddScreen && isWidgetAddRoute && !form)
   ) {
     const showHomeLoading = pathname === '/';
@@ -2353,8 +2441,7 @@ export default function KhisafeMainContent({
 
     const eyebrow = tabEyebrows[tab] ?? 'PREFERENCES';
     return (
-      <SafeAreaView style={styles.appRoot} edges={['top', 'left', 'right']}>
-        <StatusBar style={isDark ? 'light' : 'dark'} />
+      <View style={[styles.appRoot, safeAreaInsetsStyle]}>
         {showHomeLoading ? (
           <HomeLoading styles={styles} colors={colors} />
         ) : (
@@ -2400,7 +2487,7 @@ export default function KhisafeMainContent({
                   </View>
                 </View>
               )}
-              {(snapshot === null || waitingForInvestments) &&
+              {snapshot === null &&
                 [0, 1, 2].map((item) => (
                   <View key={item} style={styles.card}>
                     <View
@@ -2425,7 +2512,7 @@ export default function KhisafeMainContent({
             </ScrollView>
           </View>
         )}
-        {!isDetailPage && (
+        {!inTabNavigator && !isDetailPage && (
           <BottomNavigation
             navigation={navigation}
             styles={styles}
@@ -2433,17 +2520,26 @@ export default function KhisafeMainContent({
             disabled
           />
         )}
-      </SafeAreaView>
+      </View>
     );
   }
 
   if (!snapshot) {
     return (
-      <SafeAreaView style={styles.centered}>
+      <View
+        style={[
+          styles.centered,
+          !inTabNavigator && {
+            paddingTop: insets.top + 28,
+            paddingLeft: insets.left + 28,
+            paddingRight: insets.right + 28,
+          },
+        ]}
+      >
         <Text style={styles.title}>Could not open your data</Text>
         <Text style={styles.errorText}>{error ?? 'Please try again.'}</Text>
         <Button label="Retry" onPress={() => void refresh()} styles={styles} colors={colors} />
-      </SafeAreaView>
+      </View>
     );
   }
 
@@ -2888,15 +2984,41 @@ export default function KhisafeMainContent({
               </View>
             </>
           ) : null}
-          {showLoansDetails
-            ? redirectionPath === 'lent' && renderLoanGroup('lent', 'Money lent')
-            : renderLoanGroup('lent', 'Money lent')}
-          {showLoansDetails
-            ? redirectionPath === 'borrowed' && renderLoanGroup('borrowed', 'Money borrowed')
-            : renderLoanGroup('borrowed', 'Money borrowed')}
-          {showLoansDetails
-            ? redirectionPath === 'settled' && renderLoanGroup('settled', 'Settled')
-            : renderLoanGroup('settled', 'Settled')}
+          {loansData.loading && !loansData.data ? (
+            [0, 1].map((item) => (
+              <Card key={item} styles={styles}>
+                <View
+                  style={{
+                    backgroundColor: colors.surfaceAlt,
+                    borderRadius: 6,
+                    width: '70%',
+                    height: 16,
+                  }}
+                />
+                <View
+                  style={{
+                    backgroundColor: colors.surfaceAlt,
+                    borderRadius: 6,
+                    width: '45%',
+                    height: 12,
+                    marginTop: 10,
+                  }}
+                />
+              </Card>
+            ))
+          ) : (
+            <>
+              {showLoansDetails
+                ? redirectionPath === 'lent' && renderLoanGroup('lent', 'Money lent')
+                : renderLoanGroup('lent', 'Money lent')}
+              {showLoansDetails
+                ? redirectionPath === 'borrowed' && renderLoanGroup('borrowed', 'Money borrowed')
+                : renderLoanGroup('borrowed', 'Money borrowed')}
+              {showLoansDetails
+                ? redirectionPath === 'settled' && renderLoanGroup('settled', 'Settled')
+                : renderLoanGroup('settled', 'Settled')}
+            </>
+          )}
         </ScrollView>
       </View>
     );
@@ -2919,7 +3041,32 @@ export default function KhisafeMainContent({
 
   const renderRdPending = () => {
     const activeInvestments = investmentsData.data ?? snapshot?.investments;
-    if (!activeInvestments) return null;
+    if (!activeInvestments) {
+      return (
+        <View style={styles.flex}>
+          <SmsPageHeader
+            title="Pending installments"
+            backLabel="Back to investments"
+            styles={styles}
+            colors={colors}
+          />
+          <ScrollView contentContainerStyle={styles.content}>
+            {[0, 1].map((item) => (
+              <Card key={item} styles={styles}>
+                <View
+                  style={{
+                    backgroundColor: colors.surfaceAlt,
+                    borderRadius: 6,
+                    width: '70%',
+                    height: 16,
+                  }}
+                />
+              </Card>
+            ))}
+          </ScrollView>
+        </View>
+      );
+    }
     const rdId = Array.isArray(pendingSmsId) ? pendingSmsId[0] : pendingSmsId;
     return (
       <RdPendingScreen
@@ -2942,7 +3089,32 @@ export default function KhisafeMainContent({
 
   const renderInvestmentActivity = () => {
     const activeInvestments = investmentsData.data ?? snapshot?.investments;
-    if (!activeInvestments) return null;
+    if (!activeInvestments) {
+      return (
+        <View style={styles.flex}>
+          <SmsPageHeader
+            title="Recent Activity"
+            backLabel="Back to investments"
+            styles={styles}
+            colors={colors}
+          />
+          <ScrollView contentContainerStyle={styles.content}>
+            {[0, 1].map((item) => (
+              <Card key={item} styles={styles}>
+                <View
+                  style={{
+                    backgroundColor: colors.surfaceAlt,
+                    borderRadius: 6,
+                    width: '70%',
+                    height: 16,
+                  }}
+                />
+              </Card>
+            ))}
+          </ScrollView>
+        </View>
+      );
+    }
     return (
       <InvestmentActivityScreen
         activities={activeInvestments.investmentActivities}
@@ -2960,7 +3132,7 @@ export default function KhisafeMainContent({
     await Promise.all([refresh(), investmentsData.refresh()]);
   };
   const renderInvestments = () =>
-    investments && (
+    investments ? (
       <InvestmentsScreen
         key={Array.isArray(investmentOpen) ? investmentOpen[0] : (investmentOpen ?? 'home')}
         openTarget={Array.isArray(investmentOpen) ? investmentOpen[0] : investmentOpen}
@@ -3098,6 +3270,36 @@ export default function KhisafeMainContent({
           await refreshInvestments();
         }}
       />
+    ) : (
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        <View style={styles.header}>
+          <View>
+            <Text style={styles.eyebrow}>WEALTH & GROWTH</Text>
+            <Text style={styles.pageTitle}>Investments</Text>
+          </View>
+        </View>
+        {[0, 1, 2].map((item) => (
+          <View key={item} style={styles.card}>
+            <View
+              style={{
+                backgroundColor: colors.surfaceAlt,
+                borderRadius: 6,
+                width: '75%',
+                height: 16,
+              }}
+            />
+            <View
+              style={{
+                backgroundColor: colors.surfaceAlt,
+                borderRadius: 6,
+                width: '50%',
+                height: 12,
+                marginTop: 10,
+              }}
+            />
+          </View>
+        ))}
+      </ScrollView>
     );
 
   const renderRecurringReminders = () => (
@@ -3186,8 +3388,7 @@ export default function KhisafeMainContent({
   );
 
   return (
-    <SafeAreaView style={styles.appRoot} edges={['top', 'left', 'right']}>
-      <StatusBar style={isDark ? 'light' : 'dark'} />
+    <View style={[styles.appRoot, safeAreaInsetsStyle]}>
       {error ? (
         <Pressable style={styles.errorBanner} onPress={() => setError(null)}>
           <Text style={styles.errorBannerText}>{error} · Tap to dismiss</Text>
@@ -3328,53 +3529,52 @@ export default function KhisafeMainContent({
                 />
               </View>
             </View>
-            {paginatedTransactions.loading && activeTransactions.length === 0 ? (
-              <View style={[styles.flex, { paddingHorizontal: 18, paddingTop: 16 }]}>
-                <View style={[styles.card, { padding: 24, alignItems: 'center', gap: 10 }]}>
-                  <Text style={styles.muted}>Loading transactions…</Text>
-                </View>
-              </View>
-            ) : activeTransactions.length === 0 ? (
-              <ScrollView contentContainerStyle={styles.transactionResults}>
-                {renderTransactionList([])}
-              </ScrollView>
-            ) : (
-              <FlatList
-                data={activeTransactions}
-                keyExtractor={(item) => item.id}
-                renderItem={({ item, index }) => {
-                  const showDateHeader =
-                    index === 0 || activeTransactions[index - 1]?.localDate !== item.localDate;
-                  return (
-                    <View key={item.id}>
-                      {showDateHeader ? (
-                        <View style={styles.dateSeparator}>
-                          <Text style={styles.dateSeparatorText}>
-                            {item.localDate === currentDate
-                              ? 'Today'
-                              : item.localDate === addDays(currentDate, -1)
-                                ? 'Yesterday'
-                                : formatDisplayDate(item.localDate)}
-                          </Text>
-                        </View>
-                      ) : null}
-                      {renderTransactionList([item])}
+            <FlatList
+              data={activeTransactions}
+              keyExtractor={(item) => item.id}
+              renderItem={({ item, index }) => {
+                const showDateHeader =
+                  index === 0 || activeTransactions[index - 1]?.localDate !== item.localDate;
+                return (
+                  <View>
+                    {showDateHeader ? (
+                      <View style={styles.dateSeparator}>
+                        <Text style={styles.dateSeparatorText}>
+                          {item.localDate === currentDate
+                            ? 'Today'
+                            : item.localDate === addDays(currentDate, -1)
+                              ? 'Yesterday'
+                              : formatDisplayDate(item.localDate)}
+                        </Text>
+                      </View>
+                    ) : null}
+                    {renderTransactionList([item])}
+                  </View>
+                );
+              }}
+              ListEmptyComponent={
+                paginatedTransactions.loading ? (
+                  <View style={{ paddingTop: 12 }}>
+                    <View style={[styles.card, { padding: 24, alignItems: 'center', gap: 10 }]}>
+                      <Text style={styles.muted}>Loading transactions…</Text>
                     </View>
-                  );
-                }}
-                contentContainerStyle={styles.transactionResults}
-                initialNumToRender={15}
-                maxToRenderPerBatch={10}
-                windowSize={7}
-                removeClippedSubviews={Platform.OS === 'android'}
-                onEndReached={() => {
-                  if (paginatedTransactions.hasMore && !paginatedTransactions.loading) {
-                    void paginatedTransactions.loadMore();
-                  }
-                }}
-                onEndReachedThreshold={0.5}
-              />
-            )}
+                  </View>
+                ) : (
+                  renderTransactionList([])
+                )
+              }
+              contentContainerStyle={styles.transactionResults}
+              initialNumToRender={15}
+              maxToRenderPerBatch={10}
+              windowSize={7}
+              removeClippedSubviews={false}
+              onEndReached={() => {
+                if (paginatedTransactions.hasMore && !paginatedTransactions.loading) {
+                  void paginatedTransactions.loadMore();
+                }
+              }}
+              onEndReachedThreshold={0.5}
+            />
           </View>
         ) : (
           <View style={styles.flex}>
@@ -3382,6 +3582,7 @@ export default function KhisafeMainContent({
               <VaultHomeScreen
                 items={vaultItems}
                 categories={vaultCategories}
+                loading={!vaultLoaded}
                 styles={styles}
                 colors={colors}
                 onOpenFinance={navigation.openFinance}
@@ -3391,42 +3592,47 @@ export default function KhisafeMainContent({
                 onDeleteItem={deleteVaultItem}
               />
             ) : tab === 'home' ? (
-              <HomeScreen
-                snapshot={snapshot}
-                styles={styles}
-                colors={colors}
-                accountBalances={accountBalances}
-                totals={totals}
-                dailyTotals={dailyTotals}
-                dues={dues}
-                lentAndBorrowed={lentAndBorrowed}
-                monthRange={monthRange}
-                currentDate={currentDate}
-                categoryMap={categoryMap}
-                showAllCategories={showAllCategories}
-                showAllBudgets={showAllBudgets}
-                showFullBalance={showFullBalance}
-                toggleShowAllCategories={() => setShowAllCategories((shown) => !shown)}
-                toggleShowAllBudgets={() => setShowAllBudgets((shown) => !shown)}
-                toggleShowFullBalance={() => setShowFullBalance((shown) => !shown)}
-                navigateToTransactionPreset={navigateToTransactionPreset}
-                navigateToLoansDetails={navigateToLoansDetails}
-                confirmRecurring={confirmRecurring}
-                addBudget={addBudget}
-                onOpenTransactions={navigation.openTransactions}
-                onOpenVault={navigation.openVault}
-                onOpenSettings={() => navigation.openSettings('finance')}
-                onOpenSmsReview={navigation.openSmsReview}
-                onManageRecurring={navigation.openRecurringReminders}
-                renderTransactionList={renderTransactionList}
-                categoryTotals={homeData.data?.categoryTotals}
-                recentTransactions={homeData.data?.recentTransactions}
-                pendingSmsCount={homeData.data?.pendingSmsCount}
-              />
+              homeData.data === null ? (
+                <HomeLoading styles={styles} colors={colors} />
+              ) : (
+                <HomeScreen
+                  snapshot={snapshot}
+                  styles={styles}
+                  colors={colors}
+                  accountBalances={accountBalances}
+                  totals={totals}
+                  dailyTotals={dailyTotals}
+                  dues={dues}
+                  lentAndBorrowed={lentAndBorrowed}
+                  monthRange={monthRange}
+                  currentDate={currentDate}
+                  categoryMap={categoryMap}
+                  showAllCategories={showAllCategories}
+                  showAllBudgets={showAllBudgets}
+                  showFullBalance={showFullBalance}
+                  toggleShowAllCategories={() => setShowAllCategories((shown) => !shown)}
+                  toggleShowAllBudgets={() => setShowAllBudgets((shown) => !shown)}
+                  toggleShowFullBalance={() => setShowFullBalance((shown) => !shown)}
+                  navigateToTransactionPreset={navigateToTransactionPreset}
+                  navigateToLoansDetails={navigateToLoansDetails}
+                  confirmRecurring={confirmRecurring}
+                  addBudget={addBudget}
+                  onOpenTransactions={navigation.openTransactions}
+                  onOpenVault={navigation.openVault}
+                  onOpenSettings={() => navigation.openSettings('finance')}
+                  onOpenSmsReview={navigation.openSmsReview}
+                  onManageRecurring={navigation.openRecurringReminders}
+                  renderTransactionList={renderTransactionList}
+                  categoryTotals={homeData.data?.categoryTotals}
+                  recentTransactions={homeData.data?.recentTransactions}
+                  pendingSmsCount={homeData.data?.pendingSmsCount}
+                />
+              )
             ) : tab === 'reports' ? (
               <ReportsScreen
                 transactions={snapshot.transactions}
                 reportData={reportsData.data}
+                loading={reportsData.loading}
                 hideAmounts={snapshot.hideAmounts}
                 styles={styles}
                 colors={colors}
@@ -3501,7 +3707,8 @@ export default function KhisafeMainContent({
           </View>
         )}
       </View>
-      {!showTransactions &&
+      {!inTabNavigator &&
+        !showTransactions &&
         !showLoansDetails &&
         !showSmsReview &&
         !showRecurringReminders &&
@@ -3529,6 +3736,6 @@ export default function KhisafeMainContent({
           }}
         />
       )}
-    </SafeAreaView>
+    </View>
   );
 }

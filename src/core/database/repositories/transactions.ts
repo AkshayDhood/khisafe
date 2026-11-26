@@ -11,6 +11,7 @@ import {
 } from '../../../shared/utils/dates';
 import { createId } from '../../../shared/utils/ids';
 import type {
+  Account,
   LedgerTransaction,
   LoanDirection,
   PaymentMethod,
@@ -340,6 +341,100 @@ export async function getLoanDirections(db: DbClient): Promise<Map<string, LoanD
     'SELECT id, direction FROM loans',
   );
   return new Map(rows.map((r) => [r.id, r.direction]));
+}
+
+export async function getAccountBalancesAndDues(
+  db: DbClient,
+  accounts: Account[],
+): Promise<{
+  accountBalances: { account: Account; balance: number }[];
+  dues: number;
+}> {
+  const [primaryRows, counterpartyRows] = await Promise.all([
+    db.all<{ account_id: string; asset_delta: number; card_delta: number }>(
+      `SELECT
+         t.account_id AS account_id,
+         COALESCE(SUM(
+           CASE
+             WHEN t.type IN ('income', 'refund', 'loan_received') THEN t.amount_paise
+             WHEN t.type IN ('expense', 'transfer', 'loan_given', 'credit_card_payment') THEN -t.amount_paise
+             WHEN t.type = 'loan_repayment' AND l.direction = 'lent' THEN t.amount_paise
+             WHEN t.type = 'loan_repayment' AND l.direction = 'borrowed' THEN -t.amount_paise
+             ELSE 0
+           END
+         ), 0) AS asset_delta,
+         COALESCE(SUM(
+           CASE
+             WHEN t.type IN ('expense', 'transfer') THEN t.amount_paise
+             WHEN t.type = 'refund' THEN -t.amount_paise
+             ELSE 0
+           END
+         ), 0) AS card_delta
+       FROM transactions t
+       LEFT JOIN loans l ON t.loan_id = l.id
+       WHERE t.account_id IS NOT NULL
+       GROUP BY t.account_id`,
+    ),
+    db.all<{ account_id: string; asset_delta: number; card_delta: number }>(
+      `SELECT
+         counterparty_account_id AS account_id,
+         COALESCE(SUM(
+           CASE
+             WHEN type = 'transfer' THEN amount_paise
+             ELSE 0
+           END
+         ), 0) AS asset_delta,
+         COALESCE(SUM(
+           CASE
+             WHEN type IN ('credit_card_payment', 'transfer') THEN -amount_paise
+             ELSE 0
+           END
+         ), 0) AS card_delta
+       FROM transactions
+       WHERE counterparty_account_id IS NOT NULL
+         AND counterparty_account_id != COALESCE(account_id, '')
+       GROUP BY counterparty_account_id`,
+    ),
+  ]);
+
+  const assetDeltaByAccount = new Map<string, number>();
+  const cardDeltaByAccount = new Map<string, number>();
+
+  for (const row of primaryRows) {
+    assetDeltaByAccount.set(
+      row.account_id,
+      (assetDeltaByAccount.get(row.account_id) ?? 0) + (row.asset_delta ?? 0),
+    );
+    cardDeltaByAccount.set(
+      row.account_id,
+      (cardDeltaByAccount.get(row.account_id) ?? 0) + (row.card_delta ?? 0),
+    );
+  }
+  for (const row of counterpartyRows) {
+    assetDeltaByAccount.set(
+      row.account_id,
+      (assetDeltaByAccount.get(row.account_id) ?? 0) + (row.asset_delta ?? 0),
+    );
+    cardDeltaByAccount.set(
+      row.account_id,
+      (cardDeltaByAccount.get(row.account_id) ?? 0) + (row.card_delta ?? 0),
+    );
+  }
+
+  let dues = 0;
+  const accountBalances = accounts.map((account) => {
+    const delta =
+      account.type === 'credit_card'
+        ? (cardDeltaByAccount.get(account.id) ?? 0)
+        : (assetDeltaByAccount.get(account.id) ?? 0);
+    const balance = account.openingBalancePaise + delta;
+    if (account.type === 'credit_card' && !account.isArchived) {
+      dues += Math.max(0, balance);
+    }
+    return { account, balance };
+  });
+
+  return { accountBalances, dues };
 }
 
 export async function createTransaction(

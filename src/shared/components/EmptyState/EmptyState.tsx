@@ -1,8 +1,9 @@
+import { memo } from 'react';
 import { Text, View } from 'react-native';
 import { makeStyles } from '../../theme/makeStyles';
 import { useTheme } from '../../theme/ThemeProvider';
 
-export default function EmptyState({ title, body }: { title: string; body: string }) {
+function EmptyState({ title, body }: { title: string; body: string }) {
   const { colors } = useTheme();
   const styles = makeStyles(colors);
   return (
@@ -12,3 +13,5 @@ export default function EmptyState({ title, body }: { title: string; body: strin
     </View>
   );
 }
+
+export default memo(EmptyState);

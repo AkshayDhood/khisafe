@@ -1,7 +1,17 @@
 import { StyleSheet } from 'react-native';
 import type { Palette } from '../../../shared/theme/makeStyles';
 
+const investmentStylesCache = new WeakMap<Palette, ReturnType<typeof createInvestmentStyles>>();
+
 export function makeInvestmentStyles(colors: Palette) {
+  const cached = investmentStylesCache.get(colors);
+  if (cached) return cached;
+  const created = createInvestmentStyles(colors);
+  investmentStylesCache.set(colors, created);
+  return created;
+}
+
+function createInvestmentStyles(colors: Palette) {
   return StyleSheet.create({
     flex: { flex: 1 },
     headerActions: { flexDirection: 'row', gap: 7 },

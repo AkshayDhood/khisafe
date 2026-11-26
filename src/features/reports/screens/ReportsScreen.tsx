@@ -32,6 +32,7 @@ type Styles = ReturnType<typeof makeStyles>;
 type Props = {
   transactions?: LedgerTransaction[];
   reportData?: ReportsData | null;
+  loading?: boolean;
   hideAmounts: boolean;
   styles: Styles;
   colors: Palette;
@@ -51,6 +52,7 @@ type Props = {
 export default function ReportsScreen({
   transactions = [],
   reportData,
+  loading = false,
   hideAmounts,
   styles,
   colors,
@@ -145,136 +147,173 @@ export default function ReportsScreen({
         onSelect={(value) => setReportPeriod(value as ReportPeriod)}
         styles={styles}
       />
-      {reportPeriod === 'custom' && (
-        <View style={styles.customDates}>
-          <CalendarDateField
-            value={customStart}
-            onChange={setCustomStart}
-            label="Start date"
-            allowClear={false}
-            colors={colors}
-            styles={styles}
-          />
-          <CalendarDateField
-            value={customEnd}
-            onChange={setCustomEnd}
-            label="End date"
-            allowClear={false}
-            colors={colors}
-            styles={styles}
-          />
-          {!customValid && (
-            <Text style={styles.errorText}>Enter a valid date range using DD MMM YYYY.</Text>
-          )}
-        </View>
-      )}
-      <Card styles={styles}>
-        <Text style={styles.cardKicker}>
-          {periodLabels[reportPeriod]} · {formatDisplayDate(range.start)} –{' '}
-          {formatDisplayDate(range.end)}
-        </Text>
-        <View style={styles.reportStats}>
-          <ReportStat
-            label="Income"
-            amountPaise={reportTotals.incomePaise}
-            hideAmounts={hideAmounts}
-            color={colors.positive}
-            styles={styles}
-          />
-          <ReportStat
-            label="Expenses"
-            amountPaise={reportTotals.expensePaise}
-            hideAmounts={hideAmounts}
-            color={colors.danger}
-            styles={styles}
-          />
-          <ReportStat
-            label="Net cash flow"
-            amountPaise={reportTotals.netPaise}
-            hideAmounts={hideAmounts}
-            color={reportTotals.netPaise < 0 ? colors.danger : colors.positive}
-            styles={styles}
-          />
-        </View>
-      </Card>
-      <Card styles={styles}>
-        <SectionHeading title="Category breakdown" styles={styles} />
-        {categories.length === 0 ? (
-          <EmptyState
-            title="No activity in this period"
-            body="Your category report will show up when you add transactions."
-          />
-        ) : (
-          categories.map(([id, amount]) => (
-            <View key={id} style={styles.reportRow}>
-              <View style={styles.transactionDescription}>
-                <Text style={styles.rowTitle}>{categoryMap.get(id)?.name ?? 'Other'}</Text>
-                <Text style={styles.smallMuted}>
-                  {amount < 0 ? 'Net refunds' : 'Expenses after refunds'}
-                </Text>
-              </View>
-              <MoneyAmount amountPaise={amount} hideAmounts={hideAmounts} style={styles.amount} />
+      {loading && !reportData ? (
+        <>
+          {[0, 1, 2].map((item) => (
+            <Card key={item} styles={styles}>
+              <View
+                style={{
+                  backgroundColor: colors.surfaceAlt,
+                  borderRadius: 6,
+                  width: '70%',
+                  height: 16,
+                }}
+              />
+              <View
+                style={{
+                  backgroundColor: colors.surfaceAlt,
+                  borderRadius: 6,
+                  width: '45%',
+                  height: 12,
+                  marginTop: 10,
+                }}
+              />
+            </Card>
+          ))}
+        </>
+      ) : (
+        <>
+          {reportPeriod === 'custom' && (
+            <View style={styles.customDates}>
+              <CalendarDateField
+                value={customStart}
+                onChange={setCustomStart}
+                label="Start date"
+                allowClear={false}
+                colors={colors}
+                styles={styles}
+              />
+              <CalendarDateField
+                value={customEnd}
+                onChange={setCustomEnd}
+                label="End date"
+                allowClear={false}
+                colors={colors}
+                styles={styles}
+              />
+              {!customValid && (
+                <Text style={styles.errorText}>Enter a valid date range using DD MMM YYYY.</Text>
+              )}
             </View>
-          ))
-        )}
-      </Card>
-      <Card styles={styles}>
-        <SectionHeading title="Six-month spending trend" styles={styles} />
-        {trend.map((item, index) => {
-          const ratio = trendMaximum > 0 ? Math.min(1, Math.max(0, item.amount) / trendMaximum) : 0;
-          return (
-            <View key={`${item.label}-${index}`} style={styles.trendRow}>
-              <Text style={styles.trendMonthLabel}>{item.label}</Text>
-              <View style={styles.trendBarTrack}>
-                <View style={[styles.trendBar, { width: `${ratio * 100}%` }]} />
-              </View>
-              <MoneyAmount
-                amountPaise={item.amount}
+          )}
+          <Card styles={styles}>
+            <Text style={styles.cardKicker}>
+              {periodLabels[reportPeriod]} · {formatDisplayDate(range.start)} –{' '}
+              {formatDisplayDate(range.end)}
+            </Text>
+            <View style={styles.reportStats}>
+              <ReportStat
+                label="Income"
+                amountPaise={reportTotals.incomePaise}
                 hideAmounts={hideAmounts}
-                compact
-                style={styles.trendAmount}
+                color={colors.positive}
+                styles={styles}
+              />
+              <ReportStat
+                label="Expenses"
+                amountPaise={reportTotals.expensePaise}
+                hideAmounts={hideAmounts}
+                color={colors.danger}
+                styles={styles}
+              />
+              <ReportStat
+                label="Net cash flow"
+                amountPaise={reportTotals.netPaise}
+                hideAmounts={hideAmounts}
+                color={reportTotals.netPaise < 0 ? colors.danger : colors.positive}
+                styles={styles}
               />
             </View>
-          );
-        })}
-      </Card>
-      <Card styles={styles}>
-        <SectionHeading title="Payment methods" styles={styles} />
-        {methods.length === 0 ? (
-          <EmptyState
-            title="No payments to report"
-            body="Payment breakdowns are based on recorded expenses."
-          />
-        ) : (
-          methods.map(([method, amount]) => (
-            <View key={method} style={styles.reportRow}>
-              <Text style={styles.rowTitle}>{methodLabel(method)}</Text>
-              <MoneyAmount amountPaise={amount} hideAmounts={hideAmounts} style={styles.amount} />
-            </View>
-          ))
-        )}
-      </Card>
-      <Card styles={styles}>
-        <SectionHeading title="Loans and cards" styles={styles} />
-        <ReportRow
-          label="Outstanding lent"
-          amountPaise={effectiveLentAndBorrowed.lentPaise}
-          hideAmounts={hideAmounts}
-          styles={styles}
-        />
-        <ReportRow
-          label="Outstanding borrowed"
-          amountPaise={effectiveLentAndBorrowed.borrowedPaise}
-          hideAmounts={hideAmounts}
-          styles={styles}
-        />
-        <ReportRow
-          label="Credit card dues"
-          amountPaise={effectiveDues}
-          hideAmounts={hideAmounts}
-          styles={styles}
-        />
-      </Card>
+          </Card>
+          <Card styles={styles}>
+            <SectionHeading title="Category breakdown" styles={styles} />
+            {categories.length === 0 ? (
+              <EmptyState
+                title="No activity in this period"
+                body="Your category report will show up when you add transactions."
+              />
+            ) : (
+              categories.map(([id, amount]) => (
+                <View key={id} style={styles.reportRow}>
+                  <View style={styles.transactionDescription}>
+                    <Text style={styles.rowTitle}>{categoryMap.get(id)?.name ?? 'Other'}</Text>
+                    <Text style={styles.smallMuted}>
+                      {amount < 0 ? 'Net refunds' : 'Expenses after refunds'}
+                    </Text>
+                  </View>
+                  <MoneyAmount
+                    amountPaise={amount}
+                    hideAmounts={hideAmounts}
+                    style={styles.amount}
+                  />
+                </View>
+              ))
+            )}
+          </Card>
+          <Card styles={styles}>
+            <SectionHeading title="Six-month spending trend" styles={styles} />
+            {trend.map((item, index) => {
+              const ratio =
+                trendMaximum > 0 ? Math.min(1, Math.max(0, item.amount) / trendMaximum) : 0;
+              return (
+                <View key={`${item.label}-${index}`} style={styles.trendRow}>
+                  <Text style={styles.trendMonthLabel}>{item.label}</Text>
+                  <View style={styles.trendBarTrack}>
+                    <View style={[styles.trendBar, { width: `${ratio * 100}%` }]} />
+                  </View>
+                  <MoneyAmount
+                    amountPaise={item.amount}
+                    hideAmounts={hideAmounts}
+                    compact
+                    style={styles.trendAmount}
+                  />
+                </View>
+              );
+            })}
+          </Card>
+          <Card styles={styles}>
+            <SectionHeading title="Payment methods" styles={styles} />
+            {methods.length === 0 ? (
+              <EmptyState
+                title="No payments to report"
+                body="Payment breakdowns are based on recorded expenses."
+              />
+            ) : (
+              methods.map(([method, amount]) => (
+                <View key={method} style={styles.reportRow}>
+                  <Text style={styles.rowTitle}>{methodLabel(method)}</Text>
+                  <MoneyAmount
+                    amountPaise={amount}
+                    hideAmounts={hideAmounts}
+                    style={styles.amount}
+                  />
+                </View>
+              ))
+            )}
+          </Card>
+          <Card styles={styles}>
+            <SectionHeading title="Loans and cards" styles={styles} />
+            <ReportRow
+              label="Outstanding lent"
+              amountPaise={effectiveLentAndBorrowed.lentPaise}
+              hideAmounts={hideAmounts}
+              styles={styles}
+            />
+            <ReportRow
+              label="Outstanding borrowed"
+              amountPaise={effectiveLentAndBorrowed.borrowedPaise}
+              hideAmounts={hideAmounts}
+              styles={styles}
+            />
+            <ReportRow
+              label="Credit card dues"
+              amountPaise={effectiveDues}
+              hideAmounts={hideAmounts}
+              styles={styles}
+            />
+          </Card>
+        </>
+      )}
     </ScrollView>
   );
 }

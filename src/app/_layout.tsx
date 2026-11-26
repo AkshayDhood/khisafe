@@ -1,28 +1,65 @@
 import { Stack, useRouter } from 'expo-router';
 import * as Notifications from 'expo-notifications';
-import { useEffect } from 'react';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { StatusBar } from 'expo-status-bar';
+import { useCallback, useEffect } from 'react';
+import { initialWindowMetrics, SafeAreaProvider } from 'react-native-safe-area-context';
 import { getNotificationRoute } from '../navigation/notificationRouting';
 import { AppBackHandler } from '../navigation/AppBackHandler';
+import { useApplicationNotifications } from '../initialization/useApplicationNotifications';
 import { ThemeProvider, useTheme } from '../shared/theme/ThemeProvider';
-import { KhisafeSnapshotProvider } from '../providers/AppProviders';
+import {
+  BiometricProvider,
+  FinanceDataProvider,
+  KhisafeSnapshotProvider,
+  useSharedBiometricLock,
+  useSharedKhisafeSnapshot,
+} from '../providers/AppProviders';
 
 export default function RootLayout() {
   return (
-    <SafeAreaProvider>
+    <SafeAreaProvider initialMetrics={initialWindowMetrics}>
       <ThemeProvider>
         <KhisafeSnapshotProvider>
-          <RootNavigator />
+          <AppProvidersRoot />
         </KhisafeSnapshotProvider>
       </ThemeProvider>
     </SafeAreaProvider>
   );
 }
 
+function AppProvidersRoot() {
+  const { setError } = useSharedKhisafeSnapshot();
+  const reportBiometricError = useCallback((message: string) => setError(message), [setError]);
+
+  return (
+    <BiometricProvider onError={reportBiometricError}>
+      <RootRuntime />
+    </BiometricProvider>
+  );
+}
+
+function RootRuntime() {
+  const snapshotState = useSharedKhisafeSnapshot();
+  const biometric = useSharedBiometricLock();
+  const { setError, snapshotComplete, setLocked } = snapshotState;
+
+  useEffect(() => {
+    setLocked(biometric.locked);
+  }, [biometric.locked, setLocked]);
+
+  useApplicationNotifications(!biometric.locked && snapshotComplete, setError);
+
+  return (
+    <FinanceDataProvider locked={biometric.locked}>
+      <RootNavigator />
+    </FinanceDataProvider>
+  );
+}
+
 function RootNavigator() {
   const router = useRouter();
   const response = Notifications.useLastNotificationResponse();
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
 
   useEffect(() => {
     if (!response || response.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER) return;
@@ -34,6 +71,7 @@ function RootNavigator() {
 
   return (
     <AppBackHandler>
+      <StatusBar style={isDark ? 'light' : 'dark'} />
       <Stack
         screenOptions={{
           headerShown: false,

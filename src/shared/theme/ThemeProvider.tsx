@@ -1,6 +1,14 @@
 import * as SecureStore from 'expo-secure-store';
 import * as SplashScreen from 'expo-splash-screen';
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { ReactNode } from 'react';
 import { Pressable, Text, useColorScheme, View } from 'react-native';
 import { getDatabase } from '../../core/database/connection/expoClient';
@@ -110,6 +118,19 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     [themeMode],
   );
 
+  const isDark = themeMode === 'dark' || (themeMode === 'system' && systemScheme === 'dark');
+  const colors = isDark ? DARK : LIGHT;
+  const resolvedMode = themeMode ?? 'system';
+  const contextValue = useMemo(
+    () => ({
+      themeMode: resolvedMode,
+      colors,
+      isDark,
+      updateTheme,
+    }),
+    [resolvedMode, colors, isDark, updateTheme],
+  );
+
   if (themeMode === null) {
     if (!error) return null;
     return (
@@ -118,7 +139,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
         <Pressable
           accessibilityRole="button"
           onPress={() => {
-            setAttempt((value) => value + 1);
+            setAttempt((currentAttempt) => currentAttempt + 1);
           }}
           style={{ alignSelf: 'center', padding: 16 }}
         >
@@ -128,13 +149,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     );
   }
 
-  const isDark = themeMode === 'dark' || (themeMode === 'system' && systemScheme === 'dark');
-  const colors = isDark ? DARK : LIGHT;
-  return (
-    <ThemeContext.Provider value={{ themeMode, colors, isDark, updateTheme }}>
-      {children}
-    </ThemeContext.Provider>
-  );
+  return <ThemeContext.Provider value={contextValue}>{children}</ThemeContext.Provider>;
 }
 
 export function useTheme() {

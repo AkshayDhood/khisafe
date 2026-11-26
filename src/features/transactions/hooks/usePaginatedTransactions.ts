@@ -5,6 +5,7 @@ import {
   getLoanDirections,
   listTransactions,
 } from '../../../core/database/repositories/transactions';
+import { useFinanceDataStore } from '../../../providers/FinanceDataContext';
 import { parseDateInput } from '../../../shared/utils/dates';
 import type {
   Account,
@@ -12,15 +13,14 @@ import type {
   LedgerTransaction,
   LoanDirection,
 } from '../../../shared/types/domain';
+import {
+  deriveTransactionsFromRecentCache,
+  parsePaiseBoundary,
+  RECENT_TRANSACTIONS_CACHE_LIMIT,
+} from '../utils/transactionCache';
 import type { TransactionFilterState } from './useFilteredTransactions';
 
 const PAGE_SIZE = 30;
-
-function parseBoundary(value: string): number | null {
-  if (!value.trim()) return null;
-  const parsed = Number(value.trim().replace(/,/g, ''));
-  return Number.isFinite(parsed) && parsed >= 0 ? Math.round(parsed * 100) : null;
-}
 
 export function usePaginatedTransactions(
   enabled: boolean,
@@ -29,16 +29,48 @@ export function usePaginatedTransactions(
   currentDate: string,
   state: TransactionFilterState,
 ) {
-  const [transactions, setTransactions] = useState<LedgerTransaction[]>([]);
-  const [loanDirectionMap, setLoanDirectionMap] = useState<ReadonlyMap<string, LoanDirection>>(
-    () => new Map(),
+  const store = useFinanceDataStore();
+  const [initialSeed] = useState(() =>
+    enabled
+      ? deriveTransactionsFromRecentCache(store?.recentCache ?? null, accounts, currentDate, state)
+      : ({ status: 'miss' } as const),
   );
-  const [loading, setLoading] = useState(false);
-  const [hasMore, setHasMore] = useState(true);
+
+  const [transactions, setTransactions] = useState<LedgerTransaction[]>(() =>
+    initialSeed.status === 'exact' || initialSeed.status === 'partial'
+      ? initialSeed.transactions
+      : [],
+  );
+  const [loanDirectionMap, setLoanDirectionMap] = useState<ReadonlyMap<string, LoanDirection>>(
+    () =>
+      initialSeed.status === 'exact' || initialSeed.status === 'partial'
+        ? initialSeed.loanDirectionMap
+        : (store?.recentCache?.loanDirectionMap ?? new Map()),
+  );
+  const [loading, setLoading] = useState(() => {
+    if (!enabled) return false;
+    if (initialSeed.status === 'exact') return false;
+    if (initialSeed.status === 'partial' && initialSeed.transactions.length > 0) return false;
+    return true;
+  });
+  const [hasMore, setHasMore] = useState(() =>
+    initialSeed.status === 'exact' || initialSeed.status === 'partial'
+      ? initialSeed.hasMore
+      : initialSeed.status === 'invalid'
+        ? false
+        : true,
+  );
+
   const versionRef = useRef(0);
   const loadingMoreRef = useRef(false);
-  const staleRef = useRef(true);
-  const loadedRef = useRef(false);
+  const hasExactFreshCacheOnMount =
+    enabled && initialSeed.status === 'exact' && Boolean(store && !store.recentStale);
+  const staleRef = useRef(!hasExactFreshCacheOnMount);
+  const loadedRef = useRef(
+    initialSeed.status === 'exact' ||
+      (initialSeed.status === 'partial' && initialSeed.transactions.length > 0),
+  );
+  const lastFilterKeyRef = useRef<string | null>(null);
 
   const creditCardAccountIds = useMemo(
     () =>
@@ -47,6 +79,7 @@ export function usePaginatedTransactions(
         .map((account) => account.id),
     [accounts],
   );
+  const creditCardAccountIdsKey = creditCardAccountIds.join(',');
 
   const parsedFilters = useMemo(() => {
     let start: string;
@@ -65,17 +98,56 @@ export function usePaginatedTransactions(
       startDate: start,
       endDate: end,
       search: state.search.trim() || undefined,
-      minPaise: parseBoundary(state.minimumAmount) ?? undefined,
-      maxPaise: parseBoundary(state.maximumAmount) ?? undefined,
+      minPaise: parsePaiseBoundary(state.minimumAmount) ?? undefined,
+      maxPaise: parsePaiseBoundary(state.maximumAmount) ?? undefined,
       creditCardAccountIds,
     };
-  }, [creditCardAccountIds, currentDate, state]);
+    // Stabilize on primitive filter fields so inline filter state literals never re-trigger fetches.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    creditCardAccountIdsKey,
+    currentDate,
+    state.start,
+    state.end,
+    state.kind,
+    state.categoryId,
+    state.search,
+    state.minimumAmount,
+    state.maximumAmount,
+  ]);
+
+  const filterSignature = useMemo(
+    () =>
+      parsedFilters
+        ? JSON.stringify({
+            kind: parsedFilters.kind,
+            categoryId: parsedFilters.categoryId ?? null,
+            startDate: parsedFilters.startDate,
+            endDate: parsedFilters.endDate,
+            search: parsedFilters.search ?? null,
+            minPaise: parsedFilters.minPaise ?? null,
+            maxPaise: parsedFilters.maxPaise ?? null,
+            creditCardAccountIdsKey,
+          })
+        : 'invalid',
+    [parsedFilters, creditCardAccountIdsKey],
+  );
+
+  const isUnfilteredTailQuery =
+    Boolean(parsedFilters) &&
+    parsedFilters?.kind === 'all' &&
+    parsedFilters.categoryId === undefined &&
+    parsedFilters.search === undefined &&
+    parsedFilters.minPaise === undefined &&
+    parsedFilters.maxPaise === undefined &&
+    parsedFilters.endDate === currentDate;
 
   const fetchFirstPage = useCallback(async () => {
     if (!enabled) return;
     if (!parsedFilters) {
       setTransactions([]);
       setHasMore(false);
+      setLoading(false);
       return;
     }
 
@@ -101,6 +173,15 @@ export function usePaginatedTransactions(
       setTransactions(rows);
       setLoanDirectionMap(directions);
       setHasMore(rows.length === PAGE_SIZE);
+
+      if (store && isUnfilteredTailQuery && rows.length >= RECENT_TRANSACTIONS_CACHE_LIMIT) {
+        store.setRecentCache({
+          items: rows.slice(0, RECENT_TRANSACTIONS_CACHE_LIMIT),
+          hasMoreInDb: rows.length > RECENT_TRANSACTIONS_CACHE_LIMIT,
+          loanDirectionMap: directions,
+          currentDate,
+        });
+      }
     } catch {
       if (currentVersion === versionRef.current && enabled) {
         setTransactions([]);
@@ -111,7 +192,7 @@ export function usePaginatedTransactions(
         setLoading(false);
       }
     }
-  }, [enabled, parsedFilters]);
+  }, [currentDate, enabled, isUnfilteredTailQuery, parsedFilters, store]);
 
   const loadMore = useCallback(async () => {
     if (!enabled || !hasMore || loading || loadingMoreRef.current || !parsedFilters) return;
@@ -136,13 +217,40 @@ export function usePaginatedTransactions(
 
   useEffect(() => {
     let cancelled = false;
+    const filterChanged =
+      lastFilterKeyRef.current !== null && lastFilterKeyRef.current !== filterSignature;
+    if (enabled) {
+      lastFilterKeyRef.current = filterSignature;
+    }
 
-    if (enabled && (staleRef.current || !loadedRef.current)) {
-      queueMicrotask(() => {
-        if (!cancelled && enabled) {
-          void fetchFirstPage();
+    if (enabled && filterChanged) {
+      const cachedForFilter = deriveTransactionsFromRecentCache(
+        store?.recentCache ?? null,
+        accounts,
+        currentDate,
+        state,
+      );
+      if (cachedForFilter.status === 'exact' && store && !store.recentStale) {
+        staleRef.current = false;
+        loadedRef.current = true;
+        setTransactions(cachedForFilter.transactions);
+        setLoanDirectionMap(cachedForFilter.loanDirectionMap);
+        setHasMore(cachedForFilter.hasMore);
+        setLoading(false);
+      } else {
+        staleRef.current = true;
+        if (cachedForFilter.status === 'exact' || cachedForFilter.status === 'partial') {
+          if (cachedForFilter.transactions.length > 0) {
+            setTransactions(cachedForFilter.transactions);
+            setLoanDirectionMap(cachedForFilter.loanDirectionMap);
+          }
         }
-      });
+      }
+    }
+
+    const isStoreStale = store ? store.recentStale : false;
+    if (enabled && (staleRef.current || isStoreStale || !loadedRef.current)) {
+      void fetchFirstPage();
     }
 
     const unsubscribe = onDataChanged(() => {
@@ -158,7 +266,9 @@ export function usePaginatedTransactions(
       ++activeVersionRef.current;
       unsubscribe();
     };
-  }, [enabled, fetchFirstPage]);
+    // Filter primitives are already reflected in filterSignature and fetchFirstPage.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enabled, fetchFirstPage, filterSignature, store]);
 
   const clearData = useCallback(() => {
     ++versionRef.current;

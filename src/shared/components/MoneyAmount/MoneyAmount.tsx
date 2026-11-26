@@ -1,11 +1,11 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { Pressable, Text, View, type StyleProp, type TextStyle } from 'react-native';
 import { makeStyles } from '../../theme/makeStyles';
 import { useTheme } from '../../theme/ThemeProvider';
 import { formatPaise, formatPaiseCompact } from '../../utils/format';
 
-export default function MoneyAmount({
+function MoneyAmount({
   amountPaise,
   hideAmounts,
   compact = false,
@@ -56,3 +56,5 @@ export default function MoneyAmount({
     </View>
   );
 }
+
+export default memo(MoneyAmount);

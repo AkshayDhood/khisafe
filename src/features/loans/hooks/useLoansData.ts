@@ -1,25 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { getDatabase } from '../../../core/database/connection/expoClient';
+import { loadLoansDataFromDb, type LoansData } from '../../../core/data/financeLoaders';
 import { onDataChanged } from '../../../core/database/initialization/notify';
-import { listLoans, listRepayments } from '../../../core/database/repositories/loans';
-import { listTransactions } from '../../../core/database/repositories/transactions';
-import { loanTotals } from '../../home/services/accounting';
-import type { LedgerTransaction, Loan, LoanRepayment } from '../../../shared/types/domain';
+import { useFinanceDataStore } from '../../../providers/FinanceDataContext';
 
-export type LoansData = {
-  loans: Loan[];
-  repayments: LoanRepayment[];
-  loanTransactions: LedgerTransaction[];
-  lentAndBorrowed: { lentPaise: number; borrowedPaise: number };
-  loanDirectionMap: ReadonlyMap<string, 'lent' | 'borrowed' | 'settled'>;
-};
+export type { LoansData };
 
 export function useLoansData(enabled: boolean) {
-  const [data, setData] = useState<LoansData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const store = useFinanceDataStore();
+  const [data, setData] = useState<LoansData | null>(() => store?.loansData ?? null);
+  const [loading, setLoading] = useState(() => (store ? store.loansData === null : true));
   const versionRef = useRef(0);
-  const staleRef = useRef(true);
-  const dataRef = useRef<LoansData | null>(null);
+  const staleRef = useRef(store?.loansData === null || Boolean(store?.loansStale));
+  const dataRef = useRef<LoansData | null>(store?.loansData ?? null);
+
+  useEffect(() => {
+    if (!store) return;
+    return store.subscribe('loans', () => {
+      dataRef.current = store.loansData;
+      staleRef.current = store.loansStale;
+      setData(store.loansData);
+      if (store.loansData !== null) {
+        setLoading(false);
+      }
+    });
+  }, [store]);
 
   const fetchLoans = useCallback(async () => {
     if (!enabled) return;
@@ -28,50 +32,27 @@ export function useLoansData(enabled: boolean) {
       setLoading(true);
     }
     try {
-      const db = await getDatabase();
-      const [loans, repayments, allLoanTxs] = await Promise.all([
-        listLoans(db),
-        listRepayments(db),
-        listTransactions(db, {
-          types: ['loan_given', 'loan_received'],
-        }),
-      ]);
+      const nextData = await loadLoansDataFromDb();
 
       if (currentVersion !== versionRef.current || !enabled) return;
-
-      const loanTransactions = allLoanTxs.filter((tx) => tx.loanId);
-      const lentAndBorrowed = loanTotals(loans, repayments);
-      const loanDirectionMap = new Map(loans.map((loan) => [loan.id, loan.direction]));
-
-      if (currentVersion !== versionRef.current || !enabled) return;
-
-      const nextData: LoansData = {
-        loans,
-        repayments,
-        loanTransactions,
-        lentAndBorrowed,
-        loanDirectionMap,
-      };
 
       staleRef.current = false;
       dataRef.current = nextData;
       setData(nextData);
+      store?.setLoansResult(nextData);
     } finally {
       if (currentVersion === versionRef.current && enabled) {
         setLoading(false);
       }
     }
-  }, [enabled]);
+  }, [enabled, store]);
 
   useEffect(() => {
     let cancelled = false;
 
-    if (enabled && (staleRef.current || dataRef.current === null)) {
-      queueMicrotask(() => {
-        if (!cancelled && enabled) {
-          void fetchLoans();
-        }
-      });
+    const isStale = store ? store.loansStale : staleRef.current;
+    if (enabled && (isStale || dataRef.current === null)) {
+      void fetchLoans();
     }
 
     const unsubscribe = onDataChanged(() => {
@@ -87,7 +68,7 @@ export function useLoansData(enabled: boolean) {
       ++activeVersionRef.current;
       unsubscribe();
     };
-  }, [enabled, fetchLoans]);
+  }, [enabled, fetchLoans, store]);
 
   const clearData = useCallback(() => {
     ++versionRef.current;

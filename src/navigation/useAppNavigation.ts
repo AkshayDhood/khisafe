@@ -44,7 +44,7 @@ export function useAppNavigation() {
       }
       return router.canGoBack() ? router.back() : router.replace('/');
     },
-    selectTab: (tab: AppTab) => router.replace(TAB_ROUTES[tab]),
+    selectTab: (tab: AppTab) => router.navigate(TAB_ROUTES[tab]),
     openTransactions: () => router.push('/transactions'),
     openVault: () => router.push('/vault'),
     openFinance: () => (router.canGoBack() ? router.back() : router.replace('/')),
@@ -60,7 +60,7 @@ export function useAppNavigation() {
       router.push({ pathname: '/loans-details', params: { path } }),
     openInvestmentActivity: () => router.push('/investment-activity'),
     openInvestment: (activity: InvestmentActivity) =>
-      router.replace({
+      router.navigate({
         pathname: '/investments',
         params: { open: `${activity.module}:${activity.investmentId}` },
       }),

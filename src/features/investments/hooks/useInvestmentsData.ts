@@ -1,134 +1,65 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { getDatabase } from '../../../core/database/connection/expoClient';
+import { loadInvestmentsDataFromDb, type InvestmentsData } from '../../../core/data/financeLoaders';
 import { onDataChanged } from '../../../core/database/initialization/notify';
-import {
-  generateDueMutualFundPending,
-  generateDueRecurringDepositPending,
-  listFixedDeposits,
-  listInvestmentActivities,
-  listInvestmentModules,
-  listMutualFundPendingEntries,
-  listMutualFunds,
-  listMutualFundSchedules,
-  listMutualFundTransactions,
-  listMutualFundValuations,
-  listRecurringDepositPending,
-  listRecurringDeposits,
-  listRecurringDepositTransactions,
-} from '../../../core/database/repositories';
-import { toLocalDateString } from '../../../shared/utils/dates';
-import type {
-  FixedDeposit,
-  InvestmentActivity,
-  InvestmentModuleType,
-  MutualFund,
-  MutualFundPendingEntry,
-  MutualFundRecurringSchedule,
-  MutualFundTransaction,
-  MutualFundValuation,
-  RecurringDeposit,
-  RecurringDepositPending,
-  RecurringDepositTransaction,
-} from '../../../shared/types/domain';
+import { useFinanceDataStore } from '../../../providers/FinanceDataContext';
 
-export type InvestmentsData = {
-  fixedDeposits: FixedDeposit[];
-  recurringDeposits: RecurringDeposit[];
-  rdTransactions: RecurringDepositTransaction[];
-  rdPending: RecurringDepositPending[];
-  mutualFunds: MutualFund[];
-  mfTransactions: MutualFundTransaction[];
-  mfSchedules: MutualFundRecurringSchedule[];
-  mfPending: MutualFundPendingEntry[];
-  mfValuations: MutualFundValuation[];
-  investmentModules: InvestmentModuleType[];
-  investmentActivities: InvestmentActivity[];
-};
+export type { InvestmentsData };
 
 export function useInvestmentsData(enabled: boolean) {
-  const [data, setData] = useState<InvestmentsData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const store = useFinanceDataStore();
+  const [data, setData] = useState<InvestmentsData | null>(() => store?.investmentsData ?? null);
+  const [loading, setLoading] = useState(() => (store ? store.investmentsData === null : true));
   const [error, setError] = useState<string | null>(null);
   const versionRef = useRef(0);
-  const staleRef = useRef(true);
-  const dataRef = useRef<InvestmentsData | null>(null);
+  const staleRef = useRef(store?.investmentsData === null || Boolean(store?.investmentsStale));
+  const dataRef = useRef<InvestmentsData | null>(store?.investmentsData ?? null);
   const enabledRef = useRef(enabled);
 
   useEffect(() => {
     enabledRef.current = enabled;
   }, [enabled]);
 
-  const fetchInvestments = useCallback(async (force = false) => {
-    if (!enabledRef.current && !force) return;
-    const currentVersion = ++versionRef.current;
-    if (dataRef.current === null) {
-      setLoading(true);
-    }
-    setError(null);
-    try {
-      const db = await getDatabase();
-      const today = toLocalDateString();
-
-      await generateDueRecurringDepositPending(db, today);
-      await generateDueMutualFundPending(db, today);
-
-      if (currentVersion !== versionRef.current) return;
-
-      const [
-        fixedDeposits,
-        recurringDeposits,
-        rdTransactions,
-        rdPending,
-        mutualFunds,
-        mfTransactions,
-        mfSchedules,
-        mfPending,
-        mfValuations,
-        investmentModules,
-        investmentActivities,
-      ] = await Promise.all([
-        listFixedDeposits(db),
-        listRecurringDeposits(db),
-        listRecurringDepositTransactions(db),
-        listRecurringDepositPending(db),
-        listMutualFunds(db),
-        listMutualFundTransactions(db),
-        listMutualFundSchedules(db),
-        listMutualFundPendingEntries(db),
-        listMutualFundValuations(db),
-        listInvestmentModules(db),
-        listInvestmentActivities(db),
-      ]);
-
-      if (currentVersion !== versionRef.current) return;
-
-      const nextData: InvestmentsData = {
-        fixedDeposits,
-        recurringDeposits,
-        rdTransactions,
-        rdPending,
-        mutualFunds,
-        mfTransactions,
-        mfSchedules,
-        mfPending,
-        mfValuations,
-        investmentModules,
-        investmentActivities,
-      };
-
-      staleRef.current = false;
-      dataRef.current = nextData;
-      setData(nextData);
-    } catch (cause) {
-      if (currentVersion === versionRef.current) {
-        setError(cause instanceof Error ? cause.message : 'Could not load investments data');
-      }
-    } finally {
-      if (currentVersion === versionRef.current) {
+  useEffect(() => {
+    if (!store) return;
+    return store.subscribe('investments', () => {
+      dataRef.current = store.investmentsData;
+      staleRef.current = store.investmentsStale;
+      setData(store.investmentsData);
+      if (store.investmentsData !== null) {
         setLoading(false);
       }
-    }
-  }, []);
+    });
+  }, [store]);
+
+  const fetchInvestments = useCallback(
+    async (force = false) => {
+      if (!enabledRef.current && !force) return;
+      const currentVersion = ++versionRef.current;
+      if (dataRef.current === null) {
+        setLoading(true);
+      }
+      setError(null);
+      try {
+        const nextData = await loadInvestmentsDataFromDb();
+
+        if (currentVersion !== versionRef.current) return;
+
+        staleRef.current = false;
+        dataRef.current = nextData;
+        setData(nextData);
+        store?.setInvestmentsResult(nextData);
+      } catch (cause) {
+        if (currentVersion === versionRef.current) {
+          setError(cause instanceof Error ? cause.message : 'Could not load investments data');
+        }
+      } finally {
+        if (currentVersion === versionRef.current) {
+          setLoading(false);
+        }
+      }
+    },
+    [store],
+  );
 
   const fetchInvestmentsRef = useRef(fetchInvestments);
 
@@ -137,10 +68,11 @@ export function useInvestmentsData(enabled: boolean) {
   }, [fetchInvestments]);
 
   useEffect(() => {
-    if (enabled && (staleRef.current || dataRef.current === null)) {
+    const isStale = store ? store.investmentsStale : staleRef.current;
+    if (enabled && (isStale || dataRef.current === null)) {
       void fetchInvestments();
     }
-  }, [enabled, fetchInvestments]);
+  }, [enabled, fetchInvestments, store]);
 
   useEffect(() => {
     const unsubscribe = onDataChanged(async () => {

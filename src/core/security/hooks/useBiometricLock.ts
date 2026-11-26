@@ -1,4 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  createContext,
+  createElement,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 import { authenticateUnlock, isDevelopmentEnv, isDeviceAuthenticationRequired } from '../biometric';
 import { lockVault, unlockVault } from '../../vault/services/vaultKeyService';
@@ -146,4 +156,28 @@ export function useBiometricLock(onError: (message: string) => void) {
     setLocked,
     unlock,
   };
+}
+
+export type BiometricLockState = ReturnType<typeof useBiometricLock>;
+
+const BiometricLockContext = createContext<BiometricLockState | null>(null);
+
+export function BiometricProvider({
+  onError,
+  children,
+}: {
+  onError: (message: string) => void;
+  children: ReactNode;
+}) {
+  const { locked, setLocked, unlock } = useBiometricLock(onError);
+  const value = useMemo(() => ({ locked, setLocked, unlock }), [locked, setLocked, unlock]);
+  return createElement(BiometricLockContext.Provider, { value }, children);
+}
+
+export function useSharedBiometricLock(): BiometricLockState {
+  const context = useContext(BiometricLockContext);
+  if (context) {
+    return context;
+  }
+  throw new Error('BiometricProvider is missing.');
 }

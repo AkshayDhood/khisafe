@@ -3,27 +3,34 @@ import { Pressable, View } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { makeStyles } from '../../theme/makeStyles';
 import { useAppNavigation } from '../../../navigation/useAppNavigation';
+import type { AppTab } from '../../types/appTypes';
 import TabButton from '../TabButton/TabButton';
 
 function BottomNavigation({
   navigation,
+  tab: tabProp,
+  onSelectTab,
   styles,
   onAdd,
   disabled = false,
 }: {
-  navigation: ReturnType<typeof useAppNavigation>;
+  navigation?: ReturnType<typeof useAppNavigation>;
+  tab?: AppTab;
+  onSelectTab?: (tab: AppTab) => void;
   styles: ReturnType<typeof makeStyles>;
   onAdd: () => void;
   disabled?: boolean;
 }) {
-  const { tab } = navigation;
+  const tab = tabProp ?? navigation?.tab ?? 'home';
+  const selectTab = onSelectTab ?? navigation?.selectTab ?? (() => undefined);
+
   return (
     <View style={styles.bottomBar}>
       <TabButton
         label="Home"
         icon="home-variant-outline"
         selected={tab === 'home'}
-        onPress={() => navigation.selectTab('home')}
+        onPress={() => selectTab('home')}
         styles={styles}
         disabled={disabled}
       />
@@ -31,7 +38,7 @@ function BottomNavigation({
         label="Reports"
         icon="chart-donut"
         selected={tab === 'reports'}
-        onPress={() => navigation.selectTab('reports')}
+        onPress={() => selectTab('reports')}
         styles={styles}
         disabled={disabled}
       />
@@ -49,7 +56,7 @@ function BottomNavigation({
         label="Loans"
         icon="swap-horizontal"
         selected={tab === 'loans'}
-        onPress={() => navigation.selectTab('loans')}
+        onPress={() => selectTab('loans')}
         styles={styles}
         disabled={disabled}
       />
@@ -57,7 +64,7 @@ function BottomNavigation({
         label="Investments"
         icon="chart-line"
         selected={tab === 'investments'}
-        onPress={() => navigation.selectTab('investments')}
+        onPress={() => selectTab('investments')}
         styles={styles}
         disabled={disabled}
       />

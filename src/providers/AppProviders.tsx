@@ -1,11 +1,61 @@
-import { createContext, useContext, type ReactNode } from 'react';
+import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import { useKhisafeSnapshot } from '../features/home/hooks/useKhisafeSnapshot';
+
+export { BiometricProvider, useSharedBiometricLock } from '../core/security/hooks/useBiometricLock';
+export {
+  FinanceDataProvider,
+  useFinanceDataStore,
+  useTabBarCoordination,
+} from './FinanceDataContext';
 
 const SnapshotContext = createContext<ReturnType<typeof useKhisafeSnapshot> | null>(null);
 
 export function KhisafeSnapshotProvider({ children }: { children: ReactNode }) {
-  const snapshotState = useKhisafeSnapshot();
-  return <SnapshotContext.Provider value={snapshotState}>{children}</SnapshotContext.Provider>;
+  const {
+    snapshot,
+    busy,
+    showSlowLoading,
+    error,
+    setError,
+    smsPermissionGranted,
+    setSmsPermissionGranted,
+    snapshotComplete,
+    investmentError,
+    refresh,
+    clearSensitiveData,
+    setLocked,
+  } = useKhisafeSnapshot();
+  const value = useMemo(
+    () => ({
+      snapshot,
+      busy,
+      showSlowLoading,
+      error,
+      setError,
+      smsPermissionGranted,
+      setSmsPermissionGranted,
+      snapshotComplete,
+      investmentError,
+      refresh,
+      clearSensitiveData,
+      setLocked,
+    }),
+    [
+      snapshot,
+      busy,
+      showSlowLoading,
+      error,
+      setError,
+      smsPermissionGranted,
+      setSmsPermissionGranted,
+      snapshotComplete,
+      investmentError,
+      refresh,
+      clearSensitiveData,
+      setLocked,
+    ],
+  );
+  return <SnapshotContext.Provider value={value}>{children}</SnapshotContext.Provider>;
 }
 
 export function useSharedKhisafeSnapshot() {

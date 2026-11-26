@@ -1,9 +1,10 @@
+import { memo } from 'react';
 import { Text, View } from 'react-native';
 import { makeStyles } from '../../theme/makeStyles';
 import { useTheme } from '../../theme/ThemeProvider';
 import MoneyAmount from '../MoneyAmount/MoneyAmount';
 
-export default function SummaryItem({
+function SummaryItem({
   label,
   amountPaise,
   hideAmounts,
@@ -28,3 +29,5 @@ export default function SummaryItem({
     </View>
   );
 }
+
+export default memo(SummaryItem);
