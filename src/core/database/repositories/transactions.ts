@@ -520,7 +520,7 @@ export async function insertTransaction(
   const account = accounts.find((item) => item.id === input.accountId);
   const paymentMethod =
     input.paymentMethod ??
-    (input.type === 'expense' && account?.type === 'credit_card'
+    ((input.type === 'expense' || input.type === 'refund') && account?.type === 'credit_card'
       ? 'credit_card'
       : account?.type === 'cash'
         ? 'cash'
@@ -635,7 +635,8 @@ export async function updateTransaction(
       const paymentMethod =
         input.paymentMethod ??
         existing.paymentMethod ??
-        (existing.type === 'expense' && account?.type === 'credit_card'
+        ((existing.type === 'expense' || existing.type === 'refund') &&
+        account?.type === 'credit_card'
           ? 'credit_card'
           : account?.type === 'cash'
             ? 'cash'

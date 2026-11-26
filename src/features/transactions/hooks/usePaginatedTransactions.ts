@@ -82,19 +82,22 @@ export function usePaginatedTransactions(
   const creditCardAccountIdsKey = creditCardAccountIds.join(',');
 
   const parsedFilters = useMemo(() => {
-    let start: string;
-    let end: string;
+    let start: string | undefined;
+    let end: string | undefined;
     try {
-      start = parseDateInput(state.start);
-      end = parseDateInput(state.end);
+      start = state.start.trim() ? parseDateInput(state.start) : undefined;
+      end = state.end.trim() ? parseDateInput(state.end) : undefined;
     } catch {
       return null;
     }
-    if (start > currentDate || end > currentDate || start > end) return null;
+    if ((start && start > currentDate) || (end && end > currentDate) || (start && end && start > end)) {
+      return null;
+    }
 
     return {
       kind: state.kind,
       categoryId: state.categoryId === 'all' ? undefined : state.categoryId,
+      accountId: state.accountId || undefined,
       startDate: start,
       endDate: end,
       search: state.search.trim() || undefined,
@@ -111,6 +114,7 @@ export function usePaginatedTransactions(
     state.end,
     state.kind,
     state.categoryId,
+    state.accountId,
     state.search,
     state.minimumAmount,
     state.maximumAmount,
@@ -122,8 +126,9 @@ export function usePaginatedTransactions(
         ? JSON.stringify({
             kind: parsedFilters.kind,
             categoryId: parsedFilters.categoryId ?? null,
-            startDate: parsedFilters.startDate,
-            endDate: parsedFilters.endDate,
+            accountId: parsedFilters.accountId ?? null,
+            startDate: parsedFilters.startDate ?? null,
+            endDate: parsedFilters.endDate ?? null,
             search: parsedFilters.search ?? null,
             minPaise: parsedFilters.minPaise ?? null,
             maxPaise: parsedFilters.maxPaise ?? null,
@@ -137,6 +142,7 @@ export function usePaginatedTransactions(
     Boolean(parsedFilters) &&
     parsedFilters?.kind === 'all' &&
     parsedFilters.categoryId === undefined &&
+    parsedFilters.accountId === undefined &&
     parsedFilters.search === undefined &&
     parsedFilters.minPaise === undefined &&
     parsedFilters.maxPaise === undefined &&

@@ -243,6 +243,10 @@ import {
 import BottomNavigation from '../shared/components/BottomNavigation/BottomNavigation';
 import BankOnboardingScreen from '../features/onboarding/screens/BankOnboardingScreen';
 import { shouldShowBankOnboarding } from '../features/onboarding/services/bankOnboardingService';
+import {
+  formatAccountSubtitle,
+  formatAccountTransactionDirection,
+} from '../features/home/services/accountOverview';
 import { useFinanceDataStore } from '../providers/FinanceDataContext';
 
 let didCleanStaleExportFiles = false;
@@ -327,6 +331,7 @@ export default function KhisafeMainContent({
   const processingSmsIdsRef = useRef(new Set<string>());
   const {
     showTransactions,
+    showAccountDetails,
     showLoansDetails,
     showSmsReview,
     showRecurringReminders,
@@ -899,21 +904,39 @@ export default function KhisafeMainContent({
     return monthRange;
   })();
 
+  const selectedAccountId =
+    showAccountDetails && typeof navigation.params.id === 'string'
+      ? navigation.params.id
+      : showAccountDetails && Array.isArray(navigation.params.id)
+        ? navigation.params.id[0]
+        : undefined;
+
   const homeData = useHomeData(!locked && isFocused && pathname === '/');
   const paginatedTransactions = usePaginatedTransactions(
-    !locked && isFocused && showTransactions,
+    !locked && isFocused && (showTransactions || (showAccountDetails && Boolean(selectedAccountId))),
     snapshot?.categories ?? [],
     snapshot?.accounts ?? [],
     currentDate,
-    {
-      search,
-      kind: transactionTypeFilter,
-      categoryId: transactionCategoryFilter,
-      start: transactionStart,
-      end: transactionEnd,
-      minimumAmount,
-      maximumAmount,
-    },
+    showAccountDetails
+      ? {
+          search: '',
+          kind: 'all',
+          categoryId: 'all',
+          accountId: selectedAccountId,
+          start: '',
+          end: '',
+          minimumAmount: '',
+          maximumAmount: '',
+        }
+      : {
+          search,
+          kind: transactionTypeFilter,
+          categoryId: transactionCategoryFilter,
+          start: transactionStart,
+          end: transactionEnd,
+          minimumAmount,
+          maximumAmount,
+        },
   );
   const reportsData = useReportsData(
     !locked && isFocused && tab === 'reports',
@@ -2909,6 +2932,7 @@ export default function KhisafeMainContent({
     const detailRoutes = [
       { condition: isWidgetAddRoute, title: 'Add transaction' },
       { condition: showTransactions, title: 'Transactions' },
+      { condition: showAccountDetails, title: 'Account Details' },
       { condition: showLoansDetails, title: 'Loan Details' },
       { condition: showSmsReview, title: 'Bank SMS Review' },
       { condition: showRecurringReminders, title: 'Recurring Reminders' },
@@ -2944,7 +2968,11 @@ export default function KhisafeMainContent({
             accessibilityState={{ busy: true }}
           >
             {isDetailPage ? (
-              isWidgetAddRoute || showTransactions || showLoansDetails || showRecurringReminders ? (
+              isWidgetAddRoute ||
+              showTransactions ||
+              showAccountDetails ||
+              showLoansDetails ||
+              showRecurringReminders ? (
                 <View style={styles.transactionHeader}>
                   <Pressable
                     style={styles.headerIcon}
@@ -3057,7 +3085,11 @@ export default function KhisafeMainContent({
     );
   }
 
-  const renderTransactionList = (items: LedgerTransaction[], compact = false) => (
+  const renderTransactionList = (
+    items: LedgerTransaction[],
+    compact = false,
+    scopedAccountId?: string,
+  ) => (
     <View>
       {items.length === 0 ? (
         <EmptyState title="No transactions yet" body="Your income and spending will appear here." />
@@ -3066,7 +3098,11 @@ export default function KhisafeMainContent({
           const category = item.categoryId ? categoryMap.get(item.categoryId) : undefined;
           const account = item.accountId ? accountMap.get(item.accountId) : undefined;
           const loanDirection = item.loanId ? loanDirectionMap.get(item.loanId) : undefined;
-          const sign = transactionDisplaySign(item.type, loanDirection);
+          const scopedDirection = scopedAccountId
+            ? formatAccountTransactionDirection(item, scopedAccountId, accountMap)
+            : { label: null };
+          const sign =
+            scopedDirection.signOverride ?? transactionDisplaySign(item.type, loanDirection);
           return (
             <Pressable
               key={item.id}
@@ -3099,7 +3135,10 @@ export default function KhisafeMainContent({
               </View>
               <View style={styles.transactionDescription}>
                 <Text numberOfLines={1} style={styles.rowTitle}>
-                  {category?.name ?? item.merchant ?? labelForType(item.type)}
+                  {scopedDirection.label ??
+                    category?.name ??
+                    item.merchant ??
+                    labelForType(item.type)}
                 </Text>
                 <Text numberOfLines={1} style={styles.smallMuted}>
                   {formatDisplayDate(item.localDate)} · {account?.name ?? labelForType(item.type)}
@@ -3917,6 +3956,101 @@ export default function KhisafeMainContent({
           renderInvestmentActivity()
         ) : showSmsReview ? (
           renderSmsReview()
+        ) : showAccountDetails ? (
+          (() => {
+            const selectedAccount = selectedAccountId ? accountMap.get(selectedAccountId) : undefined;
+            const selectedBalanceRaw =
+              accountBalances.find((item) => item.account.id === selectedAccountId)?.balance ?? 0;
+            const isCreditCard = selectedAccount?.type === 'credit_card';
+            const displayBalance = isCreditCard
+              ? Math.max(0, selectedBalanceRaw)
+              : selectedBalanceRaw;
+            return (
+              <View style={styles.flex}>
+                <View style={styles.transactionHeader}>
+                  <Pressable
+                    style={styles.headerIcon}
+                    onPress={navigation.goBack}
+                    accessibilityLabel="Back"
+                  >
+                    <MaterialCommunityIcons name="arrow-left" size={22} color={colors.text} />
+                  </Pressable>
+                  <Text numberOfLines={1} style={styles.pageTitle}>
+                    {selectedAccount?.name ?? 'Account Details'}
+                  </Text>
+                  <Pressable
+                    style={styles.headerIcon}
+                    onPress={() => startTransactionForm()}
+                    accessibilityLabel="Add transaction"
+                  >
+                    <MaterialCommunityIcons name="plus" size={24} color={colors.accent} />
+                  </Pressable>
+                </View>
+                <FlatList
+                  data={paginatedTransactions.transactions}
+                  keyExtractor={(item) => item.id}
+                  contentContainerStyle={[styles.content, { paddingBottom: 32 }]}
+                  ListHeaderComponent={
+                    selectedAccount ? (
+                      <Card styles={styles}>
+                        <View style={styles.rowBetween}>
+                          <View style={styles.transactionDescription}>
+                            <Text style={styles.rowTitle}>
+                              {selectedAccount.name}
+                              {selectedAccount.isArchived ? ' · Archived' : ''}
+                            </Text>
+                            <Text style={styles.smallMuted}>
+                              {formatAccountSubtitle(selectedAccount)}
+                            </Text>
+                          </View>
+                          <View style={{ alignItems: 'flex-end' }}>
+                            <Text style={styles.smallMuted}>
+                              {isCreditCard ? 'Outstanding due' : 'Current balance'}
+                            </Text>
+                            <MoneyAmount
+                              amountPaise={displayBalance}
+                              hideAmounts={snapshot.hideAmounts}
+                              style={styles.sectionTitle}
+                            />
+                          </View>
+                        </View>
+                      </Card>
+                    ) : (
+                      <EmptyState
+                        title="Account not found"
+                        body="This account is no longer available."
+                      />
+                    )
+                  }
+                  renderItem={({ item }) => (
+                    <Card styles={styles}>
+                      {renderTransactionList([item], false, selectedAccountId)}
+                    </Card>
+                  )}
+                  ListEmptyComponent={
+                    paginatedTransactions.loading ? (
+                      <Card styles={styles}>
+                        <Text style={styles.muted}>Loading account history...</Text>
+                      </Card>
+                    ) : selectedAccount ? (
+                      <Card styles={styles}>
+                        <EmptyState
+                          title="No transactions yet"
+                          body="Transactions involving this account will appear here."
+                        />
+                      </Card>
+                    ) : undefined
+                  }
+                  onEndReached={() => {
+                    if (paginatedTransactions.hasMore && !paginatedTransactions.loading) {
+                      void paginatedTransactions.loadMore();
+                    }
+                  }}
+                  onEndReachedThreshold={0.4}
+                />
+              </View>
+            );
+          })()
         ) : showLoansDetails ? (
           renderLoans()
         ) : showTransactions ? (
@@ -4142,6 +4276,7 @@ export default function KhisafeMainContent({
                   confirmRecurring={confirmRecurring}
                   addBudget={addBudget}
                   onOpenTransactions={navigation.openTransactions}
+                  onOpenAccount={navigation.openAccountDetails}
                   onOpenVault={navigation.openVault}
                   onOpenSettings={() => navigation.openSettings('finance')}
                   onOpenSmsReview={navigation.openSmsReview}
@@ -4234,6 +4369,7 @@ export default function KhisafeMainContent({
       </View>
       {!inTabNavigator &&
         !showTransactions &&
+        !showAccountDetails &&
         !showLoansDetails &&
         !showSmsReview &&
         !showRecurringReminders &&

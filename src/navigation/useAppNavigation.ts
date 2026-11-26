@@ -46,6 +46,8 @@ export function useAppNavigation() {
     },
     selectTab: (tab: AppTab) => router.navigate(TAB_ROUTES[tab]),
     openTransactions: () => router.push('/transactions'),
+    openAccountDetails: (accountId: string) =>
+      router.push({ pathname: '/account-details', params: { id: accountId } }),
     openVault: () => router.push('/vault'),
     openFinance: () => (router.canGoBack() ? router.back() : router.replace('/')),
     openSettings: (module?: 'finance' | 'vault') =>

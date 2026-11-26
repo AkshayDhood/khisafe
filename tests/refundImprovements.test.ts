@@ -592,7 +592,7 @@ describe('Refund feature improvements', () => {
         amountPaise: 49900,
         categoryId: foodCategoryId,
         accountId: cashAccountId,
-        paymentMethod: 'upi',
+        paymentMethod: 'cash',
         localDate: '2026-10-28',
         merchant: 'Swiggy',
       });
@@ -601,7 +601,7 @@ describe('Refund feature improvements', () => {
         amountPaise: 49900,
         categoryId: null,
         accountId: cashAccountId,
-        paymentMethod: 'upi',
+        paymentMethod: 'cash',
         localDate: '2026-11-02',
         linkedTransactionId: expense.id,
       });
@@ -620,7 +620,7 @@ describe('Refund feature improvements', () => {
         amountPaise: 99900,
         categoryId: travelCategoryId,
         accountId: cashAccountId,
-        paymentMethod: 'upi',
+        paymentMethod: 'cash',
         localDate: '2026-11-10',
       });
       const matched = await findMatchingRefundExpense(db, 99900, '2026-11-15');
