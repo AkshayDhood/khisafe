@@ -9,6 +9,55 @@ const {
 
 const BIOMETRIC_DEPENDENCY = "implementation 'androidx.biometric:biometric:1.1.0'";
 
+const DEBUG_ONLY_PERMISSIONS = [
+    "android.permission.INTERNET",
+    "android.permission.SYSTEM_ALERT_WINDOW",
+];
+
+const ALWAYS_REMOVED_PERMISSIONS = [
+    "android.permission.USE_FINGERPRINT",
+    "android.permission.READ_EXTERNAL_STORAGE",
+    "android.permission.WRITE_EXTERNAL_STORAGE",
+];
+
+const REQUIRED_PERMISSIONS = [
+    "android.permission.RECEIVE_SMS",
+    "android.permission.POST_NOTIFICATIONS",
+];
+
+const KNOWN_PACKAGES = [
+    "com.khisafe.app",
+    "com.khisafe.app.dev",
+    "com.khisafe.app.staging",
+];
+
+const SMS_SOURCE_FILES = [
+    ["bridge", "PendingSmsChange.kt"],
+    ["parser", "BankSmsParser.kt"],
+    ["parser", "BankSenderRegistry.kt"],
+    ["receiver", "BankSmsReceiver.kt"],
+    ["processing", "DeferredSmsQueue.kt"],
+    ["processing", "CustomSmsRuleMatcher.kt"],
+    ["module", "KhisafeSmsModule.kt"],
+    ["module", "KhisafeExportModule.kt"],
+    ["module", "KhisafeSmsPackage.kt"],
+];
+
+const SMS_TEST_FILES = [
+    ["parser", "BankSmsParserTest.kt"],
+    ["receiver", "BankSmsDatabasePathTest.kt"],
+    ["receiver", "BankSmsNotificationTest.kt"],
+    ["receiver", "IncomingSmsDecisionTest.kt"],
+    ["processing", "DeferredSmsQueueTest.kt"],
+    ["processing", "CustomSmsRuleMatcherTest.kt"],
+];
+
+const SECURITY_SOURCE_FILES = [
+    "VaultKeyManager.kt",
+    "KhisafeAuthModule.kt",
+    "KhisafeAuthPackage.kt",
+];
+
 function addBiometricDependency(buildGradleContents) {
     if (buildGradleContents.includes("androidx.biometric:biometric")) {
         return buildGradleContents;
@@ -18,11 +67,6 @@ function addBiometricDependency(buildGradleContents) {
         `dependencies {\n    ${BIOMETRIC_DEPENDENCY}`,
     );
 }
-
-const DEBUG_ONLY_PERMISSIONS = [
-    "android.permission.INTERNET",
-    "android.permission.SYSTEM_ALERT_WINDOW",
-];
 
 function updateComponentName(entries, targetName, previousSuffix) {
     const component = entries.find((entry) => {
@@ -65,6 +109,249 @@ function readCurrentSchemaVersion() {
     return version;
 }
 
+function ensurePermissions(manifest, permissions) {
+    for (const permission of permissions) {
+        const exists = manifest["uses-permission"].some(
+            (entry) => entry.$["android:name"] === permission,
+        );
+        if (!exists) {
+            manifest["uses-permission"].push({
+                $: { "android:name": permission },
+            });
+        }
+    }
+}
+
+function setRemovedPermissions(manifest, permissions) {
+    for (const permission of permissions) {
+        const existing = manifest["uses-permission"].find(
+            (entry) => entry.$["android:name"] === permission,
+        );
+
+        if (existing) {
+            existing.$["tools:node"] = "remove";
+        } else {
+            manifest["uses-permission"].push({
+                $: {
+                    "android:name": permission,
+                    "tools:node": "remove",
+                },
+            });
+        }
+    }
+}
+
+function stripRemovedPermissions(manifest, permissions) {
+    const permissionSet = new Set(permissions);
+    manifest["uses-permission"] = manifest["uses-permission"].filter(
+        (entry) =>
+            !(
+                permissionSet.has(entry.$["android:name"]) &&
+                entry.$["tools:node"] === "remove"
+            ),
+    );
+}
+
+function configureManifest(manifest, packageName, isDevelopment) {
+    const application = manifest.application?.[0];
+
+    if (!application) {
+        throw new Error(
+            "Could not find the Android application manifest entry for Khisafe.",
+        );
+    }
+
+    manifest.$["xmlns:tools"] = "http://schemas.android.com/tools";
+    manifest["uses-permission"] ??= [];
+
+    application.$["android:allowBackup"] = "false";
+    application.$["android:usesCleartextTraffic"] = "false";
+
+    if (isDevelopment) {
+        // Keep INTERNET and SYSTEM_ALERT_WINDOW permitted in development so debug/debugOptimized
+        // builds can connect to Metro without main-manifest tools:node="remove" conflicts.
+        stripRemovedPermissions(manifest, DEBUG_ONLY_PERMISSIONS);
+    }
+
+    const removedPermissions = isDevelopment
+        ? ALWAYS_REMOVED_PERMISSIONS
+        : [...DEBUG_ONLY_PERMISSIONS, ...ALWAYS_REMOVED_PERMISSIONS];
+
+    setRemovedPermissions(manifest, removedPermissions);
+    ensurePermissions(manifest, REQUIRED_PERMISSIONS);
+
+    const smsReceiverName = `${packageName}.sms.receiver.BankSmsReceiver`;
+    application.receiver ??= [];
+
+    if (!updateComponentName(application.receiver, smsReceiverName, ".sms.BankSmsReceiver")) {
+        application.receiver.push({
+            $: {
+                "android:name": smsReceiverName,
+                "android:exported": "true",
+                "android:permission": "android.permission.BROADCAST_SMS",
+            },
+            "intent-filter": [
+                {
+                    $: { "android:priority": "500" },
+                    action: [
+                        {
+                            $: {
+                                "android:name": "android.provider.Telephony.SMS_RECEIVED",
+                            },
+                        },
+                    ],
+                },
+            ],
+        });
+    }
+}
+
+function syncDebugManifestPermissions(androidProjectRoot, isDevelopment) {
+    const debugManifestPath = path.join(
+        androidProjectRoot,
+        "app",
+        "src",
+        "debug",
+        "AndroidManifest.xml",
+    );
+
+    fs.mkdirSync(path.dirname(debugManifestPath), { recursive: true });
+
+    let debugManifest = fs.existsSync(debugManifestPath)
+        ? fs.readFileSync(debugManifestPath, "utf8")
+        : `<?xml version="1.0" encoding="utf-8"?>\n<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n</manifest>\n`;
+
+    for (const permission of DEBUG_ONLY_PERMISSIONS) {
+        const escaped = permission.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const permissionTagRegex = new RegExp(
+            `[ \\t]*<uses-permission(?:-sdk-23)?\\b(?=[^>]*\\bandroid:name=["']${escaped}["'])[^>]*/>\\r?\\n?`,
+            "g",
+        );
+        debugManifest = debugManifest.replace(permissionTagRegex, "");
+    }
+
+    if (isDevelopment) {
+        const additions = DEBUG_ONLY_PERMISSIONS.map(
+            (permission) => `    <uses-permission android:name="${permission}" />`,
+        ).join("\n");
+        debugManifest = debugManifest.replace(
+            "</manifest>",
+            `${additions}\n</manifest>`,
+        );
+    }
+
+    fs.writeFileSync(debugManifestPath, debugManifest, "utf8");
+}
+
+function cleanStaleGeneratedSources(androidProjectRoot, mainRoot) {
+    for (const knownPackage of KNOWN_PACKAGES) {
+        const knownPackagePath = knownPackage.split(".").join(path.sep);
+
+        for (const folder of ["sms", "security"]) {
+            fs.rmSync(path.join(mainRoot, "java", knownPackagePath, folder), {
+                recursive: true,
+                force: true,
+            });
+        }
+
+        fs.rmSync(
+            path.join(mainRoot, "java", knownPackagePath, "database", "SqliteBusyRetry.kt"),
+            { force: true },
+        );
+
+        fs.rmSync(
+            path.join(androidProjectRoot, "app", "src", "test", "java", knownPackagePath, "sms"),
+            { recursive: true, force: true },
+        );
+    }
+}
+
+function copyTemplateFile(sourcePath, destinationPath, replacements) {
+    let contents = fs.readFileSync(sourcePath, "utf8");
+    for (const [token, value] of Object.entries(replacements)) {
+        contents = contents.replaceAll(token, value);
+    }
+    fs.mkdirSync(path.dirname(destinationPath), { recursive: true });
+    fs.writeFileSync(destinationPath, contents, "utf8");
+}
+
+function registerNativePackages(mainApplicationPath, packageName) {
+    let contents = fs.readFileSync(mainApplicationPath, "utf8");
+
+    contents = contents.replace(
+        /^import [^\r\n]*\.sms(?:\.module)?\.KhisafeSmsPackage\r?\n/gm,
+        "",
+    );
+    contents = contents.replace(
+        /^import [^\r\n]*\.security\.KhisafeAuthPackage\r?\n/gm,
+        "",
+    );
+
+    const imports = [
+        `import ${packageName}.sms.module.KhisafeSmsPackage`,
+        `import ${packageName}.security.KhisafeAuthPackage`,
+    ];
+
+    for (const importLine of imports) {
+        if (!contents.includes(importLine)) {
+            contents = contents.replace(
+                "import expo.modules.ExpoReactHostFactory\n",
+                `import expo.modules.ExpoReactHostFactory\n${importLine}\n`,
+            );
+        }
+    }
+
+    for (const registration of ["add(KhisafeSmsPackage())", "add(KhisafeAuthPackage())"]) {
+        if (!contents.includes(registration)) {
+            contents = contents.replace(
+                "PackageList(this).packages.apply {\n",
+                `PackageList(this).packages.apply {\n          ${registration}\n`,
+            );
+        }
+    }
+
+    fs.writeFileSync(mainApplicationPath, contents, "utf8");
+}
+
+function updateAppBuildGradle(appBuildGradlePath, appEnv) {
+    let contents = fs.readFileSync(appBuildGradlePath, "utf8");
+    contents = addBiometricDependency(contents);
+
+    if (!contents.includes('testImplementation("junit:junit:4.13.2")')) {
+        contents = contents.replace(
+            'implementation("com.facebook.react:react-android")\n',
+            'implementation("com.facebook.react:react-android")\n    testImplementation("junit:junit:4.13.2")\n',
+        );
+    }
+
+    if (!contents.includes('buildConfigField "String", "APP_ENV"')) {
+        contents = contents.replace(
+            'buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL"',
+            `buildConfigField "String", "APP_ENV", "\\"\${System.getenv('APP_ENV') ?: '${appEnv}'}\\""\n        buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL"`,
+        );
+    }
+
+    fs.writeFileSync(appBuildGradlePath, contents, "utf8");
+}
+
+function updateStringsXml(stringsXmlPath, appEnv) {
+    if (!fs.existsSync(stringsXmlPath)) return;
+
+    let stringsXml = fs.readFileSync(stringsXmlPath, "utf8");
+    if (stringsXml.includes('name="app_env"')) {
+        stringsXml = stringsXml.replace(
+            /<string name="app_env"[^>]*>.*?<\/string>/,
+            `<string name="app_env" translatable="false">${appEnv}</string>`,
+        );
+    } else {
+        stringsXml = stringsXml.replace(
+            "</resources>",
+            `  <string name="app_env" translatable="false">${appEnv}</string>\n</resources>`,
+        );
+    }
+    fs.writeFileSync(stringsXmlPath, stringsXml, "utf8");
+}
+
 function withKhisafeNative(config) {
     const packageName = config.android && config.android.package;
 
@@ -74,14 +361,9 @@ function withKhisafeNative(config) {
         );
     }
 
-    const appEnv = config.extra?.appEnv;
+    const appEnv = config.extra?.appEnv ?? "development";
     const isDevelopment = appEnv === "development";
-
     const currentSchemaVersion = readCurrentSchemaVersion();
-
-    // --------------------------------------------------
-    // Android App Build Gradle Dependencies (AndroidX Biometric)
-    // --------------------------------------------------
 
     config = withAppBuildGradle(config, (modConfig) => {
         modConfig.modResults.contents = addBiometricDependency(
@@ -90,356 +372,23 @@ function withKhisafeNative(config) {
         return modConfig;
     });
 
-    // --------------------------------------------------
-    // 1. Android Manifest Configuration
-    // --------------------------------------------------
-
     config = withAndroidManifest(config, (modConfig) => {
-        const manifest = modConfig.modResults.manifest;
-        const application = manifest.application?.[0];
-
-        if (!application) {
-            throw new Error(
-                "Could not find the Android application manifest entry for Khisafe.",
-            );
-        }
-
-        manifest.$["xmlns:tools"] =
-            "http://schemas.android.com/tools";
-
-        manifest["uses-permission"] ??= [];
-
-        application.$["android:allowBackup"] = "false";
-        application.$["android:usesCleartextTraffic"] = "false";
-
-        // Block these permissions in the main manifest.
-        // Development permissions are added separately to the debug manifest.
-        const removedPermissions = [
-            "android.permission.INTERNET",
-            "android.permission.SYSTEM_ALERT_WINDOW",
-            "android.permission.USE_FINGERPRINT",
-            "android.permission.READ_EXTERNAL_STORAGE",
-            "android.permission.WRITE_EXTERNAL_STORAGE",
-        ];
-
-        for (const permission of removedPermissions) {
-            const existing = manifest["uses-permission"].find(
-                (entry) => entry.$["android:name"] === permission,
-            );
-
-            if (existing) {
-                existing.$["tools:node"] = "remove";
-            } else {
-                manifest["uses-permission"].push({
-                    $: {
-                        "android:name": permission,
-                        "tools:node": "remove",
-                    },
-                });
-            }
-        }
-
-        // Required Khisafe permissions.
-        for (const permission of [
-            "android.permission.RECEIVE_SMS",
-            "android.permission.POST_NOTIFICATIONS",
-        ]) {
-            if (
-                !manifest["uses-permission"].some(
-                    (entry) => entry.$["android:name"] === permission,
-                )
-            ) {
-                manifest["uses-permission"].push({
-                    $: { "android:name": permission },
-                });
-            }
-        }
-
-        // Bank SMS Receiver.
-        const smsReceiverName =
-            `${packageName}.sms.receiver.BankSmsReceiver`;
-
-        application.receiver ??= [];
-
-        if (
-            !updateComponentName(
-                application.receiver,
-                smsReceiverName,
-                ".sms.BankSmsReceiver",
-            )
-        ) {
-            application.receiver.push({
-                $: {
-                    "android:name": smsReceiverName,
-                    "android:exported": "true",
-                    "android:permission": "android.permission.BROADCAST_SMS",
-                },
-                "intent-filter": [
-                    {
-                        $: { "android:priority": "500" },
-                        action: [
-                            {
-                                $: {
-                                    "android:name":
-                                        "android.provider.Telephony.SMS_RECEIVED",
-                                },
-                            },
-                        ],
-                    },
-                ],
-            });
-        }
-
+        configureManifest(modConfig.modResults.manifest, packageName, isDevelopment);
         return modConfig;
     });
-
-    // --------------------------------------------------
-    // 2. Copy Native Android Files
-    // --------------------------------------------------
 
     return withDangerousMod(config, [
         "android",
         async (modConfig) => {
-            const androidProjectRoot =
-                modConfig.modRequest.platformProjectRoot;
-
+            const androidProjectRoot = modConfig.modRequest.platformProjectRoot;
             const sourceRoot = path.join(__dirname, "native");
-
-            const mainRoot = path.join(
-                androidProjectRoot,
-                "app",
-                "src",
-                "main",
-            );
-
+            const mainRoot = path.join(androidProjectRoot, "app", "src", "main");
             const packagePath = packageName.split(".").join(path.sep);
 
-            // --------------------------------------------------
-            // Debug-only permissions
-            // --------------------------------------------------
+            syncDebugManifestPermissions(androidProjectRoot, isDevelopment);
+            cleanStaleGeneratedSources(androidProjectRoot, mainRoot);
 
-            const debugManifestPath = path.join(
-                androidProjectRoot,
-                "app",
-                "src",
-                "debug",
-                "AndroidManifest.xml",
-            );
-
-            fs.mkdirSync(path.dirname(debugManifestPath), {
-                recursive: true,
-            });
-
-            let debugManifest;
-
-            if (fs.existsSync(debugManifestPath)) {
-                debugManifest = fs.readFileSync(debugManifestPath, "utf8");
-            } else {
-                debugManifest = `<?xml version="1.0" encoding="utf-8"?>
-                    <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-                    </manifest>`;
-            }
-
-            // Remove old debug permissions first.
-            for (const permission of DEBUG_ONLY_PERMISSIONS) {
-                const escapedPermission = permission.replace(
-                    /[.*+?^${}()|[\]\\]/g,
-                    "\\$&",
-                );
-
-                const permissionTagRegex = new RegExp(
-                    `<uses-permission(?:-sdk-23)?\\b(?=[^>]*\\bandroid:name=["']${escapedPermission}["'])[^>]*/>\\s*`,
-                    "g",
-                );
-
-                debugManifest = debugManifest.replace(
-                    permissionTagRegex,
-                    "",
-                );
-            }
-
-            // Add permissions only for development.
-            if (isDevelopment) {
-                for (const permission of DEBUG_ONLY_PERMISSIONS) {
-                    const escapedPermission = permission.replace(
-                        /[.*+?^${}()|[\]\\]/g,
-                        "\\$&",
-                    );
-
-                    const permissionExists = new RegExp(
-                        `<uses-permission(?:-sdk-23)?\\b(?=[^>]*\\bandroid:name=["']${escapedPermission}["'])[^>]*/>`,
-                    ).test(debugManifest);
-
-                    if (!permissionExists) {
-                        debugManifest = debugManifest.replace(
-                            "</manifest>",
-                            `    <uses-permission android:name="${permission}" />\n</manifest>`,
-                        );
-                    }
-                }
-            }
-
-            fs.writeFileSync(debugManifestPath, debugManifest, "utf8");
-
-            // --------------------------------------------------
-            // Native source directories
-            // --------------------------------------------------
-
-            const smsRoot = path.join(
-                mainRoot,
-                "java",
-                packagePath,
-                "sms",
-            );
-
-            const securityRoot = path.join(
-                mainRoot,
-                "java",
-                packagePath,
-                "security",
-            );
-
-            // --------------------------------------------------
-            // Remove stale generated SMS and Security files
-            // --------------------------------------------------
-
-            const KNOWN_PACKAGES = [
-                "com.khisafe.app",
-                "com.khisafe.app.dev",
-                "com.khisafe.app.staging",
-            ];
-
-            for (const knownPackage of KNOWN_PACKAGES) {
-                const knownPackagePath = knownPackage
-                    .split(".")
-                    .join(path.sep);
-
-                // Remove only plugin-managed SMS sources.
-                fs.rmSync(
-                    path.join(
-                        mainRoot,
-                        "java",
-                        knownPackagePath,
-                        "sms",
-                    ),
-                    {
-                        recursive: true,
-                        force: true,
-                    },
-                );
-
-                fs.rmSync(
-                    path.join(
-                        mainRoot,
-                        "java",
-                        knownPackagePath,
-                        "security",
-                    ),
-                    {
-                        recursive: true,
-                        force: true,
-                    },
-                );
-
-                fs.rmSync(
-                    path.join(
-                        mainRoot,
-                        "java",
-                        knownPackagePath,
-                        "database",
-                        "SqliteBusyRetry.kt",
-                    ),
-                    { force: true },
-                );
-
-                // Remove only plugin-managed SMS test sources.
-                fs.rmSync(
-                    path.join(
-                        androidProjectRoot,
-                        "app",
-                        "src",
-                        "test",
-                        "java",
-                        knownPackagePath,
-                        "sms",
-                    ),
-                    {
-                        recursive: true,
-                        force: true,
-                    },
-                );
-            }
-
-            fs.mkdirSync(smsRoot, { recursive: true });
-
-            // --------------------------------------------------
-            // SMS Native Files
-            // --------------------------------------------------
-
-            for (const [folder, filename] of [
-                ["bridge", "PendingSmsChange.kt"],
-                ["parser", "BankSmsParser.kt"],
-                ["parser", "BankSenderRegistry.kt"],
-                ["receiver", "BankSmsReceiver.kt"],
-                ["processing", "DeferredSmsQueue.kt"],
-                ["processing", "CustomSmsRuleMatcher.kt"],
-                ["module", "KhisafeSmsModule.kt"],
-                ["module", "KhisafeExportModule.kt"],
-                ["module", "KhisafeSmsPackage.kt"],
-            ]) {
-                const source = fs.readFileSync(
-                    path.join(sourceRoot, "sms", folder, filename),
-                    "utf8",
-                );
-
-                const destination = path.join(
-                    smsRoot,
-                    folder,
-                    filename,
-                );
-
-                fs.mkdirSync(path.dirname(destination), {
-                    recursive: true,
-                });
-
-                fs.writeFileSync(
-                    destination,
-                    source.replaceAll("__PACKAGE__", packageName),
-                    "utf8",
-                );
-            }
-
-            // SMS database readiness file.
-            const readinessSource = fs
-                .readFileSync(
-                    path.join(
-                        sourceRoot,
-                        "sms",
-                        "receiver",
-                        "SmsDatabaseReadiness.kt",
-                    ),
-                    "utf8",
-                )
-                .replaceAll("__PACKAGE__", packageName)
-                .replaceAll(
-                    "__SCHEMA_VERSION__",
-                    String(currentSchemaVersion),
-                );
-
-            fs.writeFileSync(
-                path.join(
-                    smsRoot,
-                    "receiver",
-                    "SmsDatabaseReadiness.kt",
-                ),
-                readinessSource,
-                "utf8",
-            );
-
-            // --------------------------------------------------
-            // SMS Test Files
-            // --------------------------------------------------
-
+            const smsRoot = path.join(mainRoot, "java", packagePath, "sms");
             const smsTestRoot = path.join(
                 androidProjectRoot,
                 "app",
@@ -449,197 +398,55 @@ function withKhisafeNative(config) {
                 packagePath,
                 "sms",
             );
+            const securityRoot = path.join(mainRoot, "java", packagePath, "security");
 
-            fs.mkdirSync(smsTestRoot, { recursive: true });
+            const baseReplacements = { __PACKAGE__: packageName };
 
-            for (const [folder, filename] of [
-                ["parser", "BankSmsParserTest.kt"],
-                ["receiver", "BankSmsDatabasePathTest.kt"],
-                ["receiver", "BankSmsNotificationTest.kt"],
-                ["receiver", "IncomingSmsDecisionTest.kt"],
-                ["processing", "DeferredSmsQueueTest.kt"],
-                ["processing", "CustomSmsRuleMatcherTest.kt"],
-            ]) {
-                const source = fs.readFileSync(
+            for (const [folder, filename] of SMS_SOURCE_FILES) {
+                copyTemplateFile(
+                    path.join(sourceRoot, "sms", folder, filename),
+                    path.join(smsRoot, folder, filename),
+                    baseReplacements,
+                );
+            }
+
+            copyTemplateFile(
+                path.join(sourceRoot, "sms", "receiver", "SmsDatabaseReadiness.kt"),
+                path.join(smsRoot, "receiver", "SmsDatabaseReadiness.kt"),
+                {
+                    __PACKAGE__: packageName,
+                    __SCHEMA_VERSION__: String(currentSchemaVersion),
+                },
+            );
+
+            for (const [folder, filename] of SMS_TEST_FILES) {
+                copyTemplateFile(
                     path.join(sourceRoot, "sms-tests", folder, filename),
-                    "utf8",
-                );
-
-                const destination = path.join(
-                    smsTestRoot,
-                    folder,
-                    filename,
-                );
-
-                fs.mkdirSync(path.dirname(destination), {
-                    recursive: true,
-                });
-
-                fs.writeFileSync(
-                    destination,
-                    source.replaceAll("__PACKAGE__", packageName),
-                    "utf8",
+                    path.join(smsTestRoot, folder, filename),
+                    baseReplacements,
                 );
             }
 
-            // --------------------------------------------------
-            // Register SMS and Security Packages in MainApplication
-            // --------------------------------------------------
-
-            // --------------------------------------------------
-            // Security Native Files
-            // --------------------------------------------------
-
-            fs.mkdirSync(securityRoot, { recursive: true });
-
-            for (const filename of [
-                "VaultKeyManager.kt",
-                "KhisafeAuthModule.kt",
-                "KhisafeAuthPackage.kt",
-            ]) {
-                const source = fs.readFileSync(
+            for (const filename of SECURITY_SOURCE_FILES) {
+                copyTemplateFile(
                     path.join(sourceRoot, "security", filename),
-                    "utf8",
-                );
-
-                const destination = path.join(
-                    securityRoot,
-                    filename,
-                );
-
-                fs.writeFileSync(
-                    destination,
-                    source.replaceAll("__PACKAGE__", packageName),
-                    "utf8",
+                    path.join(securityRoot, filename),
+                    baseReplacements,
                 );
             }
 
-            const mainApplicationPath = path.join(
-                mainRoot,
-                "java",
-                packagePath,
-                "MainApplication.kt",
+            registerNativePackages(
+                path.join(mainRoot, "java", packagePath, "MainApplication.kt"),
+                packageName,
             );
-
-            let mainApplication = fs.readFileSync(
-                mainApplicationPath,
-                "utf8",
+            updateAppBuildGradle(
+                path.join(androidProjectRoot, "app", "build.gradle"),
+                appEnv,
             );
-
-            mainApplication = mainApplication.replace(
-                /^import [^\r\n]*\.sms(?:\.module)?\.KhisafeSmsPackage\r?\n/gm,
-                "",
+            updateStringsXml(
+                path.join(mainRoot, "res", "values", "strings.xml"),
+                appEnv,
             );
-
-            mainApplication = mainApplication.replace(
-                /^import [^\r\n]*\.security\.KhisafeAuthPackage\r?\n/gm,
-                "",
-            );
-
-            const smsPackageImport =
-                `import ${packageName}.sms.module.KhisafeSmsPackage`;
-            const authPackageImport =
-                `import ${packageName}.security.KhisafeAuthPackage`;
-
-            if (!mainApplication.includes(smsPackageImport)) {
-                mainApplication = mainApplication.replace(
-                    "import expo.modules.ExpoReactHostFactory\n",
-                    `import expo.modules.ExpoReactHostFactory\n${smsPackageImport}\n`,
-                );
-            }
-
-            if (!mainApplication.includes(authPackageImport)) {
-                mainApplication = mainApplication.replace(
-                    "import expo.modules.ExpoReactHostFactory\n",
-                    `import expo.modules.ExpoReactHostFactory\n${authPackageImport}\n`,
-                );
-            }
-
-            if (!mainApplication.includes("add(KhisafeSmsPackage())")) {
-                mainApplication = mainApplication.replace(
-                    "PackageList(this).packages.apply {\n",
-                    "PackageList(this).packages.apply {\n          add(KhisafeSmsPackage())\n",
-                );
-            }
-
-            if (!mainApplication.includes("add(KhisafeAuthPackage())")) {
-                mainApplication = mainApplication.replace(
-                    "PackageList(this).packages.apply {\n",
-                    "PackageList(this).packages.apply {\n          add(KhisafeAuthPackage())\n",
-                );
-            }
-
-            fs.writeFileSync(
-                mainApplicationPath,
-                mainApplication,
-                "utf8",
-            );
-
-            // --------------------------------------------------
-            // Add JUnit Dependency
-            // --------------------------------------------------
-
-            const appBuildGradlePath = path.join(
-                androidProjectRoot,
-                "app",
-                "build.gradle",
-            );
-
-            let appBuildGradle = fs.readFileSync(
-                appBuildGradlePath,
-                "utf8",
-            );
-
-            appBuildGradle = addBiometricDependency(appBuildGradle);
-
-            if (
-                !appBuildGradle.includes(
-                    'testImplementation("junit:junit:4.13.2")',
-                )
-            ) {
-                appBuildGradle = appBuildGradle.replace(
-                    'implementation("com.facebook.react:react-android")\n',
-                    'implementation("com.facebook.react:react-android")\n    testImplementation("junit:junit:4.13.2")\n',
-                );
-            }
-
-            if (!appBuildGradle.includes('buildConfigField "String", "APP_ENV"')) {
-                appBuildGradle = appBuildGradle.replace(
-                    'buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL"',
-                    `buildConfigField "String", "APP_ENV", "\\"\${System.getenv('APP_ENV') ?: '${appEnv}'}\\""\n        buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL"`
-                );
-            }
-
-            fs.writeFileSync(
-                appBuildGradlePath,
-                appBuildGradle,
-                "utf8",
-            );
-
-            const stringsXmlPath = path.join(
-                androidProjectRoot,
-                "app",
-                "src",
-                "main",
-                "res",
-                "values",
-                "strings.xml"
-            );
-            if (fs.existsSync(stringsXmlPath)) {
-                let stringsXml = fs.readFileSync(stringsXmlPath, "utf8");
-                if (stringsXml.includes('name="app_env"')) {
-                    stringsXml = stringsXml.replace(
-                        /<string name="app_env"[^>]*>.*?<\/string>/,
-                        `<string name="app_env" translatable="false">${appEnv}</string>`
-                    );
-                } else {
-                    stringsXml = stringsXml.replace(
-                        "</resources>",
-                        `  <string name="app_env" translatable="false">${appEnv}</string>\n</resources>`
-                    );
-                }
-                fs.writeFileSync(stringsXmlPath, stringsXml, "utf8");
-            }
 
             return modConfig;
         },
