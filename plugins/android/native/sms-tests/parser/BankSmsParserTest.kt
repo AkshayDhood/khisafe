@@ -503,6 +503,24 @@ class BankSmsParserTest {
             )
     assertEquals("credit_card_payment", ccPaymentWithoutCardDigits?.type)
     assertNull(ccPaymentWithoutCardDigits?.maskedAccount)
+
+    val ccPaymentGenericCardLabel =
+            BankSmsParser.parse(
+                    "VM-HDFCBK",
+                    "Rs 5000 debited from A/c XX1234 towards Card XX5678 on 12-10-26",
+                    fixtureTime(),
+            )
+    assertEquals("credit_card_payment", ccPaymentGenericCardLabel?.type)
+    assertEquals("XXXX5678", ccPaymentGenericCardLabel?.maskedAccount)
+
+    val ccPaidWithIssuerPrefix =
+            BankSmsParser.parse(
+                    "VM-HDFCBK",
+                    "Rs 5000 paid towards your HDFC Credit Card ending 5678 on 12-10-26",
+                    fixtureTime(),
+            )
+    assertEquals("credit_card_payment", ccPaidWithIssuerPrefix?.type)
+    assertEquals("XXXX5678", ccPaidWithIssuerPrefix?.maskedAccount)
   }
 
   @Test

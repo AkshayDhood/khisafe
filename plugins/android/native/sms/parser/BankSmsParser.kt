@@ -47,7 +47,7 @@ object BankSmsParser {
           Regex("""\b(?:transfer(?:red)?|sent\s+to|NEFT|IMPS|RTGS)\b""", RegexOption.IGNORE_CASE)
   private val creditCardPaymentPattern =
           Regex(
-                  """\b(?:credit\s+card\s+(?:bill|payment|due)|(?:bill|payment)\s+(?:for|of|to)\s+(?:your\s+)?credit\s+card|payment\s+to\s+(?:your\s+)?(?:credit\s+)?card|card\s+(?:bill|payment(?:\s+due)?))\b""",
+                  """\b(?:credit\s+card\s+(?:bill|payment|due)|(?:bill|payment)\s+(?:for|of|to)\s+(?:your\s+)?credit\s+card|payment\s+to\s+(?:your\s+)?(?:credit\s+)?card|card\s+(?:bill|payment(?:\s+due)?)|(?:paid|debited(?:\s+from\s+(?:your\s+)?(?:a/?c|account|acct|ac)\b[^.]{0,40})?)\s+(?:towards|to)\s+(?:your\s+)?(?:[a-z0-9-]+\s+){0,3}(?:credit\s+card\b(?!\s+(?:purchase|spend|spent|txn|transaction|usage))|card\b(?=\s*(?:no\.?|ending(?:\s+in)?|#)?\s*[xX*•]*\d{2,4}|\s+(?:bill|payment|due)))|(?:paid|debited\s+from\s+(?:your\s+)?(?:a/?c|account|acct|ac)\b[^.]{0,40})\s+for\s+(?:your\s+)?(?:[a-z0-9-]+\s+){0,3}credit\s+card\b(?!\s+(?:purchase|spend|spent|txn|transaction|usage)))\b""",
                   RegexOption.IGNORE_CASE,
           )
   private val merchantPattern =
