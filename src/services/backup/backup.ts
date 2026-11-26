@@ -1966,6 +1966,11 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
           await seedVaultCategoriesIfEmpty(transactionDb);
         }
       }
+
+      const fkViolations = await transactionDb.all<{ table: string }>('PRAGMA foreign_key_check');
+      if (fkViolations.length > 0) {
+        throw new ValidationError('Backup restore failed foreign-key integrity verification');
+      }
     });
   } catch (cause) {
     if (preparedVault.freshKeyMetadata) {
