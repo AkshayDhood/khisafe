@@ -67,6 +67,7 @@ import {
   encryptVaultField,
   decryptVaultField,
 } from '../src/core/vault/crypto/vaultCipher';
+import { softwareResetVault } from './mocks/softwareVaultCipher';
 import ReportsScreen from '../src/features/reports/screens/ReportsScreen';
 import { DARK, LIGHT, makeStyles } from '../src/shared/theme/makeStyles';
 import type { KhisafeSnapshot } from '../src/shared/types/appTypes';
@@ -813,7 +814,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
 
   // 14. Backup and Restore including both databases
   it('14. creates and restores backups containing both Finance and Vault data', async () => {
-    // 1. Setup Finance & Vault data
+    // 1. Setup Finance & Vault data with real encryption
     const account = (await listAccounts(db))[0]!;
     const category = (await listCategories(db, 'income'))[0]!;
     await createTransaction(db, {
@@ -826,52 +827,45 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
       note: 'Salary',
     });
 
-    const vaultCat = await insertVaultCategory(db, 'Confidential Credentials');
-    const vaultItem = await insertVaultItem(db, {
-      type: 'PASSWORD',
-      title: 'Work Email',
-      categoryId: vaultCat.id,
-    });
-    await upsertVaultItemData(db, {
-      itemId: vaultItem.id,
-      fieldKey: 'password',
-      encrypted: {
-        ciphertext: 'encrypted_secret_123',
-        iv: 'iv_2',
-        authTag: 'tag_2',
-        keyVersion: 1,
-        algorithm: 'AES-256-GCM',
-      },
-    });
-    await setVaultSetting(db, 'vault_auto_lock_minutes', '5');
-    await insertVaultKeyMetadata(db, {
-      version: 1,
-      wrappedDek: 'wrapped_dek_abc',
-      wrappingAlgorithm: 'AES-KW',
-      wrappingIv: 'iv_kw',
-      wrappingTag: 'tag_kw',
-      createdAt: '2026-11-24T00:00:00Z',
-      status: 'active',
-    });
+    await ensureVaultKeyInitialized(db);
+    const sourceKeyMeta = await getActiveVaultKeyMetadata(db);
+    expect(sourceKeyMeta).not.toBeNull();
 
-    // 2. Create backup
+    const vaultCat = await insertVaultCategory(db, 'Confidential Credentials');
+    const vaultItem = await saveVaultItemWithFields(
+      db,
+      {
+        type: 'PASSWORD',
+        title: 'Work Email',
+        categoryId: vaultCat.id,
+      },
+      { password: 'super_secret_password_123', username: 'worker@example.com' },
+    );
+    await setVaultSetting(db, 'vault_auto_lock_minutes', '5');
+
+    // 2. Create V2 portable backup
     const backupPayload = await createBackup(db);
 
-    // Verify both Finance and Vault tables are in backup
+    // Verify both Finance and portable Vault data are in backup without device-bound key material
+    expect(backupPayload.version).toBe(2);
     expect(backupPayload.data.accounts).toBeDefined();
     expect(backupPayload.data.transactions).toBeDefined();
     expect(backupPayload.data.vault_categories).toBeDefined();
-    expect(backupPayload.data.vault_items).toBeDefined();
-    expect(backupPayload.data.vault_item_data).toBeDefined();
+    expect(backupPayload.data.vault_items_portable).toBeDefined();
     expect(backupPayload.data.vault_settings).toBeDefined();
-    expect(backupPayload.data.vault_key_metadata).toBeDefined();
+    expect(backupPayload.data.vault_key_metadata).toBeUndefined();
+    expect(backupPayload.data.vault_item_data).toBeUndefined();
 
     expect(
       backupPayload.data.vault_categories?.some((c) => c.name === 'Confidential Credentials'),
     ).toBe(true);
-    expect(backupPayload.data.vault_items?.some((i) => i.title === 'Work Email')).toBe(true);
+    expect(backupPayload.data.vault_items_portable?.some((i) => i.title === 'Work Email')).toBe(
+      true,
+    );
 
-    // 3. Restore into fresh database
+    // 3. Simulate fresh device / reinstall and restore into fresh database
+    softwareResetVault();
+    resetVaultSessionState('auth_required');
     const newDb = await createSqlJsClient();
     await migrate(newDb);
     await restoreBackup(newDb, backupPayload);
@@ -881,21 +875,23 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     expect(restoredTx.length).toBe(1);
     expect(restoredTx[0]?.amountPaise).toBe(1500000);
 
-    // Verify Vault data restored
+    // Verify Vault data restored and re-encrypted with new destination key
     const restoredVaultCats = await listVaultCategories(newDb);
     expect(restoredVaultCats.some((c) => c.name === 'Confidential Credentials')).toBe(true);
 
     const restoredVaultItems = await listVaultItems(newDb);
     expect(restoredVaultItems.some((i) => i.title === 'Work Email')).toBe(true);
 
-    const restoredItemData = await getVaultItemData(newDb, vaultItem.id, 'password');
-    expect(restoredItemData?.ciphertext).toBe('encrypted_secret_123');
+    const restoredItem = await getVaultItemWithDecryptedFields(newDb, vaultItem.id);
+    expect(restoredItem?.fields.password).toBe('super_secret_password_123');
+    expect(restoredItem?.fields.username).toBe('worker@example.com');
 
     const restoredSetting = await getVaultSetting(newDb, 'vault_auto_lock_minutes');
     expect(restoredSetting).toBe('5');
 
     const restoredKeyMeta = await getActiveVaultKeyMetadata(newDb);
-    expect(restoredKeyMeta?.wrappedDek).toBe('wrapped_dek_abc');
+    expect(restoredKeyMeta).not.toBeNull();
+    expect(restoredKeyMeta?.wrappedDek).not.toBe(sourceKeyMeta?.wrappedDek);
 
     // 4. Test legacy backup restore (without vault data) preserves existing vault tables
     const legacyBackupPayload: BackupPayload = {
@@ -917,11 +913,11 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
 
     await restoreBackup(newDb, legacyBackupPayload);
 
-    // Existing vault data must still be preserved
+    // Existing vault data and destination key must still be preserved
     const preservedVaultCats = await listVaultCategories(newDb);
     expect(preservedVaultCats.some((c) => c.name === 'Confidential Credentials')).toBe(true);
     const preservedKeyMeta = await getActiveVaultKeyMetadata(newDb);
-    expect(preservedKeyMeta?.wrappedDek).toBe('wrapped_dek_abc');
+    expect(preservedKeyMeta?.wrappedDek).toBe(restoredKeyMeta?.wrappedDek);
   });
 
   // 15. Vault Add empty state, button placement, and centered modal options
