@@ -7,7 +7,9 @@ data class BankSenderMatch(
     val senderId: String,
     val originalSender: String,
     /** True when the matched header is a credit-card-specific sender. */
-    val isCreditCardSender: Boolean = false
+    val isCreditCardSender: Boolean = false,
+    /** Normalized institution code for supported Indian banks, or null if unmapped. */
+    val institutionCode: String? = null
 )
 
 object BankSenderRegistry {
@@ -171,6 +173,27 @@ object BankSenderRegistry {
         return result
     }
 
+    private val bankNameToInstitutionCode: Map<String, String> = mapOf(
+        "State Bank of India" to "SBI",
+        "SBI Card" to "SBI",
+        "HDFC Bank" to "HDFC",
+        "HDFC Bank PayZap" to "HDFC",
+        "HDFC Bank Credit Card" to "HDFC",
+        "ICICI Bank" to "ICICI",
+        "ICICI Bank Credit Card" to "ICICI",
+        "Axis Bank" to "AXIS",
+        "Axis Bank Credit Card" to "AXIS",
+        "Kotak Mahindra Bank" to "KOTAK",
+        "Kotak Credit Card" to "KOTAK",
+        "Punjab National Bank" to "PNB",
+        "Bank of Baroda" to "BOB",
+        "Bank of Baroda Card (BOBCARD)" to "BOB",
+        "Canara Bank" to "CANARA",
+        "Union Bank of India" to "UNION",
+        "IDFC FIRST Bank" to "IDFC_FIRST",
+        "IDFC FIRST Credit Card" to "IDFC_FIRST"
+    )
+
     private val bankLookup: Map<String, String> = buildLookup(bankSenderIds)
     private val cardLookup: Map<String, String> = buildLookup(creditCardSenderIds)
 
@@ -202,7 +225,8 @@ object BankSenderRegistry {
                 return BankSenderMatch(
                     bankName = bankName,
                     senderId = senderId,
-                    originalSender = sender
+                    originalSender = sender,
+                    institutionCode = bankNameToInstitutionCode[bankName]
                 )
             }
 
@@ -211,7 +235,8 @@ object BankSenderRegistry {
                     bankName = issuer,
                     senderId = senderId,
                     originalSender = sender,
-                    isCreditCardSender = true
+                    isCreditCardSender = true,
+                    institutionCode = bankNameToInstitutionCode[issuer]
                 )
             }
         }

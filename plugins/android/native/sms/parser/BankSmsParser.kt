@@ -20,6 +20,7 @@ data class ParsedBankTransaction(
         val confidence: Int,
         val fingerprint: String,
         val secondaryMaskedAccount: String? = null,
+        val institutionCode: String? = null,
 )
 
 object BankSmsParser {
@@ -396,6 +397,8 @@ object BankSmsParser {
             }
     val fingerprint = fingerprintSha256(fingerprintInput)
 
+    val senderMatch = BankSenderRegistry.identifyDetailed(sender)
+
     return ParsedBankTransaction(
             type,
             amountPaise,
@@ -408,6 +411,7 @@ object BankSmsParser {
             confidence,
             fingerprint,
             secondaryMaskedAccount,
+            senderMatch?.institutionCode,
     )
   }
 

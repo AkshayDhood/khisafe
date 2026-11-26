@@ -1798,8 +1798,7 @@ export default function KhisafeMainContent({
               type: item.type,
               paymentMethod: item.paymentMethod,
               maskedAccount: item.maskedAccount,
-              defaultIncomeAccountId: snapshot.defaultIncomeAccountId,
-              defaultExpenseAccountId: snapshot.defaultExpenseAccountId,
+              defaultAccountId: snapshot.defaultAccountId,
             }) ??
             '',
           paymentMethod: item.paymentMethod ?? 'bank_transfer',
@@ -1831,8 +1830,7 @@ export default function KhisafeMainContent({
         type: item.type,
         paymentMethod: item.paymentMethod,
         maskedAccount: item.maskedAccount,
-        defaultIncomeAccountId: snapshot.defaultIncomeAccountId,
-        defaultExpenseAccountId: snapshot.defaultExpenseAccountId,
+        defaultAccountId: snapshot.defaultAccountId,
       });
     const counterpartyAccountId =
       item.counterpartyAccountId ??

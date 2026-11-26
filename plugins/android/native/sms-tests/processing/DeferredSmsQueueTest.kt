@@ -5,6 +5,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import __PACKAGE__.sms.parser.ParsedBankTransaction
+import __PACKAGE__.sms.receiver.SmsAccountCandidate
+import __PACKAGE__.sms.receiver.SmsAccountMatcher
 import __PACKAGE__.sms.receiver.SmsDatabaseReadiness
 import __PACKAGE__.sms.receiver.buildTransactionDatetime
 
@@ -220,6 +222,81 @@ class DeferredSmsQueueTest {
     val decodedLegacy = queue.entries().find { it.key == "deferred_sms:legacy" }?.transaction
     assertEquals("fp-v1-legacy", decodedLegacy?.parsed?.fingerprint)
     assertEquals(null, decodedLegacy?.matchText)
+    assertEquals(null, decodedLegacy?.parsed?.institutionCode)
+  }
+
+  @Test
+  fun preservesNormalizedInstitutionCodeAndLegacyV2CompatibilityOnReplay() {
+    val persistence = InMemoryDeferredSmsPersistence()
+    val queue = DeferredSmsQueue(persistence)
+
+    val hdfcDeferred =
+            deferredSms(6_000L, "fp-hdfc").copy(
+                    parsed =
+                            deferredSms(6_000L, "fp-hdfc").parsed.copy(
+                                    institutionCode = " hdfc "
+                            )
+            )
+    val sbiDeferred =
+            deferredSms(7_000L, "fp-sbi").copy(
+                    parsed =
+                            deferredSms(7_000L, "fp-sbi").parsed.copy(
+                                    institutionCode = "SBI"
+                            )
+            )
+
+    assertEquals(DeferredSmsEnqueueResult.ENQUEUED, queue.enqueue(hdfcDeferred))
+    assertEquals(DeferredSmsEnqueueResult.ENQUEUED, queue.enqueue(sbiDeferred))
+
+    val legacyV2 =
+            listOf(
+                            "2",
+                            "8000",
+                            "fp-v2-legacy",
+                            "expense",
+                            "30000",
+                            "2026-03-10",
+                            "10%3A20%3A30",
+                            "0",
+                            "1upi",
+                            "0",
+                            "0",
+                            "85",
+                            "0",
+                            "0",
+                        )
+                    .joinToString("\t")
+    persistence.put("deferred_sms:legacy-v2", legacyV2)
+
+    val replayed = mutableListOf<DeferredSmsTransaction>()
+    val summary =
+            queue.replay { tx ->
+              replayed += tx
+              DeferredSmsReplayResult.PROCESSED
+            }
+
+    assertEquals(3, summary.processed)
+    val replayedHdfc = replayed.find { it.parsed.fingerprint == "fp-hdfc" }!!
+    val replayedSbi = replayed.find { it.parsed.fingerprint == "fp-sbi" }!!
+    val replayedLegacyV2 = replayed.find { it.parsed.fingerprint == "fp-v2-legacy" }!!
+
+    assertEquals("HDFC", replayedHdfc.parsed.institutionCode)
+    assertEquals("SBI", replayedSbi.parsed.institutionCode)
+    assertEquals(null, replayedLegacyV2.parsed.institutionCode)
+
+    // Replayed HDFC SMS must select HDFC account even when SBI is shared default
+    val hdfcAccount = SmsAccountCandidate("acc-hdfc", "HDFC Bank", "bank", false, "HDFC", "1234")
+    val sbiAccount = SmsAccountCandidate("acc-sbi", "SBI Bank", "bank", false, "SBI", "9999")
+    val matchedId =
+            SmsAccountMatcher.suggestAccountId(
+                    accounts = listOf(hdfcAccount, sbiAccount),
+                    type = replayedHdfc.parsed.type,
+                    paymentMethod = replayedHdfc.parsed.paymentMethod,
+                    maskedAccount = replayedHdfc.parsed.maskedAccount,
+                    institutionCode = replayedHdfc.parsed.institutionCode,
+                    defaultAccountId = sbiAccount.id,
+            )
+    assertEquals(hdfcAccount.id, matchedId)
   }
 
   private fun deferredSms(

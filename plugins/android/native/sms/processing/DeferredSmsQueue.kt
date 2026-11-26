@@ -187,6 +187,7 @@ internal class DeferredSmsQueue(private val persistence: DeferredSmsPersistence)
                     parsed.confidence.toString(),
                     encodeNullable(parsed.secondaryMaskedAccount),
                     encodeNullable(transaction.matchText),
+                    encodeNullable(normalizeInstitutionCode(parsed.institutionCode)),
             )
             .joinToString(FIELD_SEPARATOR)
   }
@@ -208,10 +209,12 @@ internal class DeferredSmsQueue(private val persistence: DeferredSmsPersistence)
   private fun decode(encoded: String): DeferredSmsTransaction {
     val fields = encoded.split(FIELD_SEPARATOR)
     val isLegacyV1 = fields.size == LEGACY_FIELD_COUNT && fields[0] == LEGACY_FORMAT_VERSION
-    val isV2 = fields.size == FIELD_COUNT && fields[0] == FORMAT_VERSION
-    require(isLegacyV1 || isV2) {
+    val isV2 = fields.size == V2_FIELD_COUNT && fields[0] == V2_FORMAT_VERSION
+    val isV3 = fields.size == FIELD_COUNT && fields[0] == FORMAT_VERSION
+    require(isLegacyV1 || isV2 || isV3) {
       "Unsupported deferred SMS record"
     }
+    val hasV2Fields = isV2 || isV3
     val parsed =
             ParsedBankTransaction(
                     type = decodeRequired(fields[3]),
@@ -224,9 +227,11 @@ internal class DeferredSmsQueue(private val persistence: DeferredSmsPersistence)
                     referenceId = decodeNullable(fields[10]),
                     confidence = fields[11].toInt(),
                     fingerprint = decodeRequired(fields[2]),
-                    secondaryMaskedAccount = if (isV2) decodeNullable(fields[12]) else null,
+                    secondaryMaskedAccount = if (hasV2Fields) decodeNullable(fields[12]) else null,
+                    institutionCode =
+                            if (isV3) normalizeInstitutionCode(decodeNullable(fields[14])) else null,
             )
-    val matchText = if (isV2) decodeNullable(fields[13]) else null
+    val matchText = if (hasV2Fields) decodeNullable(fields[13]) else null
     return DeferredSmsTransaction(fields[1].toLong(), parsed, matchText)
   }
 
@@ -258,6 +263,11 @@ internal class DeferredSmsQueue(private val persistence: DeferredSmsPersistence)
             else -> throw IllegalArgumentException("Invalid deferred SMS field")
           }
 
+  private fun normalizeInstitutionCode(value: String?): String? {
+    val trimmed = value?.trim().orEmpty()
+    return if (trimmed.isEmpty()) null else trimmed.uppercase(java.util.Locale.ROOT)
+  }
+
   private fun keyFor(fingerprint: String): String {
     val digest = MessageDigest.getInstance("SHA-256").digest(fingerprint.toByteArray(Charsets.UTF_8))
     val suffix = digest.joinToString("") { byte ->
@@ -270,9 +280,11 @@ internal class DeferredSmsQueue(private val persistence: DeferredSmsPersistence)
     private const val KEY_PREFIX = "deferred_sms:"
     private const val LEGACY_FORMAT_VERSION = "1"
     private const val LEGACY_FIELD_COUNT = 12
-    private const val FORMAT_VERSION = "2"
+    private const val V2_FORMAT_VERSION = "2"
+    private const val V2_FIELD_COUNT = 14
+    private const val FORMAT_VERSION = "3"
     private const val FIELD_SEPARATOR = "\t"
-    private const val FIELD_COUNT = 14
+    private const val FIELD_COUNT = 15
     private const val UTF_8 = "UTF-8"
     private const val MAX_QUEUE_SIZE = 100
     private val LOCK = Any()

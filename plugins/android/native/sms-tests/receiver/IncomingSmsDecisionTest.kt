@@ -2,6 +2,7 @@ package __PACKAGE__.sms.receiver
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -43,6 +44,122 @@ class IncomingSmsDecisionTest {
                     0L,
             )
     assertTrue(decision is IncomingSmsDecision.Accept)
-    assertEquals("expense", (decision as IncomingSmsDecision.Accept).parsed.type)
+    val accepted = decision as IncomingSmsDecision.Accept
+    assertEquals("expense", accepted.parsed.type)
+    assertEquals("HDFC", accepted.parsed.institutionCode)
+  }
+
+  @Test
+  fun smsAccountMatcherEnforcesBankLastFourAndDefaultRules() {
+    val hdfc1 = SmsAccountCandidate("hdfc-1", "HDFC Salary", "bank", false, "HDFC", "1234")
+    val hdfc2 = SmsAccountCandidate("hdfc-2", "HDFC Savings", "savings", false, "HDFC", "5678")
+    val sbi = SmsAccountCandidate("sbi-1", "SBI Main", "bank", false, "SBI", "9999")
+    val hdfcArchived = SmsAccountCandidate("hdfc-arch", "HDFC Old", "bank", true, "HDFC", "0000")
+    val cash = SmsAccountCandidate("cash-1", "Cash", "cash", false, null, null)
+    val card = SmsAccountCandidate("card-1", "HDFC Millennia", "credit_card", false, "HDFC", "4321")
+
+    // SBI SMS selects SBI even when HDFC is default
+    assertEquals(
+            "sbi-1",
+            SmsAccountMatcher.suggestAccountId(
+                    listOf(hdfc1, sbi, card),
+                    "expense",
+                    "upi",
+                    null,
+                    "SBI",
+                    "hdfc-1",
+            ),
+    )
+    // HDFC SMS with matching last 4 selects exact HDFC account
+    assertEquals(
+            "hdfc-2",
+            SmsAccountMatcher.suggestAccountId(
+                    listOf(hdfc1, hdfc2, sbi),
+                    "expense",
+                    "debit_card",
+                    "XXXX5678",
+                    "HDFC",
+                    "hdfc-1",
+            ),
+    )
+    // Single active HDFC account with no masked digits
+    assertEquals(
+            "hdfc-1",
+            SmsAccountMatcher.suggestAccountId(
+                    listOf(hdfc1, hdfcArchived, sbi),
+                    "income",
+                    "bank_transfer",
+                    null,
+                    "HDFC",
+                    "sbi-1",
+            ),
+    )
+    // Multiple active HDFC accounts with no masked digits -> unresolved
+    assertNull(
+            SmsAccountMatcher.suggestAccountId(
+                    listOf(hdfc1, hdfc2, sbi),
+                    "expense",
+                    "upi",
+                    null,
+                    "HDFC",
+                    "hdfc-1",
+            ),
+    )
+    // Unmatched masked digits -> unresolved (never falls back to SBI)
+    assertNull(
+            SmsAccountMatcher.suggestAccountId(
+                    listOf(hdfc1, sbi),
+                    "expense",
+                    "upi",
+                    "XXXX8888",
+                    "HDFC",
+                    "sbi-1",
+            ),
+    )
+    // Unknown bank uses valid active compatible default
+    assertEquals(
+            "sbi-1",
+            SmsAccountMatcher.suggestAccountId(
+                    listOf(cash, hdfc1, sbi),
+                    "expense",
+                    "upi",
+                    null,
+                    null,
+                    "sbi-1",
+            ),
+    )
+    // Unknown bank with incompatible or archived default -> unresolved
+    assertNull(
+            SmsAccountMatcher.suggestAccountId(
+                    listOf(cash, hdfc1),
+                    "expense",
+                    "upi",
+                    null,
+                    null,
+                    "cash-1",
+            ),
+    )
+    assertNull(
+            SmsAccountMatcher.suggestAccountId(
+                    listOf(hdfc1, hdfcArchived),
+                    "expense",
+                    "upi",
+                    null,
+                    null,
+                    "hdfc-arch",
+            ),
+    )
+    // Credit-card SMS selects matching credit card
+    assertEquals(
+            "card-1",
+            SmsAccountMatcher.suggestAccountId(
+                    listOf(hdfc1, card),
+                    "expense",
+                    "credit_card",
+                    "XXXX4321",
+                    "HDFC",
+                    "hdfc-1",
+            ),
+    )
   }
 }

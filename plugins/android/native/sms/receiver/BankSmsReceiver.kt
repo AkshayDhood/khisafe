@@ -83,6 +83,105 @@ private fun configureSmsDatabase(db: SQLiteDatabase) {
   db.execSQL("PRAGMA foreign_keys = ON")
 }
 
+internal data class SmsAccountCandidate(
+        val id: String,
+        val name: String,
+        val type: String,
+        val isArchived: Boolean,
+        val institutionCode: String? = null,
+        val lastFourDigits: String? = null,
+)
+
+internal object SmsAccountMatcher {
+  fun normalizeInstitutionCode(code: String?): String? {
+    val trimmed = code?.trim().orEmpty()
+    return if (trimmed.isEmpty()) null else trimmed.uppercase(java.util.Locale.ROOT)
+  }
+
+  fun normalizeMaskedLastFourDigits(maskedAccount: String?): String? {
+    val digits = maskedAccount?.filter { it.isDigit() }.orEmpty()
+    return if (digits.length >= 4) digits.takeLast(4) else null
+  }
+
+  fun isAccountCompatible(
+          accountType: String,
+          paymentMethod: String?,
+          transactionType: String,
+  ): Boolean {
+    if (transactionType == "income" && accountType == "credit_card") return false
+    return when (paymentMethod) {
+      "cash" -> accountType == "cash"
+      "upi", "debit_card", "bank_transfer" -> accountType == "bank" || accountType == "savings"
+      "credit_card" -> accountType == "credit_card"
+      else -> accountType != "credit_card"
+    }
+  }
+
+  fun suggestCreditCardAccountId(
+          accounts: List<SmsAccountCandidate>,
+          maskedAccount: String?,
+          institutionCode: String? = null,
+  ): String? {
+    val activeCards = accounts.filter { !it.isArchived && it.type == "credit_card" }
+    val normalizedCode = normalizeInstitutionCode(institutionCode)
+    val scopedCards =
+            if (normalizedCode != null) {
+              activeCards.filter { normalizeInstitutionCode(it.institutionCode) == normalizedCode }
+            } else {
+              activeCards
+            }
+    val lastFour = normalizeMaskedLastFourDigits(maskedAccount)
+    if (lastFour != null) {
+      val exactMatches = scopedCards.filter { it.lastFourDigits == lastFour }
+      if (exactMatches.isNotEmpty()) {
+        return exactMatches.singleOrNull()?.id
+      }
+      val nameMatches =
+              scopedCards.filter {
+                it.lastFourDigits.isNullOrBlank() &&
+                        it.name.filter { ch -> ch.isDigit() }.endsWith(lastFour)
+              }
+      return nameMatches.singleOrNull()?.id
+    }
+    return scopedCards.singleOrNull()?.id
+  }
+
+  fun suggestAccountId(
+          accounts: List<SmsAccountCandidate>,
+          type: String,
+          paymentMethod: String?,
+          maskedAccount: String?,
+          institutionCode: String?,
+          defaultAccountId: String?,
+  ): String? {
+    if ((type == "expense" || type == "refund") && paymentMethod == "credit_card") {
+      return suggestCreditCardAccountId(accounts, maskedAccount, institutionCode)
+    }
+    val eligible =
+            accounts.filter {
+              !it.isArchived &&
+                      it.type != "credit_card" &&
+                      isAccountCompatible(it.type, paymentMethod, type)
+            }
+    val normalizedCode = normalizeInstitutionCode(institutionCode)
+    val lastFour = normalizeMaskedLastFourDigits(maskedAccount)
+
+    if (normalizedCode != null) {
+      val bankAccounts =
+              eligible.filter { normalizeInstitutionCode(it.institutionCode) == normalizedCode }
+      if (lastFour != null) {
+        return bankAccounts.filter { it.lastFourDigits == lastFour }.singleOrNull()?.id
+      }
+      return bankAccounts.singleOrNull()?.id
+    }
+
+    if (!defaultAccountId.isNullOrBlank()) {
+      return eligible.firstOrNull { it.id == defaultAccountId }?.id
+    }
+    return null
+  }
+}
+
 class BankSmsReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
@@ -258,6 +357,7 @@ class BankSmsReceiver : BroadcastReceiver() {
                                   parsed.type,
                                   parsed.paymentMethod,
                                   parsed.maskedAccount,
+                                  parsed.institutionCode,
                           )
                   val categoryId =
                           suggestCustomSmsCategoryId(writeDb, parsed.type, matchText)
@@ -499,32 +599,40 @@ class BankSmsReceiver : BroadcastReceiver() {
           type: String,
           paymentMethod: String?,
           maskedAccount: String?,
+          institutionCode: String?,
   ): String? {
-    if ((type == "expense" || type == "refund") && paymentMethod == "credit_card") {
-      return suggestCreditCardAccountId(db, maskedAccount)
-    }
-    val settingKey =
-            if (type == "income") "default_income_account_id" else "default_expense_account_id"
-    val configured =
-            db.rawQuery(
-                            "SELECT value FROM app_settings WHERE key = ?",
-                            arrayOf(settingKey),
-                    )
-                    .use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-    if (!configured.isNullOrBlank()) {
-      val active =
-              db.rawQuery(
-                              "SELECT id FROM accounts WHERE id = ? AND is_archived = 0 AND type != 'credit_card'",
-                              arrayOf(configured),
-                      )
-                      .use { cursor -> cursor.moveToFirst() }
-      if (active) return configured
-    }
-    return db.rawQuery(
-                    "SELECT id FROM accounts WHERE type != 'credit_card' AND is_archived = 0 ORDER BY CASE type WHEN 'bank' THEN 0 ELSE 1 END, created_at LIMIT 1",
+    val candidates = mutableListOf<SmsAccountCandidate>()
+    db.rawQuery(
+                    "SELECT id, name, type, is_archived, institution_code, last_four_digits FROM accounts WHERE is_archived = 0",
                     null,
             )
-            .use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+            .use { cursor ->
+              while (cursor.moveToNext()) {
+                candidates +=
+                        SmsAccountCandidate(
+                                id = cursor.getString(0),
+                                name = cursor.getString(1),
+                                type = cursor.getString(2),
+                                isArchived = cursor.getInt(3) != 0,
+                                institutionCode = cursor.getString(4),
+                                lastFourDigits = cursor.getString(5),
+                        )
+              }
+            }
+    val defaultAccountId =
+            db.rawQuery(
+                            "SELECT value FROM app_settings WHERE key = 'default_account_id'",
+                            null,
+                    )
+                    .use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+    return SmsAccountMatcher.suggestAccountId(
+            accounts = candidates,
+            type = type,
+            paymentMethod = paymentMethod,
+            maskedAccount = maskedAccount,
+            institutionCode = institutionCode,
+            defaultAccountId = defaultAccountId,
+    )
   }
 
   private fun suggestCategoryId(db: SQLiteDatabase, type: String, merchant: String?): String? {
