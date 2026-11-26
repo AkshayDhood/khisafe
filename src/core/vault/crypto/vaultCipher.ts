@@ -2,6 +2,7 @@ import type { EncryptedPayload, VaultKeyMetadata, VaultKeyStatusInfo } from '../
 import {
   isNativeVaultAvailable,
   nativeDecryptVaultPayload,
+  nativeDeleteVaultKekAlias,
   nativeEncryptVaultPayload,
   nativeGenerateVaultKey,
   nativeGetVaultKeyStatus,
@@ -35,6 +36,7 @@ export interface VaultCipherDriver {
     payload: EncryptedPayload,
   ) => Promise<string>;
   getVaultKeyStatus: () => Promise<VaultKeyStatusInfo | null>;
+  deleteVaultKekAlias?: () => Promise<boolean>;
 }
 
 function assertNativeVaultAvailable(): void {
@@ -75,6 +77,10 @@ const defaultNativeDriver: VaultCipherDriver = {
   getVaultKeyStatus: async () => {
     assertNativeVaultAvailable();
     return nativeGetVaultKeyStatus();
+  },
+  deleteVaultKekAlias: async () => {
+    assertNativeVaultAvailable();
+    return nativeDeleteVaultKekAlias();
   },
 };
 
@@ -122,4 +128,11 @@ export async function decryptVaultField(
 
 export async function getVaultKeyStatus(): Promise<VaultKeyStatusInfo | null> {
   return activeDriver.getVaultKeyStatus();
+}
+
+export async function deleteVaultKekAlias(): Promise<boolean> {
+  if (!activeDriver.deleteVaultKekAlias) {
+    return false;
+  }
+  return activeDriver.deleteVaultKekAlias();
 }

@@ -17,16 +17,19 @@ import { ValidationError } from '../../shared/utils/validation';
 import { clearDeferredSmsQueue } from '../../core/database/connection/databaseReadiness';
 import { refreshWidgetAfterCommit } from '../../core/database/repositories/transactions';
 import {
+  classifyVaultError,
   clearDecryptedVaultCache,
   decryptVaultField,
   encryptVaultField,
-  generateVaultKeyMetadata,
+  generateSafeFreshVaultKeyMetadata,
   getActiveVaultKeyMetadata,
   insertVaultKeyMetadata,
   isVaultExplicitlyLocked,
+  isVaultResetInProgress,
   isVaultUnlocked,
   listAllVaultKeyMetadata,
   lockVaultCrypto,
+  resetVaultExplicitly,
   resetVaultSessionState,
   seedVaultCategoriesIfEmpty,
   unlockVaultCrypto,
@@ -755,6 +758,10 @@ async function prepareVaultRestore(
     try {
       unlocked = await unlockVaultCrypto(activeKeyMeta);
     } catch (cause) {
+      const info = classifyVaultError(cause);
+      if (info.recoveryRequired) {
+        resetVaultSessionState('recovery_required', info);
+      }
       throw new Error(
         `Vault recovery or authentication required: existing Vault key could not be unlocked (${
           cause instanceof Error ? cause.message : 'unlock failed'
@@ -789,7 +796,7 @@ async function prepareVaultRestore(
   let freshKeyMetadata: VaultKeyMetadata | null = null;
   if (!activeKeyMeta && portableItems.length > 0) {
     // Case A: fresh installation with no key metadata and no existing encrypted Vault data.
-    freshKeyMetadata = await generateVaultKeyMetadata(1);
+    freshKeyMetadata = await generateSafeFreshVaultKeyMetadata(db, 1);
   }
 
   const itemRows: VaultItemRow[] = [];
@@ -1169,11 +1176,112 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
   if (preparedVault.freshKeyMetadata) {
     resetVaultSessionState('unlocked');
   }
-  await clearDeferredSmsQueue();
-  await db.withExclusiveTransaction((transactionDb) =>
-    transactionDb.run("DELETE FROM pending_sms_transactions WHERE status = 'pending'"),
+
+  const cleanupErrors: unknown[] = [];
+  try {
+    await clearDeferredSmsQueue();
+  } catch (cleanupErr) {
+    cleanupErrors.push(cleanupErr);
+  }
+  try {
+    await db.withExclusiveTransaction((transactionDb) =>
+      transactionDb.run("DELETE FROM pending_sms_transactions WHERE status = 'pending'"),
+    );
+  } catch (cleanupErr) {
+    cleanupErrors.push(cleanupErr);
+  }
+  try {
+    refreshWidgetAfterCommit();
+  } catch (cleanupErr) {
+    cleanupErrors.push(cleanupErr);
+  }
+  try {
+    await notifyDataChanged();
+    await notifyDataChanged('vault');
+  } catch (cleanupErr) {
+    cleanupErrors.push(cleanupErr);
+  }
+
+  if (cleanupErrors.length > 0) {
+    const firstError = cleanupErrors[0];
+    const message =
+      firstError instanceof Error ? firstError.message : 'Post-restore cleanup failed';
+    throw new PostCommitCleanupError(
+      `Restore committed to database, but post-commit cleanup failed: ${message}`,
+      firstError,
+    );
+  }
+}
+
+export class PostCommitCleanupError extends Error {
+  readonly committed = true;
+  readonly originalError: unknown;
+
+  constructor(message: string, originalError: unknown) {
+    super(message);
+    this.name = 'PostCommitCleanupError';
+    this.originalError = originalError;
+  }
+}
+
+let inFlightRecoveryRestorePromise: Promise<void> | null = null;
+
+export function isRecoveryRestoreInProgress(): boolean {
+  return inFlightRecoveryRestorePromise !== null;
+}
+
+export function hasPortableVaultItems(backup: BackupPayload): boolean {
+  return (
+    backup.version === BACKUP_VERSION && Array.isArray(backup.data.vault_items_portable)
   );
-  refreshWidgetAfterCommit();
-  await notifyDataChanged();
-  await notifyDataChanged('vault');
+}
+
+export function hasLegacyDeviceBoundVaultItems(backup: BackupPayload): boolean {
+  return (
+    backup.version !== BACKUP_VERSION &&
+    ((backup.data.vault_items?.length ?? 0) > 0 ||
+      (backup.data.vault_item_data?.length ?? 0) > 0 ||
+      (backup.data.vault_key_metadata?.length ?? 0) > 0)
+  );
+}
+
+/**
+ * Explicitly resets an unrecoverable destination Vault and restores the validated portable V2
+ * backup onto a fresh Keystore KEK/DEK. Full backup schema & field validation run before any
+ * destructive reset; finance tables remain untouched until the final atomic SQLite commit.
+ */
+export async function restorePortableBackupWithVaultReset(
+  db: DbClient,
+  backup: BackupPayload,
+  options: { confirmed: boolean },
+): Promise<void> {
+  if (!options?.confirmed) {
+    throw new ValidationError(
+      'Explicit confirmation is required before replacing an unrecoverable Vault.',
+    );
+  }
+  if (inFlightRecoveryRestorePromise || isVaultResetInProgress()) {
+    throw new ValidationError('Vault recovery restore is already in progress.');
+  }
+
+  // Validate complete backup structure, categories, settings, portable items, and fields
+  // before any destructive Vault reset runs.
+  validateBackupPayload(backup);
+  if (!hasPortableVaultItems(backup)) {
+    throw new ValidationError(
+      'Selected backup does not contain portable V2 Vault data. Existing Vault data was preserved.',
+    );
+  }
+  if (isVaultExplicitlyLocked()) {
+    throw new ValidationError('Vault is locked. Unlock your Vault before restoring Vault data.');
+  }
+
+  inFlightRecoveryRestorePromise = (async () => {
+    await resetVaultExplicitly(db, { confirmed: true });
+    await restoreBackup(db, backup);
+  })().finally(() => {
+    inFlightRecoveryRestorePromise = null;
+  });
+
+  return inFlightRecoveryRestorePromise;
 }

@@ -1,6 +1,7 @@
 import type { DbClient } from '../../database/connection/adapter';
-import type { VaultKeyMetadata } from '../types';
+import type { VaultKeyMetadata, VaultRecoveryInfo } from '../types';
 import {
+  deleteVaultKekAlias,
   generateVaultKeyMetadata,
   isVaultUnlocked,
   lockVaultCrypto,
@@ -9,8 +10,13 @@ import {
 import {
   getActiveVaultKeyMetadata,
   insertVaultKeyMetadata,
+  listAllVaultKeyMetadata,
 } from '../repositories/vaultKeyMetadataRepository';
+import { countVaultItemDataRows } from '../repositories/vaultItemDataRepository';
 import { clearDecryptedVaultCache } from './vaultCacheService';
+import { VaultError, classifyVaultError } from './vaultErrors';
+
+const SUPPORTED_WRAPPING_ALGORITHM = 'AES-256-GCM';
 
 /**
  * Vault Session State representation:
@@ -18,29 +24,149 @@ import { clearDecryptedVaultCache } from './vaultCacheService';
  * - 'auth_required': Metadata exists, but DEK has not been unwrapped/authenticated.
  * - 'unlocked': Vault DEK is unwrapped and cached in memory.
  * - 'explicitly_locked': Vault has been explicitly locked by the user or app lock.
+ * - 'recovery_required': Keystore key invalidated, security upgrade required, or key metadata broken while encrypted records exist.
  */
 export type VaultSessionState =
-  'not_initialized' | 'auth_required' | 'unlocked' | 'explicitly_locked';
+  | 'not_initialized'
+  | 'auth_required'
+  | 'unlocked'
+  | 'explicitly_locked'
+  | 'recovery_required';
 
 let currentSessionState: VaultSessionState = 'auth_required';
+let lastVaultFailure: VaultRecoveryInfo | null = null;
 let inFlightInitPromise: Promise<VaultKeyMetadata> | null = null;
 let inFlightUnlockPromise: Promise<boolean> | null = null;
 let inFlightLockPromise: Promise<void> | null = null;
+let inFlightResetPromise: Promise<void> | null = null;
+let inFlightFreshKeyGenPromise: Promise<VaultKeyMetadata> | null = null;
 
 export function getVaultSessionState(): VaultSessionState {
   return currentSessionState;
+}
+
+export function getVaultRecoveryInfo(): VaultRecoveryInfo | null {
+  return lastVaultFailure;
 }
 
 export function isVaultExplicitlyLocked(): boolean {
   return currentSessionState === 'explicitly_locked';
 }
 
+export function isVaultRecoveryRequired(): boolean {
+  return currentSessionState === 'recovery_required' || Boolean(lastVaultFailure?.recoveryRequired);
+}
+
 export function isVaultSessionUnlocked(): boolean {
   return currentSessionState === 'unlocked';
 }
 
-export function resetVaultSessionState(state: VaultSessionState = 'auth_required'): void {
+export function resetVaultSessionState(
+  state: VaultSessionState = 'auth_required',
+  failure: VaultRecoveryInfo | null = null,
+): void {
   currentSessionState = state;
+  lastVaultFailure = state === 'unlocked' || state === 'not_initialized' ? null : failure;
+}
+
+function failWithRecoveryError(
+  code: VaultRecoveryInfo['code'],
+  kind: VaultRecoveryInfo['kind'],
+  message: string,
+): never {
+  const err = new VaultError(code, kind, message, {
+    recoveryRequired: true,
+    retryable: false,
+  });
+  currentSessionState = 'recovery_required';
+  lastVaultFailure = err.toRecoveryInfo();
+  clearDecryptedVaultCache();
+  throw err;
+}
+
+function validateVaultKeyMetadataRecord(meta: VaultKeyMetadata): void {
+  if (
+    !Number.isInteger(meta.version) ||
+    meta.version < 1 ||
+    !meta.wrappedDek?.trim() ||
+    !meta.wrappingIv?.trim() ||
+    !meta.wrappingTag?.trim()
+  ) {
+    failWithRecoveryError(
+      'VAULT_KEY_METADATA_INVALID',
+      'metadata_invalid',
+      'Vault key metadata is incomplete or corrupted. Existing encrypted Vault data was preserved.',
+    );
+  }
+  if (meta.wrappingAlgorithm !== SUPPORTED_WRAPPING_ALGORITHM) {
+    failWithRecoveryError(
+      'VAULT_KEY_UNSUPPORTED',
+      'metadata_unsupported',
+      `Vault key wrapping algorithm "${meta.wrappingAlgorithm || 'unknown'}" is unsupported. Existing encrypted Vault data was preserved.`,
+    );
+  }
+}
+
+async function assertEmptyVaultBeforeKekGeneration(db: DbClient): Promise<void> {
+  const [allMetadata, encryptedCount] = await Promise.all([
+    listAllVaultKeyMetadata(db),
+    countVaultItemDataRows(db),
+  ]);
+  if (allMetadata.length > 0 || encryptedCount > 0) {
+    throw new VaultError(
+      'VAULT_KEY_METADATA_INVALID',
+      'metadata_invalid',
+      'Cannot generate or replace the Vault key while Vault key metadata or encrypted Vault items still exist.',
+      { recoveryRequired: true, retryable: false },
+    );
+  }
+}
+
+export function isVaultResetInProgress(): boolean {
+  return inFlightResetPromise !== null;
+}
+
+/**
+ * Generates a fresh Vault DEK and handles an orphaned/unauthenticated Keystore KEK alias ONLY when
+ * SQLite has zero `vault_key_metadata` rows and zero `vault_item_data` rows.
+ */
+export async function generateSafeFreshVaultKeyMetadata(
+  db: DbClient,
+  version = 1,
+): Promise<VaultKeyMetadata> {
+  if (inFlightResetPromise) {
+    throw new VaultError('VAULT_LOCKED', 'locked', 'Vault reset is in progress.', {
+      retryable: true,
+    });
+  }
+  if (inFlightFreshKeyGenPromise) {
+    return inFlightFreshKeyGenPromise;
+  }
+
+  inFlightFreshKeyGenPromise = (async () => {
+    await assertEmptyVaultBeforeKekGeneration(db);
+
+    try {
+      return await generateVaultKeyMetadata(version);
+    } catch (error) {
+      const classified = classifyVaultError(error);
+      const shouldReplaceOrphanedAlias =
+        classified.code === 'VAULT_SECURITY_UPGRADE_REQUIRED' ||
+        classified.code === 'VAULT_KEY_INVALIDATED';
+      if (!shouldReplaceOrphanedAlias) {
+        throw error;
+      }
+
+      // Re-verify DB is still strictly empty before deleting the unused Keystore KEK alias.
+      await assertEmptyVaultBeforeKekGeneration(db);
+      await deleteVaultKekAlias();
+      return generateVaultKeyMetadata(version);
+    }
+  })().finally(() => {
+    inFlightFreshKeyGenPromise = null;
+  });
+
+  return inFlightFreshKeyGenPromise;
 }
 
 /**
@@ -48,28 +174,66 @@ export function resetVaultSessionState(state: VaultSessionState = 'auth_required
  * Serializes concurrent calls via an in-flight promise.
  */
 export async function ensureVaultKeyInitialized(db: DbClient): Promise<VaultKeyMetadata> {
+  if (inFlightResetPromise) {
+    throw new VaultError('VAULT_LOCKED', 'locked', 'Vault reset is in progress.', {
+      retryable: true,
+    });
+  }
   if (inFlightInitPromise) {
     return inFlightInitPromise;
   }
 
   inFlightInitPromise = (async () => {
     try {
-      const existing = await getActiveVaultKeyMetadata(db);
-      if (existing) {
+      const [allMetadata, activeMetadata, encryptedCount] = await Promise.all([
+        listAllVaultKeyMetadata(db),
+        getActiveVaultKeyMetadata(db),
+        countVaultItemDataRows(db),
+      ]);
+
+      if (allMetadata.length > 0) {
+        if (!activeMetadata) {
+          failWithRecoveryError(
+            'VAULT_KEY_METADATA_INVALID',
+            'metadata_invalid',
+            'Vault key metadata has no active key. Existing encrypted Vault data was preserved.',
+          );
+        }
+        validateVaultKeyMetadataRecord(activeMetadata);
         if (currentSessionState === 'not_initialized' || currentSessionState === 'auth_required') {
           const unlocked = await isVaultUnlocked();
           if (unlocked) {
             currentSessionState = 'unlocked';
+            lastVaultFailure = null;
           }
         }
-        return existing;
+        return activeMetadata;
       }
 
-      // Generate a new cryptographically random 256-bit DEK, wrap with Android Keystore KEK,
-      // and persist the wrapped metadata to SQLite.
-      const newMetadata = await generateVaultKeyMetadata(1);
-      await insertVaultKeyMetadata(db, newMetadata);
+      if (encryptedCount > 0) {
+        // Critical safeguard: never create a new DEK when encrypted Vault data already exists.
+        failWithRecoveryError(
+          'VAULT_KEY_METADATA_MISSING',
+          'metadata_missing',
+          'Encrypted Vault items exist without key metadata. Restore from a portable backup or reset your Vault.',
+        );
+      }
+
+      // Fresh/empty Vault: generate a cryptographically random 256-bit DEK and wrap with Keystore KEK.
+      const newMetadata = await generateSafeFreshVaultKeyMetadata(db, 1);
+      try {
+        await insertVaultKeyMetadata(db, newMetadata);
+      } catch (persistError) {
+        try {
+          await lockVaultCrypto();
+        } catch {
+          // Ignore lock cleanup failure
+        }
+        currentSessionState = 'not_initialized';
+        throw persistError;
+      }
       currentSessionState = 'unlocked';
+      lastVaultFailure = null;
       return newMetadata;
     } finally {
       inFlightInitPromise = null;
@@ -83,20 +247,24 @@ export async function unlockVault(
   db: DbClient,
   options?: { fromAuthentication?: boolean } | boolean,
 ): Promise<boolean> {
-  const fromAuth = typeof options === 'boolean' ? options : (options?.fromAuthentication ?? false);
+  const fromAuthentication =
+    typeof options === 'boolean' ? options : (options?.fromAuthentication ?? false);
 
-  // If a lock operation is in flight, wait for it to cleanly finish first
+  if (inFlightResetPromise) {
+    throw new VaultError('VAULT_LOCKED', 'locked', 'Vault reset is in progress.', {
+      retryable: true,
+    });
+  }
+
   if (inFlightLockPromise) {
     try {
       await inFlightLockPromise;
     } catch {
-      // Ignore lock errors during unlock wait
+      // Ignore lock errors
     }
   }
 
-  // An explicit lock cannot be undone by arbitrary or background callers.
-  // Only legitimate authentication flows may clear an explicit lock.
-  if (currentSessionState === 'explicitly_locked' && !fromAuth) {
+  if (currentSessionState === 'explicitly_locked' && !fromAuthentication) {
     return false;
   }
 
@@ -110,8 +278,27 @@ export async function unlockVault(
       const unlocked = await unlockVaultCrypto(metadata);
       if (unlocked) {
         currentSessionState = 'unlocked';
+        lastVaultFailure = null;
       }
       return unlocked;
+    } catch (error) {
+      const info = classifyVaultError(error);
+      lastVaultFailure = info;
+      if (info.recoveryRequired) {
+        clearDecryptedVaultCache();
+        try {
+          await lockVaultCrypto();
+        } catch {
+          // Ignore lock cleanup failure
+        }
+        currentSessionState = 'recovery_required';
+      } else if (
+        (info.kind === 'auth_required' || info.kind === 'locked') &&
+        (fromAuthentication || currentSessionState !== 'explicitly_locked')
+      ) {
+        currentSessionState = 'auth_required';
+      }
+      throw error;
     } finally {
       inFlightUnlockPromise = null;
     }
@@ -121,12 +308,18 @@ export async function unlockVault(
 }
 
 export async function ensureVaultUnlocked(db: DbClient): Promise<boolean> {
+  if (inFlightResetPromise) {
+    throw new VaultError('VAULT_LOCKED', 'locked', 'Vault reset is in progress.', {
+      retryable: true,
+    });
+  }
   if (currentSessionState === 'explicitly_locked') {
     return false;
   }
   const alreadyUnlocked = await isVaultUnlocked();
   if (alreadyUnlocked) {
     currentSessionState = 'unlocked';
+    lastVaultFailure = null;
     return true;
   }
   return unlockVault(db);
@@ -164,4 +357,88 @@ export async function lockVault(): Promise<void> {
   })();
 
   return inFlightLockPromise;
+}
+
+/**
+ * Deliberately deletes all Vault items, encrypted fields, and Vault key metadata after explicit
+ * user confirmation, leaving all finance tables untouched, and removes the Keystore KEK alias
+ * only after confirming SQLite Vault data and key metadata are completely empty.
+ */
+export async function resetVaultExplicitly(
+  db: DbClient,
+  options: { confirmed: boolean },
+): Promise<void> {
+  if (!options?.confirmed) {
+    throw new Error('Explicit user confirmation is required to reset the Vault.');
+  }
+
+  if (inFlightResetPromise) {
+    return inFlightResetPromise;
+  }
+
+  inFlightResetPromise = (async () => {
+    if (inFlightInitPromise) {
+      try {
+        await inFlightInitPromise;
+      } catch {
+        // Ignore pending init failure before explicit reset
+      }
+    }
+    if (inFlightFreshKeyGenPromise) {
+      try {
+        await inFlightFreshKeyGenPromise;
+      } catch {
+        // Ignore pending key generation failure before explicit reset
+      }
+    }
+    if (inFlightUnlockPromise) {
+      try {
+        await inFlightUnlockPromise;
+      } catch {
+        // Ignore pending unlock failure before explicit reset
+      }
+    }
+    if (inFlightLockPromise) {
+      try {
+        await inFlightLockPromise;
+      } catch {
+        // Ignore pending lock failure before explicit reset
+      }
+    }
+
+    clearDecryptedVaultCache();
+    try {
+      await lockVaultCrypto();
+    } catch {
+      // Continue reset cleanup even if lock fails
+    }
+
+    await db.withExclusiveTransaction(async (txDb) => {
+      await txDb.run('DELETE FROM vault_item_data');
+      await txDb.run('DELETE FROM vault_items');
+      await txDb.run('DELETE FROM vault_key_metadata');
+
+      const [itemDataRow, itemsRow, keyMetaRow] = await Promise.all([
+        txDb.get<{ count: number }>('SELECT COUNT(*) as count FROM vault_item_data'),
+        txDb.get<{ count: number }>('SELECT COUNT(*) as count FROM vault_items'),
+        txDb.get<{ count: number }>('SELECT COUNT(*) as count FROM vault_key_metadata'),
+      ]);
+      if (
+        (itemDataRow?.count ?? 0) > 0 ||
+        (itemsRow?.count ?? 0) > 0 ||
+        (keyMetaRow?.count ?? 0) > 0
+      ) {
+        throw new Error('Vault reset verification failed: Vault tables were not emptied.');
+      }
+    });
+
+    await deleteVaultKekAlias();
+    clearDecryptedVaultCache();
+    currentSessionState = 'not_initialized';
+    lastVaultFailure = null;
+  })().finally(() => {
+    inFlightResetPromise = null;
+  });
+
+  return inFlightResetPromise;
 }

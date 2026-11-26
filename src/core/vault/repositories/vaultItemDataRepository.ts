@@ -112,3 +112,8 @@ export async function deleteVaultItemData(
 export async function deleteAllVaultItemDataForItem(db: DbClient, itemId: string): Promise<void> {
   await db.run('DELETE FROM vault_item_data WHERE item_id = ?', [itemId]);
 }
+
+export async function countVaultItemDataRows(db: DbClient): Promise<number> {
+  const row = await db.get<{ count: number }>('SELECT COUNT(*) as count FROM vault_item_data');
+  return row?.count ?? 0;
+}

@@ -170,6 +170,24 @@ class VaultKeyManager private constructor(private val context: Context) {
   }
 
   /**
+   * Deletes the Vault Keystore KEK alias and clears any in-memory DEK.
+   * Callers must verify SQLite Vault key metadata and encrypted item data are empty before invoking.
+   */
+  @Synchronized
+  fun deleteKekAlias(): Boolean {
+    activeDek?.fill(0)
+    activeDek = null
+    isSessionAuthenticated = false
+    val keyStore = androidKeyStore()
+    return if (keyStore.containsAlias(VAULT_KEK_ALIAS)) {
+      keyStore.deleteEntry(VAULT_KEK_ALIAS)
+      true
+    } else {
+      false
+    }
+  }
+
+  /**
    * Encrypts a sensitive field payload using the in-memory Vault DEK with AES-256-GCM.
    */
   fun encryptField(itemId: String, fieldKey: String, plaintext: String): VaultFieldCipherResult {

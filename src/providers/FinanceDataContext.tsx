@@ -11,7 +11,7 @@ import {
 import { onDataChanged, type DataChangeScope } from '../core/database/initialization/notify';
 import type { PendingSmsTransaction } from '../core/database/repositories/smsReview';
 import type { CustomSmsRule } from '../core/database/repositories/smsRules';
-import type { VaultCategory } from '../core/vault/types';
+import type { VaultCategory, VaultRecoveryInfo } from '../core/vault/types';
 import type { VaultItemWithDetails } from '../features/vault/screens/VaultHomeScreen';
 import type { RecentTransactionsCache } from '../features/transactions/utils/transactionCache';
 import { endOfMonth, startOfMonth, toLocalDateString } from '../shared/utils/dates';
@@ -21,6 +21,8 @@ export type VaultCacheData = {
   items: VaultItemWithDetails[];
   birthdayNotificationsEnabled: boolean;
   unlocked: boolean;
+  recoveryInfo?: VaultRecoveryInfo | null;
+  decryptionFailureCount?: number;
 };
 
 export type SmsReviewCacheData = {

@@ -143,7 +143,15 @@ import type {
   PendingSmsTransaction,
   SmsTransactionType,
 } from '../core/database/repositories/smsReview';
-import { createBackup, parseAndValidateBackup, restoreBackup } from '../services/backup/backup';
+import {
+  PostCommitCleanupError,
+  createBackup,
+  hasLegacyDeviceBoundVaultItems,
+  hasPortableVaultItems,
+  parseAndValidateBackup,
+  restoreBackup,
+  restorePortableBackupWithVaultReset,
+} from '../services/backup/backup';
 import { saveExport } from '../services/export/saveExport';
 import { requestNotificationPermission } from '../core/notifications/notifications';
 import { requireNotFutureTransactionDate, ValidationError } from '../shared/utils/validation';
@@ -156,7 +164,10 @@ import {
 } from '../features/transactions/validation/formValidation';
 import type { FormField, FormRequest } from '../shared/types/appTypes';
 import type { useKhisafeSnapshot } from '../features/home/hooks/useKhisafeSnapshot';
-import type { useBiometricLock } from '../core/security/hooks/useBiometricLock';
+import {
+  executeRetryVaultUnlock,
+  type useBiometricLock,
+} from '../core/security/hooks/useBiometricLock';
 import { iconForCategory, labelForType } from '../shared/presentation';
 import { useWidgetAddNavigation, type useAppNavigation } from '../navigation/useAppNavigation';
 import { visibleLoanHistory } from '../features/loans/services/loanHistory';
@@ -188,6 +199,10 @@ import VaultHomeScreen, {
   type VaultItemWithDetails,
 } from '../features/vault/screens/VaultHomeScreen';
 import {
+  classifyVaultError,
+  getVaultRecoveryInfo,
+  getVaultSessionState,
+  isVaultRecoveryRequired,
   listVaultCategories,
   insertVaultCategory,
   updateVaultCategory,
@@ -199,6 +214,8 @@ import {
   ensureVaultUnlocked,
   isVaultUnlocked,
   isVaultExplicitlyLocked,
+  resetVaultExplicitly,
+  unlockVault,
   getVaultSetting,
   setVaultSetting,
   validateBirthdayReminderDays,
@@ -206,6 +223,7 @@ import {
   isDefaultVaultCategory,
   type VaultCategory,
   type VaultItemType,
+  type VaultRecoveryInfo,
 } from '../core/vault';
 import { onDataChanged, notifyDataChanged } from '../core/database/initialization/notify';
 import { PAYMENT_OPTIONS, ACCOUNT_OPTIONS, TRANSACTION_OPTIONS } from '../shared/utils/constants';
@@ -253,7 +271,7 @@ export default function KhisafeMainContent({
     setSmsPermissionGranted,
     refresh,
   } = snapshotState;
-  const { locked, unlock } = biometric;
+  const { locked, unlock, vaultFailure, setVaultFailure } = biometric;
   const [form, setForm] = useState<FormRequest | null>(null);
   const [search, setSearch] = useState('');
   const [transactionTypeFilter, setTransactionTypeFilter] = useState<TransactionKindFilter>(
@@ -314,6 +332,17 @@ export default function KhisafeMainContent({
     () => store?.vaultData?.birthdayNotificationsEnabled ?? true,
   );
   const [vaultLoaded, setVaultLoaded] = useState(() => Boolean(store?.vaultData));
+  const [vaultUnlocked, setVaultUnlocked] = useState<boolean>(
+    () => store?.vaultData?.unlocked ?? false,
+  );
+  const [vaultRecoveryInfo, setVaultRecoveryInfo] = useState<VaultRecoveryInfo | null>(
+    () => store?.vaultData?.recoveryInfo ?? getVaultRecoveryInfo(),
+  );
+  const [vaultDecryptErrorCount, setVaultDecryptErrorCount] = useState<number>(
+    () => store?.vaultData?.decryptionFailureCount ?? 0,
+  );
+  const [vaultRecoveryBusy, setVaultRecoveryBusy] = useState(false);
+  const vaultRecoveryBusyRef = useRef(false);
 
   useEffect(() => {
     if (!store) return;
@@ -323,11 +352,17 @@ export default function KhisafeMainContent({
         setVaultItems([]);
         setVaultBirthdayNotificationsEnabled(true);
         setVaultLoaded(false);
+        setVaultUnlocked(false);
+        setVaultRecoveryInfo(getVaultRecoveryInfo());
+        setVaultDecryptErrorCount(0);
       } else {
         setVaultCategories(store.vaultData.categories);
         setVaultItems(store.vaultData.items);
         setVaultBirthdayNotificationsEnabled(store.vaultData.birthdayNotificationsEnabled);
         setVaultLoaded(true);
+        setVaultUnlocked(store.vaultData.unlocked);
+        setVaultRecoveryInfo(store.vaultData.recoveryInfo ?? null);
+        setVaultDecryptErrorCount(store.vaultData.decryptionFailureCount ?? 0);
       }
     });
   }, [store]);
@@ -345,15 +380,29 @@ export default function KhisafeMainContent({
       setVaultCategories(cats);
       setVaultBirthdayNotificationsEnabled(bdayEnabled);
 
+      let unlockFailure: VaultRecoveryInfo | null = null;
       if (!locked && !isVaultExplicitlyLocked()) {
         try {
           await ensureVaultUnlocked(db);
-        } catch {
-          // Soft fail for preview if key requires authentication
+        } catch (unlockError) {
+          unlockFailure = classifyVaultError(unlockError);
         }
       }
 
-      const unlocked = !locked && !isVaultExplicitlyLocked() && (await isVaultUnlocked());
+      const sessionState = getVaultSessionState();
+      const effectiveRecoveryInfo =
+        unlockFailure ??
+        (sessionState === 'recovery_required' ? getVaultRecoveryInfo() : null) ??
+        (vaultFailure?.recoveryRequired ? vaultFailure : null);
+
+      const unlocked =
+        !locked &&
+        !isVaultExplicitlyLocked() &&
+        sessionState !== 'recovery_required' &&
+        !effectiveRecoveryInfo?.recoveryRequired &&
+        (await isVaultUnlocked());
+
+      let decryptFailureCount = 0;
       let resolvedItems: VaultItemWithDetails[];
       if (unlocked) {
         const itemsWithDetails: VaultItemWithDetails[] = [];
@@ -383,35 +432,49 @@ export default function KhisafeMainContent({
                   : 0,
               reminderEnabled: data?.fields.reminder_enabled !== '0',
             });
-          } catch {
-            itemsWithDetails.push({ ...item });
+          } catch (itemError) {
+            decryptFailureCount += 1;
+            const itemFailure = classifyVaultError(itemError);
+            itemsWithDetails.push({
+              ...item,
+              decryptError: itemFailure.message,
+            });
           }
         }
         resolvedItems = itemsWithDetails;
       } else {
+        // Strict lock & recovery enforcement: never expose decrypted fields while locked or recovering.
         resolvedItems = items.map((i) => ({ ...i }));
       }
       setVaultItems(resolvedItems);
       setVaultLoaded(true);
+      setVaultUnlocked(unlocked);
+      setVaultRecoveryInfo(effectiveRecoveryInfo);
+      setVaultDecryptErrorCount(decryptFailureCount);
       store?.setVaultResult({
         categories: cats,
         items: resolvedItems,
         birthdayNotificationsEnabled: bdayEnabled,
         unlocked,
+        recoveryInfo: effectiveRecoveryInfo,
+        decryptionFailureCount: decryptFailureCount,
       });
     } catch (err) {
-      console.warn('[vault] load error', err);
+      const classified = classifyVaultError(err);
+      console.warn('[vault] load error', classified.code, err);
+      setVaultUnlocked(false);
+      setVaultRecoveryInfo(classified);
       setVaultLoaded(true);
     }
-  }, [locked, store]);
+  }, [locked, store, vaultFailure]);
 
   useEffect(() => {
-    if (!locked && !isVaultExplicitlyLocked() && (showVault || tab === 'settings')) {
-      if (!store?.vaultData || store.vaultStale) {
+    if (showVault || tab === 'settings') {
+      if (!store?.vaultData || store.vaultStale || vaultFailure) {
         void refreshVaultData();
       }
     }
-  }, [locked, refreshVaultData, showVault, store, tab]);
+  }, [locked, refreshVaultData, showVault, store, tab, vaultFailure]);
 
   useEffect(() => {
     if (!showVault && tab !== 'settings') return;
@@ -966,8 +1029,22 @@ export default function KhisafeMainContent({
               void (async () => {
                 try {
                   await updateTheme((db) => restoreBackup(db, backup));
+                  setVaultFailure(null);
                   await refresh();
+                  await refreshVaultData();
                 } catch (cause) {
+                  if (cause instanceof PostCommitCleanupError) {
+                    setVaultFailure(null);
+                    setVaultRecoveryInfo(null);
+                    await refresh();
+                    await refreshVaultData();
+                    Alert.alert(
+                      'Backup restored',
+                      cause.message,
+                    );
+                    return;
+                  }
+                  setVaultRecoveryInfo(getVaultRecoveryInfo());
                   Alert.alert(
                     'Restore incomplete',
                     `The backup may have been restored, but the operation did not finish: ${
@@ -987,6 +1064,176 @@ export default function KhisafeMainContent({
         cause instanceof Error ? cause.message : 'Backup could not be read',
       );
     }
+  }
+
+  async function retryVaultUnlock(): Promise<void> {
+    if (vaultRecoveryBusyRef.current) return;
+    vaultRecoveryBusyRef.current = true;
+    setVaultRecoveryBusy(true);
+    try {
+      await executeRetryVaultUnlock({
+        locked,
+        recoveryInfo: vaultRecoveryInfo,
+        unlockWithAuth: unlock,
+        unlockVaultSession: (db) => unlockVault(db, { fromAuthentication: true }),
+        openDb: openDatabase,
+        onFailure: (classified) => {
+          setVaultRecoveryInfo(classified);
+          if (classified.recoveryRequired) {
+            setVaultFailure(classified);
+          }
+        },
+        onResolved: refreshVaultData,
+      });
+    } finally {
+      vaultRecoveryBusyRef.current = false;
+      setVaultRecoveryBusy(false);
+    }
+  }
+
+  async function restoreVaultFromRecovery(): Promise<void> {
+    if (vaultRecoveryBusyRef.current) return;
+    vaultRecoveryBusyRef.current = true;
+    setVaultRecoveryBusy(true);
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ['application/json', 'text/json'],
+        copyToCacheDirectory: true,
+      });
+      if (result.canceled) return;
+      const selectedFile = new File(result.assets[0].uri);
+      let backup: ReturnType<typeof parseAndValidateBackup>;
+      try {
+        backup = parseAndValidateBackup(selectedFile.textSync());
+      } finally {
+        try {
+          if (selectedFile.uri.startsWith(Paths.cache.uri) && selectedFile.exists) {
+            selectedFile.delete();
+          }
+        } catch {
+          console.warn('[khisafe-import] temporary_file_cleanup_failed');
+        }
+      }
+
+      if (!hasPortableVaultItems(backup)) {
+        if (hasLegacyDeviceBoundVaultItems(backup)) {
+          Alert.alert(
+            'Legacy backup cannot recover Vault',
+            'This legacy backup does not include portable Vault records and is bound to the old device key. Existing Vault records were preserved. Choose a portable V2 backup, or use Reset Vault.',
+          );
+          return;
+        }
+        Alert.alert(
+          'No portable Vault data found',
+          'This backup only contains finance records. You can restore finance-only backups in Settings without affecting your Vault.',
+        );
+        return;
+      }
+
+      const needsExplicitReplace =
+        isVaultRecoveryRequired() || Boolean(vaultRecoveryInfo?.recoveryRequired);
+      Alert.alert(
+        needsExplicitReplace ? 'Replace unrecoverable Vault?' : 'Replace local data?',
+        needsExplicitReplace
+          ? 'This backup contains portable Vault data. Replacing the unrecoverable Vault removes locked items that can no longer be decrypted, restores finance and Vault items from the backup, and creates a new Vault key.'
+          : 'Restoring replaces all current accounts, transactions, and Vault data.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: needsExplicitReplace ? 'Replace & Restore' : 'Restore backup',
+            style: 'destructive',
+            onPress: () => {
+              if (vaultRecoveryBusyRef.current) return;
+              vaultRecoveryBusyRef.current = true;
+              setVaultRecoveryBusy(true);
+              void (async () => {
+                try {
+                  await updateTheme((db) =>
+                    needsExplicitReplace
+                      ? restorePortableBackupWithVaultReset(db, backup, { confirmed: true })
+                      : restoreBackup(db, backup),
+                  );
+                  setVaultFailure(null);
+                  setVaultRecoveryInfo(null);
+                  setVaultDecryptErrorCount(0);
+                  await refresh();
+                  await refreshVaultData();
+                } catch (cause) {
+                  if (cause instanceof PostCommitCleanupError) {
+                    setVaultFailure(null);
+                    setVaultRecoveryInfo(null);
+                    setVaultDecryptErrorCount(0);
+                    await refresh();
+                    await refreshVaultData();
+                    Alert.alert('Vault restored', cause.message);
+                    return;
+                  }
+                  setVaultRecoveryInfo(getVaultRecoveryInfo());
+                  Alert.alert(
+                    'Vault recovery restore failed',
+                    cause instanceof Error ? cause.message : 'Please try again.',
+                  );
+                  await refreshVaultData();
+                } finally {
+                  vaultRecoveryBusyRef.current = false;
+                  setVaultRecoveryBusy(false);
+                }
+              })();
+            },
+          },
+        ],
+      );
+    } catch (cause) {
+      Alert.alert(
+        'Backup could not be read',
+        cause instanceof Error ? cause.message : 'Backup file is invalid.',
+      );
+    } finally {
+      vaultRecoveryBusyRef.current = false;
+      setVaultRecoveryBusy(false);
+    }
+  }
+
+  function resetVaultWithConfirmation(): void {
+    if (vaultRecoveryBusyRef.current) return;
+    Alert.alert(
+      'Reset Vault permanently?',
+      'This permanently deletes all encrypted Vault notes, passwords, birthdays, and Vault key metadata on this device. Your finance accounts, transactions, loans, budgets, and investments will NOT be affected.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Reset Vault',
+          style: 'destructive',
+          onPress: () => {
+            if (vaultRecoveryBusyRef.current) return;
+            vaultRecoveryBusyRef.current = true;
+            setVaultRecoveryBusy(true);
+            void (async () => {
+              try {
+                await updateTheme((db) => resetVaultExplicitly(db, { confirmed: true }));
+                setVaultFailure(null);
+                setVaultRecoveryInfo(null);
+                setVaultDecryptErrorCount(0);
+                if (store) {
+                  store.vaultData = null;
+                  store.vaultStale = true;
+                }
+                await notifyDataChanged('vault');
+                await refreshVaultData();
+              } catch (cause) {
+                Alert.alert(
+                  'Reset Vault failed',
+                  cause instanceof Error ? cause.message : 'Could not reset Vault.',
+                );
+              } finally {
+                vaultRecoveryBusyRef.current = false;
+                setVaultRecoveryBusy(false);
+              }
+            })();
+          },
+        },
+      ],
+    );
   }
 
   const addAccount = () =>
@@ -3583,6 +3830,10 @@ export default function KhisafeMainContent({
                 items={vaultItems}
                 categories={vaultCategories}
                 loading={!vaultLoaded}
+                unlocked={vaultUnlocked}
+                recoveryInfo={vaultRecoveryInfo}
+                recoveryBusy={vaultRecoveryBusy}
+                decryptFailureCount={vaultDecryptErrorCount}
                 styles={styles}
                 colors={colors}
                 onOpenFinance={navigation.openFinance}
@@ -3590,6 +3841,9 @@ export default function KhisafeMainContent({
                 onAddItem={addVaultItem}
                 onEditItem={editVaultItem}
                 onDeleteItem={deleteVaultItem}
+                onRetryUnlock={() => void retryVaultUnlock()}
+                onRestoreFromBackup={() => void restoreVaultFromRecovery()}
+                onResetVault={resetVaultWithConfirmation}
               />
             ) : tab === 'home' ? (
               homeData.data === null ? (

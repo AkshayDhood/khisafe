@@ -34,3 +34,39 @@ export type VaultKeyStatusInfo = {
   activeVersion: number;
   kekAlias: string;
 };
+
+export type VaultErrorCode =
+  | 'VAULT_NOT_AUTHENTICATED'
+  | 'VAULT_KEY_INVALIDATED'
+  | 'VAULT_SECURITY_UPGRADE_REQUIRED'
+  | 'VAULT_KEY_MISSING'
+  | 'VAULT_WRAPPED_KEY_CORRUPT'
+  | 'VAULT_KEY_METADATA_MISSING'
+  | 'VAULT_KEY_METADATA_INVALID'
+  | 'VAULT_KEY_UNSUPPORTED'
+  | 'VAULT_DECRYPT_FAILED'
+  | 'VAULT_DECRYPT_ERROR'
+  | 'VAULT_LOCKED'
+  | 'VAULT_UNLOCK_FAILED'
+  | 'VAULT_UNAVAILABLE';
+
+export type VaultFailureKind =
+  | 'auth_required'
+  | 'locked'
+  | 'key_invalidated'
+  | 'security_upgrade_required'
+  | 'key_missing'
+  | 'wrapped_key_corrupt'
+  | 'metadata_missing'
+  | 'metadata_invalid'
+  | 'metadata_unsupported'
+  | 'decrypt_failed'
+  | 'unlock_failed';
+
+export type VaultRecoveryInfo = {
+  code: VaultErrorCode;
+  kind: VaultFailureKind;
+  recoveryRequired: boolean;
+  retryable: boolean;
+  message: string;
+};

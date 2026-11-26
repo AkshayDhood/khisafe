@@ -6,7 +6,7 @@ import Card from '../../../shared/components/Card/Card';
 import Chip from '../../../shared/components/Chip/Chip';
 import EmptyState from '../../../shared/components/EmptyState/EmptyState';
 import SectionHeading from '../../../shared/components/SectionHeading/SectionHeading';
-import type { VaultCategory, VaultItemType } from '../../../core/vault/types';
+import type { VaultCategory, VaultItemType, VaultRecoveryInfo } from '../../../core/vault/types';
 import { isDefaultVaultCategory } from '../../../core/vault';
 import type { Palette, makeStyles } from '../../../shared/theme/makeStyles';
 import { makeInvestmentStyles } from '../../investments/utils/investmentStyles';
@@ -29,12 +29,17 @@ export type VaultItemWithDetails = {
   birthDate?: string;
   reminderDaysBefore?: number;
   reminderEnabled?: boolean;
+  decryptError?: string;
 };
 
 type Props = {
   items: VaultItemWithDetails[];
   categories: VaultCategory[];
   loading?: boolean;
+  unlocked?: boolean;
+  recoveryInfo?: VaultRecoveryInfo | null;
+  recoveryBusy?: boolean;
+  decryptFailureCount?: number;
   styles: ReturnType<typeof makeStyles>;
   colors: Palette;
   onOpenFinance: () => void;
@@ -42,6 +47,9 @@ type Props = {
   onAddItem: (type?: VaultItemType) => void;
   onEditItem: (item: VaultItemWithDetails) => void;
   onDeleteItem: (item: VaultItemWithDetails) => void;
+  onRetryUnlock?: () => void;
+  onRestoreFromBackup?: () => void;
+  onResetVault?: () => void;
   initialSelectedId?: string | null;
 };
 
@@ -104,10 +112,49 @@ export const VaultHomeHeader = memo(function VaultHomeHeader({
   );
 });
 
+function recoveryCopy(info: VaultRecoveryInfo): { title: string; body: string } {
+  switch (info.kind) {
+    case 'key_invalidated':
+      return {
+        title: 'Vault key permanently invalidated',
+        body: 'Device biometrics or lock-screen credentials changed, invalidating the Vault key. Your encrypted Vault records were preserved and have not been deleted.',
+      };
+    case 'security_upgrade_required':
+      return {
+        title: 'Vault key security upgrade required',
+        body: 'Device screen lock was enabled after the Vault key was created without authentication. Your encrypted Vault records were preserved and require recovery or reset.',
+      };
+    case 'key_missing':
+    case 'metadata_missing':
+      return {
+        title: 'Vault encryption key missing',
+        body: 'Encrypted Vault data exists on this device, but its encryption key or key metadata is missing. Existing Vault records were preserved.',
+      };
+    case 'wrapped_key_corrupt':
+    case 'metadata_invalid':
+    case 'metadata_unsupported':
+      return {
+        title: 'Vault key could not be verified',
+        body: 'Stored Vault key metadata could not be authenticated or uses an unsupported format. Existing Vault records were preserved.',
+      };
+    default:
+      return {
+        title: 'Vault recovery required',
+        body:
+          info.message ||
+          'Vault could not be unlocked with the current device key. Existing encrypted records were preserved.',
+      };
+  }
+}
+
 export default function VaultHomeScreen({
   items,
   categories,
   loading = false,
+  unlocked = true,
+  recoveryInfo = null,
+  recoveryBusy = false,
+  decryptFailureCount = 0,
   styles,
   colors,
   onOpenFinance,
@@ -115,8 +162,17 @@ export default function VaultHomeScreen({
   onAddItem,
   onEditItem,
   onDeleteItem,
+  onRetryUnlock,
+  onRestoreFromBackup,
+  onResetVault,
   initialSelectedId = null,
 }: Props) {
+  const recoveryRequired = Boolean(recoveryInfo?.recoveryRequired);
+  const authPromptRequired =
+    !recoveryRequired &&
+    (recoveryInfo?.kind === 'auth_required' ||
+      recoveryInfo?.kind === 'locked' ||
+      !unlocked);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(initialSelectedId);
   const [showSearch, setShowSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -184,7 +240,7 @@ export default function VaultHomeScreen({
     }
   };
 
-  if (selectedItem) {
+  if (selectedItem && unlocked && !recoveryRequired && !selectedItem.decryptError) {
     const catName = selectedItem.categoryId ? categoryMap.get(selectedItem.categoryId) : undefined;
     return (
       <VaultItemDetailScreen
@@ -212,9 +268,13 @@ export default function VaultHomeScreen({
           onToggleSearch={() => setShowSearch((prev) => !prev)}
           onOpenFinance={onOpenFinance}
           onOpenSettings={onOpenSettings}
+          hasItems={!recoveryRequired && !authPromptRequired && items.length > 0}
+          onPressAdd={
+            !recoveryRequired && !authPromptRequired ? () => setTypeModal(true) : undefined
+          }
         />
 
-        {showSearch && (
+        {showSearch && !recoveryRequired && !authPromptRequired && (
           <View style={{ marginBottom: 12 }}>
             <TextInput
               value={searchQuery}
@@ -227,7 +287,7 @@ export default function VaultHomeScreen({
           </View>
         )}
 
-        {loading && items.length === 0 ? (
+        {loading && items.length === 0 && !recoveryRequired && !authPromptRequired ? (
           <Card styles={styles}>
             <View
               style={{
@@ -246,6 +306,78 @@ export default function VaultHomeScreen({
                 marginTop: 10,
               }}
             />
+          </Card>
+        ) : recoveryRequired && recoveryInfo ? (
+          (() => {
+            const copy = recoveryCopy(recoveryInfo);
+            return (
+              <Card styles={styles}>
+                <View style={featureStyles.emptyState}>
+                  <View style={featureStyles.emptyIcon}>
+                    <MaterialCommunityIcons
+                      name="shield-alert-outline"
+                      size={28}
+                      color={colors.danger}
+                    />
+                  </View>
+                  <Text style={featureStyles.emptyTitle}>{copy.title}</Text>
+                  <Text style={featureStyles.emptyBody}>{copy.body}</Text>
+                  {items.length > 0 ? (
+                    <Text style={[styles.smallMuted, { textAlign: 'center', marginBottom: 12 }]}>
+                      {items.length} encrypted Vault item{items.length === 1 ? '' : 's'} remain
+                      preserved on this device.
+                    </Text>
+                  ) : null}
+                  <View style={{ width: '100%', gap: 10, marginTop: 4 }}>
+                    {onRestoreFromBackup ? (
+                      <Button
+                        label={recoveryBusy ? 'Restoring Vault…' : 'Restore from backup'}
+                        disabled={recoveryBusy}
+                        onPress={onRestoreFromBackup}
+                        styles={styles}
+                        colors={colors}
+                      />
+                    ) : null}
+                    {onResetVault ? (
+                      <Button
+                        label={recoveryBusy ? 'Resetting Vault…' : 'Reset Vault'}
+                        secondary
+                        disabled={recoveryBusy}
+                        onPress={onResetVault}
+                        styles={styles}
+                        colors={colors}
+                      />
+                    ) : null}
+                  </View>
+                </View>
+              </Card>
+            );
+          })()
+        ) : authPromptRequired ? (
+          <Card styles={styles}>
+            <View style={featureStyles.emptyState}>
+              <View style={featureStyles.emptyIcon}>
+                <MaterialCommunityIcons
+                  name="shield-lock-outline"
+                  size={27}
+                  color={colors.accent}
+                />
+              </View>
+              <Text style={featureStyles.emptyTitle}>Vault authentication required</Text>
+              <Text style={featureStyles.emptyBody}>
+                {recoveryInfo?.message ||
+                  'Unlock your device screen lock or biometrics to decrypt and view Vault items.'}
+              </Text>
+              {onRetryUnlock ? (
+                <Button
+                  label={recoveryBusy ? 'Unlocking Vault…' : 'Unlock Vault'}
+                  disabled={recoveryBusy}
+                  onPress={onRetryUnlock}
+                  styles={styles}
+                  colors={colors}
+                />
+              ) : null}
+            </View>
           </Card>
         ) : items.length === 0 ? (
           <Card styles={styles}>
@@ -332,6 +464,25 @@ export default function VaultHomeScreen({
                 styles={styles}
               />
 
+              {decryptFailureCount > 0 ? (
+                <View
+                  style={{
+                    backgroundColor: colors.surfaceAlt,
+                    borderRadius: 12,
+                    padding: 12,
+                    marginBottom: 12,
+                  }}
+                >
+                  <Text style={[styles.rowTitle, { color: colors.danger }]}>
+                    {decryptFailureCount} item{decryptFailureCount === 1 ? '' : 's'} could not be
+                    decrypted
+                  </Text>
+                  <Text style={styles.smallMuted}>
+                    Affected encrypted data was preserved and was not deleted.
+                  </Text>
+                </View>
+              ) : null}
+
               {filteredItems.length === 0 ? (
                 <EmptyState
                   title="No vault items"
@@ -345,8 +496,10 @@ export default function VaultHomeScreen({
                 filteredItems.map((item) => {
                   const catName = item.categoryId ? categoryMap.get(item.categoryId) : undefined;
                   const iconName = getItemIcon(item.type);
-                  let detail = catName || 'Uncategorized';
-                  if (item.type === 'BIRTHDAY' && item.birthDate) {
+                  let detail = item.decryptError
+                    ? 'Unable to decrypt stored fields'
+                    : catName || 'Uncategorized';
+                  if (!item.decryptError && item.type === 'BIRTHDAY' && item.birthDate) {
                     const days = item.reminderDaysBefore ?? 0;
                     const reminderText =
                       item.reminderEnabled === false
@@ -361,7 +514,7 @@ export default function VaultHomeScreen({
                       dateDisplay = item.birthDate;
                     }
                     detail = `${detail} · ${dateDisplay} · ${reminderText}`;
-                  } else if (item.type === 'PASSWORD' && item.username) {
+                  } else if (!item.decryptError && item.type === 'PASSWORD' && item.username) {
                     detail = `${detail} · ${item.username}`;
                   }
 
@@ -369,7 +522,16 @@ export default function VaultHomeScreen({
                     <Pressable
                       key={item.id}
                       style={styles.manageRow}
-                      onPress={() => setSelectedItemId(item.id)}
+                      onPress={() => {
+                        if (item.decryptError) {
+                          Alert.alert(
+                            `Unable to decrypt ${item.title}`,
+                            'This item could not be decrypted with the active Vault key. Its encrypted record was preserved.',
+                          );
+                          return;
+                        }
+                        setSelectedItemId(item.id);
+                      }}
                       accessibilityRole="button"
                       accessibilityLabel={`View details for ${item.title}`}
                     >
@@ -378,11 +540,25 @@ export default function VaultHomeScreen({
                       </View>
                       <View style={styles.transactionDescription}>
                         <Text style={styles.rowTitle}>{item.title}</Text>
-                        <Text style={styles.smallMuted}>{detail}</Text>
+                        <Text
+                          style={[
+                            styles.smallMuted,
+                            item.decryptError ? { color: colors.danger } : undefined,
+                          ]}
+                        >
+                          {detail}
+                        </Text>
                       </View>
                       <Pressable
                         onPress={(e) => {
                           e.stopPropagation();
+                          if (item.decryptError) {
+                            Alert.alert(
+                              `Unable to decrypt ${item.title}`,
+                              'Editing is disabled while stored fields cannot be decrypted cleanly, to avoid overwriting your encrypted record.',
+                            );
+                            return;
+                          }
                           onEditItem(item);
                         }}
                         style={styles.iconButton}

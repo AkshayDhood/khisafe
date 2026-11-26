@@ -162,6 +162,17 @@ export function softwareGetVaultKeyStatus(): VaultKeyStatusInfo {
   };
 }
 
+export function softwareDeleteVaultKekAlias(): boolean {
+  softwareLockVault();
+  const existed = softwareMockKek !== null;
+  if (softwareMockKek) {
+    softwareMockKek.fill(0);
+    softwareMockKek = null;
+  }
+  activeSoftwareVersion = 1;
+  return existed;
+}
+
 export const softwareVaultDriver: VaultCipherDriver = {
   isVaultUnlocked: async () => isSoftwareVaultUnlocked(),
   generateVaultKeyMetadata: async (version = 1) => softwareGenerateVaultKey(version),
@@ -172,4 +183,5 @@ export const softwareVaultDriver: VaultCipherDriver = {
   decryptVaultField: async (itemId, fieldKey, payload) =>
     softwareDecryptVaultPayload(itemId, fieldKey, payload),
   getVaultKeyStatus: async () => softwareGetVaultKeyStatus(),
+  deleteVaultKekAlias: async () => softwareDeleteVaultKekAlias(),
 };

@@ -204,8 +204,22 @@ class KhisafeAuthModule(private val reactContext: ReactApplicationContext) :
       promise.reject("VAULT_NOT_AUTHENTICATED", e.message, e)
     } catch (e: VaultSecurityUpgradeRequiredException) {
       promise.reject("VAULT_SECURITY_UPGRADE_REQUIRED", e.message, e)
+    } catch (e: VaultKeyNotFoundException) {
+      promise.reject("VAULT_KEY_MISSING", e.message, e)
+    } catch (e: VaultDecryptionException) {
+      promise.reject("VAULT_WRAPPED_KEY_CORRUPT", e.message, e)
     } catch (e: Exception) {
       promise.reject("VAULT_UNLOCK_FAILED", e.message, e)
+    }
+  }
+
+  @ReactMethod
+  fun deleteVaultKekAlias(promise: Promise) {
+    try {
+      val deleted = vaultKeyManager.deleteKekAlias()
+      promise.resolve(deleted)
+    } catch (e: Exception) {
+      promise.reject("VAULT_KEY_DELETE_FAILED", e.message, e)
     }
   }
 

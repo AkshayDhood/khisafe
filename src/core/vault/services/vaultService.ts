@@ -1,7 +1,11 @@
 import type { DbClient } from '../../database/connection/adapter';
 import type { VaultItem, VaultItemInput } from '../types';
 import { decryptVaultField, encryptVaultField, isVaultUnlocked } from '../crypto/vaultCipher';
-import { ensureVaultUnlocked, isVaultExplicitlyLocked } from './vaultKeyService';
+import {
+  ensureVaultUnlocked,
+  isVaultExplicitlyLocked,
+  isVaultResetInProgress,
+} from './vaultKeyService';
 import {
   deleteDecryptedVaultCache,
   getDecryptedVaultCache,
@@ -24,6 +28,9 @@ export async function saveVaultItemWithFields(
   itemInput: VaultItemInput,
   fields: Record<string, string>,
 ): Promise<VaultItem> {
+  if (isVaultResetInProgress()) {
+    throw new Error('Vault reset is in progress.');
+  }
   const explicitlyLocked = isVaultExplicitlyLocked();
   if (explicitlyLocked) {
     throw new Error('Vault is locked. Cannot encrypt or save sensitive item data.');
@@ -104,6 +111,9 @@ export async function getVaultItemWithDecryptedFields(
 }
 
 export async function deleteVaultItemCompletely(db: DbClient, id: string): Promise<void> {
+  if (isVaultResetInProgress()) {
+    throw new Error('Vault reset is in progress.');
+  }
   deleteDecryptedVaultCache(id);
   await db.withExclusiveTransaction(async (txDb) => {
     await deleteAllVaultItemDataForItem(txDb, id);

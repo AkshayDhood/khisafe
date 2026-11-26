@@ -11,8 +11,15 @@ import {
 } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 import { authenticateUnlock, isDevelopmentEnv, isDeviceAuthenticationRequired } from '../biometric';
-import { lockVault, unlockVault } from '../../vault/services/vaultKeyService';
+import { classifyVaultError } from '../../vault/services/vaultErrors';
+import {
+  getVaultRecoveryInfo,
+  lockVault,
+  unlockVault,
+} from '../../vault/services/vaultKeyService';
+import type { VaultRecoveryInfo } from '../../vault/types';
 import { clearDecryptedVaultCache } from '../../vault/services/vaultCacheService';
+import type { DbClient } from '../../database/connection/adapter';
 import { getDatabase } from '../../database/connection/expoClient';
 
 let sharedUnlocked = false;
@@ -20,8 +27,55 @@ let authCheckedAtStartup = false;
 let isAuthenticating = false;
 let activeLockPromise: Promise<void> | null = null;
 
+export async function executeRetryVaultUnlock(params: {
+  locked: boolean;
+  recoveryInfo: VaultRecoveryInfo | null;
+  unlockWithAuth: () => Promise<boolean>;
+  unlockVaultSession: (db: DbClient) => Promise<boolean>;
+  openDb: () => Promise<DbClient>;
+  onResolved: () => Promise<void>;
+  onFailure: (info: VaultRecoveryInfo) => void;
+}): Promise<boolean> {
+  const shouldPromptAuth =
+    params.locked ||
+    params.recoveryInfo?.code === 'VAULT_NOT_AUTHENTICATED' ||
+    params.recoveryInfo?.kind === 'auth_required' ||
+    params.recoveryInfo?.kind === 'locked';
+
+  try {
+    if (shouldPromptAuth) {
+      const authenticated = await params.unlockWithAuth();
+      if (!authenticated) {
+        await params.onResolved();
+        return false;
+      }
+      const postAuthFailure = getVaultRecoveryInfo();
+      if (postAuthFailure) {
+        params.onFailure(postAuthFailure);
+        await params.onResolved();
+        return false;
+      }
+      await params.onResolved();
+      return true;
+    }
+
+    const db = await params.openDb();
+    await params.unlockVaultSession(db);
+    await params.onResolved();
+    return true;
+  } catch (cause) {
+    const classified = classifyVaultError(cause);
+    params.onFailure(classified);
+    await params.onResolved();
+    return false;
+  }
+}
+
 export function useBiometricLock(onError: (message: string) => void) {
   const [locked, setLockedState] = useState(() => !isDevelopmentEnv() && !sharedUnlocked);
+  const [vaultFailure, setVaultFailure] = useState<VaultRecoveryInfo | null>(() =>
+    getVaultRecoveryInfo(),
+  );
   const authRequiredRef = useRef(!isDevelopmentEnv());
 
   const setLocked = useCallback((isLocked: boolean) => {
@@ -57,9 +111,12 @@ export function useBiometricLock(onError: (message: string) => void) {
         try {
           const db = await getDatabase();
           await unlockVault(db, { fromAuthentication: true });
+          setVaultFailure(null);
         } catch (vaultError) {
           // Vault encryption/keystore failure must never block normal finance functionality
-          console.warn('[vault] post-auth unlock warning', vaultError);
+          const info = classifyVaultError(vaultError);
+          setVaultFailure(info);
+          console.warn('[vault] post-auth unlock warning', info.code, vaultError);
         }
       } else {
         clearDecryptedVaultCache();
@@ -101,8 +158,9 @@ export function useBiometricLock(onError: (message: string) => void) {
           try {
             const db = await getDatabase();
             await unlockVault(db, { fromAuthentication: true });
-          } catch {
-            // Non-secure environments allow access without lock
+            setVaultFailure(null);
+          } catch (vaultError) {
+            setVaultFailure(classifyVaultError(vaultError));
           }
         }
       })
@@ -141,8 +199,9 @@ export function useBiometricLock(onError: (message: string) => void) {
             try {
               const db = await getDatabase();
               await unlockVault(db, { fromAuthentication: true });
-            } catch {
-              // Non-secure environments allow access without lock
+              setVaultFailure(null);
+            } catch (vaultError) {
+              setVaultFailure(classifyVaultError(vaultError));
             }
           }
         }
@@ -155,6 +214,8 @@ export function useBiometricLock(onError: (message: string) => void) {
     locked,
     setLocked,
     unlock,
+    vaultFailure,
+    setVaultFailure,
   };
 }
 
@@ -169,8 +230,11 @@ export function BiometricProvider({
   onError: (message: string) => void;
   children: ReactNode;
 }) {
-  const { locked, setLocked, unlock } = useBiometricLock(onError);
-  const value = useMemo(() => ({ locked, setLocked, unlock }), [locked, setLocked, unlock]);
+  const { locked, setLocked, unlock, vaultFailure, setVaultFailure } = useBiometricLock(onError);
+  const value = useMemo(
+    () => ({ locked, setLocked, unlock, vaultFailure, setVaultFailure }),
+    [locked, setLocked, unlock, vaultFailure, setVaultFailure],
+  );
   return createElement(BiometricLockContext.Provider, { value }, children);
 }
 

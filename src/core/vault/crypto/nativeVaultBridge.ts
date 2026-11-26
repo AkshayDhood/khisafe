@@ -25,6 +25,7 @@ type NativeKhisafeAuthModule = {
     authTag: string,
   ) => Promise<string>;
   getVaultKeyStatus: () => Promise<VaultKeyStatusInfo>;
+  deleteVaultKekAlias?: () => Promise<boolean>;
 };
 
 function getNativeAuthModule(): NativeKhisafeAuthModule | null {
@@ -112,4 +113,12 @@ export async function nativeGetVaultKeyStatus(): Promise<VaultKeyStatusInfo | nu
   const module = getNativeAuthModule();
   if (!module || typeof module.getVaultKeyStatus !== 'function') return null;
   return module.getVaultKeyStatus();
+}
+
+export async function nativeDeleteVaultKekAlias(): Promise<boolean> {
+  const module = getNativeAuthModule();
+  if (!module || typeof module.deleteVaultKekAlias !== 'function') {
+    throw new Error('Native KhisafeAuthModule deleteVaultKekAlias is unavailable');
+  }
+  return module.deleteVaultKekAlias();
 }
