@@ -459,6 +459,80 @@ class BankSmsParserTest {
     assertEquals("XXXX1234", result?.maskedAccount)
   }
 
+  @Test
+  fun identifiesCardSpendWithoutLiteralCreditWordAndDedicatedCardSenders() {
+    val cardSpend =
+            BankSmsParser.parse(
+                    "VM-AXISBK",
+                    "INR 900.00 spent on Axis Bank Card no. XX4321 at AMAZON on 12-10-26",
+                    fixtureTime(),
+            )
+    assertEquals("credit_card", cardSpend?.paymentMethod)
+    assertEquals("XXXX4321", cardSpend?.maskedAccount)
+
+    assertTrue(BankSenderRegistry.isCreditCardSender("VM-HDFCCC-S"))
+    assertTrue(BankSenderRegistry.isCreditCardSender("VM-SBICRD-T"))
+    assertTrue(BankSenderRegistry.isCreditCardSender("VM-BOBCRD-S"))
+
+    val ccSenderSpend =
+            BankSmsParser.parse(
+                    "VM-HDFCCC-S",
+                    "Rs 500 spent at STORE on 12-10-26. Ref TXN998877",
+                    fixtureTime(),
+            )
+    assertEquals("credit_card", ccSenderSpend?.paymentMethod)
+  }
+
+  @Test
+  fun extractsCardDigitsNotDebitBankDigitsForCreditCardPayments() {
+    val ccPayment =
+            BankSmsParser.parse(
+                    "VM-HDFCBK",
+                    "Rs 5000 debited from A/c XX1234 towards Credit Card XX5678 on 12-10-26",
+                    fixtureTime(),
+            )
+    assertEquals("credit_card_payment", ccPayment?.type)
+    assertEquals("XXXX5678", ccPayment?.maskedAccount)
+
+    val ccPaymentWithoutCardDigits =
+            BankSmsParser.parse(
+                    "VM-HDFCBK",
+                    "Rs 5000 debited from A/c XX1234 towards credit card bill on 12-10-26",
+                    fixtureTime(),
+            )
+    assertEquals("credit_card_payment", ccPaymentWithoutCardDigits?.type)
+    assertNull(ccPaymentWithoutCardDigits?.maskedAccount)
+  }
+
+  @Test
+  fun rejectsGenericAlphabeticWordsAsTransactionReferencesAndExtractsSecondaryTransferAccount() {
+    val genericRefA =
+            BankSmsParser.parse(
+                    "VM-HDFCBK",
+                    "Rs 500 debited from A/c XX1234 at Cafe reference number on 12-10-26",
+                    fixtureTime(),
+            )
+    val genericRefB =
+            BankSmsParser.parse(
+                    "VM-HDFCBK",
+                    "Rs 750 debited from A/c XX1234 at BookStore reference number on 12-10-26",
+                    fixtureTime(),
+            )
+    assertNull(genericRefA?.referenceId)
+    assertNull(genericRefB?.referenceId)
+    assertFalse(genericRefA?.fingerprint == genericRefB?.fingerprint)
+
+    val transfer =
+            BankSmsParser.parse(
+                    "VM-HDFCBK",
+                    "IMPS: Rs 500 debited from A/c XX1234 and credited to A/c XX5678. Ref 123456789",
+                    fixtureTime(),
+            )
+    assertEquals("transfer", transfer?.type)
+    assertEquals("XXXX1234", transfer?.maskedAccount)
+    assertEquals("XXXX5678", transfer?.secondaryMaskedAccount)
+  }
+
   private fun fixtureTime(): Long {
     val formatter =
             SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {

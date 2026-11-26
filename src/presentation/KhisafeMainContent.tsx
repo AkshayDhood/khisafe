@@ -981,20 +981,34 @@ export default function KhisafeMainContent({
   }
 
   async function exportBackup(): Promise<void> {
-    try {
-      const db = await openDatabase();
-      const payload = await createBackup(db);
-      await exportFile(
-        `khisafe-${currentDate}.json`,
-        JSON.stringify(payload, null, 2),
-        'application/json',
-      );
-    } catch (cause) {
-      Alert.alert(
-        'Backup failed',
-        cause instanceof Error ? cause.message : 'Could not create backup',
-      );
-    }
+    Alert.alert(
+      'Export unencrypted backup?',
+      'This backup contains your financial records and Vault items in readable (plaintext) form so it can be restored on another device. Anyone who obtains this file can read its contents. Store and share it securely.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Export backup',
+          onPress: () => {
+            void (async () => {
+              try {
+                const db = await openDatabase();
+                const payload = await createBackup(db);
+                await exportFile(
+                  `khisafe-${currentDate}.json`,
+                  JSON.stringify(payload, null, 2),
+                  'application/json',
+                );
+              } catch (cause) {
+                Alert.alert(
+                  'Backup failed',
+                  cause instanceof Error ? cause.message : 'Could not create backup',
+                );
+              }
+            })();
+          },
+        },
+      ],
+    );
   }
 
   async function importBackup(): Promise<void> {
@@ -1019,7 +1033,7 @@ export default function KhisafeMainContent({
       }
       Alert.alert(
         'Merge backup data?',
-        'Restoring merges accounts, transactions, budgets, loans, investments, and Vault items from the backup while preserving existing local records and device settings.',
+        'Restoring merges accounts, transactions, budgets, loans, investments, and Vault items from the backup: matching records are updated, backup-only records are added, and existing local-only records are preserved. Records absent from the backup are not deleted.',
         [
           { text: 'Cancel', style: 'cancel' },
           {

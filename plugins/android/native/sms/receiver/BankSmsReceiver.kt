@@ -159,7 +159,7 @@ class BankSmsReceiver : BroadcastReceiver() {
                 try {
                   processParsedSms(context, parsed, body)
                 } catch (error: RuntimeException) {
-                  if (deferParsedSms(context, receivedAt, parsed)) {
+                  if (deferParsedSms(context, receivedAt, parsed, body)) {
                     stage("database_deferred", true)
                   } else {
                     stage("database_deferred", false, "deferred_storage_failed")
@@ -171,7 +171,7 @@ class BankSmsReceiver : BroadcastReceiver() {
                   stage(if (result.autoAdded) "transaction_added" else "pending_entry_saved", true)
           SmsProcessingDisposition.DUPLICATE -> stage("duplicate", true)
           SmsProcessingDisposition.NOT_READY -> {
-            if (deferParsedSms(context, receivedAt, parsed)) {
+            if (deferParsedSms(context, receivedAt, parsed, body)) {
               stage("database_deferred", true)
             } else {
               stage("database_deferred", false, "deferred_storage_failed")
@@ -183,7 +183,7 @@ class BankSmsReceiver : BroadcastReceiver() {
                   stage("permission_recheck", false, "permission_denied")
           SmsProcessingDisposition.FAILED -> {
             stage("pending_entry_saved", false, result.failureReason)
-            if (!deferParsedSms(context, receivedAt, parsed)) {
+            if (!deferParsedSms(context, receivedAt, parsed, body)) {
               stage("database_deferred", false, "deferred_storage_failed")
             }
           }
@@ -268,6 +268,7 @@ class BankSmsReceiver : BroadcastReceiver() {
                                   parsed.type,
                                   accountId,
                                   parsed.maskedAccount,
+                                  parsed.secondaryMaskedAccount,
                           )
                   if (hasProcessedSmsFingerprint(writeDb, parsed.fingerprint)) {
                     duplicate = true
@@ -291,37 +292,40 @@ class BankSmsReceiver : BroadcastReceiver() {
                             } else {
                               categoryId
                             }
-                    if (!canAutoFinalize(
-                                    parsed.type,
-                                    accountId,
-                                    finalCategoryId,
-                                    parsed.paymentMethod,
-                                    counterpartyAccountId,
-                                    linkedTransactionId,
-                            )
-                    ) {
-                      disposition = SmsProcessingDisposition.FAILED
-                      failureReason = "auto_add_incomplete"
-                      return@withExclusiveTransaction false
+                    val canAutoAdd =
+                            parsed.confidence >= AUTO_ADD_MIN_CONFIDENCE &&
+                                    canAutoFinalize(
+                                            parsed.type,
+                                            accountId,
+                                            finalCategoryId,
+                                            parsed.paymentMethod,
+                                            counterpartyAccountId,
+                                            linkedTransactionId,
+                                    ) &&
+                                    (parsed.type != "transfer" ||
+                                            (accountId != null &&
+                                                    counterpartyAccountId != null &&
+                                                    accountId != counterpartyAccountId))
+                    if (canAutoAdd) {
+                      pendingSmsId = UUID.randomUUID().toString()
+                      insertedRowId =
+                              insertAutoAddedTransaction(
+                                      writeDb,
+                                      pendingSmsId,
+                                      parsed,
+                                      finalCategoryId,
+                                      accountId,
+                                      counterpartyAccountId,
+                                      linkedTransactionId,
+                              )
+                      writeDb.execSQL(
+                              "INSERT INTO app_settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                              arrayOf<Any?>(autoAddedFingerprintKey(parsed.fingerprint), pendingSmsId),
+                      )
+                      autoAdded = true
+                      disposition = SmsProcessingDisposition.INSERTED
+                      return@withExclusiveTransaction true
                     }
-                    pendingSmsId = UUID.randomUUID().toString()
-                    insertedRowId =
-                            insertAutoAddedTransaction(
-                                    writeDb,
-                                    pendingSmsId,
-                                    parsed,
-                                    finalCategoryId,
-                                    accountId,
-                                    counterpartyAccountId,
-                                    linkedTransactionId,
-                            )
-                    writeDb.execSQL(
-                            "INSERT INTO app_settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                            arrayOf<Any?>(autoAddedFingerprintKey(parsed.fingerprint), pendingSmsId),
-                    )
-                    autoAdded = true
-                    disposition = SmsProcessingDisposition.INSERTED
-                    return@withExclusiveTransaction true
                   }
                   val values =
                           ContentValues().apply {
@@ -469,11 +473,12 @@ class BankSmsReceiver : BroadcastReceiver() {
       context: Context,
       receivedAt: Long,
       parsed: ParsedBankTransaction,
+      matchText: String? = null,
   ): Boolean {
       return try {
           when (
               SmsDatabaseReadiness.deferredQueue(context)
-                  .enqueue(DeferredSmsTransaction(receivedAt, parsed))
+                  .enqueue(DeferredSmsTransaction(receivedAt, parsed, matchText))
           ) {
               DeferredSmsEnqueueResult.ENQUEUED -> true
               DeferredSmsEnqueueResult.DUPLICATE -> true
@@ -597,21 +602,32 @@ class BankSmsReceiver : BroadcastReceiver() {
           type: String,
           accountId: String?,
           maskedAccount: String?,
+          secondaryMaskedAccount: String? = null,
   ): String? {
     if (type == "credit_card_payment") {
       return suggestCreditCardAccountId(db, maskedAccount)
     }
     if (type == "transfer") {
-      return db.rawQuery(
-                      "SELECT id FROM accounts WHERE type != 'credit_card' AND is_archived = 0 AND id != ? ORDER BY created_at LIMIT 1",
-                      arrayOf(accountId),
+      val digits = secondaryMaskedAccount?.filter { it.isDigit() }.orEmpty()
+      if (digits.length < 2) return null
+      val suffix = digits.takeLast(4)
+      val candidates = mutableListOf<Pair<String, String>>()
+      db.rawQuery(
+                      "SELECT id, name FROM accounts WHERE type != 'credit_card' AND is_archived = 0 AND id != ?",
+                      arrayOf(accountId.orEmpty()),
               )
-              .use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+              .use { cursor ->
+                while (cursor.moveToNext()) candidates += cursor.getString(0) to cursor.getString(1)
+              }
+      val matches = candidates.filter { (_, name) -> name.filter { it.isDigit() }.endsWith(suffix) }
+      return matches.singleOrNull()?.first
     }
     return null
   }
 
   private fun suggestCreditCardAccountId(db: SQLiteDatabase, maskedAccount: String?): String? {
+    val digits = maskedAccount?.filter { it.isDigit() }.orEmpty()
+    if (digits.length < 2) return null
     val cards = mutableListOf<Pair<String, String>>()
     db.rawQuery(
                     "SELECT id, name FROM accounts WHERE type = 'credit_card' AND is_archived = 0",
@@ -620,14 +636,9 @@ class BankSmsReceiver : BroadcastReceiver() {
             .use { cursor ->
               while (cursor.moveToNext()) cards += cursor.getString(0) to cursor.getString(1)
             }
-    val digits = maskedAccount?.filter { it.isDigit() }.orEmpty()
-    if (digits.length >= 2) {
-      val suffix = digits.takeLast(4)
-      val matches = cards.filter { (_, name) -> name.filter { it.isDigit() }.endsWith(suffix) }
-      if (matches.isNotEmpty()) return matches.singleOrNull()?.first
-      return cards.singleOrNull()?.first
-    }
-    return cards.singleOrNull()?.first
+    val suffix = digits.takeLast(4)
+    val matches = cards.filter { (_, name) -> name.filter { it.isDigit() }.endsWith(suffix) }
+    return matches.singleOrNull()?.first
   }
 
   private fun suggestRefundLinkedTransactionId(
@@ -935,6 +946,7 @@ class BankSmsReceiver : BroadcastReceiver() {
     private const val NOTIFICATION_CHANNEL_ID = "sms_transaction_review"
     private const val URL_SCHEME_METADATA = "__PACKAGE__.url_scheme"
     private const val AUTO_ADDED_FINGERPRINT_PREFIX = "sms_auto_added_fingerprint:"
+    private const val AUTO_ADD_MIN_CONFIDENCE = 75
     private val executor = Executors.newSingleThreadExecutor()
 
     private fun autoAddedFingerprintKey(fingerprint: String) =
@@ -957,7 +969,12 @@ class BankSmsReceiver : BroadcastReceiver() {
                       if (!enabled) {
                         DeferredSmsReplayResult.KEEP
                       } else {
-                        val result = receiver.processParsedSms(appContext, deferred.parsed)
+                        val result =
+                                receiver.processParsedSms(
+                                        appContext,
+                                        deferred.parsed,
+                                        deferred.matchText ?: deferred.parsed.merchant.orEmpty(),
+                                )
                         when (result.disposition) {
                           SmsProcessingDisposition.INSERTED -> {
                             receiver.saveStatus(

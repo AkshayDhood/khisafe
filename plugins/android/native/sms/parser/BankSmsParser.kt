@@ -19,6 +19,7 @@ data class ParsedBankTransaction(
         val referenceId: String?,
         val confidence: Int,
         val fingerprint: String,
+        val secondaryMaskedAccount: String? = null,
 )
 
 object BankSmsParser {
@@ -56,7 +57,7 @@ object BankSmsParser {
           )
   private val referencePattern =
           Regex(
-                  """\b(?:UTR|RRN|reference|ref|txn(?:\s*id)?|UPI\s*(?:ref|ID))\s*[:#-]?\s*([A-Z0-9-]{6,30})\b""",
+                  """\b(?:UTR|RRN|reference|ref|txn(?:\s*id)?|UPI\s*(?:ref|ID))\s*[:#-]?\s*(?=[A-Z0-9-]*\d)([A-Z0-9-]{6,30})\b""",
                   RegexOption.IGNORE_CASE,
           )
   private val numericUpiReferencePattern =
@@ -64,6 +65,16 @@ object BankSmsParser {
   private val maskedAccountPattern =
           Regex(
                   """(?:\b(?:a/c|account|acct|ac|card)\b.{0,18}?(?:[xX*•]{1,4}\s*(\d{2,4})|(\d{2,4})\s*[xX*•]{2,}|(\d{4})\b)|\bending\s*(?:in\s*)?(\d{2,4})\b|[xX*•]{2,}(\d{2,4})\b)""",
+                  RegexOption.IGNORE_CASE,
+          )
+  private val cardAccountPattern =
+          Regex(
+                  """\b(?:credit\s+)?card\b.{0,18}?(?:[xX*•]{1,4}\s*(\d{2,4})|(\d{2,4})\s*[xX*•]{2,}|(\d{4})\b)""",
+                  RegexOption.IGNORE_CASE,
+          )
+  private val cardSpendPattern =
+          Regex(
+                  """\b(?:spent|charged|purchase|txn|transaction)\b.{0,40}\bcard\b|\bcard\s+(?:no\.?|ending|xx+|\*{2,})""",
                   RegexOption.IGNORE_CASE,
           )
   private val datePattern =
@@ -309,11 +320,25 @@ object BankSmsParser {
               else -> return null
             }
 
-    val maskedDigits =
-            maskedAccountPattern.find(body)?.groupValues?.drop(1)?.firstOrNull {
-              !it.isNullOrBlank()
-            }
-    val maskedAccount = maskedDigits?.let { "XXXX$it" }
+    val maskedDigitsList =
+            maskedAccountPattern
+                    .findAll(body)
+                    .mapNotNull { match ->
+                      match.groupValues.drop(1).firstOrNull { !it.isNullOrBlank() }?.let { "XXXX$it" }
+                    }
+                    .distinct()
+                    .toList()
+    val cardMaskedDigits =
+            cardAccountPattern
+                    .find(body)
+                    ?.groupValues
+                    ?.drop(1)
+                    ?.firstOrNull { !it.isNullOrBlank() }
+                    ?.let { "XXXX$it" }
+    val maskedAccount =
+            if (type == "credit_card_payment") cardMaskedDigits else maskedDigitsList.firstOrNull()
+    val secondaryMaskedAccount =
+            if (type == "transfer") maskedDigitsList.getOrNull(1) else null
     val date = datePattern.find(body)?.groupValues?.getOrNull(1)
     val parsedDate = date?.let(::parseDate)
     val localDate = parsedDate ?: formatLocalDate(receivedAtMillis)
@@ -341,11 +366,14 @@ object BankSmsParser {
             when {
               Regex("""\bcredit\s+card\b""", RegexOption.IGNORE_CASE).containsMatchIn(body) ->
                       "credit_card"
-              Regex("""\bupi\b""", RegexOption.IGNORE_CASE).containsMatchIn(body) -> "upi"
               Regex("""\bdebit\s+card\b""", RegexOption.IGNORE_CASE).containsMatchIn(body) ->
                       "debit_card"
+              Regex("""\bupi\b""", RegexOption.IGNORE_CASE).containsMatchIn(body) -> "upi"
               Regex("""\b(?:NEFT|IMPS|RTGS|bank\s+transfer)\b""", RegexOption.IGNORE_CASE)
                       .containsMatchIn(body) -> "bank_transfer"
+              !isCreditCardPayment &&
+                      (BankSenderRegistry.isCreditCardSender(sender) ||
+                              cardSpendPattern.containsMatchIn(body)) -> "credit_card"
               else -> "other"
             }
     val confidence =
@@ -379,6 +407,7 @@ object BankSmsParser {
             referenceId,
             confidence,
             fingerprint,
+            secondaryMaskedAccount,
     )
   }
 

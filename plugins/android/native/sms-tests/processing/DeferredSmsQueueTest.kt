@@ -189,6 +189,39 @@ class DeferredSmsQueueTest {
       )
   }
 
+  @Test
+  fun preservesMatchTextForCustomRuleReplayAndSupportsLegacyV1Records() {
+    val persistence = InMemoryDeferredSmsPersistence()
+    val queue = DeferredSmsQueue(persistence)
+    val base = deferredSms(4_000L, "fp-v2-rule", merchant = "Merchant")
+    val withMatchText = base.copy(matchText = "Rs 500 spent at SpecialCoffeeKeyword via UPI")
+
+    assertEquals(DeferredSmsEnqueueResult.ENQUEUED, queue.enqueue(withMatchText))
+    val replayed = queue.entries().single().transaction
+    assertEquals("Rs 500 spent at SpecialCoffeeKeyword via UPI", replayed?.matchText)
+
+    val legacyV1 =
+            listOf(
+                            "1",
+                            "5000",
+                            "fp-v1-legacy",
+                            "expense",
+                            "25000",
+                            "2026-03-10",
+                            "10%3A20%3A30",
+                            "0",
+                            "1upi",
+                            "0",
+                            "0",
+                            "85",
+                    )
+                    .joinToString("\t")
+    persistence.put("deferred_sms:legacy", legacyV1)
+    val decodedLegacy = queue.entries().find { it.key == "deferred_sms:legacy" }?.transaction
+    assertEquals("fp-v1-legacy", decodedLegacy?.parsed?.fingerprint)
+    assertEquals(null, decodedLegacy?.matchText)
+  }
+
   private fun deferredSms(
           receivedAt: Long,
           fingerprint: String,

@@ -179,7 +179,7 @@ export default function SettingsScreen({
             onPress={() =>
               Alert.alert(
                 'Restore local data?',
-                'Choose a backup file. Restoring replaces current app data.',
+                'Choose a backup file. Normal restore merges backup records into your existing ledger and Vault: matching records are updated, backup-only records are added, and existing local-only records are preserved. Records absent from the backup are not deleted. (Clean replacement is only used if you explicitly choose destructive Vault recovery.)',
                 [
                   { text: 'Cancel', style: 'cancel' },
                   { text: 'Choose file', onPress: () => void importBackup() },
@@ -188,7 +188,9 @@ export default function SettingsScreen({
             }
           />
           <Text style={styles.smallMuted}>
-            Backups and exports are saved locally to the location you choose.
+            Backups are saved locally in readable plaintext, including Vault items. Store them
+            securely. Uninstalling Khisafe or clearing its app data can permanently delete your
+            locally stored financial and Vault data. Export a backup before doing so.
           </Text>
         </Card>
       </ScrollView>
@@ -384,7 +386,7 @@ export default function SettingsScreen({
           onPress={() =>
             Alert.alert(
               'Restore local data?',
-              'Choose a backup file. Restoring replaces the current ledger.',
+              'Choose a backup file. Normal restore merges backup records into your existing ledger and Vault: matching records are updated, backup-only records are added, and existing local-only records are preserved. Records absent from the backup are not deleted.',
               [
                 { text: 'Cancel', style: 'cancel' },
                 { text: 'Choose file', onPress: () => void importBackup() },
@@ -418,7 +420,9 @@ export default function SettingsScreen({
         />
         <Text style={styles.smallMuted}>
           Backups and exports are saved locally to the location you choose. Backups contain readable
-          financial data.
+          financial and Vault data in plaintext. Uninstalling Khisafe or clearing its app data can
+          permanently delete your locally stored financial and Vault data. Export a backup before
+          doing so.
         </Text>
       </Card>
     </ScrollView>

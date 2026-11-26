@@ -5,11 +5,13 @@ import { migrate } from '../src/core/database/initialization/migrate';
 import { seedIfEmpty } from '../src/core/database/initialization/seed';
 import {
   createCategory,
+  createCustomSmsRule,
   createTransaction,
   deleteCategory,
   isProtectedDefaultCategory,
   listAccounts,
   listCategories,
+  listCustomSmsRules,
   listTransactions,
 } from '../src/core/database/repositories';
 import { categoryColorSwatchStyle } from '../src/features/transactions/utils/categoryColorPresentation';
@@ -110,5 +112,87 @@ describe('category management', () => {
 
     expect((await listCategories(db)).some((item) => item.id === category.id)).toBe(true);
     expect(await listTransactions(db)).toMatchObject([{ categoryId: category.id }]);
+  });
+
+  it('reassigns custom SMS rules to Other before deleting a category', async () => {
+    const category = await createCategory(db, {
+      name: 'Coffee Rule Category',
+      kind: 'expense',
+      icon: 'other',
+      color: CATEGORY_COLORS[0],
+    });
+    const other = (await listCategories(db, 'expense')).find((item) => item.name === 'Other')!;
+    const rule = await createCustomSmsRule(db, {
+      name: 'Coffee Rule',
+      keyword: 'coffee',
+      matchType: 'contains',
+      categoryId: category.id,
+      transactionType: 'expense',
+      priority: 10,
+      isEnabled: true,
+    });
+    const unrelatedCategory = (await listCategories(db, 'expense')).find(
+      (item) => item.id !== category.id && item.id !== other.id,
+    )!;
+    const unrelatedRule = await createCustomSmsRule(db, {
+      name: 'Groceries Rule',
+      keyword: 'groceries',
+      matchType: 'contains',
+      categoryId: unrelatedCategory.id,
+      transactionType: 'expense',
+      priority: 5,
+      isEnabled: true,
+    });
+
+    await deleteCategory(db, category.id);
+
+    expect((await listCategories(db)).some((item) => item.id === category.id)).toBe(false);
+    const rulesAfter = await listCustomSmsRules(db);
+    expect(rulesAfter.find((item) => item.id === rule.id)?.categoryId).toBe(other.id);
+    expect(rulesAfter.find((item) => item.id === unrelatedRule.id)?.categoryId).toBe(
+      unrelatedCategory.id,
+    );
+  });
+
+  it('rolls back custom SMS rule reassignment when category deletion fails', async () => {
+    const category = await createCategory(db, {
+      name: 'Rule Rollback Category',
+      kind: 'expense',
+      icon: 'other',
+      color: CATEGORY_COLORS[0],
+    });
+    const rule = await createCustomSmsRule(db, {
+      name: 'Cab Rule',
+      keyword: 'cab',
+      matchType: 'contains',
+      categoryId: category.id,
+      transactionType: 'expense',
+      priority: 10,
+      isEnabled: true,
+    });
+    await db.exec(
+      `CREATE TRIGGER reject_rule_category_delete BEFORE DELETE ON categories
+       WHEN OLD.id = '${category.id}'
+       BEGIN SELECT RAISE(ABORT, 'rule delete rejected'); END`,
+    );
+
+    await expect(deleteCategory(db, category.id)).rejects.toThrow('rule delete rejected');
+
+    expect((await listCategories(db)).some((item) => item.id === category.id)).toBe(true);
+    const rulesAfter = await listCustomSmsRules(db);
+    expect(rulesAfter.find((item) => item.id === rule.id)?.categoryId).toBe(category.id);
+  });
+
+  it('deletes a category with no associated custom SMS rules', async () => {
+    const category = await createCategory(db, {
+      name: 'No Rules Category',
+      kind: 'expense',
+      icon: 'other',
+      color: CATEGORY_COLORS[0],
+    });
+
+    await deleteCategory(db, category.id);
+
+    expect((await listCategories(db)).some((item) => item.id === category.id)).toBe(false);
   });
 });

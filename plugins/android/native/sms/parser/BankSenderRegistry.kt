@@ -24,7 +24,7 @@ object BankSenderRegistry {
      */
     private val bankSenderIds: Map<String, List<String>> = mapOf(
         // ---------------- Private sector banks ----------------
-        "HDFC Bank" to listOf("HDFCBK", "HDFCBN", "HDFCB", "HDFCBA", "HDFCCC"),
+        "HDFC Bank" to listOf("HDFCBK", "HDFCBN", "HDFCB", "HDFCBA"),
         "HDFC Bank PayZap" to listOf("PAYZAP"),
         "ICICI Bank" to listOf("ICICIB", "ICICIBK", "ICICIT", "ICICIC"),
         "Axis Bank" to listOf("AXISBK", "AXISBN", "AXISMB", "AXISCR"),
@@ -49,10 +49,10 @@ object BankSenderRegistry {
 
         // ---------------- Public sector banks ----------------
         "State Bank of India" to listOf(
-            "SBIBNK", "SBIINB", "SBIPSG", "SBYONO", "SBIUPI", "SBICRD", "SBIOTP", "SBMSMS"
+            "SBIBNK", "SBIINB", "SBIPSG", "SBYONO", "SBIUPI", "SBIOTP", "SBMSMS"
         ),
         "Punjab National Bank" to listOf("PNBSMS", "PNBBNK", "PNBANK"),
-        "Bank of Baroda" to listOf("BARBSM", "BOBTXN", "BOBMSG", "BOBSMS", "BOBCRD"),
+        "Bank of Baroda" to listOf("BARBSM", "BOBTXN", "BOBMSG", "BOBSMS"),
         "Bank of India" to listOf("BOISML", "BOIIND", "BOIBNK"),
         "Canara Bank" to listOf("CNRBNK", "CANBNK", "CANARA"),
         "Union Bank of India" to listOf("UBISMS", "UNIONB", "UBINBK"),
