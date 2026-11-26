@@ -41,7 +41,7 @@ import {
   updateVaultKeyStatus,
 } from '../src/core/vault';
 import * as vaultBarrel from '../src/core/vault';
-import * as databaseReadiness from '../src/core/database/connection/databaseReadiness';
+import * as notifyModule from '../src/core/database/initialization/notify';
 import { executeRetryVaultUnlock } from '../src/core/security/hooks/useBiometricLock';
 import { listVaultItemDataForItem, countVaultItemDataRows } from '../src/core/vault/repositories/vaultItemDataRepository';
 import {
@@ -1010,8 +1010,8 @@ describe('C2 Vault Key Invalidation, Security Upgrade & Recovery Flow', () => {
     const v2Backup = parseAndValidateBackup(JSON.stringify(await createBackup(db)));
 
     jest
-      .spyOn(databaseReadiness, 'clearDeferredSmsQueue')
-      .mockRejectedValueOnce(new Error('SMS queue storage unavailable'));
+      .spyOn(notifyModule, 'notifyDataChanged')
+      .mockRejectedValueOnce(new Error('Notification dispatch unavailable'));
 
     let caught: unknown = null;
     try {

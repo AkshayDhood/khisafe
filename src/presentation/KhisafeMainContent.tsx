@@ -1018,13 +1018,12 @@ export default function KhisafeMainContent({
         }
       }
       Alert.alert(
-        'Replace local data?',
-        'Restoring replaces all current accounts and transactions.',
+        'Merge backup data?',
+        'Restoring merges accounts, transactions, budgets, loans, investments, and Vault items from the backup while preserving existing local records and device settings.',
         [
           { text: 'Cancel', style: 'cancel' },
           {
             text: 'Restore backup',
-            style: 'destructive',
             onPress: () => {
               void (async () => {
                 try {
@@ -1133,15 +1132,15 @@ export default function KhisafeMainContent({
       const needsExplicitReplace =
         isVaultRecoveryRequired() || Boolean(vaultRecoveryInfo?.recoveryRequired);
       Alert.alert(
-        needsExplicitReplace ? 'Replace unrecoverable Vault?' : 'Replace local data?',
+        needsExplicitReplace ? 'Replace unrecoverable Vault?' : 'Merge backup data?',
         needsExplicitReplace
-          ? 'This backup contains portable Vault data. Replacing the unrecoverable Vault removes locked items that can no longer be decrypted, restores finance and Vault items from the backup, and creates a new Vault key.'
-          : 'Restoring replaces all current accounts, transactions, and Vault data.',
+          ? 'This backup contains portable Vault data. Replacing the unrecoverable Vault removes locked items that can no longer be decrypted, merges finance records, restores Vault items from the backup, and creates a new Vault key.'
+          : 'Restoring merges accounts, transactions, budgets, loans, investments, and Vault items from the backup while preserving existing local records and device settings.',
         [
           { text: 'Cancel', style: 'cancel' },
           {
             text: needsExplicitReplace ? 'Replace & Restore' : 'Restore backup',
-            style: 'destructive',
+            style: needsExplicitReplace ? 'destructive' : undefined,
             onPress: () => {
               if (vaultRecoveryBusyRef.current) return;
               vaultRecoveryBusyRef.current = true;

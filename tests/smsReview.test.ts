@@ -747,7 +747,7 @@ describe('local SMS transaction review', () => {
     expect(await listTransactions(db)).toHaveLength(0);
   });
 
-  it('keeps detection opt-in local to the device and clears pending metadata on backup restore', async () => {
+  it('keeps detection opt-in local and preserves pending SMS records across merge restore', async () => {
     const backup = await createBackup(db);
     expect(backup.data.app_settings.map((setting) => setting.key)).not.toContain(
       'sms_detection_enabled',
@@ -774,8 +774,11 @@ describe('local SMS transaction review', () => {
     });
 
     await expect(restoreBackup(db, backup)).resolves.toBeUndefined();
-    expect(await listPendingSmsTransactions(db)).toHaveLength(0);
-    expect((await getAppSettings(db)).smsDetectionEnabled).toBe(false);
+    const persistedSmsRows = await db.all<{ id: string; status: string }>(
+      'SELECT id, status FROM pending_sms_transactions',
+    );
+    expect(persistedSmsRows).toEqual([{ id: pending.id, status: 'confirmed' }]);
+    expect((await getAppSettings(db)).smsDetectionEnabled).toBe(true);
   });
 
   it('preserves pending SMS and transaction datetime fields when migrations are rerun', async () => {
