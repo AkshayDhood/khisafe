@@ -10,6 +10,7 @@ import {
 } from '../core/data/financeLoaders';
 import { onDataChanged, type DataChangeScope } from '../core/database/initialization/notify';
 import type { PendingSmsTransaction } from '../core/database/repositories/smsReview';
+import type { SmsTransferCandidate } from '../features/sms-import/services/smsTransferMatching';
 import type { VaultCategory, VaultRecoveryInfo } from '../core/vault/types';
 import type { VaultItemWithDetails } from '../features/vault/screens/VaultHomeScreen';
 import type { RecentTransactionsCache } from '../features/transactions/utils/transactionCache';
@@ -26,6 +27,7 @@ type VaultCacheData = {
 
 type SmsReviewCacheData = {
   pendingSmsTransactions: PendingSmsTransaction[];
+  transferCandidates?: SmsTransferCandidate[];
 };
 
 type ReportsCacheEntry = {

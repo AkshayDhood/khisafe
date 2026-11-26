@@ -51,6 +51,8 @@ import {
   deletePendingSmsTransaction,
   saveMonthlyBudget,
   confirmPendingSmsTransaction,
+  confirmSmsTransferCandidate,
+  rejectSmsTransferCandidate,
   updatePendingSmsTransaction,
   updateAccount,
   updateCategory,
@@ -1956,9 +1958,11 @@ export default function KhisafeMainContent({
   const renderSmsReview = () => {
     if (!snapshot) return null;
     const smsList = smsReviewData.pendingSmsTransactions;
+    const transferCandidates = smsReviewData.transferCandidates ?? [];
     const target = resolvePendingSmsReviewTarget(smsList, pendingSmsId);
     const pendingItems = pendingSmsId ? (target ? [target] : []) : smsList;
     const targetWasRemoved = Boolean(pendingSmsId && !target);
+    const pendingById = new Map(smsList.map((item) => [item.id, item]));
     return (
       <View style={styles.flex}>
         <SmsPageHeader
@@ -1972,6 +1976,75 @@ export default function KhisafeMainContent({
             Confirm each parsed alert before it enters your ledger. Message text and OTPs are not
             stored.
           </Text>
+          {!pendingSmsId &&
+            transferCandidates.map((candidate) => {
+              const sourceAcc = accountMap.get(candidate.sourceAccountId);
+              const destAcc = accountMap.get(candidate.destinationAccountId);
+              const debitSms = pendingById.get(candidate.debitPendingSmsId);
+              const creditSms = pendingById.get(candidate.creditPendingSmsId);
+              const isProcessing = processingSmsIds.has(candidate.id);
+              const formatReceivedTime = (ms: number | null | undefined, fallbackDate?: string) => {
+                if (ms != null) {
+                  return new Date(ms).toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  });
+                }
+                return fallbackDate ? formatDisplayDate(fallbackDate) : 'Unknown time';
+              };
+              return (
+                <Card key={candidate.id} styles={styles}>
+                  <Text style={styles.eyebrow}>SUGGESTED INTERNAL TRANSFER</Text>
+                  <View style={styles.rowBetween}>
+                    <MoneyAmount
+                      amountPaise={candidate.amountPaise}
+                      hideAmounts={snapshot.hideAmounts}
+                      style={styles.sectionTitle}
+                    />
+                    <Text style={styles.smallMuted}>
+                      {candidate.utrStatus === 'matched' ? 'UTR matched' : 'UTR not verified'}
+                    </Text>
+                  </View>
+                  <Text style={styles.bodyText}>
+                    From {sourceAcc?.name ?? 'Source account'} to{' '}
+                    {destAcc?.name ?? 'Destination account'}
+                  </Text>
+                  <Text style={styles.smallMuted}>
+                    Debit: {sourceAcc?.institutionName ?? sourceAcc?.name ?? 'Bank'} (
+                    {formatReceivedTime(debitSms?.receivedAtMs, debitSms?.localDate)}) · Credit:{' '}
+                    {destAcc?.institutionName ?? destAcc?.name ?? 'Bank'} (
+                    {formatReceivedTime(creditSms?.receivedAtMs, creditSms?.localDate)})
+                  </Text>
+                  <View style={styles.loanActions}>
+                    <Button
+                      label="Confirm Transfer"
+                      onPress={() =>
+                        // This handler runs on user interaction; the ref prevents duplicate SMS processing.
+                        // eslint-disable-next-line react-hooks/refs
+                        runPendingSmsAction(candidate.id, (db) =>
+                          confirmSmsTransferCandidate(db, candidate.id).then(() => undefined),
+                        )
+                      }
+                      disabled={isProcessing}
+                      styles={styles}
+                      colors={colors}
+                    />
+                    <Button
+                      label="Keep as Separate Transactions"
+                      secondary
+                      onPress={() =>
+                        runPendingSmsAction(candidate.id, (db) =>
+                          rejectSmsTransferCandidate(db, candidate.id),
+                        )
+                      }
+                      disabled={isProcessing}
+                      styles={styles}
+                      colors={colors}
+                    />
+                  </View>
+                </Card>
+              );
+            })}
           {targetWasRemoved ? (
             <Text style={styles.smallMuted}>
               This SMS item has already been reviewed or removed.

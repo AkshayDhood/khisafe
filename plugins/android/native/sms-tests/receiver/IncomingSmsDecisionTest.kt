@@ -1,5 +1,6 @@
 package __PACKAGE__.sms.receiver
 
+import __PACKAGE__.sms.parser.BankSmsParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -161,5 +162,64 @@ class IncomingSmsDecisionTest {
                     "hdfc-1",
             ),
     )
+  }
+
+  @Test
+  fun normalizesAndHashesUtrConsistentlyAndEvaluates30MinTransferWindow() {
+    val h1 = BankSmsParser.hashNormalizedReference("  utr-123456789  ")
+    val h2 = BankSmsParser.hashNormalizedReference("UTR123456789")
+    assertEquals(h1, h2)
+    assertEquals("84d1b48df34b79e4fc37799e380bde5880438e485b66ed1d7a803f1802833023", h1)
+    assertEquals(
+            "6cfb41bb891508f9c0b2ecd06817bac68861ccc04133f08b9e1df6122dcda82f",
+            BankSmsParser.hashNormalizedReference("NEFT/9988-7766"),
+    )
+    assertEquals(64, h1?.length)
+    assertFalse(h1!!.contains("123456789"))
+    assertNull(BankSmsParser.hashNormalizedReference("   "))
+
+    val accountTypes = mapOf("acc-hdfc" to "bank", "acc-sbi" to "bank")
+    val t0 = 1_700_000_000_000L
+    val debit =
+            SmsTransferCandidateLeg(
+                    id = "sms-debit",
+                    type = "expense",
+                    amountPaise = 1_000_000L,
+                    accountId = "acc-hdfc",
+                    paymentMethod = "bank_transfer",
+                    merchant = null,
+                    receivedAtMs = t0,
+                    referenceHash = h1,
+            )
+    val creditAt30Min =
+            SmsTransferCandidateLeg(
+                    id = "sms-credit",
+                    type = "income",
+                    amountPaise = 1_000_000L,
+                    accountId = "acc-sbi",
+                    paymentMethod = "bank_transfer",
+                    merchant = null,
+                    receivedAtMs = t0 + SmsTransferMatcher.TRANSFER_WINDOW_MS,
+                    referenceHash = h2,
+            )
+    val match =
+            SmsTransferMatcher.evaluateMatch(
+                    creditAt30Min,
+                    listOf(debit),
+                    accountTypes,
+                    emptySet(),
+            )
+    assertTrue(match is TransferMatchEvaluation.Unique)
+    assertEquals("matched", (match as TransferMatchEvaluation.Unique).utrStatus)
+
+    val creditPast30Min = creditAt30Min.copy(receivedAtMs = t0 + SmsTransferMatcher.TRANSFER_WINDOW_MS + 1L)
+    val expired =
+            SmsTransferMatcher.evaluateMatch(
+                    creditPast30Min,
+                    listOf(debit),
+                    accountTypes,
+                    emptySet(),
+            )
+    assertTrue(expired is TransferMatchEvaluation.None)
   }
 }

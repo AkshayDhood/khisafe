@@ -5,6 +5,7 @@ import { MIGRATION_002_TRANSACTIONS_AND_LOANS } from '../migrations/002_transact
 import { MIGRATION_003_INVESTMENTS } from '../migrations/003_investments';
 import { MIGRATION_004_VAULT } from '../migrations/004_vault';
 import { MIGRATION_005_INDIVIDUAL_BANK_ACCOUNTS } from '../migrations/005_individual_bank_accounts';
+import { MIGRATION_006_SMS_TRANSFER_MATCHING } from '../migrations/006_sms_transfer_matching';
 
 export const CURRENT_SCHEMA_VERSION = schemaConfig.version;
 
@@ -23,6 +24,11 @@ export const MIGRATIONS: readonly Migration[] = [
     version: 5,
     name: '005_individual_bank_accounts',
     sql: MIGRATION_005_INDIVIDUAL_BANK_ACCOUNTS,
+  },
+  {
+    version: 6,
+    name: '006_sms_transfer_matching',
+    sql: MIGRATION_006_SMS_TRANSFER_MATCHING,
   },
 ];
 
