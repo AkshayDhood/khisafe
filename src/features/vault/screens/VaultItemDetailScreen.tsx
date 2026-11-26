@@ -39,9 +39,7 @@ export function getBirthdayReminderStatus(input: {
   const timeSuffix = formattedTime ? ` at ${formattedTime}` : '';
   const daysBefore = input.reminderDaysBefore ?? 0;
   const scheduleLabel =
-    daysBefore === 0
-      ? 'On birthday'
-      : `${daysBefore} day${daysBefore > 1 ? 's' : ''} before`;
+    daysBefore === 0 ? 'On birthday' : `${daysBefore} day${daysBefore > 1 ? 's' : ''} before`;
 
   return {
     enabled: true,
