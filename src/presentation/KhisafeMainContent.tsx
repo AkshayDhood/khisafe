@@ -18,6 +18,7 @@ import {
   addRepayment,
   addLoanAmount,
   createAccount,
+  deriveCustomInstitutionCode,
   createCategory,
   createLoan,
   createRecurring,
@@ -230,6 +231,10 @@ import {
 } from '../core/vault';
 import { onDataChanged, notifyDataChanged } from '../core/database/initialization/notify';
 import { PAYMENT_OPTIONS, ACCOUNT_OPTIONS, TRANSACTION_OPTIONS } from '../shared/utils/constants';
+import {
+  PREDEFINED_INDIAN_BANKS,
+  findPredefinedBankByCode,
+} from '../shared/constants/indianBanks';
 import BottomNavigation from '../shared/components/BottomNavigation/BottomNavigation';
 import BankOnboardingScreen from '../features/onboarding/screens/BankOnboardingScreen';
 import { shouldShowBankOnboarding } from '../features/onboarding/services/bankOnboardingService';
@@ -1258,12 +1263,86 @@ export default function KhisafeMainContent({
     );
   }
 
+  const resolveAccountBankMetadata = (
+    type: AccountType,
+    values: Record<string, string>,
+  ): {
+    institutionCode: string | null;
+    institutionName: string | null;
+    lastFourDigits: string | null;
+  } => {
+    const lastFourDigits =
+      type === 'bank' || type === 'savings' || type === 'credit_card'
+        ? values.lastFourDigits?.trim() || null
+        : null;
+    if (type !== 'bank') {
+      return { institutionCode: null, institutionName: null, lastFourDigits };
+    }
+    const preset = values.bankPreset?.trim() ?? '';
+    if (!preset) {
+      return { institutionCode: null, institutionName: null, lastFourDigits };
+    }
+    if (preset === '__CUSTOM__') {
+      const customName = values.customInstitutionName?.trim() ?? '';
+      if (!customName) {
+        throw new Error('Enter a bank or institution name');
+      }
+      const code = deriveCustomInstitutionCode(customName);
+      const predefined = findPredefinedBankByCode(code);
+      return {
+        institutionCode: predefined ? predefined.institutionCode : code,
+        institutionName: predefined ? predefined.institutionName : customName,
+        lastFourDigits,
+      };
+    }
+    const predefined = findPredefinedBankByCode(preset);
+    if (predefined) {
+      return {
+        institutionCode: predefined.institutionCode,
+        institutionName: predefined.institutionName,
+        lastFourDigits,
+      };
+    }
+    return { institutionCode: preset, institutionName: preset, lastFourDigits };
+  };
+
+  const bankPresetOptions = [
+    { label: 'Generic (no bank)', value: '' },
+    ...PREDEFINED_INDIAN_BANKS.map((bank) => ({
+      label: bank.shortName,
+      value: bank.institutionCode,
+    })),
+    { label: 'Other bank', value: '__CUSTOM__' },
+  ];
+
   const addAccount = () =>
     openForm(
       'Add account',
       [
-        { key: 'name', label: 'Account name', placeholder: 'e.g. Main bank' },
         { key: 'type', label: 'Account type', options: ACCOUNT_OPTIONS },
+        {
+          key: 'bankPreset',
+          label: 'Bank (optional)',
+          options: bankPresetOptions,
+          isVisible: (values) => values.type === 'bank',
+        },
+        {
+          key: 'customInstitutionName',
+          label: 'Bank / institution name',
+          placeholder: 'e.g. Federal Bank',
+          isVisible: (values) => values.type === 'bank' && values.bankPreset === '__CUSTOM__',
+        },
+        { key: 'name', label: 'Account name', placeholder: 'e.g. Main bank' },
+        {
+          key: 'lastFourDigits',
+          label: 'Last 4 digits (optional)',
+          placeholder: '1234',
+          keyboardType: 'numeric',
+          isVisible: (values) =>
+            values.type === 'bank' ||
+            values.type === 'savings' ||
+            values.type === 'credit_card',
+        },
         {
           key: 'openingBalance',
           label: 'Opening balance (₹)',
@@ -1275,23 +1354,37 @@ export default function KhisafeMainContent({
           label: 'Credit limit (₹, optional)',
           placeholder: '0.00',
           keyboardType: 'decimal-pad',
+          isVisible: (values) => values.type === 'credit_card',
         },
       ],
       async (values) => {
         const db = await openDatabase();
+        const type = values.type as AccountType;
+        const metadata = resolveAccountBankMetadata(type, values);
+        const resolvedName = values.name?.trim() || metadata.institutionName || '';
         await createAccount(db, {
-          name: values.name,
-          type: values.type as AccountType,
+          name: resolvedName,
+          type,
           openingBalancePaise: parseRupeeInput(values.openingBalance || '0', true),
           creditLimitPaise:
-            values.type === 'credit_card' && values.creditLimit
+            type === 'credit_card' && values.creditLimit
               ? parseRupeeInput(values.creditLimit, true)
               : null,
+          institutionCode: metadata.institutionCode,
+          institutionName: metadata.institutionName,
+          lastFourDigits: metadata.lastFourDigits,
         });
       },
       {
         submitLabel: 'Add account',
-        initialValues: { type: 'cash', openingBalance: '0', creditLimit: '' },
+        initialValues: {
+          type: 'cash',
+          bankPreset: '',
+          customInstitutionName: '',
+          lastFourDigits: '',
+          openingBalance: '0',
+          creditLimit: '',
+        },
       },
     );
 
@@ -2052,11 +2145,50 @@ export default function KhisafeMainContent({
     );
   };
 
-  const editAccount = (account: Account) =>
-    openForm(
+  const editAccount = (account: Account) => {
+    const predefined = account.institutionCode
+      ? findPredefinedBankByCode(account.institutionCode)
+      : undefined;
+    const initialBankPreset =
+      account.type === 'bank'
+        ? predefined
+          ? predefined.institutionCode
+          : account.institutionCode
+            ? '__CUSTOM__'
+            : ''
+        : '';
+
+    return openForm(
       `Edit ${account.name}`,
       [
         { key: 'name', label: 'Account name' },
+        ...(account.type === 'bank'
+          ? [
+              {
+                key: 'bankPreset',
+                label: 'Bank (optional)',
+                options: bankPresetOptions,
+              },
+              {
+                key: 'customInstitutionName',
+                label: 'Bank / institution name',
+                placeholder: 'e.g. Federal Bank',
+                isVisible: (values: Record<string, string>) => values.bankPreset === '__CUSTOM__',
+              },
+            ]
+          : []),
+        ...(account.type === 'bank' ||
+        account.type === 'savings' ||
+        account.type === 'credit_card'
+          ? [
+              {
+                key: 'lastFourDigits',
+                label: 'Last 4 digits (optional)',
+                placeholder: '1234',
+                keyboardType: 'numeric' as const,
+              },
+            ]
+          : []),
         { key: 'openingBalance', label: 'Opening balance (₹)', keyboardType: 'decimal-pad' },
         ...(account.type === 'credit_card'
           ? [
@@ -2070,6 +2202,7 @@ export default function KhisafeMainContent({
       ],
       async (values) => {
         const db = await openDatabase();
+        const metadata = resolveAccountBankMetadata(account.type, values);
         await updateAccount(db, account.id, {
           name: values.name,
           openingBalancePaise: parseRupeeInput(values.openingBalance, true),
@@ -2077,18 +2210,26 @@ export default function KhisafeMainContent({
             account.type === 'credit_card'
               ? parseRupeeInput(values.creditLimit || '0', true)
               : null,
+          institutionCode: account.type === 'bank' ? metadata.institutionCode : account.institutionCode,
+          institutionName: account.type === 'bank' ? metadata.institutionName : account.institutionName,
+          lastFourDigits: metadata.lastFourDigits,
         });
       },
       {
         submitLabel: 'Save account',
         initialValues: {
           name: account.name,
+          bankPreset: initialBankPreset,
+          customInstitutionName:
+            initialBankPreset === '__CUSTOM__' ? (account.institutionName ?? '') : '',
+          lastFourDigits: account.lastFourDigits ?? '',
           openingBalance: paiseToRupeeInput(account.openingBalancePaise),
           creditLimit:
             account.creditLimitPaise == null ? '' : paiseToRupeeInput(account.creditLimitPaise),
         },
       },
     );
+  };
 
   const editCategory = (category: Category) =>
     openForm(

@@ -1,4 +1,4 @@
-import type { AppSettings, ThemeMode } from '../../../shared/types/domain';
+import type { AccountType, AppSettings, ThemeMode } from '../../../shared/types/domain';
 import { ValidationError } from '../../../shared/utils/validation';
 import type { DbClient } from '../connection/adapter';
 import { notifyDataChanged } from '../initialization/notify';
@@ -170,6 +170,107 @@ export async function getCustomSmsRulesEnabled(db: DbClient): Promise<boolean> {
 
 function emptyToNull(value: string | undefined): string | null {
   return value ? value : null;
+}
+
+export const REMEMBERED_PAYMENT_METHODS = [
+  'cash',
+  'upi',
+  'debit_card',
+  'credit_card',
+  'bank_transfer',
+] as const;
+
+export type RememberedPaymentMethod = (typeof REMEMBERED_PAYMENT_METHODS)[number];
+
+function lastUsedAccountKey(paymentMethod: RememberedPaymentMethod): string {
+  return `last_used_account_${paymentMethod}`;
+}
+
+function isAccountCompatibleWithPaymentMethod(
+  accountType: AccountType,
+  paymentMethod: RememberedPaymentMethod,
+): boolean {
+  if (paymentMethod === 'credit_card') {
+    return accountType === 'credit_card';
+  }
+  return accountType !== 'credit_card';
+}
+
+export async function setLastUsedAccountForPaymentMethod(
+  db: DbClient,
+  paymentMethod: RememberedPaymentMethod,
+  accountId: string | null,
+): Promise<void> {
+  const key = lastUsedAccountKey(paymentMethod);
+  const trimmed = accountId?.trim() ?? '';
+  if (!trimmed) {
+    await setSetting(db, key, '');
+    return;
+  }
+  const account = await db.get<{ id: string; type: AccountType; is_archived: number }>(
+    'SELECT id, type, is_archived FROM accounts WHERE id = ?',
+    [trimmed],
+  );
+  if (!account) {
+    throw new ValidationError('Remembered account does not exist');
+  }
+  if (account.is_archived === 1) {
+    throw new ValidationError('Remembered account must be active');
+  }
+  if (!isAccountCompatibleWithPaymentMethod(account.type, paymentMethod)) {
+    throw new ValidationError(`Selected account is not compatible with ${paymentMethod}`);
+  }
+  await setSetting(db, key, trimmed);
+}
+
+export async function getLastUsedAccountForPaymentMethod(
+  db: DbClient,
+  paymentMethod: RememberedPaymentMethod,
+): Promise<string | null> {
+  const row = await db.get<{ value: string }>(
+    'SELECT value FROM app_settings WHERE key = ?',
+    [lastUsedAccountKey(paymentMethod)],
+  );
+  const accountId = emptyToNull(row?.value);
+  if (!accountId) return null;
+
+  const account = await db.get<{ id: string; type: AccountType; is_archived: number }>(
+    'SELECT id, type, is_archived FROM accounts WHERE id = ?',
+    [accountId],
+  );
+  if (!account || account.is_archived === 1) {
+    return null;
+  }
+  if (!isAccountCompatibleWithPaymentMethod(account.type, paymentMethod)) {
+    return null;
+  }
+  return account.id;
+}
+
+export async function getLastUsedAccountsByPaymentMethod(
+  db: DbClient,
+): Promise<Record<RememberedPaymentMethod, string | null>> {
+  const keys = REMEMBERED_PAYMENT_METHODS.map(lastUsedAccountKey);
+  const rows = await db.all<{ key: string; value: string }>(
+    `SELECT key, value FROM app_settings WHERE key IN (${keys.map(() => '?').join(', ')})`,
+    keys,
+  );
+  const valueByKey = new Map(rows.map((row) => [row.key, row.value]));
+  const activeAccounts = await db.all<{ id: string; type: AccountType }>(
+    'SELECT id, type FROM accounts WHERE is_archived = 0',
+  );
+  const activeById = new Map(activeAccounts.map((acc) => [acc.id, acc.type]));
+
+  const result = {} as Record<RememberedPaymentMethod, string | null>;
+  for (const method of REMEMBERED_PAYMENT_METHODS) {
+    const candidateId = emptyToNull(valueByKey.get(lastUsedAccountKey(method)));
+    const accountType = candidateId ? activeById.get(candidateId) : undefined;
+    result[method] =
+      candidateId && accountType && isAccountCompatibleWithPaymentMethod(accountType, method)
+        ? candidateId
+        : null;
+  }
+  return result;
 }
 
 export async function getAllSettingsMap(db: DbClient): Promise<Record<string, string>> {

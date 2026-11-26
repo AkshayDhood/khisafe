@@ -71,6 +71,7 @@ export type FormField = {
   multiline?: boolean;
   isToggle?: boolean;
   allowFuture?: boolean;
+  isVisible?: (values: Record<string, string>) => boolean;
 };
 
 export type RefundPickerConfig = {

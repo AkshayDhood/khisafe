@@ -5,7 +5,7 @@ import {
   archiveCategory,
   deleteCategory,
   isProtectedDefaultCategory,
-  setDefaultExpenseAccount,
+  setDefaultAccount,
 } from '../../../core/database/repositories';
 import type { DbClient } from '../../../core/database/connection/adapter';
 import Card from '../../../shared/components/Card/Card';
@@ -52,6 +52,17 @@ export function AccountsSettingsCard({
         snapshot.accounts.map((account) => {
           const balance =
             accountBalances.find((item) => item.account.id === account.id)?.balance ?? 0;
+          const isCurrentDefault = snapshot.defaultAccountId === account.id;
+          const subtitleParts = [account.type.replace('_', ' ')];
+          if (account.institutionName && account.institutionName !== account.name) {
+            subtitleParts.push(account.institutionName);
+          }
+          if (account.lastFourDigits) {
+            subtitleParts.push(`•••• ${account.lastFourDigits}`);
+          }
+          if (isCurrentDefault) {
+            subtitleParts.push('Default');
+          }
           return (
             <View key={account.id} style={styles.manageRow}>
               <Pressable style={styles.transactionDescription} onPress={onOpenTransactions}>
@@ -59,7 +70,7 @@ export function AccountsSettingsCard({
                   {account.name}
                   {account.isArchived ? ' · Archived' : ''}
                 </Text>
-                <Text style={styles.smallMuted}>{account.type.replace('_', ' ')}</Text>
+                <Text style={styles.smallMuted}>{subtitleParts.join(' · ')}</Text>
               </Pressable>
               <MoneyAmount
                 amountPaise={balance}
@@ -77,15 +88,25 @@ export function AccountsSettingsCard({
                 onPress={() =>
                   Alert.alert(
                     `${account.isArchived ? 'Restore' : 'Archive'} account?`,
-                    'Existing transactions remain unchanged.',
+                    !account.isArchived && isCurrentDefault
+                      ? 'Existing transactions remain unchanged. This is currently your default account — archiving it will clear your default until you choose a new one in Settings.'
+                      : 'Existing transactions remain unchanged.',
                     [
                       { text: 'Cancel', style: 'cancel' },
                       {
                         text: account.isArchived ? 'Restore' : 'Archive',
                         onPress: () =>
-                          void dbAction((db) =>
-                            archiveAccount(db, account.id, !account.isArchived),
-                          ),
+                          void (async () => {
+                            const ok = await dbAction((db) =>
+                              archiveAccount(db, account.id, !account.isArchived),
+                            );
+                            if (ok && !account.isArchived && isCurrentDefault) {
+                              Alert.alert(
+                                'Default account cleared',
+                                'Your default account was archived. You can select a new default account in Settings.',
+                              );
+                            }
+                          })(),
                       },
                     ],
                   )
@@ -103,15 +124,33 @@ export function AccountsSettingsCard({
           );
         })
       )}
-      <Text style={styles.formLabel}>Default expense account</Text>
-      <ChoiceRow
-        choices={snapshot.accounts
-          .filter((item) => !item.isArchived && item.type !== 'credit_card')
-          .map((item) => ({ label: item.name, value: item.id }))}
-        selected={snapshot.defaultExpenseAccountId ?? ''}
-        onSelect={(value) => void dbAction((db) => setDefaultExpenseAccount(db, value))}
-        styles={styles}
-      />
+      <Text style={styles.formLabel}>Default account</Text>
+      {(() => {
+        const activeAccounts = snapshot.accounts.filter((item) => !item.isArchived);
+        const currentDefault = activeAccounts.find(
+          (item) => item.id === snapshot.defaultAccountId,
+        );
+        return (
+          <>
+            <Text style={styles.smallMuted}>
+              {currentDefault
+                ? `Current default: ${currentDefault.name}`
+                : 'No default account set. Select an active account below.'}
+            </Text>
+            <ChoiceRow
+              choices={[
+                { label: 'None (unset)', value: '' },
+                ...activeAccounts.map((item) => ({ label: item.name, value: item.id })),
+              ]}
+              selected={currentDefault?.id ?? ''}
+              onSelect={(value) =>
+                void dbAction((db) => setDefaultAccount(db, value ? value : null))
+              }
+              styles={styles}
+            />
+          </>
+        );
+      })()}
     </Card>
   );
 }

@@ -2,6 +2,7 @@ import { nowIso } from '../../../shared/utils/dates';
 import { createId } from '../../../shared/utils/ids';
 import { ValidationError } from '../../../shared/utils/validation';
 import type { Account, AccountType, TransactionType } from '../../../shared/types/domain';
+import { PREDEFINED_INDIAN_BANKS } from '../../../shared/constants/indianBanks';
 import { assertPaise } from '../../../shared/utils/money';
 import type { DbClient } from '../connection/adapter';
 import { mapAccount, type AccountRow } from '../mappers';
@@ -10,6 +11,52 @@ import { notifyDataChanged } from '../initialization/notify';
 export function normalizeInstitutionCode(value?: string | null): string | null {
   const trimmed = value?.trim();
   return trimmed ? trimmed.toUpperCase() : null;
+}
+
+export function deriveCustomInstitutionCode(institutionName: string): string {
+  const trimmed = institutionName.trim();
+  const lower = trimmed.toLowerCase();
+  const predefined = PREDEFINED_INDIAN_BANKS.find(
+    (bank) =>
+      bank.institutionName.toLowerCase() === lower || bank.shortName.toLowerCase() === lower,
+  );
+  if (predefined) {
+    return predefined.institutionCode;
+  }
+  const normalized = trimmed
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  if (!normalized) {
+    throw new ValidationError('Enter a valid bank or institution name');
+  }
+  return normalized;
+}
+
+async function assertNoActiveDuplicateInstitution(
+  db: DbClient,
+  institutionCode: string | null,
+  excludeAccountId?: string,
+): Promise<void> {
+  if (!institutionCode) return;
+  const existing = excludeAccountId
+    ? await db.get<{ id: string; name: string }>(
+        `SELECT id, name FROM accounts
+         WHERE is_archived = 0 AND UPPER(TRIM(institution_code)) = ? AND id <> ?
+         LIMIT 1`,
+        [institutionCode, excludeAccountId],
+      )
+    : await db.get<{ id: string; name: string }>(
+        `SELECT id, name FROM accounts
+         WHERE is_archived = 0 AND UPPER(TRIM(institution_code)) = ?
+         LIMIT 1`,
+        [institutionCode],
+      );
+  if (existing) {
+    throw new ValidationError(
+      `An active account for ${existing.name} (${institutionCode}) already exists`,
+    );
+  }
 }
 
 export function normalizeInstitutionName(value?: string | null): string | null {
@@ -86,6 +133,7 @@ export async function createAccount(
   const institutionCode = normalizeInstitutionCode(input.institutionCode);
   const institutionName = normalizeInstitutionName(input.institutionName);
   const lastFourDigits = validateLastFourDigits(input.lastFourDigits);
+  await assertNoActiveDuplicateInstitution(db, institutionCode);
   const timestamp = nowIso();
   const account: Account = {
     id: createId(),
@@ -145,13 +193,7 @@ export async function updateAccount(
   ) {
     throw new ValidationError('Credit limit must be a non-negative paise amount');
   }
-  const hasMetadataPartial =
-    input.institutionCode === undefined ||
-    input.institutionName === undefined ||
-    input.lastFourDigits === undefined;
-  const existing = hasMetadataPartial
-    ? await db.get<AccountRow>('SELECT * FROM accounts WHERE id = ?', [id])
-    : undefined;
+  const existing = await db.get<AccountRow>('SELECT * FROM accounts WHERE id = ?', [id]);
   const institutionCode =
     input.institutionCode !== undefined
       ? normalizeInstitutionCode(input.institutionCode)
@@ -164,6 +206,9 @@ export async function updateAccount(
     input.lastFourDigits !== undefined
       ? validateLastFourDigits(input.lastFourDigits)
       : (existing?.last_four_digits ?? null);
+  if (existing && existing.is_archived === 0) {
+    await assertNoActiveDuplicateInstitution(db, normalizeInstitutionCode(institutionCode), id);
+  }
   await db.run(
     `UPDATE accounts
      SET name = ?, opening_balance_paise = ?, credit_limit_paise = ?,
@@ -184,6 +229,17 @@ export async function updateAccount(
 }
 
 export async function archiveAccount(db: DbClient, id: string, archived: boolean): Promise<void> {
+  if (!archived) {
+    const existing = await db.get<{ institution_code: string | null }>(
+      'SELECT institution_code FROM accounts WHERE id = ?',
+      [id],
+    );
+    await assertNoActiveDuplicateInstitution(
+      db,
+      normalizeInstitutionCode(existing?.institution_code),
+      id,
+    );
+  }
   await db.run('UPDATE accounts SET is_archived = ?, updated_at = ? WHERE id = ?', [
     archived ? 1 : 0,
     nowIso(),

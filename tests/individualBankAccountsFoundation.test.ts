@@ -201,10 +201,10 @@ describe('Phase 1: Individual Bank Accounts Foundation', () => {
       institutionCode: 'HDFC',
     });
     const card = await createAccount(db, {
-      name: 'HDFC Millennia',
+      name: 'ICICI Coral',
       type: 'credit_card',
       openingBalancePaise: 0,
-      institutionCode: 'HDFC',
+      institutionCode: 'ICICI',
     });
 
     await setDefaultAccount(db, hdfc.id);

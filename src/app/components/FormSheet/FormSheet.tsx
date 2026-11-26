@@ -62,6 +62,9 @@ export default function FormSheet({
     setValues((current) => ({ ...current, [key]: sanitized }));
   };
   const visibleFields = request.fields.filter((field) => {
+    if (field.isVisible && !field.isVisible(values)) {
+      return false;
+    }
     if (field.key === 'reminderDaysBefore') {
       return values.reminderEnabled !== '0' && values.reminderEnabled !== 'false';
     }
