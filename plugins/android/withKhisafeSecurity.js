@@ -4,7 +4,80 @@ const path = require("node:path");
 const {
   withAndroidManifest,
   withDangerousMod,
+  withFinalizedMod,
+  withMainActivity,
 } = require("@expo/config-plugins");
+
+const FLAG_SECURE_START = "// KHISAFE_FLAG_SECURE_START";
+const FLAG_SECURE_END = "// KHISAFE_FLAG_SECURE_END";
+const WINDOW_MANAGER_IMPORT = "import android.view.WindowManager";
+
+function isScreenCaptureProtectedEnv(appEnv) {
+  return appEnv === "staging" || appEnv === "production";
+}
+
+function applyFlagSecureToActivity(contents, enableFlagSecure, activityName = "Activity") {
+  const newline = contents.includes("\r\n") ? "\r\n" : "\n";
+
+  // Remove any previously injected FLAG_SECURE block so repeated runs and env switches stay clean.
+  let updated = contents.replace(
+    /^[ \t]*\/\/ KHISAFE_FLAG_SECURE_START[\s\S]*?\/\/ KHISAFE_FLAG_SECURE_END[ \t]*\r?\n?/gm,
+    "",
+  );
+
+  // Strip the WindowManager import only when no other WindowManager usage remains.
+  const withoutWindowManagerImport = updated.replace(
+    /^import android\.view\.WindowManager[ \t]*\r?\n/gm,
+    "",
+  );
+  if (!withoutWindowManagerImport.includes("WindowManager")) {
+    updated = withoutWindowManagerImport;
+  }
+
+  if (!enableFlagSecure) {
+    return updated;
+  }
+
+  if (!updated.includes(WINDOW_MANAGER_IMPORT)) {
+    const bundleImportPattern = /^(import android\.os\.Bundle[ \t]*\r?\n)/m;
+    const packagePattern = /^(package [^\r\n]+\r?\n)/m;
+    if (bundleImportPattern.test(updated)) {
+      updated = updated.replace(
+        bundleImportPattern,
+        `$1${WINDOW_MANAGER_IMPORT}${newline}`,
+      );
+    } else if (packagePattern.test(updated)) {
+      updated = updated.replace(
+        packagePattern,
+        `$1${newline}${WINDOW_MANAGER_IMPORT}${newline}`,
+      );
+    } else {
+      throw new Error(
+        `Khisafe Security: could not locate import insertion point in ${activityName}`,
+      );
+    }
+  }
+
+  const onCreatePattern = /^([ \t]*override fun onCreate\([^)]*\)\s*\{\r?\n)/m;
+  if (!onCreatePattern.test(updated)) {
+    throw new Error(
+      `Khisafe Security: could not locate onCreate() in ${activityName}`,
+    );
+  }
+
+  updated = updated.replace(onCreatePattern, (_, header) => {
+    const methodIndentMatch = header.match(/^([ \t]*)/);
+    const bodyIndent = `${methodIndentMatch ? methodIndentMatch[1] : ""}  `;
+    return (
+      `${header}` +
+      `${bodyIndent}${FLAG_SECURE_START}${newline}` +
+      `${bodyIndent}window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)${newline}` +
+      `${bodyIndent}${FLAG_SECURE_END}${newline}`
+    );
+  });
+
+  return updated;
+}
 
 const PRODUCTION_BLOCKED_PERMISSIONS = [
   // Network and remote push permissions
@@ -49,8 +122,14 @@ const BACKUP_FILES = [
 ];
 
 function withKhisafeSecurity(config) {
+  const packageName = config.android && config.android.package;
+  if (!packageName) {
+    throw new Error("Set expo.android.package before enabling Khisafe security.");
+  }
+
   const appEnv = config.extra?.appEnv ?? "development";
   const isProduction = appEnv === "production";
+  const isScreenCaptureProtected = isScreenCaptureProtectedEnv(appEnv);
 
   // --------------------------------------------------
   // 1. Android Manifest Security
@@ -142,7 +221,59 @@ function withKhisafeSecurity(config) {
     },
   ]);
 
+  // --------------------------------------------------
+  // 3. Apply/Remove FLAG_SECURE on MainActivity
+  // --------------------------------------------------
+
+  config = withMainActivity(config, (modConfig) => {
+    modConfig.modResults.contents = applyFlagSecureToActivity(
+      modConfig.modResults.contents,
+      isScreenCaptureProtected,
+      "MainActivity.kt",
+    );
+    return modConfig;
+  });
+
+  // --------------------------------------------------
+  // 4. Apply/Remove FLAG_SECURE on ExpenseQuickAddActivity
+  //    Runs in finalized mod so widget files copied by withKhisafeWidgets are updated last.
+  // --------------------------------------------------
+
+  config = withFinalizedMod(config, [
+    "android",
+    async (modConfig) => {
+      const packagePath = packageName.split(".").join(path.sep);
+      const quickAddActivityPath = path.join(
+        modConfig.modRequest.platformProjectRoot,
+        "app",
+        "src",
+        "main",
+        "java",
+        packagePath,
+        "widget",
+        "activities",
+        "ExpenseQuickAddActivity.kt",
+      );
+
+      if (fs.existsSync(quickAddActivityPath)) {
+        const contents = fs.readFileSync(quickAddActivityPath, "utf8");
+        const updated = applyFlagSecureToActivity(
+          contents,
+          isScreenCaptureProtected,
+          "ExpenseQuickAddActivity.kt",
+        );
+        if (updated !== contents) {
+          fs.writeFileSync(quickAddActivityPath, updated, "utf8");
+        }
+      }
+
+      return modConfig;
+    },
+  ]);
+
   return config;
 }
 
+withKhisafeSecurity.applyFlagSecureToActivity = applyFlagSecureToActivity;
+withKhisafeSecurity.isScreenCaptureProtectedEnv = isScreenCaptureProtectedEnv;
 module.exports = withKhisafeSecurity;
