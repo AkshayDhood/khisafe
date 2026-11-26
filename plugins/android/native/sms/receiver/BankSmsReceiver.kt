@@ -26,6 +26,7 @@ import __PACKAGE__.sms.processing.DeferredSmsReplayResult
 import __PACKAGE__.sms.processing.DeferredSmsTransaction
 import __PACKAGE__.sms.processing.maskSmsReferenceId
 import __PACKAGE__.database.KhisafeDatabaseManager
+import __PACKAGE__.widget.providers.ExpenseWidgetProvider
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -403,6 +404,10 @@ class BankSmsReceiver : BroadcastReceiver() {
       } catch (error: RuntimeException) {
       }
       if (autoAdded) {
+        try {
+          ExpenseWidgetProvider.refreshAll(context)
+        } catch (_: RuntimeException) {
+        }
         notifyTransactionAdded(context, insertedRowId.toInt(), parsed)
       } else {
         notifyTransactionReady(context, insertedRowId.toInt(), pendingSmsId)

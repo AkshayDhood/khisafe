@@ -14,15 +14,19 @@ class WidgetModule(reactContext: ReactApplicationContext) :
 
     @ReactMethod
     fun refreshWidget() {
-        val context = reactApplicationContext.applicationContext
-        val manager = AppWidgetManager.getInstance(context)
+        try {
+            val context = reactApplicationContext.applicationContext
+            val manager = AppWidgetManager.getInstance(context)
 
-        val component = ComponentName(context, ExpenseWidgetProvider::class.java)
+            val component = ComponentName(context, ExpenseWidgetProvider::class.java)
 
-        val widgetIds = manager.getAppWidgetIds(component)
+            val widgetIds = manager.getAppWidgetIds(component)
 
-        if (widgetIds.isNotEmpty()) {
-            ExpenseWidgetProvider.updateWidgets(context, manager, widgetIds)
+            if (widgetIds.isNotEmpty()) {
+                ExpenseWidgetProvider.updateWidgets(context, manager, widgetIds)
+            }
+        } catch (_: Exception) {
+            // Widget refresh runs best-effort after commit; never crash the native bridge.
         }
     }
 }

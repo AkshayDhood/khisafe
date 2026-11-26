@@ -24,6 +24,52 @@ function updateComponentName(entries, targetName, previousSuffix) {
     return true;
 }
 
+function registerWidgetPackage(mainApplicationPath, packageName) {
+    if (!fs.existsSync(mainApplicationPath)) {
+        throw new Error(
+            `Khisafe Widgets: MainApplication.kt not found: ${mainApplicationPath}`,
+        );
+    }
+
+    let contents = fs.readFileSync(mainApplicationPath, "utf8");
+    const newline = contents.includes("\r\n") ? "\r\n" : "\n";
+    const importLine = `import ${packageName}.widget.module.WidgetPackage`;
+
+    // Remove any stale WidgetPackage import (for example when switching build variants)
+    contents = contents.replace(
+        /^import [^\r\n]*\.widget(?:\.module)?\.WidgetPackage\r?\n/gm,
+        "",
+    );
+
+    if (!contents.includes(importLine)) {
+        const importAnchor = /(import expo\.modules\.ExpoReactHostFactory\r?\n)/;
+        if (!importAnchor.test(contents)) {
+            throw new Error(
+                "Khisafe Widgets: could not locate the import insertion point in MainApplication.kt.",
+            );
+        }
+        contents = contents.replace(
+            importAnchor,
+            `$1${importLine}${newline}`,
+        );
+    }
+
+    if (!contents.includes("add(WidgetPackage())")) {
+        const registrationAnchor = /(PackageList\(this\)\.packages\.apply \{\r?\n)/;
+        if (!registrationAnchor.test(contents)) {
+            throw new Error(
+                "Khisafe Widgets: could not locate the native package registration point in MainApplication.kt.",
+            );
+        }
+        contents = contents.replace(
+            registrationAnchor,
+            `$1          add(WidgetPackage())${newline}`,
+        );
+    }
+
+    fs.writeFileSync(mainApplicationPath, contents, "utf8");
+}
+
 function withKhisafeWidgets(config) {
     const packageName = config.android && config.android.package;
 
@@ -275,6 +321,7 @@ function withKhisafeWidgets(config) {
                 path.join("providers", "KhisafeAddWidgetProvider.kt"),
                 path.join("activities", "ExpenseQuickAddActivity.kt"),
                 path.join("module", "WidgetModule.kt"),
+                path.join("module", "WidgetPackage.kt"),
             ]) {
                 const source = fs.readFileSync(
                     path.join(sourceRoot, "widget", relativePath),
@@ -317,9 +364,15 @@ function withKhisafeWidgets(config) {
                 }
             }
 
+            registerWidgetPackage(
+                path.join(mainRoot, "java", packagePath, "MainApplication.kt"),
+                packageName,
+            );
+
             return modConfig;
         },
     ]);
 }
 
+withKhisafeWidgets.registerWidgetPackage = registerWidgetPackage;
 module.exports = withKhisafeWidgets;
