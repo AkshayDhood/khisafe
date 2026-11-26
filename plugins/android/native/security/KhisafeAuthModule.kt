@@ -54,16 +54,6 @@ class KhisafeAuthModule(private val reactContext: ReactApplicationContext) :
   }
 
   @ReactMethod
-  fun isDeviceSecure(promise: Promise) {
-    try {
-      val keyguard = reactContext.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-      promise.resolve(keyguard?.isDeviceSecure == true)
-    } catch (e: Exception) {
-      promise.resolve(false)
-    }
-  }
-
-  @ReactMethod
   fun isAuthenticationRequired(promise: Promise) {
     try {
       if (AppEnvironment.isDevelopment(reactContext)) {

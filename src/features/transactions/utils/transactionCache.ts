@@ -12,7 +12,7 @@ export type RecentTransactionsCache = {
   currentDate: string;
 };
 
-export type CachedTransactionSeed =
+type CachedTransactionSeed =
   | { status: 'invalid' }
   | { status: 'miss' }
   | {

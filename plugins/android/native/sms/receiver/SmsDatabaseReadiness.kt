@@ -81,11 +81,6 @@ internal object SmsDatabaseReadiness {
                   actualVersion != null &&
                   actualVersion >= requiredVersion
 
-  internal fun isSchemaVersionReady(
-          readyVersion: Int,
-          actualVersion: Int?,
-  ): Boolean = isSchemaVersionReady(REQUIRED_SCHEMA_VERSION, readyVersion, actualVersion)
-
   internal fun hasRequiredSmsSchema(db: SQLiteDatabase): Boolean {
     return try {
       val inClause = REQUIRED_SMS_TABLES.joinToString(",") { "'$it'" }

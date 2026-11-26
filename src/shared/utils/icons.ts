@@ -30,9 +30,9 @@ export const ICON_IDS = [
   'other',
 ] as const;
 
-export type IconId = (typeof ICON_IDS)[number];
+type IconId = (typeof ICON_IDS)[number];
 
-export const FALLBACK_ICON: IconId = 'other';
+const FALLBACK_ICON: IconId = 'other';
 
 const ICON_SET = new Set<string>(ICON_IDS);
 

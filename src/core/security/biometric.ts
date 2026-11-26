@@ -2,7 +2,7 @@ import * as LocalAuthentication from 'expo-local-authentication';
 import Constants from 'expo-constants';
 import { NativeModules, Platform } from 'react-native';
 
-export function getAppEnv(): string {
+function getAppEnv(): string {
   const extraEnv = Constants.expoConfig?.extra?.appEnv;
   if (typeof extraEnv === 'string' && extraEnv.trim()) {
     return extraEnv.trim().toLowerCase();

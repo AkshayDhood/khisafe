@@ -37,7 +37,7 @@ export type RecurringDepositCalculation = {
   remainingDays: number;
 };
 
-export type InvestmentSummary = {
+type InvestmentSummary = {
   portfolioValuePaise: number;
   investedPaise: number;
   interestPaise: number;
@@ -50,7 +50,7 @@ export function recurringDepositFrequencyLabel(frequency: RecurringDepositFreque
   return FREQUENCY_STEP[frequency].label;
 }
 
-export function scheduledInstalmentDate(
+function scheduledInstalmentDate(
   startDate: string,
   frequency: RecurringDepositFrequency,
   index: number,
@@ -76,7 +76,7 @@ export function listScheduledInstalmentDates(
   return dates;
 }
 
-export function nextScheduledInstalmentDate(
+function nextScheduledInstalmentDate(
   rd: Pick<RecurringDepositInput, 'startDate' | 'instalmentFrequency' | 'maturityDate'>,
   fromDate: string,
 ): string | null {
@@ -226,7 +226,7 @@ export function sortPendingByDate(pending: RecurringDepositPending[]): Recurring
 }
 
 /** Both the global notification setting and the RD's own toggle must be enabled. */
-export function recurringDepositNotificationsActive(
+function recurringDepositNotificationsActive(
   globalEnabled: boolean,
   rd: Pick<RecurringDeposit, 'notificationsEnabled' | 'closureDate' | 'isPaused'>,
 ): boolean {

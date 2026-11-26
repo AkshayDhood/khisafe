@@ -76,7 +76,7 @@ class SqlCipherDbClient implements DbClient {
   }
 }
 
-export class SqlCipherRollbackError extends Error {
+class SqlCipherRollbackError extends Error {
   constructor(
     readonly transactionError: unknown,
     readonly rollbackError: unknown,
@@ -97,8 +97,8 @@ export function closeSqlCipherConnection(): Promise<void> {
 }
 
 function getNativeModule(): NativeSqlCipherModule {
-  const module = (NativeModules.KhisafeSqlCipherDatabase ??
-    NativeModules.KhisafeSqlCipherDatabase) as Partial<NativeSqlCipherModule> | undefined;
+  const module = NativeModules.KhisafeSqlCipherDatabase as
+    Partial<NativeSqlCipherModule> | undefined;
   if (
     !module ||
     typeof module.openDatabase !== 'function' ||

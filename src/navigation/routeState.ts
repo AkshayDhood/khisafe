@@ -12,7 +12,7 @@ export function isRootTabRoute(pathname: string): boolean {
   return Object.values(TAB_ROUTES).some((route) => route === pathname);
 }
 
-export type AppRouteState = {
+type AppRouteState = {
   showTransactions: boolean;
   showLoansDetails: boolean;
   showSmsReview: boolean;

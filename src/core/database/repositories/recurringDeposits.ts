@@ -383,7 +383,7 @@ export async function generateDueRecurringDepositPending(
   });
 }
 
-export async function generateRdPendingOnRdCreate(tx: DbClient, rdId: string): Promise<void> {
+async function generateRdPendingOnRdCreate(tx: DbClient, rdId: string): Promise<void> {
   const [row] = await tx.all<RecurringDepositRow>(`SELECT * FROM recurring_deposits WHERE id = ?`, [
     rdId,
   ]);

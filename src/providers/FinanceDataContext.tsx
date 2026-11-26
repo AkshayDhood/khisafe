@@ -10,13 +10,12 @@ import {
 } from '../core/data/financeLoaders';
 import { onDataChanged, type DataChangeScope } from '../core/database/initialization/notify';
 import type { PendingSmsTransaction } from '../core/database/repositories/smsReview';
-import type { CustomSmsRule } from '../core/database/repositories/smsRules';
 import type { VaultCategory, VaultRecoveryInfo } from '../core/vault/types';
 import type { VaultItemWithDetails } from '../features/vault/screens/VaultHomeScreen';
 import type { RecentTransactionsCache } from '../features/transactions/utils/transactionCache';
 import { endOfMonth, startOfMonth, toLocalDateString } from '../shared/utils/dates';
 
-export type VaultCacheData = {
+type VaultCacheData = {
   categories: VaultCategory[];
   items: VaultItemWithDetails[];
   birthdayNotificationsEnabled: boolean;
@@ -25,18 +24,17 @@ export type VaultCacheData = {
   decryptionFailureCount?: number;
 };
 
-export type SmsReviewCacheData = {
+type SmsReviewCacheData = {
   pendingSmsTransactions: PendingSmsTransaction[];
-  customSmsRules: CustomSmsRule[];
 };
 
-export type ReportsCacheEntry = {
+type ReportsCacheEntry = {
   rangeKey: string;
   currentDate: string;
   data: ReportsData;
 };
 
-export type CacheSlot =
+type CacheSlot =
   'home' | 'recent' | 'reports' | 'loans' | 'investments' | 'sms' | 'vault' | 'tabBar';
 
 export class FinanceDataStore {

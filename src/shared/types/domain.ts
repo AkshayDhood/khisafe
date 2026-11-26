@@ -1,39 +1,25 @@
-export const ACCOUNT_TYPES = ['cash', 'bank', 'savings', 'credit_card'] as const;
-export type AccountType = (typeof ACCOUNT_TYPES)[number];
+export type AccountType = 'cash' | 'bank' | 'savings' | 'credit_card';
 
-export const PAYMENT_METHODS = [
-  'cash',
-  'upi',
-  'debit_card',
-  'credit_card',
-  'bank_transfer',
-  'other',
-] as const;
-export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+export type PaymentMethod =
+  'cash' | 'upi' | 'debit_card' | 'credit_card' | 'bank_transfer' | 'other';
 
-export const TRANSACTION_TYPES = [
-  'income',
-  'expense',
-  'transfer',
-  'loan_given',
-  'loan_received',
-  'loan_repayment',
-  'credit_card_payment',
-  'refund',
-] as const;
-export type TransactionType = (typeof TRANSACTION_TYPES)[number];
+export type TransactionType =
+  | 'income'
+  | 'expense'
+  | 'transfer'
+  | 'loan_given'
+  | 'loan_received'
+  | 'loan_repayment'
+  | 'credit_card_payment'
+  | 'refund';
 
-export const CATEGORY_KINDS = ['income', 'expense'] as const;
-export type CategoryKind = (typeof CATEGORY_KINDS)[number];
+export type CategoryKind = 'income' | 'expense';
 
-export const LOAN_DIRECTIONS = ['lent', 'borrowed', 'settled'] as const;
-export type LoanDirection = (typeof LOAN_DIRECTIONS)[number];
+export type LoanDirection = 'lent' | 'borrowed' | 'settled';
 
-export const RECURRING_FREQUENCIES = ['daily', 'weekly', 'monthly', 'yearly'] as const;
-export type RecurringFrequency = (typeof RECURRING_FREQUENCIES)[number];
+export type RecurringFrequency = 'daily' | 'weekly' | 'monthly' | 'yearly';
 
-export const THEME_MODES = ['system', 'light', 'dark'] as const;
-export type ThemeMode = (typeof THEME_MODES)[number];
+export type ThemeMode = 'system' | 'light' | 'dark';
 
 export type Account = {
   id: string;
@@ -102,24 +88,11 @@ export type LoanRepayment = {
   createdAt: string;
 };
 
-export const FIXED_DEPOSIT_PAYOUT_TYPES = [
-  'cumulative',
-  'monthly',
-  'quarterly',
-  'half_yearly',
-] as const;
-export type FixedDepositPayoutType = (typeof FIXED_DEPOSIT_PAYOUT_TYPES)[number];
+export type FixedDepositPayoutType = 'cumulative' | 'monthly' | 'quarterly' | 'half_yearly';
 
-export const FIXED_DEPOSIT_COMPOUNDING_FREQUENCIES = [
-  'monthly',
-  'quarterly',
-  'half_yearly',
-  'yearly',
-] as const;
-export type FixedDepositCompoundingFrequency =
-  (typeof FIXED_DEPOSIT_COMPOUNDING_FREQUENCIES)[number];
+export type FixedDepositCompoundingFrequency = 'monthly' | 'quarterly' | 'half_yearly' | 'yearly';
 
-export type FixedDepositTenure = {
+type FixedDepositTenure = {
   years: number;
   months: number;
   days: number;
@@ -165,15 +138,8 @@ export type FixedDeposit = FixedDepositInput & {
   retainedProceedsPaise?: number | null;
 };
 
-export const RECURRING_DEPOSIT_FREQUENCIES = [
-  'daily',
-  'weekly',
-  'monthly',
-  'quarterly',
-  'half_yearly',
-  'yearly',
-] as const;
-export type RecurringDepositFrequency = (typeof RECURRING_DEPOSIT_FREQUENCIES)[number];
+export type RecurringDepositFrequency =
+  'daily' | 'weekly' | 'monthly' | 'quarterly' | 'half_yearly' | 'yearly';
 
 export type RecurringDepositStatus = 'upcoming' | 'active' | 'matured' | 'closed';
 
@@ -232,11 +198,9 @@ export const MF_CATEGORIES = [
 ] as const;
 export type MutualFundCategory = (typeof MF_CATEGORIES)[number];
 
-export const MF_INVESTMENT_TYPES = ['lumpsum', 'sip'] as const;
-export type MutualFundInvestmentType = (typeof MF_INVESTMENT_TYPES)[number];
+export type MutualFundInvestmentType = 'lumpsum' | 'sip';
 
-export const MF_TRANSACTION_TYPES = ['lumpsum', 'sip', 'manual'] as const;
-export type MutualFundTransactionType = (typeof MF_TRANSACTION_TYPES)[number];
+export type MutualFundTransactionType = 'lumpsum' | 'sip' | 'manual';
 
 export type MutualFundStatus = 'active' | 'paused' | 'completed' | 'closed';
 

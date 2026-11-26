@@ -47,11 +47,10 @@ import {
 import { createId } from '../../shared/utils/ids';
 
 export const BACKUP_FORMAT = 'khisafe-backup';
-export const LEGACY_BACKUP_FORMAT = 'khisafe-backup';
 export const BACKUP_VERSION_V1 = 1;
 export const BACKUP_VERSION = 2;
 
-export type PortableVaultItem = {
+type PortableVaultItem = {
   id: string;
   type: VaultItemType;
   title: string;

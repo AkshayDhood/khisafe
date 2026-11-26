@@ -28,14 +28,14 @@ export const MF_CATEGORY_OPTIONS = MF_CATEGORIES.map((category) => ({
   value: category,
 }));
 
-export type MutualFundCalculation = {
+type MutualFundCalculation = {
   totalInvestedPaise: number;
   currentValuePaise: number;
   returnsPaise: number;
   returnPercentage: number;
 };
 
-export type MutualFundsSummary = {
+type MutualFundsSummary = {
   totalInvestedPaise: number;
   totalCurrentValuePaise: number;
   absoluteReturnsPaise: number;
@@ -114,7 +114,7 @@ export function summarizeMutualFunds(
   };
 }
 
-export type HistoricalSipCalculation = {
+type HistoricalSipCalculation = {
   count: number;
   consolidatedAmountPaise: number;
   periodStart: string | null;
@@ -233,7 +233,7 @@ export function validateMutualFundInput(input: MutualFundInput): string | null {
   return null;
 }
 
-export function mutualFundNotificationsActive(
+function mutualFundNotificationsActive(
   globalEnabled: boolean,
   fund: Pick<MutualFund, 'status'>,
   schedule: Pick<MutualFundRecurringSchedule, 'status' | 'reminderEnabled'>,

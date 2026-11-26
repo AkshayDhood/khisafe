@@ -50,7 +50,6 @@ type Props = {
   onRetryUnlock?: () => void;
   onRestoreFromBackup?: () => void;
   onResetVault?: () => void;
-  initialSelectedId?: string | null;
 };
 
 export const VaultHomeHeader = memo(function VaultHomeHeader({
@@ -59,16 +58,12 @@ export const VaultHomeHeader = memo(function VaultHomeHeader({
   onToggleSearch,
   onOpenFinance,
   onOpenSettings,
-  hasItems,
-  onPressAdd,
 }: {
   styles: ReturnType<typeof makeStyles>;
   colors: Palette;
   onToggleSearch: () => void;
   onOpenFinance: () => void;
   onOpenSettings: () => void;
-  hasItems?: boolean;
-  onPressAdd?: () => void;
 }) {
   return (
     <View style={styles.header}>
@@ -77,9 +72,6 @@ export const VaultHomeHeader = memo(function VaultHomeHeader({
         <Text style={styles.pageTitle}>Vault</Text>
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        {hasItems && onPressAdd ? (
-          <Button label="＋ Add" onPress={onPressAdd} styles={styles} colors={colors} small />
-        ) : null}
         <Pressable
           style={styles.headerIcon}
           onPress={onToggleSearch}
@@ -165,13 +157,12 @@ export default function VaultHomeScreen({
   onRetryUnlock,
   onRestoreFromBackup,
   onResetVault,
-  initialSelectedId = null,
 }: Props) {
   const recoveryRequired = Boolean(recoveryInfo?.recoveryRequired);
   const authPromptRequired =
     !recoveryRequired &&
     (recoveryInfo?.kind === 'auth_required' || recoveryInfo?.kind === 'locked' || !unlocked);
-  const [selectedItemId, setSelectedItemId] = useState<string | null>(initialSelectedId);
+  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [showSearch, setShowSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [typeModal, setTypeModal] = useState(false);
@@ -266,10 +257,6 @@ export default function VaultHomeScreen({
           onToggleSearch={() => setShowSearch((prev) => !prev)}
           onOpenFinance={onOpenFinance}
           onOpenSettings={onOpenSettings}
-          hasItems={!recoveryRequired && !authPromptRequired && items.length > 0}
-          onPressAdd={
-            !recoveryRequired && !authPromptRequired ? () => setTypeModal(true) : undefined
-          }
         />
 
         {showSearch && !recoveryRequired && !authPromptRequired && (

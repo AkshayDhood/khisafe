@@ -48,8 +48,7 @@ export async function clearDeferredSmsQueue(): Promise<void> {
 }
 
 function getNativeSmsDatabaseModule(): NativeSmsDatabaseModule {
-  const module = (NativeModules.KhisafeSmsModule ?? NativeModules.KhisafeSmsModule) as
-    Partial<NativeSmsDatabaseModule> | undefined;
+  const module = NativeModules.KhisafeSmsModule as Partial<NativeSmsDatabaseModule> | undefined;
   if (
     !module ||
     typeof module.markDatabaseNotReady !== 'function' ||

@@ -28,7 +28,7 @@ import { notifyDataChanged } from '../initialization/notify';
 import { withSqliteBusyRetry } from '../connection/sqliteBusy';
 import { listAccounts } from './accounts';
 
-export type TransactionFilters = {
+type TransactionFilters = {
   search?: string;
   types?: TransactionType[];
   categoryId?: string;
@@ -242,7 +242,7 @@ export async function getTransaction(
   return row ? mapTransaction(row) : undefined;
 }
 
-export type UpsertTransactionInput = {
+type UpsertTransactionInput = {
   type: TransactionType;
   amountPaise: number;
   categoryId?: string | null;

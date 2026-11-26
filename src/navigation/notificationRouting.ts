@@ -1,4 +1,4 @@
-export type NotificationRoute =
+type NotificationRoute =
   | '/sms-review'
   | { pathname: '/sms-review'; params: { id: string } }
   | '/transactions'

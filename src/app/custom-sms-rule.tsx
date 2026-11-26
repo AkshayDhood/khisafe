@@ -6,7 +6,7 @@ import { useTheme } from '../shared/theme/ThemeProvider';
 import { ValidationError } from '../shared/utils/validation';
 import CustomSmsRuleEditScreen from '../features/sms-import/screens/CustomSmsRuleEditScreen';
 import type { DbClient } from '../core/database/connection/adapter';
-import { AppProviders, useSharedKhisafeSnapshot } from '../providers/AppProviders';
+import { useSharedKhisafeSnapshot } from '../providers/AppProviders';
 
 export default function CustomSmsRuleEditRoute() {
   const { colors } = useTheme();
@@ -36,13 +36,11 @@ export default function CustomSmsRuleEditRoute() {
   };
 
   return (
-    <AppProviders>
-      <CustomSmsRuleEditScreen
-        styles={styles}
-        colors={colors}
-        dbAction={dbAction}
-        openDatabase={getDatabase}
-      />
-    </AppProviders>
+    <CustomSmsRuleEditScreen
+      styles={styles}
+      colors={colors}
+      dbAction={dbAction}
+      openDatabase={getDatabase}
+    />
   );
 }

@@ -20,7 +20,6 @@ export function KhisafeSnapshotProvider({ children }: { children: ReactNode }) {
     smsPermissionGranted,
     setSmsPermissionGranted,
     snapshotComplete,
-    investmentError,
     refresh,
     clearSensitiveData,
     setLocked,
@@ -35,7 +34,6 @@ export function KhisafeSnapshotProvider({ children }: { children: ReactNode }) {
       smsPermissionGranted,
       setSmsPermissionGranted,
       snapshotComplete,
-      investmentError,
       refresh,
       clearSensitiveData,
       setLocked,
@@ -49,7 +47,6 @@ export function KhisafeSnapshotProvider({ children }: { children: ReactNode }) {
       smsPermissionGranted,
       setSmsPermissionGranted,
       snapshotComplete,
-      investmentError,
       refresh,
       clearSensitiveData,
       setLocked,
@@ -62,12 +59,4 @@ export function useSharedKhisafeSnapshot() {
   const snapshotState = useContext(SnapshotContext);
   if (!snapshotState) throw new Error('KhisafeSnapshotProvider is missing.');
   return snapshotState;
-}
-
-type AppProvidersProps = {
-  children: ReactNode;
-};
-
-export function AppProviders({ children }: AppProvidersProps) {
-  return <>{children}</>;
 }

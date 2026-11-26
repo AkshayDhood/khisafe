@@ -9,7 +9,7 @@ export class VaultValidationError extends Error {
 
 const ALLOWED_ITEM_TYPES: Set<VaultItemType> = new Set(['NOTE', 'PASSWORD', 'BIRTHDAY']);
 
-export function validateVaultItemType(type: string): VaultItemType {
+function validateVaultItemType(type: string): VaultItemType {
   const normalized = type?.toUpperCase() as VaultItemType;
   if (!ALLOWED_ITEM_TYPES.has(normalized)) {
     throw new VaultValidationError(

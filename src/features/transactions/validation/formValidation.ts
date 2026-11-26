@@ -5,7 +5,7 @@ import type { TransactionType } from '../../../shared/types/domain';
 type FormChoice = { value: string; type?: string };
 type FormField = { key: string; options?: FormChoice[] };
 
-export type TransactionFormOptions = {
+type TransactionFormOptions = {
   accounts: FormChoice[];
   categories: FormChoice[];
   refundableTransactionIds: string[];

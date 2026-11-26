@@ -20,17 +20,6 @@ export async function getActiveVaultKeyMetadata(db: DbClient): Promise<VaultKeyM
   return row ? mapVaultKeyMetadataRow(row) : null;
 }
 
-export async function getVaultKeyMetadataByVersion(
-  db: DbClient,
-  version: number,
-): Promise<VaultKeyMetadata | null> {
-  const row = await db.get<VaultKeyMetadataRow>(
-    'SELECT * FROM vault_key_metadata WHERE version = ?',
-    [version],
-  );
-  return row ? mapVaultKeyMetadataRow(row) : null;
-}
-
 export async function insertVaultKeyMetadata(
   db: DbClient,
   metadata: VaultKeyMetadata,

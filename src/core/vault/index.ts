@@ -14,10 +14,8 @@ export {
 } from './crypto/vaultCipher';
 export * from './repositories';
 export {
-  type VaultSessionState,
   VaultError,
   classifyVaultError,
-  isRecoveryRequiredFailure,
   getVaultSessionState,
   getVaultRecoveryInfo,
   isVaultExplicitlyLocked,
@@ -35,7 +33,6 @@ export {
   getDecryptedVaultCache,
   setDecryptedVaultCache,
   deleteDecryptedVaultCache,
-  hasDecryptedVaultCache,
   getDecryptedVaultCacheSize,
   saveVaultItemWithFields,
   getVaultItemWithDecryptedFields,

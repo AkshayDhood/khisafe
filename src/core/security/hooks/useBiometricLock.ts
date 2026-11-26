@@ -208,14 +208,13 @@ export function useBiometricLock(onError: (message: string) => void) {
 
   return {
     locked,
-    setLocked,
     unlock,
     vaultFailure,
     setVaultFailure,
   };
 }
 
-export type BiometricLockState = ReturnType<typeof useBiometricLock>;
+type BiometricLockState = ReturnType<typeof useBiometricLock>;
 
 const BiometricLockContext = createContext<BiometricLockState | null>(null);
 
@@ -226,10 +225,10 @@ export function BiometricProvider({
   onError: (message: string) => void;
   children: ReactNode;
 }) {
-  const { locked, setLocked, unlock, vaultFailure, setVaultFailure } = useBiometricLock(onError);
+  const { locked, unlock, vaultFailure, setVaultFailure } = useBiometricLock(onError);
   const value = useMemo(
-    () => ({ locked, setLocked, unlock, vaultFailure, setVaultFailure }),
-    [locked, setLocked, unlock, vaultFailure, setVaultFailure],
+    () => ({ locked, unlock, vaultFailure, setVaultFailure }),
+    [locked, unlock, vaultFailure, setVaultFailure],
   );
   return createElement(BiometricLockContext.Provider, { value }, children);
 }

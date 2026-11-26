@@ -9,14 +9,14 @@ import type {
   RecurringTransaction,
 } from '../../shared/types/domain';
 
-export type LoanDueSchedule = {
+type LoanDueSchedule = {
   key: string;
   loanId: string;
   dueDate: string;
   triggerDate: Date;
 };
 
-export type RecurringTransactionSchedule = {
+type RecurringTransactionSchedule = {
   key: string;
   recurringId: string;
   date: string;
@@ -24,7 +24,7 @@ export type RecurringTransactionSchedule = {
   categoryName: string;
 };
 
-export type RDInstallmentSchedule = {
+type RDInstallmentSchedule = {
   key: string;
   rdId: string;
   date: string;
@@ -32,7 +32,7 @@ export type RDInstallmentSchedule = {
   bankName: string;
 };
 
-export type MFSipSchedule = {
+type MFSipSchedule = {
   key: string;
   mfId: string;
   date: string;
@@ -48,7 +48,7 @@ export type BirthdayReminderInput = {
   reminderEnabled: boolean;
 };
 
-export type BirthdayReminderSchedule = {
+type BirthdayReminderSchedule = {
   key: string;
   birthdayId: string;
   name: string;
@@ -58,7 +58,7 @@ export type BirthdayReminderSchedule = {
   triggerDate: Date;
 };
 
-export function isLeapYear(year: number): boolean {
+function isLeapYear(year: number): boolean {
   return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
 }
 
@@ -206,7 +206,7 @@ export function buildLoanDueSchedules(input: {
   });
 }
 
-export function buildRecurringTransactionSchedules(input: {
+function buildRecurringTransactionSchedules(input: {
   recurring: RecurringTransaction[];
   categoryNames: Map<string, string>;
   time: string;
@@ -240,7 +240,7 @@ export function buildRecurringTransactionSchedules(input: {
   });
 }
 
-export function buildRDInstallmentSchedules(input: {
+function buildRDInstallmentSchedules(input: {
   rdReminders?: RecurringDepositReminder[];
   time: string;
   today: string;
@@ -271,7 +271,7 @@ export function buildRDInstallmentSchedules(input: {
   });
 }
 
-export function buildMFSipSchedules(input: {
+function buildMFSipSchedules(input: {
   mfReminders?: MutualFundReminder[];
   time: string;
   today: string;

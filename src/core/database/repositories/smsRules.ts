@@ -8,7 +8,7 @@ import { ValidationError } from '../../../shared/utils/validation';
 export const SMS_RULE_KEYWORD_MAX_LENGTH = 25;
 
 export type SmsMatchType = 'contains' | 'exact' | 'starts_with' | 'ends_with';
-export type SmsTransactionTypeFilter = 'any' | 'expense' | 'income';
+type SmsTransactionTypeFilter = 'any' | 'expense' | 'income';
 
 export type CustomSmsRule = {
   id: string;
@@ -23,7 +23,7 @@ export type CustomSmsRule = {
   updatedAt: string;
 };
 
-export type CreateCustomSmsRuleInput = {
+type CreateCustomSmsRuleInput = {
   name: string;
   keyword: string;
   matchType: SmsMatchType;
@@ -33,7 +33,7 @@ export type CreateCustomSmsRuleInput = {
   isEnabled?: boolean;
 };
 
-export type UpdateCustomSmsRuleInput = Partial<CreateCustomSmsRuleInput>;
+type UpdateCustomSmsRuleInput = Partial<CreateCustomSmsRuleInput>;
 
 type CustomSmsRuleRow = {
   id: string;

@@ -48,10 +48,6 @@ class VaultKeyManager private constructor(private val context: Context) {
     return activeDek != null
   }
 
-  fun isSessionAuthenticated(): Boolean {
-    return isSessionAuthenticated
-  }
-
   /**
    * Generates a new 256-bit random Vault DEK, wraps it with the Keystore KEK,
    * caches the active DEK in memory, and returns the wrapping metadata to persist in SQLite.

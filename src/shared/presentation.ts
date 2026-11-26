@@ -69,7 +69,7 @@ export function methodLabel(method: string): string {
   return method.replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
-export type IconGlyph = React.ComponentProps<typeof MaterialCommunityIcons>['name'];
+type IconGlyph = React.ComponentProps<typeof MaterialCommunityIcons>['name'];
 
 export function iconForCategory(icon: string | undefined): IconGlyph {
   const names: Record<string, IconGlyph> = {

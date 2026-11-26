@@ -7,7 +7,7 @@ import { MIGRATION_004_VAULT } from '../migrations/004_vault';
 
 export const CURRENT_SCHEMA_VERSION = schemaConfig.version;
 
-export interface Migration {
+interface Migration {
   version: number;
   name: string;
   sql: string;
@@ -55,19 +55,4 @@ export async function migrate(db: DbClient, requireWal = false): Promise<void> {
       );
     }
   }
-}
-
-/**
- * Returns canonical schema version status.
- */
-export async function getDatabaseSchemaVersion(db: DbClient): Promise<{
-  userVersion: number;
-  isUpToDate: boolean;
-}> {
-  const userVersionRow = await db.get<{ user_version: number }>('PRAGMA user_version');
-  const userVersion = Number(userVersionRow?.user_version ?? 0);
-  return {
-    userVersion,
-    isUpToDate: userVersion >= CURRENT_SCHEMA_VERSION,
-  };
 }

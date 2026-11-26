@@ -41,7 +41,7 @@ export type FixedDepositForeclosureCalculation = {
   usesActualAmount: boolean;
 };
 
-export type FixedDepositSummary = {
+type FixedDepositSummary = {
   principalPaise: number;
   accumulatedInterestPaise: number;
   totalValuePaise: number;

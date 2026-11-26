@@ -30,7 +30,6 @@ export function useKhisafeSnapshot() {
   const [error, setError] = useState<string | null>(null);
   const [smsPermissionGranted, setSmsPermissionGranted] = useState(false);
   const [snapshotComplete, setSnapshotComplete] = useState(false);
-  const [investmentError, setInvestmentError] = useState<string | null>(null);
   const refreshVersion = useRef(0);
   const isLockedRef = useRef(false);
   const refreshCoordinator = useRef<ReturnType<typeof createPendingSmsRefreshCoordinator> | null>(
@@ -40,7 +39,6 @@ export function useKhisafeSnapshot() {
   const refresh = useCallback(async () => {
     if (isLockedRef.current) return;
     const version = ++refreshVersion.current;
-    setInvestmentError(null);
     try {
       const db = await openDatabase();
       const currentMonth = yearMonthOf(toLocalDateString());
@@ -198,7 +196,6 @@ export function useKhisafeSnapshot() {
     smsPermissionGranted,
     setSmsPermissionGranted,
     snapshotComplete,
-    investmentError,
     refresh: requestRefresh,
     clearSensitiveData,
     setLocked,

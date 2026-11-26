@@ -97,11 +97,6 @@ class KhisafeSqlCipherDatabaseModule(context: ReactApplicationContext) :
   }
 
   @ReactMethod
-  fun rotateEncryptionKey(promise: Promise) {
-    resolve(manager.rotateDatabaseKeyAsync(), promise, "rotateEncryptionKey") { null }
-  }
-
-  @ReactMethod
   fun closeConnection(promise: Promise) {
     resolve(manager.closeConnectionAsync(), promise, "closeConnection") { null }
   }

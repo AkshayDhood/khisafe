@@ -38,7 +38,7 @@ export function requireNotFutureTransactionDate(
   }
 }
 
-export function requirePaymentMethod(
+function requirePaymentMethod(
   value: PaymentMethod | null,
   required: boolean,
 ): PaymentMethod | null {

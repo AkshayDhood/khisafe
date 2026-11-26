@@ -186,28 +186,6 @@ export async function loadHomeDataFromDb(): Promise<{
   };
 }
 
-export async function loadRecentTransactionsCacheFromDb(
-  currentDate = toLocalDateString(),
-): Promise<RecentTransactionsCache> {
-  const db = await getDatabase();
-  const [recentRows, loans] = await Promise.all([
-    listTransactions(db, {
-      endDate: currentDate,
-      limit: RECENT_TRANSACTIONS_CACHE_LIMIT + 1,
-      sort: 'newest',
-    }),
-    db.all<{ id: string; direction: 'lent' | 'borrowed' | 'settled' }>(
-      'SELECT id, direction FROM loans',
-    ),
-  ]);
-  return {
-    items: recentRows.slice(0, RECENT_TRANSACTIONS_CACHE_LIMIT),
-    hasMoreInDb: recentRows.length > RECENT_TRANSACTIONS_CACHE_LIMIT,
-    loanDirectionMap: new Map(loans.map((loan) => [loan.id, loan.direction])),
-    currentDate,
-  };
-}
-
 export async function loadReportsDataFromDb(
   range: DateRange,
   currentDate: string,

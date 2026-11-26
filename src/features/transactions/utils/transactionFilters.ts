@@ -7,9 +7,9 @@ import {
 import type { DateRange, LedgerTransaction } from '../../../shared/types/domain';
 
 export type TransactionKindFilter = 'all' | 'expense' | 'income' | 'loans' | 'credit_card_dues';
-export type HomeTransactionPreset = 'today-spending' | 'credit-card-dues';
+type HomeTransactionPreset = 'today-spending' | 'credit-card-dues';
 
-export type TransactionFilterOptions = {
+type TransactionFilterOptions = {
   categoryId: string | null;
   kind: TransactionKindFilter;
   dateRange: DateRange;

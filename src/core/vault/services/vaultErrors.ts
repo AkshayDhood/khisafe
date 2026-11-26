@@ -38,7 +38,7 @@ export class VaultError extends Error {
   }
 }
 
-export function extractNativeErrorCode(error: unknown): string | undefined {
+function extractNativeErrorCode(error: unknown): string | undefined {
   if (!error || typeof error !== 'object') return undefined;
   const candidate = (error as { code?: unknown }).code;
   return typeof candidate === 'string' && candidate.trim() ? candidate.trim() : undefined;
@@ -256,8 +256,4 @@ export function classifyVaultError(error: unknown): VaultRecoveryInfo {
     retryable: true,
     message: rawMessage,
   };
-}
-
-export function isRecoveryRequiredFailure(info: VaultRecoveryInfo | null | undefined): boolean {
-  return Boolean(info?.recoveryRequired);
 }

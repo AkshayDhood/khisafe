@@ -41,13 +41,6 @@ export function deleteDecryptedVaultCache(itemId: string): void {
 }
 
 /**
- * Checks whether decrypted fields for an item are present in cache.
- */
-export function hasDecryptedVaultCache(itemId: string): boolean {
-  return inMemoryDecryptedCache.has(itemId);
-}
-
-/**
  * Returns the number of items currently cached in memory.
  */
 export function getDecryptedVaultCacheSize(): number {

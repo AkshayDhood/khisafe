@@ -5,19 +5,12 @@ import {
   listPendingSmsTransactions,
   type PendingSmsTransaction,
 } from '../../../core/database/repositories/smsReview';
-import {
-  listCustomSmsRules,
-  type CustomSmsRule,
-} from '../../../core/database/repositories/smsRules';
 import { useFinanceDataStore } from '../../../providers/FinanceDataContext';
 
 export function useSmsReviewData(enabled: boolean) {
   const store = useFinanceDataStore();
   const [pendingSmsTransactions, setPendingSmsTransactions] = useState<PendingSmsTransaction[]>(
     () => store?.smsReviewData?.pendingSmsTransactions ?? [],
-  );
-  const [customSmsRules, setCustomSmsRules] = useState<CustomSmsRule[]>(
-    () => store?.smsReviewData?.customSmsRules ?? [],
   );
   const [loading, setLoading] = useState(() => (store ? store.smsReviewData === null : true));
   const versionRef = useRef(0);
@@ -31,12 +24,10 @@ export function useSmsReviewData(enabled: boolean) {
         loadedRef.current = false;
         staleRef.current = true;
         setPendingSmsTransactions([]);
-        setCustomSmsRules([]);
       } else {
         loadedRef.current = true;
         staleRef.current = store.smsReviewStale;
         setPendingSmsTransactions(store.smsReviewData.pendingSmsTransactions);
-        setCustomSmsRules(store.smsReviewData.customSmsRules);
         setLoading(false);
       }
     });
@@ -50,18 +41,14 @@ export function useSmsReviewData(enabled: boolean) {
     }
     try {
       const db = await getDatabase();
-      const [pending, rules] = await Promise.all([
-        listPendingSmsTransactions(db),
-        listCustomSmsRules(db),
-      ]);
+      const pending = await listPendingSmsTransactions(db);
 
       if (currentVersion !== versionRef.current || !enabled) return;
 
       staleRef.current = false;
       loadedRef.current = true;
       setPendingSmsTransactions(pending);
-      setCustomSmsRules(rules);
-      store?.setSmsReviewResult({ pendingSmsTransactions: pending, customSmsRules: rules });
+      store?.setSmsReviewResult({ pendingSmsTransactions: pending });
     } finally {
       if (currentVersion === versionRef.current && enabled) {
         setLoading(false);
@@ -97,12 +84,10 @@ export function useSmsReviewData(enabled: boolean) {
     staleRef.current = true;
     loadedRef.current = false;
     setPendingSmsTransactions([]);
-    setCustomSmsRules([]);
   }, []);
 
   return {
     pendingSmsTransactions,
-    customSmsRules,
     loading,
     refresh: fetchSmsData,
     clearData,

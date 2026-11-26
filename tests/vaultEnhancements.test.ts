@@ -1,4 +1,4 @@
-/* eslint-disable import/first, @typescript-eslint/no-unused-vars */
+/* eslint-disable import/first */
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 
 const mockRouter = {
@@ -70,9 +70,7 @@ import {
 } from '../src/core/notifications/notificationReminders';
 import { parseDateInput, formatDisplayDate } from '../src/shared/utils/dates';
 import VaultItemDetailScreen from '../src/features/vault/screens/VaultItemDetailScreen';
-import VaultHomeScreen, {
-  type VaultItemWithDetails,
-} from '../src/features/vault/screens/VaultHomeScreen';
+import { type VaultItemWithDetails } from '../src/features/vault/screens/VaultHomeScreen';
 import { LIGHT, makeStyles } from '../src/shared/theme/makeStyles';
 import { makeInvestmentStyles } from '../src/features/investments/utils/investmentStyles';
 import { createHookHarness } from './setup/hookTestRunner';

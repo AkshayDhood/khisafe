@@ -11,8 +11,3 @@ export type VaultCategoryRow = {
   created_at: string;
   updated_at: string;
 };
-
-export type VaultCategoryInput = {
-  id?: string;
-  name: string;
-};

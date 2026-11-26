@@ -6,7 +6,7 @@ import type {
   TransactionType,
 } from '../../../shared/types/domain';
 
-export type TransactionDefaults = {
+type TransactionDefaults = {
   type: TransactionType;
   categoryId: string;
   accountId: string;

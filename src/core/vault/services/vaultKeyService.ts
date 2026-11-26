@@ -26,7 +26,7 @@ const SUPPORTED_WRAPPING_ALGORITHM = 'AES-256-GCM';
  * - 'explicitly_locked': Vault has been explicitly locked by the user or app lock.
  * - 'recovery_required': Keystore key invalidated, security upgrade required, or key metadata broken while encrypted records exist.
  */
-export type VaultSessionState =
+type VaultSessionState =
   'not_initialized' | 'auth_required' | 'unlocked' | 'explicitly_locked' | 'recovery_required';
 
 let currentSessionState: VaultSessionState = 'auth_required';

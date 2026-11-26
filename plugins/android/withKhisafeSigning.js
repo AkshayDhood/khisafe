@@ -61,19 +61,19 @@ module.exports = function withKhisafeSigning(config) {
             signingConfigs {
                 khisafeRelease {
                     def khisafeStoreFile =
-                        System.getenv("KHISAFE_RELEASE_STORE_FILE") ?: System.getenv("KHISAFE_RELEASE_STORE_FILE") ?:
+                        System.getenv("KHISAFE_RELEASE_STORE_FILE") ?:
                         project.findProperty("KHISAFE_RELEASE_STORE_FILE")
 
                     def khisafeStorePassword =
-                        System.getenv("KHISAFE_RELEASE_STORE_PASSWORD") ?: System.getenv("KHISAFE_RELEASE_STORE_PASSWORD") ?:
+                        System.getenv("KHISAFE_RELEASE_STORE_PASSWORD") ?:
                         project.findProperty("KHISAFE_RELEASE_STORE_PASSWORD")
 
                     def khisafeKeyAlias =
-                        System.getenv("KHISAFE_RELEASE_KEY_ALIAS") ?: System.getenv("KHISAFE_RELEASE_KEY_ALIAS") ?:
+                        System.getenv("KHISAFE_RELEASE_KEY_ALIAS") ?:
                         project.findProperty("KHISAFE_RELEASE_KEY_ALIAS")
 
                     def khisafeKeyPassword =
-                        System.getenv("KHISAFE_RELEASE_KEY_PASSWORD") ?: System.getenv("KHISAFE_RELEASE_KEY_PASSWORD") ?:
+                        System.getenv("KHISAFE_RELEASE_KEY_PASSWORD") ?:
                         project.findProperty("KHISAFE_RELEASE_KEY_PASSWORD")
 
                     def khisafeSigningValues = [
@@ -85,7 +85,7 @@ module.exports = function withKhisafeSigning(config) {
 
                     if (!khisafeSigningValues.every { it }) {
                         throw new GradleException(
-                            "Khisafe production signing is incomplete. Check KHISAFE_RELEASE_* or KHISAFE_RELEASE_* properties."
+                            "Khisafe production signing is incomplete. Check KHISAFE_RELEASE_* properties."
                         )
                     }
 

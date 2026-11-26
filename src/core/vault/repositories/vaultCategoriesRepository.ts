@@ -7,7 +7,7 @@ import { validateVaultCategoryName, VaultValidationError } from '../validation/v
 export const UNCATEGORIZED_CATEGORY_NAME = 'Uncategorized';
 export const UNCATEGORIZED_CATEGORY_ID = 'vault-cat-uncategorized';
 
-export const INITIAL_VAULT_CATEGORIES = ['Personal', 'Work', 'Banking', 'Important'] as const;
+const INITIAL_VAULT_CATEGORIES = ['Personal', 'Work', 'Banking', 'Important'] as const;
 
 export const DEFAULT_VAULT_CATEGORIES = [
   UNCATEGORIZED_CATEGORY_NAME,

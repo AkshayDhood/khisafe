@@ -11,19 +11,19 @@ import type {
   MonthlyBudget,
 } from '../../../shared/types/domain';
 
-export function countsAsIncome(tx: LedgerTransaction): boolean {
+function countsAsIncome(tx: LedgerTransaction): boolean {
   return tx.type === 'income';
 }
 
-export function countsAsExpense(tx: LedgerTransaction): boolean {
+function countsAsExpense(tx: LedgerTransaction): boolean {
   return tx.type === 'expense';
 }
 
-export function countsAsRefund(tx: LedgerTransaction): boolean {
+function countsAsRefund(tx: LedgerTransaction): boolean {
   return tx.type === 'refund';
 }
 
-export function filterByDateRange(
+function filterByDateRange(
   transactions: LedgerTransaction[],
   range: DateRange,
 ): LedgerTransaction[] {
@@ -155,7 +155,7 @@ export function canRepay(
   return loanOutstanding(loan, relevant) >= assertPaise(amountPaise);
 }
 
-export function budgetSpent(
+function budgetSpent(
   transactions: LedgerTransaction[],
   categoryId: string,
   yearMonth: string,

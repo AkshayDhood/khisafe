@@ -7,7 +7,7 @@ import {
 export function subscribeToPendingSmsChanges(listener: () => void): PendingSmsRefreshSubscription {
   if (Platform.OS !== 'android') return { remove: () => undefined };
   return subscribePendingSmsChanges(
-    NativeModules.KhisafeSmsModule ?? NativeModules.KhisafeSmsModule ?? null,
+    NativeModules.KhisafeSmsModule ?? null,
     (nativeModule) => new NativeEventEmitter(nativeModule as never),
     listener,
   );

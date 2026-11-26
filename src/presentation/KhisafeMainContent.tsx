@@ -805,9 +805,7 @@ export default function KhisafeMainContent({
       for (const entry of Paths.cache.list()) {
         if (
           entry instanceof File &&
-          (/(?:^khisafe-\d{4}-\d{2}-\d{2}\.json$|^khisafe-\d{4}-\d{2}-\d{2}\.json$)/.test(
-            entry.name,
-          ) ||
+          (/^khisafe-\d{4}-\d{2}-\d{2}\.json$/.test(entry.name) ||
             /^expense-transactions-\d{4}-\d{2}-\d{2}\.csv$/.test(entry.name))
         ) {
           entry.delete();

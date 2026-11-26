@@ -33,7 +33,7 @@ export function isLocalDateString(value: string): boolean {
   }
 }
 
-export function compareLocalDates(left: string, right: string): number {
+function compareLocalDates(left: string, right: string): number {
   if (left === right) {
     return 0;
   }
@@ -203,7 +203,7 @@ export function nowIso(): string {
   return new Date().toISOString();
 }
 
-export function normalizeLocalTime(value: string | null | undefined): string | null {
+function normalizeLocalTime(value: string | null | undefined): string | null {
   if (!value?.trim()) return null;
   const match = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(value.trim());
   if (!match) throw new Error('Enter a valid time in HH:mm format');
