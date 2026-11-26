@@ -35,6 +35,9 @@ export type AccountRow = {
   opening_balance_paise: number;
   credit_limit_paise: number | null;
   is_archived: number;
+  institution_code?: string | null;
+  institution_name?: string | null;
+  last_four_digits?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -207,6 +210,9 @@ export function mapAccount(row: AccountRow): Account {
     openingBalancePaise: row.opening_balance_paise,
     creditLimitPaise: row.credit_limit_paise,
     isArchived: Boolean(row.is_archived),
+    institutionCode: row.institution_code ?? null,
+    institutionName: row.institution_name ?? null,
+    lastFourDigits: row.last_four_digits ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

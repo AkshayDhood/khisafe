@@ -11,6 +11,11 @@ import type {
   TransactionRow,
 } from '../../core/database/mappers';
 import { notifyDataChanged } from '../../core/database/initialization/notify';
+import {
+  normalizeInstitutionCode,
+  normalizeInstitutionName,
+  validateLastFourDigits,
+} from '../../core/database/repositories/accounts';
 import { getAllSettingsMap } from '../../core/database/repositories/settings';
 import { nowIso } from '../../shared/utils/dates';
 import { ValidationError } from '../../shared/utils/validation';
@@ -235,6 +240,7 @@ const PRESERVED_DEVICE_LOCAL_SETTING_KEYS = new Set<string>([
   'hide_amounts',
   'notifications_enabled',
   'notification_time',
+  'default_account_id',
   'default_expense_account_id',
   'default_income_account_id',
   'custom_sms_rules_enabled',
@@ -253,6 +259,7 @@ function isValidBackfillDeviceSettingValue(
   key: string,
   value: string,
   validAccountIds: Set<string>,
+  validActiveAccountIds: Set<string>,
 ): boolean {
   switch (key) {
     case 'theme_mode':
@@ -263,6 +270,8 @@ function isValidBackfillDeviceSettingValue(
       return value === '0' || value === '1';
     case 'notification_time':
       return /^([01]\d|2[0-3]):([0-5]\d)$/.test(value);
+    case 'default_account_id':
+      return value === '' || validActiveAccountIds.has(value);
     case 'default_expense_account_id':
     case 'default_income_account_id':
       return value === '' || validAccountIds.has(value);
@@ -693,6 +702,26 @@ function validateBackupPayload(backup: BackupPayload): BackupPayload {
       account.is_archived !== 1
     ) {
       throw new ValidationError('Backup account has an invalid archive flag');
+    }
+    if (
+      account.institution_code !== undefined &&
+      account.institution_code !== null &&
+      typeof account.institution_code !== 'string'
+    ) {
+      throw new ValidationError('Backup account has an invalid institution_code');
+    }
+    if (
+      account.institution_name !== undefined &&
+      account.institution_name !== null &&
+      typeof account.institution_name !== 'string'
+    ) {
+      throw new ValidationError('Backup account has an invalid institution_name');
+    }
+    if (account.last_four_digits !== undefined && account.last_four_digits !== null) {
+      if (typeof account.last_four_digits !== 'string') {
+        throw new ValidationError('Backup account has an invalid last_four_digits');
+      }
+      validateLastFourDigits(account.last_four_digits);
     }
   }
 
@@ -1346,15 +1375,24 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
   try {
     await db.withExclusiveTransaction(async (transactionDb) => {
       for (const row of backup.data.accounts) {
+        const institutionCode = normalizeInstitutionCode(row.institution_code);
+        const institutionName = normalizeInstitutionName(row.institution_name);
+        const lastFourDigits = validateLastFourDigits(row.last_four_digits);
         await transactionDb.run(
-          `INSERT INTO accounts (id, name, type, opening_balance_paise, credit_limit_paise, is_archived, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          `INSERT INTO accounts (
+             id, name, type, opening_balance_paise, credit_limit_paise, is_archived,
+             institution_code, institution_name, last_four_digits, created_at, updated_at
+           )
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET
              name = excluded.name,
              type = excluded.type,
              opening_balance_paise = excluded.opening_balance_paise,
              credit_limit_paise = excluded.credit_limit_paise,
              is_archived = excluded.is_archived,
+             institution_code = excluded.institution_code,
+             institution_name = excluded.institution_name,
+             last_four_digits = excluded.last_four_digits,
              created_at = excluded.created_at,
              updated_at = excluded.updated_at`,
           [
@@ -1364,6 +1402,9 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
             row.opening_balance_paise,
             row.credit_limit_paise ?? null,
             row.is_archived ?? 0,
+            institutionCode,
+            institutionName,
+            lastFourDigits,
             row.created_at,
             row.updated_at,
           ],
@@ -1684,8 +1725,13 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
         }
       }
 
-      const localAccountRows = await transactionDb.all<{ id: string }>('SELECT id FROM accounts');
+      const localAccountRows = await transactionDb.all<{ id: string; is_archived: number }>(
+        'SELECT id, is_archived FROM accounts',
+      );
       const validLocalAccountIds = new Set(localAccountRows.map((a) => a.id));
+      const validActiveLocalAccountIds = new Set(
+        localAccountRows.filter((a) => a.is_archived === 0).map((a) => a.id),
+      );
       const restoredKeys = new Set<string>();
       for (const row of backup.data.app_settings) {
         const key = LEGACY_SETTING_KEYS[row.key] ?? row.key;
@@ -1702,19 +1748,46 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
           continue;
         }
 
+        if (key === 'bank_account_onboarding_completed') {
+          if (row.value !== '0' && row.value !== '1') continue;
+          if (row.value === '1') {
+            await transactionDb.run(
+              `INSERT INTO app_settings (key, value) VALUES (?, '1')
+               ON CONFLICT(key) DO UPDATE SET value = '1'`,
+              [key],
+            );
+          } else {
+            await transactionDb.run(
+              'INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, ?)',
+              [key, '0'],
+            );
+          }
+          continue;
+        }
+
         if (PRESERVED_DEVICE_LOCAL_SETTING_KEYS.has(key)) {
           const existingLocalSetting = await transactionDb.get<{ value: string }>(
             'SELECT value FROM app_settings WHERE key = ?',
             [key],
           );
+          const shouldBackfillDefaultAccount =
+            key === 'default_account_id' &&
+            existingLocalSetting?.value === '' &&
+            row.value !== '';
           if (
-            !existingLocalSetting &&
-            isValidBackfillDeviceSettingValue(key, row.value, validLocalAccountIds)
-          ) {
-            await transactionDb.run('INSERT INTO app_settings (key, value) VALUES (?, ?)', [
+            (!existingLocalSetting || shouldBackfillDefaultAccount) &&
+            isValidBackfillDeviceSettingValue(
               key,
               row.value,
-            ]);
+              validLocalAccountIds,
+              validActiveLocalAccountIds,
+            )
+          ) {
+            await transactionDb.run(
+              `INSERT INTO app_settings (key, value) VALUES (?, ?)
+               ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+              [key, row.value],
+            );
           }
           continue;
         }

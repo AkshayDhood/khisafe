@@ -28,6 +28,9 @@ export type Account = {
   openingBalancePaise: number;
   creditLimitPaise: number | null;
   isArchived: boolean;
+  institutionCode: string | null;
+  institutionName: string | null;
+  lastFourDigits: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -331,8 +334,10 @@ export type RecurringTransaction = {
 export type AppSettings = {
   hideAmounts: boolean;
   themeMode: ThemeMode;
+  defaultAccountId: string | null;
   defaultExpenseAccountId: string | null;
   defaultIncomeAccountId: string | null;
+  bankAccountOnboardingCompleted: boolean;
   smsDetectionEnabled: boolean;
   smsAutoAddTransactionsEnabled: boolean;
   smsLastReceivedAt?: string | null;

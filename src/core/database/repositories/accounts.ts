@@ -1,11 +1,51 @@
 import { nowIso } from '../../../shared/utils/dates';
 import { createId } from '../../../shared/utils/ids';
 import { ValidationError } from '../../../shared/utils/validation';
-import type { Account, AccountType } from '../../../shared/types/domain';
+import type { Account, AccountType, TransactionType } from '../../../shared/types/domain';
 import { assertPaise } from '../../../shared/utils/money';
 import type { DbClient } from '../connection/adapter';
 import { mapAccount, type AccountRow } from '../mappers';
 import { notifyDataChanged } from '../initialization/notify';
+
+export function normalizeInstitutionCode(value?: string | null): string | null {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed.toUpperCase() : null;
+}
+
+export function normalizeInstitutionName(value?: string | null): string | null {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : null;
+}
+
+export function validateLastFourDigits(value?: string | null): string | null {
+  const trimmed = value?.trim();
+  if (!trimmed) return null;
+  if (!/^\d{4}$/.test(trimmed)) {
+    throw new ValidationError('Last four digits must be exactly 4 numeric digits');
+  }
+  return trimmed;
+}
+
+export function isAccountCompatibleWithTransactionType(
+  account: Pick<Account, 'type' | 'isArchived'>,
+  transactionType: TransactionType,
+): boolean {
+  if (account.isArchived) return false;
+  switch (transactionType) {
+    case 'expense':
+    case 'refund':
+      return true;
+    case 'income':
+    case 'transfer':
+    case 'loan_given':
+    case 'loan_received':
+    case 'loan_repayment':
+    case 'credit_card_payment':
+      return account.type !== 'credit_card';
+    default:
+      return false;
+  }
+}
 
 export async function listAccounts(db: DbClient, includeArchived = true): Promise<Account[]> {
   const sql = includeArchived
@@ -27,6 +67,9 @@ export async function createAccount(
     type: AccountType;
     openingBalancePaise: number;
     creditLimitPaise?: number | null;
+    institutionCode?: string | null;
+    institutionName?: string | null;
+    lastFourDigits?: string | null;
   },
 ): Promise<Account> {
   if (!input.name.trim()) {
@@ -40,6 +83,9 @@ export async function createAccount(
   ) {
     throw new ValidationError('Credit limit cannot be negative');
   }
+  const institutionCode = normalizeInstitutionCode(input.institutionCode);
+  const institutionName = normalizeInstitutionName(input.institutionName);
+  const lastFourDigits = validateLastFourDigits(input.lastFourDigits);
   const timestamp = nowIso();
   const account: Account = {
     id: createId(),
@@ -48,18 +94,27 @@ export async function createAccount(
     openingBalancePaise: input.openingBalancePaise,
     creditLimitPaise: input.type === 'credit_card' ? (input.creditLimitPaise ?? null) : null,
     isArchived: false,
+    institutionCode,
+    institutionName,
+    lastFourDigits,
     createdAt: timestamp,
     updatedAt: timestamp,
   };
   await db.run(
-    `INSERT INTO accounts (id, name, type, opening_balance_paise, credit_limit_paise, is_archived, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, 0, ?, ?)`,
+    `INSERT INTO accounts (
+       id, name, type, opening_balance_paise, credit_limit_paise, is_archived,
+       institution_code, institution_name, last_four_digits, created_at, updated_at
+     )
+     VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
     [
       account.id,
       account.name,
       account.type,
       account.openingBalancePaise,
       account.creditLimitPaise,
+      account.institutionCode,
+      account.institutionName,
+      account.lastFourDigits,
       timestamp,
       timestamp,
     ],
@@ -75,6 +130,9 @@ export async function updateAccount(
     name: string;
     openingBalancePaise: number;
     creditLimitPaise?: number | null;
+    institutionCode?: string | null;
+    institutionName?: string | null;
+    lastFourDigits?: string | null;
   },
 ): Promise<void> {
   if (!input.name.trim()) {
@@ -87,9 +145,40 @@ export async function updateAccount(
   ) {
     throw new ValidationError('Credit limit must be a non-negative paise amount');
   }
+  const hasMetadataPartial =
+    input.institutionCode === undefined ||
+    input.institutionName === undefined ||
+    input.lastFourDigits === undefined;
+  const existing = hasMetadataPartial
+    ? await db.get<AccountRow>('SELECT * FROM accounts WHERE id = ?', [id])
+    : undefined;
+  const institutionCode =
+    input.institutionCode !== undefined
+      ? normalizeInstitutionCode(input.institutionCode)
+      : (existing?.institution_code ?? null);
+  const institutionName =
+    input.institutionName !== undefined
+      ? normalizeInstitutionName(input.institutionName)
+      : (existing?.institution_name ?? null);
+  const lastFourDigits =
+    input.lastFourDigits !== undefined
+      ? validateLastFourDigits(input.lastFourDigits)
+      : (existing?.last_four_digits ?? null);
   await db.run(
-    `UPDATE accounts SET name = ?, opening_balance_paise = ?, credit_limit_paise = ?, updated_at = ? WHERE id = ?`,
-    [input.name.trim(), input.openingBalancePaise, input.creditLimitPaise ?? null, nowIso(), id],
+    `UPDATE accounts
+     SET name = ?, opening_balance_paise = ?, credit_limit_paise = ?,
+         institution_code = ?, institution_name = ?, last_four_digits = ?, updated_at = ?
+     WHERE id = ?`,
+    [
+      input.name.trim(),
+      input.openingBalancePaise,
+      input.creditLimitPaise ?? null,
+      institutionCode,
+      institutionName,
+      lastFourDigits,
+      nowIso(),
+      id,
+    ],
   );
   await notifyDataChanged('accounts');
 }
@@ -100,5 +189,14 @@ export async function archiveAccount(db: DbClient, id: string, archived: boolean
     nowIso(),
     id,
   ]);
+  if (archived) {
+    const defaultAccountRow = await db.get<{ value: string }>(
+      "SELECT value FROM app_settings WHERE key = 'default_account_id'",
+    );
+    if (defaultAccountRow?.value === id) {
+      await db.run("UPDATE app_settings SET value = '' WHERE key = 'default_account_id'");
+      await notifyDataChanged('settings');
+    }
+  }
   await notifyDataChanged('accounts');
 }

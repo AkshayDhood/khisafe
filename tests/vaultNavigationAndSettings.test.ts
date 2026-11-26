@@ -342,8 +342,10 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
       smsLastReceivedAt: null,
       smsLastProcessingStatus: null,
       smsLastFailureReason: null,
+      defaultAccountId: null,
       defaultExpenseAccountId: null,
       defaultIncomeAccountId: null,
+      bankAccountOnboardingCompleted: true,
       themeMode: 'dark',
       pendingSmsTransactions: [],
     };

@@ -46,8 +46,10 @@ export type KhisafeSnapshot = {
   recurring: RecurringTransaction[];
   themeMode: ThemeMode;
   hideAmounts: boolean;
+  defaultAccountId: string | null;
   defaultExpenseAccountId: string | null;
   defaultIncomeAccountId: string | null;
+  bankAccountOnboardingCompleted: boolean;
   smsDetectionEnabled: boolean;
   smsAutoAddTransactionsEnabled: boolean;
   smsLastReceivedAt: string | null;

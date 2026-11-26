@@ -68,8 +68,10 @@ export async function seedIfEmpty(db: DbClient): Promise<void> {
 
   await ensureSetting(db, 'hide_amounts', '0');
   await ensureSetting(db, 'theme_mode', 'system');
+  await ensureSetting(db, 'default_account_id', '');
   await ensureSetting(db, 'default_expense_account_id', '');
   await ensureSetting(db, 'default_income_account_id', '');
+  await ensureSetting(db, 'bank_account_onboarding_completed', '0');
   await ensureSetting(db, 'sms_detection_enabled', '0');
   await ensureSetting(db, 'sms_auto_add_transactions_enabled', '0');
 

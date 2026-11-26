@@ -4,6 +4,7 @@ import { MIGRATION_001_CORE_FINANCE } from '../migrations/001_core_finance';
 import { MIGRATION_002_TRANSACTIONS_AND_LOANS } from '../migrations/002_transactions_and_loans';
 import { MIGRATION_003_INVESTMENTS } from '../migrations/003_investments';
 import { MIGRATION_004_VAULT } from '../migrations/004_vault';
+import { MIGRATION_005_INDIVIDUAL_BANK_ACCOUNTS } from '../migrations/005_individual_bank_accounts';
 
 export const CURRENT_SCHEMA_VERSION = schemaConfig.version;
 
@@ -18,6 +19,11 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 2, name: '002_transactions_and_loans', sql: MIGRATION_002_TRANSACTIONS_AND_LOANS },
   { version: 3, name: '003_investments', sql: MIGRATION_003_INVESTMENTS },
   { version: 4, name: '004_vault', sql: MIGRATION_004_VAULT },
+  {
+    version: 5,
+    name: '005_individual_bank_accounts',
+    sql: MIGRATION_005_INDIVIDUAL_BANK_ACCOUNTS,
+  },
 ];
 
 /**
@@ -41,18 +47,18 @@ export async function migrate(db: DbClient, requireWal = false): Promise<void> {
     }
   }
 
-  const userVersionRow = await db.get<{ user_version: number }>('PRAGMA user_version');
-  const currentVersion = Number(userVersionRow?.user_version ?? 0);
+  await db.withExclusiveTransaction(async (transactionDb) => {
+    const userVersionRow = await transactionDb.get<{ user_version: number }>('PRAGMA user_version');
+    const currentVersion = Number(userVersionRow?.user_version ?? 0);
 
-  for (const migration of MIGRATIONS) {
-    if (currentVersion < migration.version) {
-      await db.withExclusiveTransaction(async (transactionDb) => {
+    for (const migration of MIGRATIONS) {
+      if (currentVersion < migration.version) {
         await transactionDb.exec(migration.sql, `migration_${migration.version}`);
-      });
-      await db.exec(
-        `PRAGMA user_version = ${migration.version};`,
-        `user_version_${migration.version}`,
-      );
+        await transactionDb.exec(
+          `PRAGMA user_version = ${migration.version};`,
+          `user_version_${migration.version}`,
+        );
+      }
     }
-  }
+  });
 }

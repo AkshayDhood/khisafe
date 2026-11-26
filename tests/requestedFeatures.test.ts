@@ -647,6 +647,9 @@ describe('requested app improvements', () => {
       openingBalancePaise: 0,
       creditLimitPaise: null,
       isArchived: false,
+      institutionCode: null,
+      institutionName: null,
+      lastFourDigits: null,
       createdAt: '',
       updatedAt: '',
     };

@@ -1,4 +1,5 @@
 import type { AppSettings, ThemeMode } from '../../../shared/types/domain';
+import { ValidationError } from '../../../shared/utils/validation';
 import type { DbClient } from '../connection/adapter';
 import { notifyDataChanged } from '../initialization/notify';
 import { updateNativeSmsDetectionEnabled } from '../connection/databaseReadiness';
@@ -7,8 +8,10 @@ import { refreshWidgetAfterCommit } from './transactions';
 const KEYS = {
   hideAmounts: 'hide_amounts',
   themeMode: 'theme_mode',
+  defaultAccountId: 'default_account_id',
   defaultExpenseAccountId: 'default_expense_account_id',
   defaultIncomeAccountId: 'default_income_account_id',
+  bankAccountOnboardingCompleted: 'bank_account_onboarding_completed',
   smsDetectionEnabled: 'sms_detection_enabled',
   smsAutoAddTransactionsEnabled: 'sms_auto_add_transactions_enabled',
   customSmsRulesEnabled: 'custom_sms_rules_enabled',
@@ -23,8 +26,10 @@ export async function getAppSettings(db: DbClient): Promise<AppSettings> {
   const keys = [
     KEYS.hideAmounts,
     KEYS.themeMode,
+    KEYS.defaultAccountId,
     KEYS.defaultExpenseAccountId,
     KEYS.defaultIncomeAccountId,
+    KEYS.bankAccountOnboardingCompleted,
     KEYS.smsDetectionEnabled,
     KEYS.smsAutoAddTransactionsEnabled,
     KEYS.smsLastReceivedAt,
@@ -42,8 +47,10 @@ export async function getAppSettings(db: DbClient): Promise<AppSettings> {
   return {
     hideAmounts: map.get(KEYS.hideAmounts) === '1',
     themeMode: theme === 'light' || theme === 'dark' || theme === 'system' ? theme : 'system',
+    defaultAccountId: emptyToNull(map.get(KEYS.defaultAccountId)),
     defaultExpenseAccountId: emptyToNull(map.get(KEYS.defaultExpenseAccountId)),
     defaultIncomeAccountId: emptyToNull(map.get(KEYS.defaultIncomeAccountId)),
+    bankAccountOnboardingCompleted: map.get(KEYS.bankAccountOnboardingCompleted) === '1',
     smsDetectionEnabled: map.get(KEYS.smsDetectionEnabled) === '1',
     smsAutoAddTransactionsEnabled:
       map.get(KEYS.smsDetectionEnabled) === '1' &&
@@ -72,6 +79,35 @@ export async function setHideAmounts(db: DbClient, hide: boolean): Promise<void>
 
 export async function setThemeMode(db: DbClient, mode: ThemeMode): Promise<void> {
   await setSetting(db, KEYS.themeMode, mode);
+}
+
+export async function setDefaultAccount(
+  db: DbClient,
+  accountId: string | null,
+): Promise<void> {
+  const trimmed = accountId?.trim() ?? '';
+  if (!trimmed) {
+    await setSetting(db, KEYS.defaultAccountId, '');
+    return;
+  }
+  const account = await db.get<{ id: string; is_archived: number }>(
+    'SELECT id, is_archived FROM accounts WHERE id = ?',
+    [trimmed],
+  );
+  if (!account) {
+    throw new ValidationError('Default account does not exist');
+  }
+  if (account.is_archived === 1) {
+    throw new ValidationError('Default account must be active');
+  }
+  await setSetting(db, KEYS.defaultAccountId, trimmed);
+}
+
+export async function setBankAccountOnboardingCompleted(
+  db: DbClient,
+  completed: boolean,
+): Promise<void> {
+  await setSetting(db, KEYS.bankAccountOnboardingCompleted, completed ? '1' : '0');
 }
 
 export async function setDefaultExpenseAccount(

@@ -20,6 +20,9 @@ const EXPECTED_COLUMNS: Record<string, string[]> = {
     'is_archived',
     'created_at',
     'updated_at',
+    'institution_code',
+    'institution_name',
+    'last_four_digits',
   ],
   categories: [
     'id',
@@ -291,6 +294,7 @@ const EXPECTED_COLUMNS: Record<string, string[]> = {
 };
 
 const EXPECTED_INDEX_COLUMNS: Record<string, string[]> = {
+  idx_accounts_institution_code: ['institution_code'],
   idx_transactions_date: ['local_date'],
   idx_transactions_type: ['type'],
   idx_transactions_account: ['account_id'],
@@ -335,21 +339,21 @@ async function tableExists(db: DbClient, table: string): Promise<boolean> {
 }
 
 describe('canonical modular migration database initialization', () => {
-  it('enforces maximum 4 migration files in strictly ascending version order', () => {
-    expect(MIGRATIONS.length).toBeLessThanOrEqual(4);
-    expect(MIGRATIONS).toHaveLength(4);
-    expect(CURRENT_SCHEMA_VERSION).toBe(4);
-    expect(schemaConfig.version).toBe(4);
-    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4]);
+  it('enforces maximum 5 migration files in strictly ascending version order', () => {
+    expect(MIGRATIONS.length).toBeLessThanOrEqual(5);
+    expect(MIGRATIONS).toHaveLength(5);
+    expect(CURRENT_SCHEMA_VERSION).toBe(5);
+    expect(schemaConfig.version).toBe(5);
+    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4, 5]);
   });
 
   it('creates every table and all current schema columns on a fresh database', async () => {
     const db = await createSqlJsClient();
     await migrate(db);
 
-    expect(CURRENT_SCHEMA_VERSION).toBe(4);
+    expect(CURRENT_SCHEMA_VERSION).toBe(5);
     const userVersionRow = await db.get<{ user_version: number }>('PRAGMA user_version');
-    expect(userVersionRow?.user_version).toBe(4);
+    expect(userVersionRow?.user_version).toBe(5);
 
     const tables = await db.all<{ name: string }>(
       "SELECT name FROM sqlite_master WHERE type = 'table'",
@@ -424,7 +428,7 @@ describe('canonical modular migration database initialization', () => {
     await migrate(db);
 
     const userVersion = await db.get<{ user_version: number }>('PRAGMA user_version');
-    expect(userVersion?.user_version).toBe(4);
+    expect(userVersion?.user_version).toBe(5);
 
     expect(
       await db.all<{ name: string }>(
@@ -444,7 +448,7 @@ describe('canonical modular migration database initialization', () => {
     await Promise.all([migrate(db), migrate(db)]);
 
     const userVersion = await db.get<{ user_version: number }>('PRAGMA user_version');
-    expect(userVersion?.user_version).toBe(4);
+    expect(userVersion?.user_version).toBe(5);
     expect(await tableExists(db, 'fixed_deposits')).toBe(true);
     expect(await tableExists(db, 'vault_items')).toBe(true);
   });
@@ -463,9 +467,9 @@ describe('canonical modular migration database initialization', () => {
     );
     const backup = await createBackup(db);
 
-    expect(CURRENT_SCHEMA_VERSION).toBe(4);
-    expect(readyVersions).toEqual([4]);
-    expect(backup.schemaVersion).toBe(4);
+    expect(CURRENT_SCHEMA_VERSION).toBe(5);
+    expect(readyVersions).toEqual([5]);
+    expect(backup.schemaVersion).toBe(5);
   });
 
   it('restores legacy finance backup while preserving Vault tables and Vault key metadata', async () => {
@@ -570,8 +574,8 @@ describe('canonical modular migration database initialization', () => {
     );
     expect(vaultKey?.wrapped_dek).toBe('wrapped-dek-data');
 
-    // Verify PRAGMA user_version is preserved at 4
+    // Verify PRAGMA user_version is preserved at 5
     const finalVersion = await db.get<{ user_version: number }>('PRAGMA user_version');
-    expect(finalVersion?.user_version).toBe(4);
+    expect(finalVersion?.user_version).toBe(5);
   });
 });

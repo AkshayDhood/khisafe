@@ -23,6 +23,9 @@ function makeAccount(overrides: Partial<Account> & Pick<Account, 'id' | 'name' |
     openingBalancePaise: 0,
     creditLimitPaise: overrides.type === 'credit_card' ? 100000 : null,
     isArchived: false,
+    institutionCode: null,
+    institutionName: null,
+    lastFourDigits: null,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
   };
