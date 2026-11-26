@@ -122,7 +122,7 @@ describe('financial accounting', () => {
       categoryId: food.id,
       accountId: card.id,
       counterpartyAccountId: null,
-      paymentMethod: 'cash',
+      paymentMethod: 'credit_card',
       localDate: '2026-02-03',
       note: null,
       merchant: null,

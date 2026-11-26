@@ -1,5 +1,8 @@
 import type { AccountType, AppSettings, ThemeMode } from '../../../shared/types/domain';
-import { ValidationError } from '../../../shared/utils/validation';
+import {
+  ValidationError,
+  isAccountCompatibleWithPaymentMethod as isCompatibleWithMethod,
+} from '../../../shared/utils/validation';
 import type { DbClient } from '../connection/adapter';
 import { notifyDataChanged } from '../initialization/notify';
 import { updateNativeSmsDetectionEnabled } from '../connection/databaseReadiness';
@@ -190,10 +193,7 @@ function isAccountCompatibleWithPaymentMethod(
   accountType: AccountType,
   paymentMethod: RememberedPaymentMethod,
 ): boolean {
-  if (paymentMethod === 'credit_card') {
-    return accountType === 'credit_card';
-  }
-  return accountType !== 'credit_card';
+  return isCompatibleWithMethod(accountType, paymentMethod);
 }
 
 export async function setLastUsedAccountForPaymentMethod(

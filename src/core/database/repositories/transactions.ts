@@ -519,9 +519,12 @@ export async function insertTransaction(
   const accounts = await listAccounts(db, true);
   const account = accounts.find((item) => item.id === input.accountId);
   const paymentMethod =
-    input.type === 'expense' && account?.type === 'credit_card'
+    input.paymentMethod ??
+    (input.type === 'expense' && account?.type === 'credit_card'
       ? 'credit_card'
-      : (input.paymentMethod ?? (account?.type === 'cash' ? 'cash' : 'upi'));
+      : account?.type === 'cash'
+        ? 'cash'
+        : 'upi');
   validateTransactionInput({
     type: input.type,
     amountPaise: input.amountPaise,
@@ -630,11 +633,13 @@ export async function updateTransaction(
           : (input.categoryId ?? null);
       const account = accounts.find((item) => item.id === input.accountId);
       const paymentMethod =
-        input.type === 'expense' && account?.type === 'credit_card'
+        input.paymentMethod ??
+        existing.paymentMethod ??
+        (existing.type === 'expense' && account?.type === 'credit_card'
           ? 'credit_card'
-          : (input.paymentMethod ??
-            existing.paymentMethod ??
-            (account?.type === 'cash' ? 'cash' : 'upi'));
+          : account?.type === 'cash'
+            ? 'cash'
+            : 'upi');
       validateTransactionInput({
         type: input.type,
         amountPaise: input.amountPaise,

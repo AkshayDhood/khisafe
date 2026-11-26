@@ -13,6 +13,7 @@ import type {
   MutualFundRecurringSchedule,
   MutualFundTransaction,
   MutualFundValuation,
+  PaymentMethod,
   RecurringDeposit,
   RecurringDepositPending,
   RecurringDepositTransaction,
@@ -49,6 +50,7 @@ export type KhisafeSnapshot = {
   defaultAccountId: string | null;
   defaultExpenseAccountId: string | null;
   defaultIncomeAccountId: string | null;
+  lastUsedAccountsByPaymentMethod?: Partial<Record<PaymentMethod, string | null>>;
   bankAccountOnboardingCompleted: boolean;
   smsDetectionEnabled: boolean;
   smsAutoAddTransactionsEnabled: boolean;
@@ -89,6 +91,11 @@ export type FormRequest = {
   title: string;
   transactionForm?: boolean;
   smsReviewForm?: boolean;
+  accountSelection?: {
+    accounts: Account[];
+    defaultAccountId: string | null;
+    lastUsedAccountsByPaymentMethod?: Partial<Record<PaymentMethod, string | null>>;
+  };
   refundPicker?: RefundPickerConfig;
   description?: string;
   submitLabel?: string;

@@ -1,11 +1,35 @@
 import { isFutureLocalDate, isLocalDateString, toLocalDateString } from './dates';
 import type {
   Account,
+  AccountType,
   LedgerTransaction,
   Loan,
   PaymentMethod,
   TransactionType,
 } from '../types/domain';
+
+export function isAccountCompatibleWithPaymentMethod(
+  accountType: AccountType,
+  paymentMethod: PaymentMethod | null | undefined,
+  transactionType?: TransactionType,
+): boolean {
+  if (transactionType === 'income' && accountType === 'credit_card') {
+    return false;
+  }
+  switch (paymentMethod) {
+    case 'cash':
+      return accountType === 'cash';
+    case 'upi':
+    case 'debit_card':
+    case 'bank_transfer':
+      return accountType === 'bank' || accountType === 'savings';
+    case 'credit_card':
+      return accountType === 'credit_card';
+    case 'other':
+    default:
+      return true;
+  }
+}
 
 export class ValidationError extends Error {
   constructor(message: string) {
@@ -78,10 +102,9 @@ export function validateTransactionInput(input: {
       if (input.type === 'income' && account.type === 'credit_card') {
         throw new ValidationError('Income cannot be deposited to a credit card');
       }
-      if (input.type === 'expense' && account.type === 'credit_card') {
-        requirePaymentMethod('credit_card', true);
-      } else {
-        requirePaymentMethod(input.paymentMethod, true);
+      const method = requirePaymentMethod(input.paymentMethod, true);
+      if (!isAccountCompatibleWithPaymentMethod(account.type, method, input.type)) {
+        throw new ValidationError('Selected account is not compatible with this payment method');
       }
       break;
     case 'transfer':
@@ -124,7 +147,10 @@ export function validateTransactionInput(input: {
       if (!account || account.isArchived) {
         throw new ValidationError('Choose the account receiving the refund');
       }
-      requirePaymentMethod(input.paymentMethod, true);
+      const refundMethod = requirePaymentMethod(input.paymentMethod, true);
+      if (!isAccountCompatibleWithPaymentMethod(account.type, refundMethod, input.type)) {
+        throw new ValidationError('Selected account is not compatible with this payment method');
+      }
       if (!input.linkedTransactionId && !input.categoryId) {
         throw new ValidationError('Category is required');
       }

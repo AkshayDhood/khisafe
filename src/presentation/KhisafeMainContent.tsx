@@ -41,10 +41,13 @@ import {
   setLoanSettled,
   LoanDeletionValidationError,
   settleLoan,
+  REMEMBERED_PAYMENT_METHODS,
+  setLastUsedAccountForPaymentMethod,
   setNotificationsEnabled,
   setNotificationTime,
   setSmsDetectionEnabled,
   setThemeMode,
+  type RememberedPaymentMethod,
   deletePendingSmsTransaction,
   saveMonthlyBudget,
   confirmPendingSmsTransaction,
@@ -511,6 +514,7 @@ export default function KhisafeMainContent({
         | 'initialValues'
         | 'transactionForm'
         | 'smsReviewForm'
+        | 'accountSelection'
         | 'refundPicker'
         | 'validate'
         | 'validateSecondary'
@@ -658,8 +662,8 @@ export default function KhisafeMainContent({
         homeData.data?.recentTransactions ?? store?.recentCache?.items ?? snapshot.transactions,
       categories: snapshot.categories,
       accounts,
-      defaultExpenseAccountId: snapshot.defaultExpenseAccountId,
-      defaultIncomeAccountId: snapshot.defaultIncomeAccountId,
+      defaultAccountId: snapshot.defaultAccountId,
+      lastUsedAccountsByPaymentMethod: snapshot.lastUsedAccountsByPaymentMethod,
     });
     let initialRefundExpense: RefundableExpenseItem | null = null;
     if (transaction?.type === 'refund' && transaction.linkedTransactionId) {
@@ -769,11 +773,28 @@ export default function KhisafeMainContent({
         } else {
           await createTransaction(db, input);
         }
+        if (
+          (currentType === 'income' || currentType === 'expense' || currentType === 'refund') &&
+          input.accountId &&
+          input.paymentMethod &&
+          (REMEMBERED_PAYMENT_METHODS as readonly string[]).includes(input.paymentMethod)
+        ) {
+          await setLastUsedAccountForPaymentMethod(
+            db,
+            input.paymentMethod as RememberedPaymentMethod,
+            input.accountId,
+          );
+        }
         await homeData.refresh();
       },
       {
         transactionForm: true,
         smsReviewForm: true,
+        accountSelection: {
+          accounts,
+          defaultAccountId: snapshot.defaultAccountId,
+          lastUsedAccountsByPaymentMethod: snapshot.lastUsedAccountsByPaymentMethod,
+        },
         refundPicker: {
           categoryNames,
           initialSelectedExpense: initialRefundExpense,

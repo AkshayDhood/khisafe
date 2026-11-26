@@ -14,8 +14,11 @@ import {
   View,
 } from 'react-native';
 import type { Choice, FormField, FormRequest } from '../../../shared/types/appTypes';
+import type { AccountType, PaymentMethod, TransactionType } from '../../../shared/types/domain';
 import type { Palette } from '../../../shared/theme/makeStyles';
 import { makeStyles } from '../../../shared/theme/makeStyles';
+import { resolveAccountForPaymentMethod } from '../../../features/transactions/utils/transactionDefaults';
+import { isAccountCompatibleWithPaymentMethod } from '../../../shared/utils/validation';
 import { categoryColorSwatchStyle } from '../../../features/transactions/utils/categoryColorPresentation';
 import Button from '../../../shared/components/Button/Button';
 import CalendarDateField from '../CalendarDateField/CalendarDateField';
@@ -90,7 +93,22 @@ export default function FormSheet({
       const expectedKind = selectedType === 'income' ? 'income' : 'expense';
       return options.filter((option) => !option.type || option.type === expectedKind);
     }
+    if (request.transactionForm && field.key === 'paymentMethod' && selectedType === 'income') {
+      return options.filter((option) => option.value !== 'credit_card');
+    }
     if (field.key === 'accountId') {
+      if (
+        request.transactionForm &&
+        (selectedType === 'income' || selectedType === 'expense' || selectedType === 'refund')
+      ) {
+        return options.filter((option) =>
+          isAccountCompatibleWithPaymentMethod(
+            option.type as AccountType,
+            values.paymentMethod as PaymentMethod,
+            selectedType as TransactionType,
+          ),
+        );
+      }
       if (request.smsReviewForm && selectedType === 'income') {
         return options.filter((option) => option.type !== 'credit_card');
       }
@@ -112,17 +130,48 @@ export default function FormSheet({
   const chooseOption = (field: FormField, option: Choice) => {
     setHasEdited(true);
     setValues((current) => {
+      if (field.key === 'paymentMethod' && request.transactionForm && request.accountSelection) {
+        const nextMethod = option.value as PaymentMethod;
+        const nextAccountId = resolveAccountForPaymentMethod({
+          accounts: request.accountSelection.accounts,
+          transactionType: (current.type ?? selectedType) as TransactionType,
+          paymentMethod: nextMethod,
+          defaultAccountId: request.accountSelection.defaultAccountId,
+          lastUsedAccountsByPaymentMethod:
+            request.accountSelection.lastUsedAccountsByPaymentMethod,
+        });
+        return {
+          ...current,
+          paymentMethod: option.value,
+          accountId: nextAccountId,
+        };
+      }
       if (field.key !== 'type') return { ...current, [field.key]: option.value };
-      const categoryKind = option.value === 'income' ? 'income' : 'expense';
+      const nextType = option.value as TransactionType;
+      const categoryKind = nextType === 'income' ? 'income' : 'expense';
       const firstCategory = request.fields
         .find((item) => item.key === 'categoryId')
         ?.options?.find((candidate) => candidate.type === categoryKind)?.value;
+      const nextPaymentMethod =
+        nextType === 'income' && current.paymentMethod === 'credit_card'
+          ? 'upi'
+          : ((current.paymentMethod || 'upi') as PaymentMethod);
       const firstAsset = request.fields
         .find((item) => item.key === 'accountId')
         ?.options?.find(
           (candidate) =>
             candidate.type === 'cash' || candidate.type === 'bank' || candidate.type === 'savings',
         )?.value;
+      const resolvedAccountId = request.accountSelection
+        ? resolveAccountForPaymentMethod({
+            accounts: request.accountSelection.accounts,
+            transactionType: nextType,
+            paymentMethod: nextPaymentMethod,
+            defaultAccountId: request.accountSelection.defaultAccountId,
+            lastUsedAccountsByPaymentMethod:
+              request.accountSelection.lastUsedAccountsByPaymentMethod,
+          })
+        : (firstAsset ?? current.accountId ?? '');
       const firstCard = request.fields
         .find((item) => item.key === 'counterpartyAccountId')
         ?.options?.find((candidate) => candidate.type === 'credit_card')?.value;
@@ -131,11 +180,12 @@ export default function FormSheet({
         type: option.value,
         categoryId: firstCategory ?? '',
         linkedTransactionId:
-          option.value === 'refund'
+          nextType === 'refund'
             ? current.linkedTransactionId || selectedRefundExpense?.id || ''
             : '',
-        accountId: firstAsset ?? current.accountId ?? '',
-        counterpartyAccountId: option.value === 'credit_card_payment' ? (firstCard ?? '') : '',
+        paymentMethod: nextPaymentMethod,
+        accountId: resolvedAccountId,
+        counterpartyAccountId: nextType === 'credit_card_payment' ? (firstCard ?? '') : '',
       };
     });
   };

@@ -653,6 +653,19 @@ describe('requested app improvements', () => {
       createdAt: '',
       updatedAt: '',
     };
+    const bankAccount: Account = {
+      id: 'bank',
+      name: 'Main Bank',
+      type: 'bank',
+      openingBalancePaise: 0,
+      creditLimitPaise: null,
+      isArchived: false,
+      institutionCode: 'HDFC',
+      institutionName: 'HDFC Bank',
+      lastFourDigits: null,
+      createdAt: '',
+      updatedAt: '',
+    };
     const category: Category = {
       id: 'food',
       name: 'Food',
@@ -669,7 +682,7 @@ describe('requested app improvements', () => {
       type: 'expense',
       amountPaise: 100,
       categoryId: category.id,
-      accountId: account.id,
+      accountId: bankAccount.id,
       counterpartyAccountId: null,
       paymentMethod: 'upi',
       localDate: '2026-01-01',
@@ -684,18 +697,18 @@ describe('requested app improvements', () => {
       getTransactionDefaults({
         transactions: [tx, { ...tx, id: 'tx-2' }],
         categories: [category],
-        accounts: [account],
-        defaultExpenseAccountId: null,
+        accounts: [account, bankAccount],
+        defaultAccountId: bankAccount.id,
       }),
-    ).toEqual({ type: 'expense', categoryId: 'food', accountId: 'cash', paymentMethod: 'upi' });
+    ).toEqual({ type: 'expense', categoryId: 'food', accountId: 'bank', paymentMethod: 'upi' });
     expect(
       getTransactionDefaults({
         transactions: [],
         categories: [category],
         accounts: [account],
-        defaultExpenseAccountId: null,
+        defaultAccountId: null,
       }),
-    ).toEqual({ type: 'expense', categoryId: 'food', accountId: 'cash', paymentMethod: 'cash' });
+    ).toEqual({ type: 'expense', categoryId: 'food', accountId: '', paymentMethod: 'cash' });
   });
 
   it('shows database loading feedback only after the delay', () => {

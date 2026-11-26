@@ -1,6 +1,7 @@
 import { isFutureLocalDate, parseDateInput } from '../../../shared/utils/dates';
 import { parseRupeeInput } from '../../../shared/utils/money';
-import type { TransactionType } from '../../../shared/types/domain';
+import { isAccountCompatibleWithPaymentMethod } from '../../../shared/utils/validation';
+import type { AccountType, PaymentMethod, TransactionType } from '../../../shared/types/domain';
 
 type FormChoice = { value: string; type?: string };
 type FormField = { key: string; options?: FormChoice[] };
@@ -52,11 +53,26 @@ export function validateTransactionForm(
     if (!category || category.type !== type) return 'Choose a category';
     if (type === 'income' && account.type === 'credit_card')
       return 'Income cannot be deposited to a credit card';
-    if (
-      !(type === 'expense' && account.type === 'credit_card') &&
-      !options.paymentMethods.includes(values.paymentMethod)
-    ) {
+    if (!options.paymentMethods.includes(values.paymentMethod)) {
       return 'Choose a payment method';
+    }
+    if (
+      !isAccountCompatibleWithPaymentMethod(
+        account.type as AccountType,
+        values.paymentMethod as PaymentMethod,
+        type,
+      )
+    ) {
+      return 'Choose an account compatible with the selected payment method';
+    }
+    if (
+      !isAccountCompatibleWithPaymentMethod(
+        account.type as AccountType,
+        values.paymentMethod as PaymentMethod,
+        type,
+      )
+    ) {
+      return 'Choose an account compatible with the selected payment method';
     }
   } else if (type === 'transfer') {
     if (!counterparty) return 'Choose source and destination accounts';
@@ -81,6 +97,15 @@ export function validateTransactionForm(
     }
     if (!options.paymentMethods.includes(values.paymentMethod)) {
       return 'Choose a payment method';
+    }
+    if (
+      !isAccountCompatibleWithPaymentMethod(
+        account.type as AccountType,
+        values.paymentMethod as PaymentMethod,
+        type,
+      )
+    ) {
+      return 'Choose an account compatible with the selected payment method';
     }
   }
   return null;

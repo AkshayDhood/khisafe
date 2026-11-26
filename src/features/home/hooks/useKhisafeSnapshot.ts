@@ -10,6 +10,7 @@ import {
 } from '../../../core/database/initialization/notify';
 import {
   getAppSettings,
+  getLastUsedAccountsByPaymentMethod,
   getOverallMonthlyBudget,
   listAccounts,
   listBudgets,
@@ -50,6 +51,7 @@ export function useKhisafeSnapshot() {
         overallMonthlyBudgetPaise,
         recurring,
         settings,
+        lastUsedAccountsByPaymentMethod,
         pendingSmsTransactions,
         permissionGranted,
       ] = await Promise.all([
@@ -59,6 +61,7 @@ export function useKhisafeSnapshot() {
         getOverallMonthlyBudget(db, currentMonth),
         listRecurring(db),
         getAppSettings(db),
+        getLastUsedAccountsByPaymentMethod(db),
         listPendingSmsTransactions(db),
         Platform.OS === 'android'
           ? PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECEIVE_SMS)
@@ -81,6 +84,7 @@ export function useKhisafeSnapshot() {
         defaultAccountId: settings.defaultAccountId,
         defaultExpenseAccountId: settings.defaultExpenseAccountId,
         defaultIncomeAccountId: settings.defaultIncomeAccountId,
+        lastUsedAccountsByPaymentMethod,
         bankAccountOnboardingCompleted: settings.bankAccountOnboardingCompleted,
         smsDetectionEnabled: settings.smsDetectionEnabled,
         smsAutoAddTransactionsEnabled: settings.smsAutoAddTransactionsEnabled,

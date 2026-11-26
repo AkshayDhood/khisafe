@@ -5,6 +5,7 @@ import type {
   PaymentMethod,
   TransactionType,
 } from '../../../shared/types/domain';
+import { isAccountCompatibleWithPaymentMethod } from '../../../shared/utils/validation';
 
 type TransactionDefaults = {
   type: TransactionType;
@@ -21,12 +22,66 @@ function mostFrequent<T extends string>(values: T[], allowed: Set<T>, fallback: 
   return [...counts].sort((left, right) => right[1] - left[1])[0]?.[0] ?? fallback;
 }
 
+export function resolveAccountForPaymentMethod(input: {
+  accounts: readonly Account[];
+  transactionType: TransactionType;
+  paymentMethod: PaymentMethod | null | undefined;
+  defaultAccountId: string | null;
+  lastUsedAccountsByPaymentMethod?: Partial<Record<PaymentMethod, string | null>>;
+}): string {
+  const activeAccounts = input.accounts.filter((account) => !account.isArchived);
+
+  if (input.transactionType === 'transfer' || input.transactionType === 'credit_card_payment') {
+    const defaultAcc = input.defaultAccountId
+      ? activeAccounts.find(
+          (account) => account.id === input.defaultAccountId && account.type !== 'credit_card',
+        )
+      : undefined;
+    return defaultAcc?.id ?? '';
+  }
+
+  const lastUsedId = input.paymentMethod
+    ? input.lastUsedAccountsByPaymentMethod?.[input.paymentMethod]
+    : null;
+  if (lastUsedId) {
+    const lastUsed = activeAccounts.find(
+      (account) =>
+        account.id === lastUsedId &&
+        isAccountCompatibleWithPaymentMethod(
+          account.type,
+          input.paymentMethod,
+          input.transactionType,
+        ),
+    );
+    if (lastUsed) {
+      return lastUsed.id;
+    }
+  }
+
+  if (input.defaultAccountId) {
+    const defaultAccount = activeAccounts.find(
+      (account) =>
+        account.id === input.defaultAccountId &&
+        isAccountCompatibleWithPaymentMethod(
+          account.type,
+          input.paymentMethod,
+          input.transactionType,
+        ),
+    );
+    if (defaultAccount) {
+      return defaultAccount.id;
+    }
+  }
+
+  return '';
+}
+
 export function getTransactionDefaults(input: {
   transactions: LedgerTransaction[];
   categories: Category[];
   accounts: Account[];
-  defaultExpenseAccountId: string | null;
-  defaultIncomeAccountId?: string | null;
+  defaultAccountId: string | null;
+  lastUsedAccountsByPaymentMethod?: Partial<Record<PaymentMethod, string | null>>;
 }): TransactionDefaults {
   const types = new Set<TransactionType>([
     'income',
@@ -53,43 +108,27 @@ export function getTransactionDefaults(input: {
     categories[0]?.id ?? '',
   );
 
-  const eligibleAccounts = input.accounts.filter((account) => {
-    if (account.isArchived) return false;
-    return type === 'expense' ? true : account.type !== 'credit_card';
-  });
-  const preferredAccountId =
-    type === 'income' ? input.defaultIncomeAccountId : input.defaultExpenseAccountId;
-  const selectedDefault = preferredAccountId
-    ? eligibleAccounts.find((account) => account.id === preferredAccountId)?.id
-    : undefined;
-  const fallbackAccount =
-    selectedDefault ??
-    eligibleAccounts.find((account) => account.type === 'cash')?.id ??
-    eligibleAccounts[0]?.id ??
-    '';
-  const accountId = mostFrequent(
-    input.transactions
-      .filter((transaction) => transaction.type === type && transaction.accountId)
-      .map((transaction) => transaction.accountId!),
-    new Set(eligibleAccounts.map((account) => account.id)),
-    fallbackAccount,
+  const activeAccounts = input.accounts.filter((account) => !account.isArchived);
+  const methods = new Set<PaymentMethod>(
+    type === 'income'
+      ? ['cash', 'upi', 'debit_card', 'bank_transfer', 'other']
+      : ['cash', 'upi', 'debit_card', 'credit_card', 'bank_transfer', 'other'],
   );
 
-  const methods = new Set<PaymentMethod>([
-    'cash',
-    'upi',
-    'debit_card',
-    'credit_card',
-    'bank_transfer',
-    'other',
-  ]);
-  const account = eligibleAccounts.find((candidate) => candidate.id === accountId);
+  const defaultAccount = input.defaultAccountId
+    ? activeAccounts.find((account) => account.id === input.defaultAccountId)
+    : undefined;
   const fallbackMethod: PaymentMethod =
-    type === 'expense' && account?.type === 'credit_card'
+    defaultAccount?.type === 'credit_card' && type !== 'income'
       ? 'credit_card'
-      : account?.type === 'cash'
+      : defaultAccount?.type === 'cash'
         ? 'cash'
-        : 'bank_transfer';
+        : activeAccounts.some((account) => account.type === 'bank' || account.type === 'savings')
+          ? 'upi'
+          : activeAccounts.some((account) => account.type === 'cash')
+            ? 'cash'
+            : 'upi';
+
   const paymentMethod = mostFrequent(
     input.transactions
       .filter((transaction) => transaction.type === type && transaction.paymentMethod)
@@ -97,5 +136,14 @@ export function getTransactionDefaults(input: {
     methods,
     fallbackMethod,
   );
+
+  const accountId = resolveAccountForPaymentMethod({
+    accounts: activeAccounts,
+    transactionType: type,
+    paymentMethod,
+    defaultAccountId: input.defaultAccountId,
+    lastUsedAccountsByPaymentMethod: input.lastUsedAccountsByPaymentMethod,
+  });
+
   return { type, categoryId, accountId, paymentMethod };
 }
