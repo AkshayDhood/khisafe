@@ -3,6 +3,7 @@ import { createSqlJsClient } from '../src/core/database/transactions/sqljs';
 import type { DbClient } from '../src/core/database/connection/adapter';
 import { migrate } from '../src/core/database/initialization/migrate';
 import { seedIfEmpty } from '../src/core/database/initialization/seed';
+import { skipBankAccountOnboarding } from '../src/features/onboarding/services/bankOnboardingService';
 import {
   createCategory,
   createTransaction,
@@ -254,6 +255,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     db = await createSqlJsClient();
     await migrate(db);
     await seedIfEmpty(db);
+    await skipBankAccountOnboarding(db);
   });
 
   // 1. Finance → Vault navigation

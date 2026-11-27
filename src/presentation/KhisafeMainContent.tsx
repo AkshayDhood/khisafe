@@ -126,7 +126,10 @@ import {
   shouldBlockForLoading,
 } from '../features/sms-import/utils/smsReviewNavigation';
 import SmsPageHeader from '../features/sms-import/screens/SmsPageHeader';
-import { getTransactionDefaults } from '../features/transactions/utils/transactionDefaults';
+import {
+  getRecurringTransactionDefaults,
+  getTransactionDefaults,
+} from '../features/transactions/utils/transactionDefaults';
 import {
   suggestCreditCardAccountId,
   suggestSmsAccountId,
@@ -2243,14 +2246,17 @@ export default function KhisafeMainContent({
       },
       {
         submitLabel: 'Save reminder',
-        initialValues: {
-          type: 'expense',
-          categoryId: expenseCategories[0]?.id ?? '',
-          accountId: accounts[0]?.id ?? '',
-          paymentMethod: 'bank_transfer',
-          frequency: 'monthly',
-          nextDueDate: formatDisplayDate(currentDate),
-        },
+        initialValues: (() => {
+          const recurringDefaults = getRecurringTransactionDefaults(accounts);
+          return {
+            type: 'expense',
+            categoryId: expenseCategories[0]?.id ?? '',
+            accountId: recurringDefaults.accountId,
+            paymentMethod: recurringDefaults.paymentMethod,
+            frequency: 'monthly',
+            nextDueDate: formatDisplayDate(currentDate),
+          };
+        })(),
       },
     );
   };

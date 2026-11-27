@@ -13,10 +13,12 @@ export type HomeCreditCardItem = {
 export function groupActiveAccountsForHome(
   accountBalances: readonly { account: Account; balance: number }[],
 ): {
-  regularAccounts: HomeAccountItem[];
+  cashAccounts: HomeAccountItem[];
+  bankAccounts: HomeAccountItem[];
   creditCardAccounts: HomeCreditCardItem[];
 } {
-  const regularAccounts: HomeAccountItem[] = [];
+  const cashAccounts: HomeAccountItem[] = [];
+  const bankAccounts: HomeAccountItem[] = [];
   const creditCardAccounts: HomeCreditCardItem[] = [];
 
   for (const item of accountBalances) {
@@ -26,15 +28,20 @@ export function groupActiveAccountsForHome(
         account: item.account,
         outstandingDue: Math.max(0, item.balance),
       });
+    } else if (item.account.type === 'cash') {
+      cashAccounts.push({
+        account: item.account,
+        balance: item.balance,
+      });
     } else {
-      regularAccounts.push({
+      bankAccounts.push({
         account: item.account,
         balance: item.balance,
       });
     }
   }
 
-  return { regularAccounts, creditCardAccounts };
+  return { cashAccounts, bankAccounts, creditCardAccounts };
 }
 
 export function formatAccountSubtitle(account: Account): string {

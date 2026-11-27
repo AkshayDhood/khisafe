@@ -152,6 +152,13 @@ describe('Phase 3: Account Management and Shared Default Account', () => {
     const db = await createSqlJsClient();
     await migrate(db);
 
+    await createAccount(db, {
+      name: 'HDFC Keep',
+      type: 'bank',
+      openingBalancePaise: 0,
+      institutionCode: 'HDFC',
+      institutionName: 'HDFC Bank',
+    });
     const axis1 = await createAccount(db, {
       name: 'Axis Old',
       type: 'bank',
@@ -250,9 +257,16 @@ describe('Phase 3: Account Management and Shared Default Account', () => {
     await setDefaultAccount(db, bankA.id);
     expect((await getAppSettings(db)).defaultAccountId).toBe(bankA.id);
 
-    // Archiving current default clears defaultAccountId
+    // Archiving current default bank while another active bank exists assigns replacement default
     await archiveAccount(db, bankA.id, true);
-    expect((await getAppSettings(db)).defaultAccountId).toBeNull();
+    expect((await getAppSettings(db)).defaultAccountId).toBe(bankB.id);
+
+    // Archiving the last active bank account is prevented
+    await expect(archiveAccount(db, bankB.id, true)).rejects.toThrow(
+      /at least one active bank account/i,
+    );
+    expect((await getAccount(db, bankB.id))?.isArchived).toBe(false);
+    expect((await getAppSettings(db)).defaultAccountId).toBe(bankB.id);
 
     // Rejects archived and nonexistent default accounts
     await expect(setDefaultAccount(db, bankA.id)).rejects.toThrow(ValidationError);

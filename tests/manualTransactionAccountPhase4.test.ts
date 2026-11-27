@@ -20,6 +20,7 @@ import {
   updateTransaction,
 } from '../src/core/database/repositories/transactions';
 import {
+  getRecurringTransactionDefaults,
   getTransactionDefaults,
   resolveAccountForPaymentMethod,
 } from '../src/features/transactions/utils/transactionDefaults';
@@ -237,6 +238,20 @@ describe('Phase 4: Manual Transaction Account Behavior', () => {
         lastUsedAccountsByPaymentMethod: { bank_transfer: bank2.id },
       }),
     ).toBe(bank2.id);
+  });
+
+  it('10b. recurring transaction defaults pair bank with bank_transfer and fallback to compatible cash', () => {
+    const bankRecurring = getRecurringTransactionDefaults([cash, bank, card]);
+    expect(bankRecurring).toEqual({ accountId: bank.id, paymentMethod: 'bank_transfer' });
+    expect(
+      isAccountCompatibleWithPaymentMethod('bank', bankRecurring.paymentMethod, 'expense'),
+    ).toBe(true);
+
+    const cashOnlyRecurring = getRecurringTransactionDefaults([cash, card]);
+    expect(cashOnlyRecurring).toEqual({ accountId: cash.id, paymentMethod: 'cash' });
+    expect(
+      isAccountCompatibleWithPaymentMethod('cash', cashOnlyRecurring.paymentMethod, 'expense'),
+    ).toBe(true);
   });
 
   it('11-12. saving last-used preference updates only that method and does not overwrite shared default', async () => {

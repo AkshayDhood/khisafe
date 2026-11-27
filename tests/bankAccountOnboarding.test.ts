@@ -6,8 +6,8 @@ import * as expoClient from '../src/core/database/connection/expoClient';
 import { MIGRATIONS, migrate } from '../src/core/database/initialization/migrate';
 import { onDataChanged } from '../src/core/database/initialization/notify';
 import { seedIfEmpty } from '../src/core/database/initialization/seed';
-import { listAccounts } from '../src/core/database/repositories/accounts';
-import { getAppSettings } from '../src/core/database/repositories/settings';
+import { createAccount, listAccounts } from '../src/core/database/repositories/accounts';
+import { getAppSettings, setDefaultAccount } from '../src/core/database/repositories/settings';
 import { useKhisafeSnapshot } from '../src/features/home/hooks/useKhisafeSnapshot';
 import {
   completeBankAccountOnboarding,
@@ -49,10 +49,14 @@ async function migrateUpToVersion(db: DbClient, maxVersion: number): Promise<voi
 }
 
 describe('Phase 2: First-Launch Bank Account Onboarding', () => {
-  it('1. new installation with onboarding incomplete shows onboarding', async () => {
+  it('1. new installation seeds Cash and Credit Card without generic Bank Account and shows onboarding', async () => {
     const db = await createSqlJsClient();
     await migrate(db);
     await seedIfEmpty(db);
+
+    const seededAccounts = await listAccounts(db);
+    expect(seededAccounts.map((account) => account.type).sort()).toEqual(['cash', 'credit_card']);
+    expect(seededAccounts.some((account) => account.name === 'Bank Account')).toBe(false);
 
     const settings = await getAppSettings(db);
     expect(settings.bankAccountOnboardingCompleted).toBe(false);
@@ -246,20 +250,23 @@ describe('Phase 2: First-Launch Bank Account Onboarding', () => {
     expect((await getAppSettings(db)).defaultAccountId).toBe(pnb?.id);
   });
 
-  it('10-11. skipping creates no bank accounts and persists onboarding completion', async () => {
+  it('10-11. skipping creates exactly one generic Bank Account as default, is idempotent, and reuses existing active bank', async () => {
     const db = await createSqlJsClient();
     await migrate(db);
     await seedIfEmpty(db);
-    const accountsBefore = await listAccounts(db);
 
+    await Promise.all([skipBankAccountOnboarding(db), skipBankAccountOnboarding(db)]);
     await skipBankAccountOnboarding(db);
 
     const accountsAfter = await listAccounts(db);
-    expect(accountsAfter).toEqual(accountsBefore);
+    const bankAccounts = accountsAfter.filter((account) => account.type === 'bank');
+    expect(bankAccounts).toHaveLength(1);
+    expect(bankAccounts[0]?.name).toBe('Bank Account');
+    expect(bankAccounts[0]?.openingBalancePaise).toBe(0);
 
     const settings = await getAppSettings(db);
     expect(settings.bankAccountOnboardingCompleted).toBe(true);
-    expect(settings.defaultAccountId).toBeNull();
+    expect(settings.defaultAccountId).toBe(bankAccounts[0]?.id);
     expect(
       shouldShowBankOnboarding({
         locked: false,
@@ -267,6 +274,61 @@ describe('Phase 2: First-Launch Bank Account Onboarding', () => {
         snapshot: { bankAccountOnboardingCompleted: settings.bankAccountOnboardingCompleted },
       }),
     ).toBe(false);
+
+    // If an active bank account already exists before skip, do not create another generic one
+    const dbWithBank = await createSqlJsClient();
+    await migrate(dbWithBank);
+    await seedIfEmpty(dbWithBank);
+    const existingBank = await createAccount(dbWithBank, {
+      name: 'Existing Bank',
+      type: 'bank',
+      openingBalancePaise: 50_000,
+    });
+    const cash = (await listAccounts(dbWithBank)).find((account) => account.type === 'cash')!;
+    await setDefaultAccount(dbWithBank, cash.id);
+
+    await skipBankAccountOnboarding(dbWithBank);
+
+    const banksAfterSkip = (await listAccounts(dbWithBank)).filter(
+      (account) => account.type === 'bank',
+    );
+    expect(banksAfterSkip).toHaveLength(1);
+    expect(banksAfterSkip[0]?.id).toBe(existingBank.id);
+    expect((await getAppSettings(dbWithBank)).defaultAccountId).toBe(existingBank.id);
+  });
+
+  it('11b. onboarding cannot complete without an active bank or with an invalid/archived default', async () => {
+    const db = await createSqlJsClient();
+    await migrate(db);
+    await seedIfEmpty(db);
+
+    await expect(completeBankAccountOnboarding(db, { entries: [] })).rejects.toThrow(
+      ValidationError,
+    );
+    expect((await getAppSettings(db)).bankAccountOnboardingCompleted).toBe(false);
+
+    await expect(
+      completeBankAccountOnboarding(db, {
+        entries: [
+          { institutionCode: 'HDFC', openingBalancePaise: 1000 },
+          { institutionCode: 'SBI', openingBalancePaise: 2000 },
+        ],
+        defaultInstitutionCode: 'ICICI',
+      }),
+    ).rejects.toThrow(ValidationError);
+    expect((await getAppSettings(db)).bankAccountOnboardingCompleted).toBe(false);
+
+    // Archived bank cannot satisfy default invariant
+    await db.run(
+      `INSERT INTO accounts (id, name, type, opening_balance_paise, credit_limit_paise, is_archived, created_at, updated_at)
+       VALUES ('arch-bank', 'Archived Bank', 'bank', 0, NULL, 1, '2026-01-01', '2026-01-01')`,
+    );
+    await db.run("UPDATE app_settings SET value = 'arch-bank' WHERE key = 'default_account_id'");
+    await skipBankAccountOnboarding(db);
+    const afterSkip = await listAccounts(db);
+    const activeBank = afterSkip.find((account) => account.type === 'bank' && !account.isArchived);
+    expect(activeBank).toBeDefined();
+    expect((await getAppSettings(db)).defaultAccountId).toBe(activeBank?.id);
   });
 
   it('12. account creation failure does not mark onboarding completed', async () => {
@@ -423,8 +485,12 @@ describe('Phase 2: First-Launch Bank Account Onboarding', () => {
           inTransaction = true;
           try {
             return await fn({
-              ...txDb,
+              exec: (sql, ctx) => txDb.exec(sql, ctx),
+              get: (sql, params) => txDb.get(sql, params),
+              all: (sql, params) => txDb.all(sql, params),
               run: wrappedDb.run,
+              withTransaction: (inner) => txDb.withTransaction(inner),
+              withExclusiveTransaction: (inner) => txDb.withExclusiveTransaction(inner),
             });
           } finally {
             inTransaction = false;
@@ -446,7 +512,7 @@ describe('Phase 2: First-Launch Bank Account Onboarding', () => {
       shouldFail = false;
       await skipBankAccountOnboarding(wrappedDb);
       expect(eventsDuringTx).toEqual([]);
-      expect(eventsAfterCommit).toEqual(['settings']);
+      expect(eventsAfterCommit).toEqual(['accounts', 'settings']);
     } finally {
       unsubscribe();
     }

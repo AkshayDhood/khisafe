@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from '@jest/globals';
 import type { DbClient } from '../src/core/database/connection/adapter';
 import { migrate } from '../src/core/database/initialization/migrate';
 import { seedIfEmpty } from '../src/core/database/initialization/seed';
+import { skipBankAccountOnboarding } from '../src/features/onboarding/services/bankOnboardingService';
 import { listAccounts } from '../src/core/database/repositories/accounts';
 import { listCategories } from '../src/core/database/repositories/categories';
 import {
@@ -33,6 +34,7 @@ describe('Auto Add SMS transactions', () => {
     db = await createSqlJsClient();
     await migrate(db);
     await seedIfEmpty(db);
+    await skipBankAccountOnboarding(db);
     const bank = (await listAccounts(db)).find((account) => account.type === 'bank')!;
     const category = (await listCategories(db)).find(
       (candidate) => candidate.kind === 'expense' && !candidate.isArchived,

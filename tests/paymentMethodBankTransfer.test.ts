@@ -26,6 +26,7 @@ import {
 import { labelForType, methodLabel } from '../src/shared/presentation';
 import { PAYMENT_OPTIONS } from '../src/shared/utils/constants';
 import { parseRupeeInput } from '../src/shared/utils/money';
+import { skipBankAccountOnboarding } from '../src/features/onboarding/services/bankOnboardingService';
 
 describe('bank_transfer payment method end-to-end', () => {
   let db: DbClient;
@@ -34,6 +35,7 @@ describe('bank_transfer payment method end-to-end', () => {
     db = await createSqlJsClient();
     await migrate(db);
     await seedIfEmpty(db);
+    await skipBankAccountOnboarding(db);
   });
 
   it('persists payment_method = bank_transfer on expense creation and preserves it on retrieval', async () => {

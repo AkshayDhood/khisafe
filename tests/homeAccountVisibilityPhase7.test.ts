@@ -27,7 +27,8 @@ describe('Phase 7: Home Account Visibility & Account-wise Transaction History', 
     await migrate(db);
 
     expect(groupActiveAccountsForHome([])).toEqual({
-      regularAccounts: [],
+      cashAccounts: [],
+      bankAccounts: [],
       creditCardAccounts: [],
     });
 
@@ -67,11 +68,10 @@ describe('Phase 7: Home Account Visibility & Account-wise Transaction History', 
     const { accountBalances } = await getAccountBalancesAndDues(db, allAccounts);
     const grouped = groupActiveAccountsForHome(accountBalances);
 
-    expect(grouped.regularAccounts.map((item) => item.account.id).sort()).toEqual(
-      [cash.id, hdfc.id].sort(),
-    );
+    expect(grouped.cashAccounts.map((item) => item.account.id)).toEqual([cash.id]);
+    expect(grouped.bankAccounts.map((item) => item.account.id)).toEqual([hdfc.id]);
     expect(grouped.creditCardAccounts.map((item) => item.account.id)).toEqual([card.id]);
-    expect(grouped.regularAccounts.some((item) => item.account.id === sbiArchived.id)).toBe(false);
+    expect(grouped.bankAccounts.some((item) => item.account.id === sbiArchived.id)).toBe(false);
 
     expect(formatAccountSubtitle(cash)).toBe('Cash');
     expect(formatAccountSubtitle(hdfc)).toBe('HDFC Bank · •••• 1234');

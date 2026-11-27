@@ -4,6 +4,7 @@ import { createSqlJsClient } from '../src/core/database/transactions/sqljs';
 import type { DbClient } from '../src/core/database/connection/adapter';
 import { migrate } from '../src/core/database/initialization/migrate';
 import { seedIfEmpty } from '../src/core/database/initialization/seed';
+import { skipBankAccountOnboarding } from '../src/features/onboarding/services/bankOnboardingService';
 import {
   createTransaction,
   listAccounts,
@@ -139,6 +140,7 @@ describe('C2 Vault Key Invalidation, Security Upgrade & Recovery Flow', () => {
     db = await createSqlJsClient();
     await migrate(db);
     await seedIfEmpty(db);
+    await skipBankAccountOnboarding(db);
     softwareResetVault();
     resetVaultCipherDriver();
     setVaultCipherDriver(softwareVaultDriver);

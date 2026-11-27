@@ -27,6 +27,7 @@ import {
   suggestSmsAccountId,
 } from '../src/features/sms-import/services/smsAccountSuggestion';
 import { serializeSqliteWrite } from '../src/core/database/connection/sqliteBusy';
+import { skipBankAccountOnboarding } from '../src/features/onboarding/services/bankOnboardingService';
 
 describe('local SMS transaction review', () => {
   let db: DbClient;
@@ -35,6 +36,7 @@ describe('local SMS transaction review', () => {
     db = await createSqlJsClient();
     await migrate(db);
     await seedIfEmpty(db);
+    await skipBankAccountOnboarding(db);
   });
 
   it('serializes independent SQLite writers across clients', async () => {

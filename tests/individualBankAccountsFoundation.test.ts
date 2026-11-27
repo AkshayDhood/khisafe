@@ -166,6 +166,13 @@ describe('Phase 1: Individual Bank Accounts Foundation', () => {
     const db = await createSqlJsClient();
     await migrate(db);
 
+    await createAccount(db, {
+      name: 'HDFC Primary',
+      type: 'bank',
+      openingBalancePaise: 0,
+      institutionCode: 'HDFC',
+      institutionName: 'HDFC Bank',
+    });
     const acc = await createAccount(db, {
       name: 'Kotak',
       type: 'bank',
@@ -177,8 +184,8 @@ describe('Phase 1: Individual Bank Accounts Foundation', () => {
 
     await archiveAccount(db, acc.id, true);
     expect((await getAccount(db, acc.id))?.isArchived).toBe(true);
-    expect(await listAccounts(db, false)).toHaveLength(0);
-    expect(await listAccounts(db, true)).toHaveLength(1);
+    expect(await listAccounts(db, false)).toHaveLength(1);
+    expect(await listAccounts(db, true)).toHaveLength(2);
 
     await archiveAccount(db, acc.id, false);
     const restored = await getAccount(db, acc.id);
@@ -220,7 +227,7 @@ describe('Phase 1: Individual Bank Accounts Foundation', () => {
     );
   });
 
-  it('7. rejects invalid or archived default accounts and unsets defaultAccountId when archived', async () => {
+  it('7. rejects invalid or archived default accounts and replaces defaultAccountId when archived', async () => {
     const db = await createSqlJsClient();
     await migrate(db);
     await seedIfEmpty(db);
@@ -231,6 +238,12 @@ describe('Phase 1: Individual Bank Accounts Foundation', () => {
       openingBalancePaise: 0,
       institutionCode: 'HDFC',
     });
+    const sbi = await createAccount(db, {
+      name: 'SBI',
+      type: 'bank',
+      openingBalancePaise: 0,
+      institutionCode: 'SBI',
+    });
 
     await expect(setDefaultAccount(db, 'non-existent-id')).rejects.toThrow(ValidationError);
 
@@ -238,7 +251,7 @@ describe('Phase 1: Individual Bank Accounts Foundation', () => {
     expect((await getAppSettings(db)).defaultAccountId).toBe(hdfc.id);
 
     await archiveAccount(db, hdfc.id, true);
-    expect((await getAppSettings(db)).defaultAccountId).toBeNull();
+    expect((await getAppSettings(db)).defaultAccountId).toBe(sbi.id);
 
     await expect(setDefaultAccount(db, hdfc.id)).rejects.toThrow(ValidationError);
   });

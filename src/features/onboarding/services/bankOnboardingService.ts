@@ -59,11 +59,70 @@ export function parseOptionalOpeningBalancePaise(rawInput: string): number {
   }
 }
 
+async function assertOnboardingBankInvariants(
+  txDb: DbClient,
+  defaultAccountId: string | null | undefined,
+): Promise<string> {
+  const activeBanks = await txDb.all<{ id: string }>(
+    `SELECT id FROM accounts WHERE type = 'bank' AND is_archived = 0`,
+  );
+  if (activeBanks.length === 0) {
+    throw new ValidationError('At least one active bank account is required to complete setup');
+  }
+  const normalizedDefaultId = defaultAccountId?.trim() ?? '';
+  if (!normalizedDefaultId || !activeBanks.some((bank) => bank.id === normalizedDefaultId)) {
+    throw new ValidationError('Default account must be an active bank account');
+  }
+  return normalizedDefaultId;
+}
+
 export async function skipBankAccountOnboarding(db: DbClient): Promise<void> {
-  await db.withExclusiveTransaction(async (txDb) => {
+  const outcome = await db.withExclusiveTransaction(async (txDb) => {
+    const existingSettings = await getAppSettings(txDb);
+    if (existingSettings.bankAccountOnboardingCompleted) {
+      return { createdAccount: false, completedNow: false };
+    }
+
+    const activeBanks = await txDb.all<{ id: string }>(
+      `SELECT id FROM accounts WHERE type = 'bank' AND is_archived = 0 ORDER BY created_at ASC, id ASC`,
+    );
+
+    let createdAccount = false;
+    let targetDefaultId: string;
+    if (activeBanks.length === 0) {
+      const genericBank = await createAccount(
+        txDb,
+        {
+          name: 'Bank Account',
+          type: 'bank',
+          openingBalancePaise: 0,
+        },
+        { notify: false },
+      );
+      createdAccount = true;
+      targetDefaultId = genericBank.id;
+    } else {
+      const existingDefault = existingSettings.defaultAccountId;
+      targetDefaultId =
+        existingDefault && activeBanks.some((bank) => bank.id === existingDefault)
+          ? existingDefault
+          : activeBanks[0]!.id;
+    }
+
+    await assertOnboardingBankInvariants(txDb, targetDefaultId);
+    if (existingSettings.defaultAccountId !== targetDefaultId) {
+      await setDefaultAccount(txDb, targetDefaultId, { notify: false });
+    }
     await setBankAccountOnboardingCompleted(txDb, true, { notify: false });
+    return { createdAccount, completedNow: true };
   });
-  await notifyDataChanged('settings');
+
+  if (outcome.createdAccount) {
+    await notifyDataChanged('accounts');
+  }
+  if (outcome.completedNow) {
+    await notifyDataChanged('settings');
+  }
 }
 
 export async function completeBankAccountOnboarding(
@@ -132,6 +191,7 @@ export async function completeBankAccountOnboarding(
       throw new ValidationError('Choose one of your selected banks as your default account');
     }
 
+    await assertOnboardingBankInvariants(txDb, targetAccount.id);
     await setDefaultAccount(txDb, targetAccount.id, { notify: false });
     await setBankAccountOnboardingCompleted(txDb, true, { notify: false });
 

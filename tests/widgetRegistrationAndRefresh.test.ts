@@ -3,7 +3,7 @@ import { NativeModules } from 'react-native';
 import type { DbClient } from '../src/core/database/connection/adapter';
 import { migrate } from '../src/core/database/initialization/migrate';
 import { seedIfEmpty } from '../src/core/database/initialization/seed';
-import { listAccounts } from '../src/core/database/repositories/accounts';
+import { createAccount, listAccounts } from '../src/core/database/repositories/accounts';
 import { listCategories } from '../src/core/database/repositories/categories';
 import {
   setHideAmounts,
@@ -67,6 +67,11 @@ describe('Android widget registration and refresh reliability (H1)', () => {
     db = await createSqlJsClient();
     await migrate(db);
     await seedIfEmpty(db);
+    await createAccount(db, {
+      name: 'Bank Account',
+      type: 'bank',
+      openingBalancePaise: 0,
+    });
 
     const bank = (await listAccounts(db)).find((account) => account.type === 'bank');
     const category = (await listCategories(db)).find(

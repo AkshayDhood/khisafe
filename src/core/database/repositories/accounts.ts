@@ -211,17 +211,37 @@ export async function updateAccount(
 }
 
 export async function archiveAccount(db: DbClient, id: string, archived: boolean): Promise<void> {
+  const existing = await db.get<{
+    id: string;
+    type: AccountType;
+    is_archived: number;
+    institution_code: string | null;
+  }>('SELECT id, type, is_archived, institution_code FROM accounts WHERE id = ?', [id]);
+
   if (!archived) {
-    const existing = await db.get<{ institution_code: string | null }>(
-      'SELECT institution_code FROM accounts WHERE id = ?',
-      [id],
-    );
     await assertNoActiveDuplicateInstitution(
       db,
       normalizeInstitutionCode(existing?.institution_code),
       id,
     );
   }
+
+  let replacementBankId: string | null = null;
+  if (archived && existing && existing.type === 'bank' && existing.is_archived === 0) {
+    const otherActiveBanks = await db.all<{ id: string }>(
+      `SELECT id FROM accounts
+       WHERE type = 'bank' AND is_archived = 0 AND id <> ?
+       ORDER BY name COLLATE NOCASE ASC, id ASC`,
+      [id],
+    );
+    if (otherActiveBanks.length === 0) {
+      throw new ValidationError(
+        'Keep at least one active bank account. Add another bank account before archiving this one.',
+      );
+    }
+    replacementBankId = otherActiveBanks[0]!.id;
+  }
+
   await db.run('UPDATE accounts SET is_archived = ?, updated_at = ? WHERE id = ?', [
     archived ? 1 : 0,
     nowIso(),
@@ -232,7 +252,13 @@ export async function archiveAccount(db: DbClient, id: string, archived: boolean
       "SELECT value FROM app_settings WHERE key = 'default_account_id'",
     );
     if (defaultAccountRow?.value === id) {
-      await db.run("UPDATE app_settings SET value = '' WHERE key = 'default_account_id'");
+      if (existing?.type === 'bank' && replacementBankId) {
+        await db.run("UPDATE app_settings SET value = ? WHERE key = 'default_account_id'", [
+          replacementBankId,
+        ]);
+      } else {
+        await db.run("UPDATE app_settings SET value = '' WHERE key = 'default_account_id'");
+      }
       await notifyDataChanged('settings');
     }
   }

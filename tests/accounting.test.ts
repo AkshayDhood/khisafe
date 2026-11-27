@@ -12,6 +12,7 @@ import { createSqlJsClient } from '../src/core/database/transactions/sqljs';
 import type { DbClient } from '../src/core/database/connection/adapter';
 import { CURRENT_SCHEMA_VERSION, migrate } from '../src/core/database/initialization/migrate';
 import { seedIfEmpty } from '../src/core/database/initialization/seed';
+import { skipBankAccountOnboarding } from '../src/features/onboarding/services/bankOnboardingService';
 import {
   addRepayment,
   createLoan,
@@ -40,6 +41,7 @@ describe('financial accounting', () => {
     db = await createSqlJsClient();
     await migrate(db);
     await seedIfEmpty(db);
+    await skipBankAccountOnboarding(db);
   });
 
   it('returns a negative monthly balance when expenses exceed income', async () => {

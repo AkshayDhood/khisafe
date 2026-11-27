@@ -147,3 +147,23 @@ export function getTransactionDefaults(input: {
 
   return { type, categoryId, accountId, paymentMethod };
 }
+
+export function getRecurringTransactionDefaults(accounts: readonly Account[]): {
+  accountId: string;
+  paymentMethod: PaymentMethod;
+} {
+  const activeAccounts = accounts.filter((account) => !account.isArchived);
+  const bankAccount = activeAccounts.find((account) => account.type === 'bank');
+  if (bankAccount) {
+    return { accountId: bankAccount.id, paymentMethod: 'bank_transfer' };
+  }
+  const cashAccount = activeAccounts.find((account) => account.type === 'cash');
+  if (cashAccount) {
+    return { accountId: cashAccount.id, paymentMethod: 'cash' };
+  }
+  const cardAccount = activeAccounts.find((account) => account.type === 'credit_card');
+  if (cardAccount) {
+    return { accountId: cardAccount.id, paymentMethod: 'credit_card' };
+  }
+  return { accountId: '', paymentMethod: 'cash' };
+}

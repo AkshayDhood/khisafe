@@ -247,7 +247,7 @@ export default function HomeScreen({
         .reduce((sum, item) => sum + item.balance, 0),
     [accountBalances],
   );
-  const { regularAccounts, creditCardAccounts } = useMemo(
+  const { cashAccounts, bankAccounts, creditCardAccounts } = useMemo(
     () => groupActiveAccountsForHome(accountBalances),
     [accountBalances],
   );
@@ -508,17 +508,19 @@ export default function HomeScreen({
 
         <Card styles={styles}>
           <SectionHeading title="My Accounts" styles={styles} />
-          {regularAccounts.length === 0 && creditCardAccounts.length === 0 ? (
+          {cashAccounts.length === 0 &&
+          bankAccounts.length === 0 &&
+          creditCardAccounts.length === 0 ? (
             <EmptyState
               title="No active accounts"
               body="Add a cash, bank, or card account in Settings."
             />
           ) : (
             <View>
-              {regularAccounts.length > 0 && (
+              {cashAccounts.length > 0 && (
                 <View>
-                  <Text style={styles.eyebrow}>REGULAR ACCOUNTS</Text>
-                  {regularAccounts.map(({ account, balance }) => (
+                  <Text style={styles.eyebrow}>CASH</Text>
+                  {cashAccounts.map(({ account, balance }) => (
                     <Pressable
                       key={account.id}
                       accessibilityRole="button"
@@ -528,7 +530,42 @@ export default function HomeScreen({
                     >
                       <View style={[styles.categoryDot, { backgroundColor: colors.accentSoft }]}>
                         <MaterialCommunityIcons
-                          name={account.type === 'cash' ? 'wallet-outline' : 'bank-outline'}
+                          name="wallet-outline"
+                          size={18}
+                          color={colors.accent}
+                        />
+                      </View>
+                      <View style={styles.transactionDescription}>
+                        <Text numberOfLines={1} style={styles.rowTitle}>
+                          {account.name}
+                        </Text>
+                        <Text numberOfLines={1} style={styles.smallMuted}>
+                          {formatAccountSubtitle(account)}
+                        </Text>
+                      </View>
+                      <MoneyAmount
+                        amountPaise={balance}
+                        hideAmounts={snapshot.hideAmounts}
+                        style={styles.amount}
+                      />
+                    </Pressable>
+                  ))}
+                </View>
+              )}
+              {bankAccounts.length > 0 && (
+                <View style={cashAccounts.length > 0 ? { marginTop: 10 } : undefined}>
+                  <Text style={styles.eyebrow}>BANK ACCOUNTS</Text>
+                  {bankAccounts.map(({ account, balance }) => (
+                    <Pressable
+                      key={account.id}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${account.name}, ${formatAccountSubtitle(account)}`}
+                      style={[styles.transactionRow, styles.compactRow]}
+                      onPress={() => onOpenAccount?.(account.id)}
+                    >
+                      <View style={[styles.categoryDot, { backgroundColor: colors.accentSoft }]}>
+                        <MaterialCommunityIcons
+                          name="bank-outline"
                           size={18}
                           color={colors.accent}
                         />
@@ -551,7 +588,13 @@ export default function HomeScreen({
                 </View>
               )}
               {creditCardAccounts.length > 0 && (
-                <View style={regularAccounts.length > 0 ? { marginTop: 10 } : undefined}>
+                <View
+                  style={
+                    cashAccounts.length > 0 || bankAccounts.length > 0
+                      ? { marginTop: 10 }
+                      : undefined
+                  }
+                >
                   <Text style={styles.eyebrow}>CREDIT CARDS</Text>
                   {creditCardAccounts.map(({ account, outstandingDue }) => (
                     <Pressable
