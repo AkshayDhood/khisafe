@@ -20,15 +20,15 @@ import {
   deleteTransaction,
   deleteRepayment,
   listAccounts,
+  listBudgets,
   listCategories,
   listLoans,
   listRepayments,
   listTransactions,
+  saveMonthlyBudget,
   setLoanSettled,
   settleLoan,
   updateTransaction,
-  upsertBudget,
-  upsertOverallMonthlyBudget,
 } from '../src/core/database/repositories';
 import { parseRupeeInput } from '../src/shared/utils/money';
 import { ValidationError } from '../src/shared/utils/validation';
@@ -445,11 +445,17 @@ describe('financial accounting', () => {
       note: null,
       merchant: null,
     });
-    const budget = await upsertBudget(db, {
-      categoryId: food.id,
+    await saveMonthlyBudget(db, {
       yearMonth: '2026-02',
-      amountPaise: parseRupeeInput('100'),
+      overallAmountPaise: null,
+      categoryBudgets: [
+        {
+          categoryId: food.id,
+          amountPaise: parseRupeeInput('100'),
+        },
+      ],
     });
+    const budget = (await listBudgets(db, '2026-02'))[0]!;
     expect(budgetProgress(budget, await listTransactions(db))).toEqual({
       spentPaise: parseRupeeInput('75'),
       remainingPaise: parseRupeeInput('25'),
@@ -470,9 +476,10 @@ describe('financial accounting', () => {
 
   it('stores and reads an overall monthly budget cap', async () => {
     expect(await getOverallMonthlyBudget(db, '2026-02')).toBe(0);
-    await upsertOverallMonthlyBudget(db, {
+    await saveMonthlyBudget(db, {
       yearMonth: '2026-02',
-      amountPaise: parseRupeeInput('25000'),
+      overallAmountPaise: parseRupeeInput('25000'),
+      categoryBudgets: [],
     });
     expect(await getOverallMonthlyBudget(db, '2026-02')).toBe(parseRupeeInput('25000'));
     expect(await getOverallMonthlyBudget(db, '2026-03')).toBe(0);

@@ -687,19 +687,6 @@ export async function updateMutualFundValuation(
   await notifyDataChanged('investments');
 }
 
-export async function updateMutualFundNotes(
-  db: DbClient,
-  mfId: string,
-  notes: string | null,
-): Promise<void> {
-  await db.run('UPDATE mutual_funds SET notes = ?, updated_at = ? WHERE id = ?', [
-    notes?.trim() || null,
-    nowIso(),
-    mfId,
-  ]);
-  await notifyDataChanged('investments');
-}
-
 export async function updateMutualFund(
   db: DbClient,
   mfId: string,

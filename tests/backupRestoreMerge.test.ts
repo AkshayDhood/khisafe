@@ -28,7 +28,6 @@ import {
   reinvestFixedDeposit,
   saveMonthlyBudget,
   setCustomSmsRulesEnabled,
-  setDefaultExpenseAccount,
   setHideAmounts,
   setNotificationTime,
   setNotificationsEnabled,
@@ -38,7 +37,6 @@ import {
   setThemeMode,
   updateAccount,
   updateMutualFundValuation,
-  upsertOverallMonthlyBudget,
 } from '../src/core/database/repositories';
 import {
   ensureVaultKeyInitialized,
@@ -784,7 +782,7 @@ describe('C3 Safe Backup Merge Restore', () => {
     await setHideAmounts(db, true);
     await setNotificationsEnabled(db, true);
     await setNotificationTime(db, '08:15');
-    await setDefaultExpenseAccount(db, acc.id);
+    await setSetting(db, 'default_expense_account_id', acc.id);
     await setCustomSmsRulesEnabled(db, true);
     await setSmsDetectionEnabled(db, true);
     await setSmsAutoAddTransactionsEnabled(db, true);
@@ -792,8 +790,16 @@ describe('C3 Safe Backup Merge Restore', () => {
     await setSetting(db, 'sms_last_processing_status', 'parsed');
     await setSetting(db, 'sms_last_failure_reason', 'none');
     await setSetting(db, 'sms_auto_added_fingerprint:fp1', '1');
-    await upsertOverallMonthlyBudget(db, { yearMonth: '2026-10', amountPaise: 40_000 });
-    await upsertOverallMonthlyBudget(db, { yearMonth: '2026-11', amountPaise: 50_000 });
+    await saveMonthlyBudget(db, {
+      yearMonth: '2026-10',
+      overallAmountPaise: 40_000,
+      categoryBudgets: [],
+    });
+    await saveMonthlyBudget(db, {
+      yearMonth: '2026-11',
+      overallAmountPaise: 50_000,
+      categoryBudgets: [],
+    });
 
     const exported = await createBackup(db);
     const exportedKeys = exported.data.app_settings.map((s) => s.key);

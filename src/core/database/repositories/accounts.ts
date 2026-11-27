@@ -1,7 +1,7 @@
 import { nowIso } from '../../../shared/utils/dates';
 import { createId } from '../../../shared/utils/ids';
 import { ValidationError } from '../../../shared/utils/validation';
-import type { Account, AccountType, TransactionType } from '../../../shared/types/domain';
+import type { Account, AccountType } from '../../../shared/types/domain';
 import { PREDEFINED_INDIAN_BANKS } from '../../../shared/constants/indianBanks';
 import { assertPaise } from '../../../shared/utils/money';
 import type { DbClient } from '../connection/adapter';
@@ -71,27 +71,6 @@ export function validateLastFourDigits(value?: string | null): string | null {
     throw new ValidationError('Last four digits must be exactly 4 numeric digits');
   }
   return trimmed;
-}
-
-export function isAccountCompatibleWithTransactionType(
-  account: Pick<Account, 'type' | 'isArchived'>,
-  transactionType: TransactionType,
-): boolean {
-  if (account.isArchived) return false;
-  switch (transactionType) {
-    case 'expense':
-    case 'refund':
-      return true;
-    case 'income':
-    case 'transfer':
-    case 'loan_given':
-    case 'loan_received':
-    case 'loan_repayment':
-    case 'credit_card_payment':
-      return account.type !== 'credit_card';
-    default:
-      return false;
-  }
 }
 
 export async function listAccounts(db: DbClient, includeArchived = true): Promise<Account[]> {

@@ -255,11 +255,6 @@ function cleanStaleGeneratedSources(androidProjectRoot, mainRoot) {
         }
 
         fs.rmSync(
-            path.join(mainRoot, "java", knownPackagePath, "database", "SqliteBusyRetry.kt"),
-            { force: true },
-        );
-
-        fs.rmSync(
             path.join(androidProjectRoot, "app", "src", "test", "java", knownPackagePath, "sms"),
             { recursive: true, force: true },
         );

@@ -12,7 +12,6 @@ import {
 import { createCategory } from '../src/core/database/repositories/categories';
 import {
   getAppSettings,
-  getLastUsedAccountForPaymentMethod,
   getLastUsedAccountsByPaymentMethod,
   setDefaultAccount,
   setLastUsedAccountForPaymentMethod,
@@ -299,9 +298,10 @@ describe('Phase 3: Account Management and Shared Default Account', () => {
     // Must not overwrite defaultAccountId
     expect((await getAppSettings(db)).defaultAccountId).toBe(bank.id);
 
-    expect(await getLastUsedAccountForPaymentMethod(db, 'cash')).toBe(cash.id);
-    expect(await getLastUsedAccountForPaymentMethod(db, 'upi')).toBe(bank.id);
-    expect(await getLastUsedAccountForPaymentMethod(db, 'credit_card')).toBe(card.id);
+    const rememberedBeforeArchive = await getLastUsedAccountsByPaymentMethod(db);
+    expect(rememberedBeforeArchive.cash).toBe(cash.id);
+    expect(rememberedBeforeArchive.upi).toBe(bank.id);
+    expect(rememberedBeforeArchive.credit_card).toBe(card.id);
 
     // Incompatible account for payment method is rejected on write
     await expect(setLastUsedAccountForPaymentMethod(db, 'upi', card.id)).rejects.toThrow(
@@ -313,7 +313,7 @@ describe('Phase 3: Account Management and Shared Default Account', () => {
 
     // Archiving an account causes remembered getter to return null without touching others
     await archiveAccount(db, cash.id, true);
-    expect(await getLastUsedAccountForPaymentMethod(db, 'cash')).toBeNull();
+    expect((await getLastUsedAccountsByPaymentMethod(db)).cash).toBeNull();
 
     // Corrupted/nonexistent ID in app_settings also returns null
     await db.run(

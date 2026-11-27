@@ -27,7 +27,6 @@ import {
   suggestSmsAccountId,
 } from '../src/features/sms-import/services/smsAccountSuggestion';
 import { serializeSqliteWrite } from '../src/core/database/connection/sqliteBusy';
-import { withSerializedSqliteTransaction } from '../src/core/database/transactions/sqliteTransaction';
 
 describe('local SMS transaction review', () => {
   let db: DbClient;
@@ -54,77 +53,23 @@ describe('local SMS transaction review', () => {
     expect(maximumConcurrentWriters).toBe(1);
   });
 
-  it('opens and closes scoped connections and rolls back failed transaction bodies', async () => {
+  it('commits successful exclusive transactions and rolls back failed transaction bodies', async () => {
     const scopedDb = await createSqlJsClient();
     await scopedDb.exec('CREATE TABLE lifecycle_test (value TEXT NOT NULL)');
-    let openCount = 0;
-    let closeCount = 0;
-    const openConnection = async () => {
-      openCount += 1;
-      return {
-        db: scopedDb,
-        close: async () => {
-          closeCount += 1;
-        },
-      };
-    };
 
-    await withSerializedSqliteTransaction(
-      openConnection,
-      async (transactionDb) => {
-        await transactionDb.run('INSERT INTO lifecycle_test(value) VALUES (?)', ['committed']);
-      },
-      5000,
-    );
+    await scopedDb.withExclusiveTransaction(async (transactionDb) => {
+      await transactionDb.run('INSERT INTO lifecycle_test(value) VALUES (?)', ['committed']);
+    });
     await expect(
-      withSerializedSqliteTransaction(
-        openConnection,
-        async (transactionDb) => {
-          await transactionDb.run('INSERT INTO lifecycle_test(value) VALUES (?)', ['rolled back']);
-          throw new Error('injected operation failure');
-        },
-        5000,
-      ),
+      scopedDb.withExclusiveTransaction(async (transactionDb) => {
+        await transactionDb.run('INSERT INTO lifecycle_test(value) VALUES (?)', ['rolled back']);
+        throw new Error('injected operation failure');
+      }),
     ).rejects.toThrow('injected operation failure');
 
     expect(await scopedDb.all<{ value: string }>('SELECT value FROM lifecycle_test')).toEqual([
       { value: 'committed' },
     ]);
-    expect({ openCount, closeCount }).toEqual({ openCount: 2, closeCount: 2 });
-  });
-
-  it('rolls back and closes the connection when COMMIT fails', async () => {
-    const scopedDb = await createSqlJsClient();
-    await scopedDb.exec('CREATE TABLE commit_failure_test (value TEXT NOT NULL)');
-    const exec = scopedDb.exec.bind(scopedDb);
-    const stages: string[] = [];
-    scopedDb.exec = async (sql) => {
-      stages.push(sql);
-      if (sql === 'COMMIT') throw new Error('injected commit failure');
-      await exec(sql);
-    };
-    let closed = false;
-    await expect(
-      withSerializedSqliteTransaction(
-        async () => ({
-          db: scopedDb,
-          close: async () => {
-            closed = true;
-          },
-        }),
-        async (transactionDb) => {
-          await transactionDb.run('INSERT INTO commit_failure_test(value) VALUES (?)', [
-            'not committed',
-          ]);
-        },
-        5000,
-      ),
-    ).rejects.toThrow('injected commit failure');
-
-    expect(stages).toContain('ROLLBACK');
-    expect(closed).toBe(true);
-    expect(await scopedDb.all('SELECT value FROM commit_failure_test')).toEqual([]);
-    scopedDb.exec = exec;
   });
 
   it('stores transfer and card-payment suggestions and preserves SMS date/time on acceptance', async () => {

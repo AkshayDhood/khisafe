@@ -28,22 +28,6 @@ export async function getOverallMonthlyBudget(db: DbClient, yearMonth: string): 
   return amountPaise;
 }
 
-export async function upsertOverallMonthlyBudget(
-  db: DbClient,
-  input: { yearMonth: string; amountPaise: number },
-): Promise<void> {
-  if (!Number.isSafeInteger(input.amountPaise) || input.amountPaise < 0) {
-    throw new Error('Monthly budget must be a non-negative whole number of paise');
-  }
-  requireLocalDate(`${input.yearMonth}-01`);
-  await db.run(
-    `INSERT INTO app_settings (key, value) VALUES (?, ?)
-     ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-    [`overall_monthly_budget_${input.yearMonth}`, String(input.amountPaise)],
-  );
-  await notifyDataChanged('budgets');
-}
-
 export async function saveMonthlyBudget(
   db: DbClient,
   input: {
@@ -100,41 +84,4 @@ export async function saveMonthlyBudget(
     }
   });
   await notifyDataChanged('budgets');
-}
-
-export async function upsertBudget(
-  db: DbClient,
-  input: { categoryId: string; yearMonth: string; amountPaise: number; id?: string },
-): Promise<MonthlyBudget> {
-  requirePositivePaise(input.amountPaise);
-  requireLocalDate(`${input.yearMonth}-01`);
-  const existing = await db.get<BudgetRow>(
-    'SELECT * FROM monthly_budgets WHERE category_id = ? AND year_month = ?',
-    [input.categoryId, input.yearMonth],
-  );
-  const timestamp = nowIso();
-  if (existing) {
-    await db.run('UPDATE monthly_budgets SET amount_paise = ?, updated_at = ? WHERE id = ?', [
-      input.amountPaise,
-      timestamp,
-      existing.id,
-    ]);
-    await notifyDataChanged('budgets');
-    return mapBudget({ ...existing, amount_paise: input.amountPaise, updated_at: timestamp });
-  }
-  const budget: MonthlyBudget = {
-    id: input.id ?? createId(),
-    categoryId: input.categoryId,
-    yearMonth: input.yearMonth,
-    amountPaise: input.amountPaise,
-    createdAt: timestamp,
-    updatedAt: timestamp,
-  };
-  await db.run(
-    `INSERT INTO monthly_budgets (id, category_id, year_month, amount_paise, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?)`,
-    [budget.id, budget.categoryId, budget.yearMonth, budget.amountPaise, timestamp, timestamp],
-  );
-  await notifyDataChanged('budgets');
-  return budget;
 }

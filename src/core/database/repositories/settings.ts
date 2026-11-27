@@ -122,13 +122,6 @@ export async function setBankAccountOnboardingCompleted(
   await setSetting(db, KEYS.bankAccountOnboardingCompleted, completed ? '1' : '0', options);
 }
 
-export async function setDefaultExpenseAccount(
-  db: DbClient,
-  accountId: string | null,
-): Promise<void> {
-  await setSetting(db, KEYS.defaultExpenseAccountId, accountId ?? '');
-}
-
 export async function setSmsDetectionEnabled(db: DbClient, enabled: boolean): Promise<void> {
   if (enabled) {
     await setSetting(db, KEYS.smsDetectionEnabled, '1');
@@ -230,29 +223,6 @@ export async function setLastUsedAccountForPaymentMethod(
     throw new ValidationError(`Selected account is not compatible with ${paymentMethod}`);
   }
   await setSetting(db, key, trimmed);
-}
-
-export async function getLastUsedAccountForPaymentMethod(
-  db: DbClient,
-  paymentMethod: RememberedPaymentMethod,
-): Promise<string | null> {
-  const row = await db.get<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', [
-    lastUsedAccountKey(paymentMethod),
-  ]);
-  const accountId = emptyToNull(row?.value);
-  if (!accountId) return null;
-
-  const account = await db.get<{ id: string; type: AccountType; is_archived: number }>(
-    'SELECT id, type, is_archived FROM accounts WHERE id = ?',
-    [accountId],
-  );
-  if (!account || account.is_archived === 1) {
-    return null;
-  }
-  if (!isAccountCompatibleWithPaymentMethod(account.type, paymentMethod)) {
-    return null;
-  }
-  return account.id;
 }
 
 export async function getLastUsedAccountsByPaymentMethod(

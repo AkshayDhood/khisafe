@@ -20,8 +20,6 @@ import {
   setNotificationTime,
   setSmsDetectionEnabled,
   saveMonthlyBudget,
-  upsertBudget,
-  upsertOverallMonthlyBudget,
   updateTransaction,
   setLoanSettled,
   listRepayments,
@@ -43,7 +41,6 @@ import {
   shouldBlockForLoading,
   subscribePendingSmsChanges,
 } from '../src/features/sms-import/utils/smsReviewNavigation';
-import { createResettableInitializer } from '../src/core/database/initialization/resettableInitializer';
 import {
   buildReminderWindowSchedules,
   buildLoanDueSchedules,
@@ -65,7 +62,6 @@ import type {
   Loan,
   RecurringTransaction,
 } from '../src/shared/types/domain';
-import { withSerializedSqliteTransaction } from '../src/core/database/transactions/sqliteTransaction';
 import {
   validateLoanSettlementForm,
   validateRepaymentForm,
@@ -377,11 +373,7 @@ describe('requested app improvements', () => {
     };
     try {
       await migrate(db, true);
-      await withSerializedSqliteTransaction(
-        async () => ({ db, close: async () => undefined }),
-        async () => undefined,
-        5000,
-      );
+      await db.withExclusiveTransaction(async () => undefined);
       expect(journalQueries).toEqual(['PRAGMA journal_mode']);
     } finally {
       db.get = get;
@@ -589,12 +581,11 @@ describe('requested app improvements', () => {
       accountId: account.id,
       note: null,
     });
-    await upsertBudget(db, {
-      categoryId: expense.id,
+    await saveMonthlyBudget(db, {
       yearMonth: yearMonthOf(today),
-      amountPaise: 50000,
+      overallAmountPaise: 100000,
+      categoryBudgets: [{ categoryId: expense.id, amountPaise: 50000 }],
     });
-    await upsertOverallMonthlyBudget(db, { yearMonth: yearMonthOf(today), amountPaise: 100000 });
     await setSmsDetectionEnabled(db, true);
     await setNotificationTime(db, '08:45');
     await db.run(
@@ -715,23 +706,6 @@ describe('requested app improvements', () => {
     expect(shouldShowLoadingFeedback(true, 1000, 1399)).toBe(false);
     expect(shouldShowLoadingFeedback(true, 1000, 1400)).toBe(true);
     expect(shouldShowLoadingFeedback(false, 1000, 2000)).toBe(false);
-  });
-
-  it('reuses successful database initialization and retries a failed initialization', async () => {
-    let calls = 0;
-    const initialize = createResettableInitializer(async () => {
-      calls += 1;
-      if (calls === 1) throw new Error('initialization failed');
-      return { id: calls };
-    });
-    const first = initialize.get();
-    expect(initialize.get()).toBe(first);
-    await expect(first).rejects.toThrow('initialization failed');
-    const retry = initialize.get();
-    expect(retry).not.toBe(first);
-    await expect(retry).resolves.toEqual({ id: 2 });
-    expect(initialize.get()).toBe(retry);
-    expect(calls).toBe(2);
   });
 
   it('keeps cached screens visible during refresh and resolves exact SMS review targets', () => {

@@ -22,7 +22,6 @@ import {
   listMutualFundValuations,
   setMutualFundSipPaused,
   updateMutualFund,
-  updateMutualFundNotes,
   updateMutualFundPending,
   updateMutualFundValuation,
 } from '../src/core/database/repositories/mutualFunds';
@@ -414,8 +413,24 @@ describe('Mutual Funds persistence and transactions', () => {
   it('updates notes, closes fund, and prevents closed fund from generating pending', async () => {
     const fund = await createMutualFund(db, sipInput, '2024-01-15');
 
-    await updateMutualFundNotes(db, fund.id, '  Updated notes for fund  ');
-    expect((await getMutualFund(db, fund.id)).notes).toBe('Updated notes for fund');
+    await updateMutualFund(db, fund.id, {
+      ...sipInput,
+      notes: '  Updated notes for fund  ',
+    });
+    const updated = await getMutualFund(db, fund.id);
+    expect(updated).toMatchObject({
+      id: fund.id,
+      name: fund.name,
+      category: fund.category,
+      investmentType: fund.investmentType,
+      startDate: fund.startDate,
+      initialAmountPaise: fund.initialAmountPaise,
+      currentValuePaise: fund.currentValuePaise,
+      valuationDate: fund.valuationDate,
+      status: fund.status,
+      closureDate: fund.closureDate,
+      notes: 'Updated notes for fund',
+    });
 
     const closed = await closeMutualFund(db, fund.id, '2024-02-15');
     expect(closed.status).toBe('closed');

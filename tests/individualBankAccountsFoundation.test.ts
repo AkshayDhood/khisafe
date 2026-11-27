@@ -7,7 +7,6 @@ import {
   archiveAccount,
   createAccount,
   getAccount,
-  isAccountCompatibleWithTransactionType,
   listAccounts,
   updateAccount,
 } from '../src/core/database/repositories/accounts';
@@ -18,7 +17,10 @@ import {
 } from '../src/core/database/repositories/settings';
 import { listTransactions } from '../src/core/database/repositories/transactions';
 import { createBackup, parseAndValidateBackup, restoreBackup } from '../src/services/backup/backup';
-import { ValidationError } from '../src/shared/utils/validation';
+import {
+  ValidationError,
+  isAccountCompatibleWithPaymentMethod,
+} from '../src/shared/utils/validation';
 
 async function migrateUpToVersion(db: DbClient, maxVersion: number): Promise<void> {
   await db.exec('PRAGMA foreign_keys = ON;');
@@ -209,11 +211,13 @@ describe('Phase 1: Individual Bank Accounts Foundation', () => {
     await setDefaultAccount(db, null);
     expect((await getAppSettings(db)).defaultAccountId).toBeNull();
 
-    expect(isAccountCompatibleWithTransactionType(hdfc, 'income')).toBe(true);
-    expect(isAccountCompatibleWithTransactionType(hdfc, 'expense')).toBe(true);
-    expect(isAccountCompatibleWithTransactionType(card, 'expense')).toBe(true);
-    expect(isAccountCompatibleWithTransactionType(card, 'income')).toBe(false);
-    expect(isAccountCompatibleWithTransactionType(card, 'transfer')).toBe(false);
+    expect(isAccountCompatibleWithPaymentMethod(hdfc.type, 'bank_transfer', 'income')).toBe(true);
+    expect(isAccountCompatibleWithPaymentMethod(hdfc.type, 'bank_transfer', 'expense')).toBe(true);
+    expect(isAccountCompatibleWithPaymentMethod(card.type, 'credit_card', 'expense')).toBe(true);
+    expect(isAccountCompatibleWithPaymentMethod(card.type, 'credit_card', 'income')).toBe(false);
+    expect(isAccountCompatibleWithPaymentMethod(card.type, 'bank_transfer', 'transfer')).toBe(
+      false,
+    );
   });
 
   it('7. rejects invalid or archived default accounts and unsets defaultAccountId when archived', async () => {
