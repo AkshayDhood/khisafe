@@ -123,7 +123,7 @@ export function getTransactionDefaults(input: {
       ? 'credit_card'
       : defaultAccount?.type === 'cash'
         ? 'cash'
-        : activeAccounts.some((account) => account.type === 'bank' || account.type === 'savings')
+        : activeAccounts.some((account) => account.type === 'bank')
           ? 'upi'
           : activeAccounts.some((account) => account.type === 'cash')
             ? 'cash'

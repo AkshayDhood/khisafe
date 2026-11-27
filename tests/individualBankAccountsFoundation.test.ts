@@ -95,7 +95,7 @@ describe('Phase 1: Individual Bank Accounts Foundation', () => {
 
     const valid = await createAccount(db, {
       name: 'SBI Savings',
-      type: 'savings',
+      type: 'bank',
       openingBalancePaise: 0,
       institutionCode: 'SBI',
       lastFourDigits: '1111',

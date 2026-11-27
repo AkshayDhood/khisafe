@@ -111,7 +111,7 @@ internal object SmsAccountMatcher {
     if (transactionType == "income" && accountType == "credit_card") return false
     return when (paymentMethod) {
       "cash" -> accountType == "cash"
-      "upi", "debit_card", "bank_transfer" -> accountType == "bank" || accountType == "savings"
+      "upi", "debit_card", "bank_transfer" -> accountType == "bank"
       "credit_card" -> accountType == "credit_card"
       else -> accountType != "credit_card"
     }
@@ -219,7 +219,7 @@ internal object SmsTransferMatcher {
           hasMatchingUtr: Boolean,
   ): Boolean {
     if (type != "expense" && type != "income") return false
-    if (accountType != "bank" && accountType != "savings") return false
+    if (accountType != "bank") return false
     if (paymentMethod == "credit_card") return false
     if (!hasMatchingUtr && !merchant.isNullOrBlank()) return false
     return true
@@ -237,7 +237,7 @@ internal object SmsTransferMatcher {
     val incomingReceivedAt = incoming.receivedAtMs ?: return TransferMatchEvaluation.None
     if (incoming.amountPaise <= 0L) return TransferMatchEvaluation.None
     if (incoming.type != "expense" && incoming.type != "income") return TransferMatchEvaluation.None
-    if (incomingAccountType != "bank" && incomingAccountType != "savings") return TransferMatchEvaluation.None
+    if (incomingAccountType != "bank") return TransferMatchEvaluation.None
     if (incoming.paymentMethod == "credit_card") return TransferMatchEvaluation.None
 
     val matches = mutableListOf<TransferMatchEvaluation.Unique>()

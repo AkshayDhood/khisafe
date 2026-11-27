@@ -51,8 +51,6 @@ export function formatAccountSubtitle(account: Account): string {
   switch (account.type) {
     case 'cash':
       return 'Cash';
-    case 'savings':
-      return 'Savings';
     case 'credit_card':
       return 'Credit card';
     case 'bank':

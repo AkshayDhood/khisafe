@@ -178,7 +178,7 @@ describe('Phase 3: Account Management and Shared Default Account', () => {
     expect((await getAccount(db, axis1.id))?.isArchived).toBe(false);
   });
 
-  it('6. allows multiple generic Cash and Savings accounts without bank metadata', async () => {
+  it('6. allows multiple generic Cash and Bank accounts without bank metadata', async () => {
     const db = await createSqlJsClient();
     await migrate(db);
 
@@ -192,15 +192,15 @@ describe('Phase 3: Account Management and Shared Default Account', () => {
       type: 'cash',
       openingBalancePaise: 10_000,
     });
-    const savings1 = await createAccount(db, {
-      name: 'Emergency Savings',
-      type: 'savings',
+    const bank1 = await createAccount(db, {
+      name: 'Secondary Bank',
+      type: 'bank',
       openingBalancePaise: 100_000,
     });
 
     expect(cash1.institutionCode).toBeNull();
     expect(cash2.institutionCode).toBeNull();
-    expect(savings1.institutionCode).toBeNull();
+    expect(bank1.institutionCode).toBeNull();
   });
 
   it('7. edits bank metadata including institution and last four digits', async () => {

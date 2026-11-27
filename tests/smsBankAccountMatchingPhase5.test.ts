@@ -35,7 +35,7 @@ describe('Phase 5: SMS Bank Account Identification', () => {
   const hdfc2: SmsAccount = {
     id: 'acc-hdfc-2',
     name: 'HDFC Savings',
-    type: 'savings',
+    type: 'bank',
     isArchived: false,
     institutionCode: 'HDFC',
     lastFourDigits: '5678',

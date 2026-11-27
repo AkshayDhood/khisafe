@@ -1,7 +1,7 @@
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
   android:description="@string/khisafe_add_widget_description"
   android:initialLayout="@layout/khisafe_add_widget"
-  android:minHeight="64dp"
-  android:minWidth="64dp"
+  android:minHeight="48dp"
+  android:minWidth="48dp"
   android:resizeMode="none"
   android:widgetCategory="home_screen" />

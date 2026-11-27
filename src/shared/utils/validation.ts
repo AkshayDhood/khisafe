@@ -22,7 +22,7 @@ export function isAccountCompatibleWithPaymentMethod(
     case 'upi':
     case 'debit_card':
     case 'bank_transfer':
-      return accountType === 'bank' || accountType === 'savings';
+      return accountType === 'bank';
     case 'credit_card':
       return accountType === 'credit_card';
     case 'other':

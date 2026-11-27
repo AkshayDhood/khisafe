@@ -67,26 +67,23 @@ function makeAccount(id: string, type: Account['type'], isArchived = false): Acc
 describe('Phase 4: Manual Transaction Account Behavior', () => {
   const cash = makeAccount('cash-1', 'cash');
   const bank = makeAccount('bank-1', 'bank');
-  const savings = makeAccount('savings-1', 'savings');
+  const bank2 = makeAccount('bank-2', 'bank');
   const card = makeAccount('card-1', 'credit_card');
-  const allAccounts = [cash, bank, savings, card];
+  const allAccounts = [cash, bank, bank2, card];
 
   it('1-5. enforces payment-method account compatibility rules', () => {
     // Cash -> cash only
     expect(isAccountCompatibleWithPaymentMethod('cash', 'cash', 'expense')).toBe(true);
     expect(isAccountCompatibleWithPaymentMethod('bank', 'cash', 'expense')).toBe(false);
-    expect(isAccountCompatibleWithPaymentMethod('savings', 'cash', 'expense')).toBe(false);
     expect(isAccountCompatibleWithPaymentMethod('credit_card', 'cash', 'expense')).toBe(false);
 
-    // UPI -> bank or savings only
+    // UPI -> bank only
     expect(isAccountCompatibleWithPaymentMethod('bank', 'upi', 'expense')).toBe(true);
-    expect(isAccountCompatibleWithPaymentMethod('savings', 'upi', 'expense')).toBe(true);
     expect(isAccountCompatibleWithPaymentMethod('cash', 'upi', 'expense')).toBe(false);
     expect(isAccountCompatibleWithPaymentMethod('credit_card', 'upi', 'expense')).toBe(false);
 
-    // Debit Card -> bank or savings only
+    // Debit Card -> bank only
     expect(isAccountCompatibleWithPaymentMethod('bank', 'debit_card', 'expense')).toBe(true);
-    expect(isAccountCompatibleWithPaymentMethod('savings', 'debit_card', 'expense')).toBe(true);
     expect(isAccountCompatibleWithPaymentMethod('cash', 'debit_card', 'expense')).toBe(false);
     expect(isAccountCompatibleWithPaymentMethod('credit_card', 'debit_card', 'expense')).toBe(
       false,
@@ -102,9 +99,8 @@ describe('Phase 4: Manual Transaction Account Behavior', () => {
     );
     expect(isAccountCompatibleWithPaymentMethod('bank', 'credit_card', 'expense')).toBe(false);
 
-    // Bank Transfer -> bank or savings only
+    // Bank Transfer -> bank only
     expect(isAccountCompatibleWithPaymentMethod('bank', 'bank_transfer', 'expense')).toBe(true);
-    expect(isAccountCompatibleWithPaymentMethod('savings', 'bank_transfer', 'expense')).toBe(true);
     expect(isAccountCompatibleWithPaymentMethod('cash', 'bank_transfer', 'expense')).toBe(false);
     expect(isAccountCompatibleWithPaymentMethod('credit_card', 'bank_transfer', 'expense')).toBe(
       false,
@@ -137,20 +133,20 @@ describe('Phase 4: Manual Transaction Account Behavior', () => {
       transactionType: 'expense',
       paymentMethod: 'upi',
       defaultAccountId: bank.id,
-      lastUsedAccountsByPaymentMethod: { upi: savings.id },
+      lastUsedAccountsByPaymentMethod: { upi: bank2.id },
     });
-    expect(resolved).toBe(savings.id);
+    expect(resolved).toBe(bank2.id);
   });
 
   it('7. archived or incompatible last-used account falls back to compatible shared default', () => {
-    const archivedSavings = makeAccount('savings-arch', 'savings', true);
+    const archivedBank = makeAccount('bank-arch', 'bank', true);
     expect(
       resolveAccountForPaymentMethod({
-        accounts: [cash, bank, archivedSavings, card],
+        accounts: [cash, bank, archivedBank, card],
         transactionType: 'expense',
         paymentMethod: 'upi',
         defaultAccountId: bank.id,
-        lastUsedAccountsByPaymentMethod: { upi: archivedSavings.id },
+        lastUsedAccountsByPaymentMethod: { upi: archivedBank.id },
       }),
     ).toBe(bank.id);
 
@@ -206,7 +202,7 @@ describe('Phase 4: Manual Transaction Account Behavior', () => {
       lastUsedAccountsByPaymentMethod: {
         cash: cash.id,
         credit_card: card.id,
-        bank_transfer: savings.id,
+        bank_transfer: bank2.id,
       },
     });
     expect(defaults.paymentMethod).toBe('upi');
@@ -238,9 +234,9 @@ describe('Phase 4: Manual Transaction Account Behavior', () => {
         transactionType: 'expense',
         paymentMethod: 'bank_transfer',
         defaultAccountId: bank.id,
-        lastUsedAccountsByPaymentMethod: { bank_transfer: savings.id },
+        lastUsedAccountsByPaymentMethod: { bank_transfer: bank2.id },
       }),
-    ).toBe(savings.id);
+    ).toBe(bank2.id);
   });
 
   it('11-12. saving last-used preference updates only that method and does not overwrite shared default', async () => {
@@ -345,7 +341,7 @@ describe('Phase 4: Manual Transaction Account Behavior', () => {
     });
     const bank2 = await createAccount(db, {
       name: 'Bank 2',
-      type: 'savings',
+      type: 'bank',
       openingBalancePaise: 10_000,
     });
 
@@ -373,7 +369,7 @@ describe('Phase 4: Manual Transaction Account Behavior', () => {
     });
     const bank2 = await createAccount(db, {
       name: 'Bank 2',
-      type: 'savings',
+      type: 'bank',
       openingBalancePaise: 10_000,
     });
 

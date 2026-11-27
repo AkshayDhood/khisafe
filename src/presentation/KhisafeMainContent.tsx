@@ -1318,9 +1318,7 @@ export default function KhisafeMainContent({
     lastFourDigits: string | null;
   } => {
     const lastFourDigits =
-      type === 'bank' || type === 'savings' || type === 'credit_card'
-        ? values.lastFourDigits?.trim() || null
-        : null;
+      type === 'bank' || type === 'credit_card' ? values.lastFourDigits?.trim() || null : null;
     if (type !== 'bank') {
       return { institutionCode: null, institutionName: null, lastFourDigits };
     }
@@ -1384,8 +1382,7 @@ export default function KhisafeMainContent({
           label: 'Last 4 digits (optional)',
           placeholder: '1234',
           keyboardType: 'numeric',
-          isVisible: (values) =>
-            values.type === 'bank' || values.type === 'savings' || values.type === 'credit_card',
+          isVisible: (values) => values.type === 'bank' || values.type === 'credit_card',
         },
         {
           key: 'openingBalance',
@@ -2290,7 +2287,7 @@ export default function KhisafeMainContent({
               },
             ]
           : []),
-        ...(account.type === 'bank' || account.type === 'savings' || account.type === 'credit_card'
+        ...(account.type === 'bank' || account.type === 'credit_card'
           ? [
               {
                 key: 'lastFourDigits',

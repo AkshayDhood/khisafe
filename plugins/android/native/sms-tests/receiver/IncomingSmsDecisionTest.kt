@@ -53,7 +53,7 @@ class IncomingSmsDecisionTest {
   @Test
   fun smsAccountMatcherEnforcesBankLastFourAndDefaultRules() {
     val hdfc1 = SmsAccountCandidate("hdfc-1", "HDFC Salary", "bank", false, "HDFC", "1234")
-    val hdfc2 = SmsAccountCandidate("hdfc-2", "HDFC Savings", "savings", false, "HDFC", "5678")
+    val hdfc2 = SmsAccountCandidate("hdfc-2", "HDFC Savings", "bank", false, "HDFC", "5678")
     val sbi = SmsAccountCandidate("sbi-1", "SBI Main", "bank", false, "SBI", "9999")
     val hdfcArchived = SmsAccountCandidate("hdfc-arch", "HDFC Old", "bank", true, "HDFC", "0000")
     val cash = SmsAccountCandidate("cash-1", "Cash", "cash", false, null, null)

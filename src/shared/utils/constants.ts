@@ -12,7 +12,6 @@ export const PAYMENT_OPTIONS: Choice[] = [
 export const ACCOUNT_OPTIONS: Choice[] = [
   { label: 'Cash', value: 'cash' },
   { label: 'Bank', value: 'bank' },
-  { label: 'Savings', value: 'savings' },
   { label: 'Credit card', value: 'credit_card' },
 ];
 

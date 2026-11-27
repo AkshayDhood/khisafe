@@ -3,6 +3,7 @@ import type { DbClient } from '../src/core/database/connection/adapter';
 import { migrate } from '../src/core/database/initialization/migrate';
 import { seedIfEmpty } from '../src/core/database/initialization/seed';
 import {
+  createAccount,
   createTransaction,
   getAccountBalancesAndDues,
   getPaymentMethodBreakdown,
@@ -184,7 +185,11 @@ describe('bank_transfer payment method end-to-end', () => {
     const accounts = await listAccounts(db);
     const categories = await listCategories(db);
     const bank = accounts.find((item) => item.type === 'bank')!;
-    const savings = accounts.find((item) => item.type === 'savings')!;
+    const bank2 = await createAccount(db, {
+      name: 'Secondary Bank',
+      type: 'bank',
+      openingBalancePaise: 0,
+    });
     const card = accounts.find((item) => item.type === 'credit_card')!;
     const expenseCat = categories.find((item) => item.kind === 'expense')!;
 
@@ -209,7 +214,7 @@ describe('bank_transfer payment method end-to-end', () => {
       amountPaise: parseRupeeInput('1000'),
       categoryId: null,
       accountId: bank.id,
-      counterpartyAccountId: savings.id,
+      counterpartyAccountId: bank2.id,
       paymentMethod: null,
       localDate: '2026-11-15',
       note: null,
@@ -217,7 +222,7 @@ describe('bank_transfer payment method end-to-end', () => {
     });
     expect(transfer.type).toBe('transfer');
     expect(transfer.accountId).toBe(bank.id);
-    expect(transfer.counterpartyAccountId).toBe(savings.id);
+    expect(transfer.counterpartyAccountId).toBe(bank2.id);
 
     // 3. Credit card bill payment reduces card due without counting as expense
     const cardPayment = await createTransaction(db, {
@@ -241,11 +246,11 @@ describe('bank_transfer payment method end-to-end', () => {
       netPaise: -parseRupeeInput('300'),
     });
     expect(computeAccountBalance(bank, txs, [])).toBe(-parseRupeeInput('1100'));
-    expect(computeAccountBalance(savings, txs, [])).toBe(parseRupeeInput('1000'));
+    expect(computeAccountBalance(bank2, txs, [])).toBe(parseRupeeInput('1000'));
     expect(computeAccountBalance(card, txs, [])).toBe(parseRupeeInput('200'));
     expect(creditCardDues(accounts, txs, [])).toBe(parseRupeeInput('200'));
 
-    const sqlBalances = await getAccountBalancesAndDues(db, accounts);
+    const sqlBalances = await getAccountBalancesAndDues(db, [...accounts, bank2]);
     expect(sqlBalances.dues).toBe(parseRupeeInput('200'));
   });
 });

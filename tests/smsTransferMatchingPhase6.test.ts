@@ -79,7 +79,7 @@ describe('Phase 6: SMS Bank Transfer Matching', () => {
   const accountTypes = new Map<string, AccountType>([
     ['acc-hdfc', 'bank'],
     ['acc-sbi', 'bank'],
-    ['acc-savings', 'savings'],
+    ['acc-axis', 'bank'],
     ['acc-cash', 'cash'],
     ['acc-card', 'credit_card'],
   ]);
@@ -256,7 +256,7 @@ describe('Phase 6: SMS Bank Transfer Matching', () => {
         },
         [
           { ...debit, id: 'd1', referenceHash: null },
-          { ...debit, id: 'd2', accountId: 'acc-savings', referenceHash: null },
+          { ...debit, id: 'd2', accountId: 'acc-axis', referenceHash: null },
         ],
         accountTypes,
         new Set(),

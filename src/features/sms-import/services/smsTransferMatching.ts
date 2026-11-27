@@ -163,7 +163,7 @@ export function isBankMovementLeg(
   hasMatchingUtr: boolean,
 ): boolean {
   if (type !== 'expense' && type !== 'income') return false;
-  if (accountType !== 'bank' && accountType !== 'savings') return false;
+  if (accountType !== 'bank') return false;
   if (paymentMethod === 'credit_card') return false;
   if (!hasMatchingUtr && merchant?.trim()) return false;
   return true;
@@ -183,7 +183,7 @@ export function evaluateTransferCandidateMatch(
   if (!incomingAccountType) return { kind: 'none' };
   if (incoming.receivedAtMs === null || incoming.amountPaise <= 0) return { kind: 'none' };
   if (incoming.type !== 'expense' && incoming.type !== 'income') return { kind: 'none' };
-  if (incomingAccountType !== 'bank' && incomingAccountType !== 'savings') return { kind: 'none' };
+  if (incomingAccountType !== 'bank') return { kind: 'none' };
   if (incoming.paymentMethod === 'credit_card') return { kind: 'none' };
 
   const matches: Extract<TransferMatchEvaluation, { kind: 'unique' }>[] = [];

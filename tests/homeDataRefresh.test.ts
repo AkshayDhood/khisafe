@@ -34,10 +34,10 @@ describe('Home Dashboard Data Refresh and State Synchronization Tests', () => {
     const accounts = await listAccounts(db);
     bankAccountId = accounts[0].id; // opening balance typically 0 or seeded
 
-    // Create a funded savings account
+    // Create a funded second bank account
     const secondAccount = await createAccount(db, {
-      name: 'Main Savings',
-      type: 'savings',
+      name: 'Main Bank 2',
+      type: 'bank',
       openingBalancePaise: 10000000, // ₹1,00,000
     });
     secondBankAccountId = secondAccount.id;

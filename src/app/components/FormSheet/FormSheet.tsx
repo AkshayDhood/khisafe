@@ -158,8 +158,7 @@ export default function FormSheet({
       const firstAsset = request.fields
         .find((item) => item.key === 'accountId')
         ?.options?.find(
-          (candidate) =>
-            candidate.type === 'cash' || candidate.type === 'bank' || candidate.type === 'savings',
+          (candidate) => candidate.type === 'cash' || candidate.type === 'bank',
         )?.value;
       const resolvedAccountId = request.accountSelection
         ? resolveAccountForPaymentMethod({

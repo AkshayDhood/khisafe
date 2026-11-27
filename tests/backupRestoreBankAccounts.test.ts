@@ -70,7 +70,7 @@ describe('Phase 8: Backup, Restore & Data Integrity Verification', () => {
     });
     const sbi = await createAccount(srcDb, {
       name: 'SBI Savings',
-      type: 'savings',
+      type: 'bank',
       openingBalancePaise: 80_000,
       institutionCode: 'SBI',
       institutionName: 'State Bank of India',

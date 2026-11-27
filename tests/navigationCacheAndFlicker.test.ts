@@ -103,8 +103,8 @@ describe('Navigation caching, bounded shared transactions, and SQLite balance ag
     cashAccountId = accounts[0].id;
 
     const bank = await createAccount(db, {
-      name: 'HDFC Savings',
-      type: 'savings',
+      name: 'HDFC Bank',
+      type: 'bank',
       openingBalancePaise: 5000000,
     });
     bankAccountId = bank.id;

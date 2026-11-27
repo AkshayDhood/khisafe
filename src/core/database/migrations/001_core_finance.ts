@@ -12,7 +12,7 @@ export const MIGRATION_001_CORE_FINANCE = `
 CREATE TABLE IF NOT EXISTS accounts (
   id TEXT PRIMARY KEY NOT NULL,
   name TEXT NOT NULL,
-  type TEXT NOT NULL CHECK (type IN ('cash', 'bank', 'savings', 'credit_card')),
+  type TEXT NOT NULL CHECK (type IN ('cash', 'bank', 'credit_card')),
   opening_balance_paise INTEGER NOT NULL DEFAULT 0,
   credit_limit_paise INTEGER,
   is_archived INTEGER NOT NULL DEFAULT 0 CHECK (is_archived IN (0, 1)),

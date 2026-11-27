@@ -76,7 +76,7 @@ describe('local SMS transaction review', () => {
     await setSmsDetectionEnabled(db, true);
     const accounts = await listAccounts(db);
     const source = accounts.find((item) => item.type === 'bank')!;
-    const destination = accounts.find((item) => item.type === 'savings')!;
+    const destination = accounts.find((item) => item.type === 'cash')!;
     const card = accounts.find((item) => item.type === 'credit_card')!;
 
     await insertPendingSmsFixture(

@@ -43,7 +43,6 @@ const INCOME_CATEGORIES: { name: string; icon: string }[] = [
 const ACCOUNTS: { name: string; type: AccountType }[] = [
   { name: 'Cash', type: 'cash' },
   { name: 'Bank Account', type: 'bank' },
-  { name: 'Savings', type: 'savings' },
   { name: 'Credit Card', type: 'credit_card' },
 ];
 

@@ -1,4 +1,4 @@
-export type AccountType = 'cash' | 'bank' | 'savings' | 'credit_card';
+export type AccountType = 'cash' | 'bank' | 'credit_card';
 
 export type PaymentMethod =
   'cash' | 'upi' | 'debit_card' | 'credit_card' | 'bank_transfer' | 'other';

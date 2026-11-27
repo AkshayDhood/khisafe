@@ -529,7 +529,7 @@ function validatePortableVaultItemsPayload(items: unknown, categoryIds: Set<stri
   }
 }
 
-const VALID_ACCOUNT_TYPES = new Set(['cash', 'bank', 'savings', 'credit_card']);
+const VALID_ACCOUNT_TYPES = new Set(['cash', 'bank', 'credit_card']);
 const VALID_CATEGORY_KINDS = new Set(['income', 'expense']);
 const VALID_LOAN_DIRECTIONS = new Set(['lent', 'borrowed']);
 const VALID_TRANSACTION_TYPES = new Set([

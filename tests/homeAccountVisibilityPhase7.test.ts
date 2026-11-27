@@ -46,7 +46,7 @@ describe('Phase 7: Home Account Visibility & Account-wise Transaction History', 
     });
     const sbiArchived = await createAccount(db, {
       name: 'SBI Old',
-      type: 'savings',
+      type: 'bank',
       openingBalancePaise: 50_000,
       institutionCode: 'SBI',
       institutionName: 'State Bank of India',
@@ -92,7 +92,7 @@ describe('Phase 7: Home Account Visibility & Account-wise Transaction History', 
     });
     const sbi = await createAccount(db, {
       name: 'SBI',
-      type: 'savings',
+      type: 'bank',
       openingBalancePaise: 50_000,
       institutionCode: 'SBI',
       institutionName: 'State Bank of India',
