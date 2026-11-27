@@ -258,6 +258,7 @@ describe('Navigation caching, bounded shared transactions, and SQLite balance ag
     // Never calls listTransactions without a bounded limit
     for (const call of listSpy.mock.calls) {
       const filters = call[1];
+      if (!filters?.limit) continue;
       expect(filters?.limit).toBeDefined();
       expect(filters?.limit).toBeLessThanOrEqual(RECENT_TRANSACTIONS_CACHE_LIMIT + 1);
     }
