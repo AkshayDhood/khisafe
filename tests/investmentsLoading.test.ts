@@ -493,9 +493,9 @@ describe('Investments Module Loading and Empty State Verification', () => {
         harness.rerender();
         expect(loadSpy).toHaveBeenCalledTimes(1);
         expect(harness.current.data!.rdTransactions).toHaveLength(initialTxCount + 1);
-        expect(
-          harness.current.data!.rdTransactions.some((t) => t.amountPaise === 650000),
-        ).toBe(true);
+        expect(harness.current.data!.rdTransactions.some((t) => t.amountPaise === 650000)).toBe(
+          true,
+        );
 
         loadSpy.mockClear();
         await skipRecurringDepositPending(db, pending[1].id);
@@ -646,7 +646,9 @@ describe('Investments Module Loading and Empty State Verification', () => {
         expect(genRdSpy).toHaveBeenCalledTimes(1);
         expect(genMfSpy).toHaveBeenCalledTimes(1);
         expect(
-          afterRollover.rdPending.filter((p) => p.rdId === rd.id && p.scheduledDate === '2026-12-01'),
+          afterRollover.rdPending.filter(
+            (p) => p.rdId === rd.id && p.scheduledDate === '2026-12-01',
+          ),
         ).toHaveLength(1);
 
         // Reload again on the same rolled-over date does not duplicate or re-run generators
@@ -656,7 +658,9 @@ describe('Investments Module Loading and Empty State Verification', () => {
         expect(genRdSpy).toHaveBeenCalledTimes(0);
         expect(genMfSpy).toHaveBeenCalledTimes(0);
         expect(
-          sameDayAgain.rdPending.filter((p) => p.rdId === rd.id && p.scheduledDate === '2026-12-01'),
+          sameDayAgain.rdPending.filter(
+            (p) => p.rdId === rd.id && p.scheduledDate === '2026-12-01',
+          ),
         ).toHaveLength(1);
 
         // 4. RD schedule edit invalidates the guard even on the same date

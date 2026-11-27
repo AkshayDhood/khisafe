@@ -408,18 +408,22 @@ describe('Home Dashboard Data Refresh and State Synchronization Tests', () => {
       harness.rerender();
 
       const initialResult = await financeLoaders.loadHomeDataFromDb();
-      let resolveFirst!: (val: Awaited<ReturnType<typeof financeLoaders.loadHomeDataFromDb>>) => void;
+      let resolveFirst!: (
+        val: Awaited<ReturnType<typeof financeLoaders.loadHomeDataFromDb>>,
+      ) => void;
       const realLoad = financeLoaders.loadHomeDataFromDb;
       let callCount = 0;
-      const loadSpy = jest.spyOn(financeLoaders, 'loadHomeDataFromDb').mockImplementation(async () => {
-        callCount += 1;
-        if (callCount === 1) {
-          return new Promise((resolve) => {
-            resolveFirst = resolve;
-          });
-        }
-        return realLoad();
-      });
+      const loadSpy = jest
+        .spyOn(financeLoaders, 'loadHomeDataFromDb')
+        .mockImplementation(async () => {
+          callCount += 1;
+          if (callCount === 1) {
+            return new Promise((resolve) => {
+              resolveFirst = resolve;
+            });
+          }
+          return realLoad();
+        });
 
       const firstRefresh = harness.current.refresh();
       const secondRefresh = harness.current.refresh();
@@ -449,7 +453,9 @@ describe('Home Dashboard Data Refresh and State Synchronization Tests', () => {
       harness.rerender();
 
       const initialResult = await financeLoaders.loadHomeDataFromDb();
-      let resolveFirst!: (val: Awaited<ReturnType<typeof financeLoaders.loadHomeDataFromDb>>) => void;
+      let resolveFirst!: (
+        val: Awaited<ReturnType<typeof financeLoaders.loadHomeDataFromDb>>,
+      ) => void;
       const loadSpy = jest.spyOn(financeLoaders, 'loadHomeDataFromDb').mockImplementation(
         () =>
           new Promise((resolve) => {
@@ -480,26 +486,30 @@ describe('Home Dashboard Data Refresh and State Synchronization Tests', () => {
 
       const initialResult = await financeLoaders.loadHomeDataFromDb();
       const realLoad = financeLoaders.loadHomeDataFromDb;
-      let resolveFirst!: (val: Awaited<ReturnType<typeof financeLoaders.loadHomeDataFromDb>>) => void;
+      let resolveFirst!: (
+        val: Awaited<ReturnType<typeof financeLoaders.loadHomeDataFromDb>>,
+      ) => void;
       let resolveSecond!: (
         val: Awaited<ReturnType<typeof financeLoaders.loadHomeDataFromDb>>,
       ) => void;
       let callCount = 0;
 
-      const loadSpy = jest.spyOn(financeLoaders, 'loadHomeDataFromDb').mockImplementation(async () => {
-        callCount += 1;
-        if (callCount === 1) {
-          return new Promise((resolve) => {
-            resolveFirst = resolve;
-          });
-        }
-        if (callCount === 2) {
-          return new Promise((resolve) => {
-            resolveSecond = resolve;
-          });
-        }
-        return realLoad();
-      });
+      const loadSpy = jest
+        .spyOn(financeLoaders, 'loadHomeDataFromDb')
+        .mockImplementation(async () => {
+          callCount += 1;
+          if (callCount === 1) {
+            return new Promise((resolve) => {
+              resolveFirst = resolve;
+            });
+          }
+          if (callCount === 2) {
+            return new Promise((resolve) => {
+              resolveSecond = resolve;
+            });
+          }
+          return realLoad();
+        });
 
       const firstRefresh = harness.current.refresh();
       await new Promise((r) => setTimeout(r, 10));
