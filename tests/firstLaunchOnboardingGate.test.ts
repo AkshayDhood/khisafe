@@ -255,6 +255,7 @@ function renderMainContent(opts: {
     setSmsPermissionGranted: jest.fn(),
     snapshotComplete: opts.snapshot !== null,
     refresh: jest.fn(async () => undefined),
+    updateLastUsedAccountInSnapshot: jest.fn(),
     clearSensitiveData: jest.fn(),
     setLocked: jest.fn(),
   };
@@ -325,9 +326,7 @@ describe('First-Launch Home Screen Flash & Onboarding Gating', () => {
     expect(findElements(tree, (el) => el.type === HomeScreen)).toHaveLength(0);
     expect(findElements(tree, (el) => el.type === HomeLoading)).toHaveLength(0);
     expect(findElements(tree, (el) => el.type === BankOnboardingScreen)).toHaveLength(0);
-    expect(
-      findElements(tree, (el) => el.props.children === 'Khisafe is locked'),
-    ).toHaveLength(1);
+    expect(findElements(tree, (el) => el.props.children === 'Khisafe is locked')).toHaveLength(1);
   });
 
   it('5. initialization failure shows error/retry state rather than HomeScreen or HomeLoading', () => {
@@ -384,9 +383,7 @@ describe('First-Launch Home Screen Flash & Onboarding Gating', () => {
       renderTabBarFor({ locked: false, busy: false, snapshot: makeSnapshot(false) }),
     ).toBeNull();
     // Locked -> no tab bar
-    expect(
-      renderTabBarFor({ locked: true, busy: false, snapshot: makeSnapshot(true) }),
-    ).toBeNull();
+    expect(renderTabBarFor({ locked: true, busy: false, snapshot: makeSnapshot(true) })).toBeNull();
     // Unlocked + onboarding completed -> renders BottomNavigation
     const readyBar = renderTabBarFor({
       locked: false,

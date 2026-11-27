@@ -287,6 +287,7 @@ export default function KhisafeMainContent({
     smsPermissionGranted,
     setSmsPermissionGranted,
     refresh,
+    updateLastUsedAccountInSnapshot,
   } = snapshotState;
   const { locked, unlock, vaultFailure, setVaultFailure } = biometric;
   const [form, setForm] = useState<FormRequest | null>(null);
@@ -784,13 +785,12 @@ export default function KhisafeMainContent({
           input.paymentMethod &&
           (REMEMBERED_PAYMENT_METHODS as readonly string[]).includes(input.paymentMethod)
         ) {
-          await setLastUsedAccountForPaymentMethod(
-            db,
-            input.paymentMethod as RememberedPaymentMethod,
-            input.accountId,
-          );
+          const rememberedMethod = input.paymentMethod as RememberedPaymentMethod;
+          await setLastUsedAccountForPaymentMethod(db, rememberedMethod, input.accountId, {
+            notify: false,
+          });
+          updateLastUsedAccountInSnapshot(rememberedMethod, input.accountId);
         }
-        await homeData.refresh();
       },
       {
         transactionForm: true,
@@ -3597,15 +3597,15 @@ export default function KhisafeMainContent({
   const rdActions = {
     onAcceptPending: async (id: string) => {
       await acceptRecurringDepositPending(await openDatabase(), id);
-      await refresh();
+      await investmentsData.refreshIfStale();
     },
     onEditPending: async (id: string, input: RecurringDepositInstalmentInput) => {
       await updateRecurringDepositPending(await openDatabase(), id, input);
-      await refresh();
+      await investmentsData.refreshIfStale();
     },
     onSkipPending: async (id: string) => {
       await skipRecurringDepositPending(await openDatabase(), id);
-      await refresh();
+      await investmentsData.refreshIfStale();
     },
   };
 
@@ -3699,7 +3699,7 @@ export default function KhisafeMainContent({
 
   const investments = investmentsData.data ?? snapshot.investments;
   const refreshInvestments = async () => {
-    await Promise.all([refresh(), investmentsData.refresh()]);
+    await investmentsData.refreshIfStale();
   };
   const renderInvestments = () =>
     investments ? (

@@ -21,6 +21,7 @@ export function KhisafeSnapshotProvider({ children }: { children: ReactNode }) {
     setSmsPermissionGranted,
     snapshotComplete,
     refresh,
+    updateLastUsedAccountInSnapshot,
     clearSensitiveData,
     setLocked,
   } = useKhisafeSnapshot();
@@ -35,6 +36,7 @@ export function KhisafeSnapshotProvider({ children }: { children: ReactNode }) {
       setSmsPermissionGranted,
       snapshotComplete,
       refresh,
+      updateLastUsedAccountInSnapshot,
       clearSensitiveData,
       setLocked,
     }),
@@ -48,6 +50,7 @@ export function KhisafeSnapshotProvider({ children }: { children: ReactNode }) {
       setSmsPermissionGranted,
       snapshotComplete,
       refresh,
+      updateLastUsedAccountInSnapshot,
       clearSensitiveData,
       setLocked,
     ],

@@ -4,7 +4,29 @@ import type { DbClient } from '../src/core/database/connection/adapter';
 import { migrate } from '../src/core/database/initialization/migrate';
 import { seedIfEmpty } from '../src/core/database/initialization/seed';
 import * as expoClient from '../src/core/database/connection/expoClient';
-import { createFixedDeposit } from '../src/core/database/repositories/fixedDeposits';
+import * as financeLoaders from '../src/core/data/financeLoaders';
+import { notifyDataChanged } from '../src/core/database/initialization/notify';
+import {
+  createFixedDeposit,
+  updateFixedDeposit,
+} from '../src/core/database/repositories/fixedDeposits';
+import {
+  acceptRecurringDepositPending,
+  createRecurringDeposit,
+  generateDueRecurringDepositPending,
+  skipRecurringDepositPending,
+  updateRecurringDeposit,
+  updateRecurringDepositPending,
+} from '../src/core/database/repositories/recurringDeposits';
+import {
+  addMutualFundInvestment,
+  createMutualFund,
+  deleteMutualFundTransaction,
+  generateDueMutualFundPending,
+  updateMutualFund,
+  updateMutualFundPending,
+} from '../src/core/database/repositories/mutualFunds';
+import { useHomeData } from '../src/features/home/hooks/useHomeData';
 import { useInvestmentsData } from '../src/features/investments/hooks/useInvestmentsData';
 import { summarizeFixedDeposits } from '../src/features/investments/services/fixedDeposits';
 import {
@@ -196,6 +218,381 @@ describe('Investments Module Loading and Empty State Verification', () => {
       expect(harness.current.data).not.toBeNull();
 
       harness.unmount();
+    });
+  });
+
+  describe('Single-Flight Coalescing and refreshIfStale', () => {
+    it('triggers only one loadInvestmentsDataFromDb call on FD create/edit + refreshIfStale', async () => {
+      const loadSpy = jest.spyOn(financeLoaders, 'loadInvestmentsDataFromDb');
+      const harness = createHookHarness(useInvestmentsData, true as boolean);
+      await harness.current.refresh();
+      harness.rerender();
+
+      loadSpy.mockClear();
+      const fd = await createFixedDeposit(db, {
+        bankName: 'ICICI Bank',
+        principalPaise: 2500000,
+        interestRate: 7.2,
+        startDate: '2026-01-01',
+        tenure: { years: 1, months: 0, days: 0 },
+        maturityDate: '2027-01-01',
+        payoutType: 'cumulative',
+        compoundingFrequency: 'quarterly',
+      });
+      await harness.current.refreshIfStale();
+      harness.rerender();
+
+      expect(loadSpy).toHaveBeenCalledTimes(1);
+      expect(harness.current.data!.fixedDeposits).toHaveLength(1);
+
+      loadSpy.mockClear();
+      await updateFixedDeposit(db, fd.id, {
+        bankName: 'ICICI Bank Updated',
+        principalPaise: 3000000,
+        interestRate: 7.4,
+        startDate: '2026-01-01',
+        tenure: { years: 1, months: 0, days: 0 },
+        maturityDate: '2027-01-01',
+        payoutType: 'cumulative',
+        compoundingFrequency: 'quarterly',
+      });
+      await harness.current.refreshIfStale();
+      harness.rerender();
+
+      expect(loadSpy).toHaveBeenCalledTimes(1);
+      expect(harness.current.data!.fixedDeposits[0].principalPaise).toBe(3000000);
+
+      loadSpy.mockRestore();
+      harness.unmount();
+    });
+
+    it('coalesces concurrent refreshes and runs a trailing refresh when notified mid-flight', async () => {
+      const harness = createHookHarness(useInvestmentsData, true as boolean);
+      await harness.current.refresh();
+      harness.rerender();
+
+      const initialResult = await financeLoaders.loadInvestmentsDataFromDb();
+      let resolveFirst!: (
+        val: Awaited<ReturnType<typeof financeLoaders.loadInvestmentsDataFromDb>>,
+      ) => void;
+      const loadSpy = jest
+        .spyOn(financeLoaders, 'loadInvestmentsDataFromDb')
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveFirst = resolve;
+            }),
+        );
+
+      try {
+        const firstRefresh = harness.current.refresh();
+        const secondRefresh = harness.current.refresh();
+        const fdPromise = createFixedDeposit(db, {
+          bankName: 'SBI',
+          principalPaise: 1000000,
+          interestRate: 6.8,
+          startDate: '2026-02-01',
+          tenure: { years: 1, months: 0, days: 0 },
+          maturityDate: '2027-02-01',
+          payoutType: 'cumulative',
+          compoundingFrequency: 'quarterly',
+        });
+
+        await new Promise((r) => setTimeout(r, 20));
+        resolveFirst(initialResult);
+        await Promise.all([firstRefresh, secondRefresh, fdPromise]);
+        harness.rerender();
+
+        expect(loadSpy).toHaveBeenCalledTimes(2);
+        expect(harness.current.data!.fixedDeposits).toHaveLength(1);
+        expect(harness.current.data!.fixedDeposits[0].bankName).toBe('SBI');
+      } finally {
+        loadSpy.mockRestore();
+        harness.unmount();
+      }
+    });
+
+    it('shares in-flight promise for duplicate refresh requests without triggering a second reload', async () => {
+      const harness = createHookHarness(useInvestmentsData, true as boolean);
+      await harness.current.refresh();
+      harness.rerender();
+
+      const initialResult = await financeLoaders.loadInvestmentsDataFromDb();
+      let resolveFirst!: (
+        val: Awaited<ReturnType<typeof financeLoaders.loadInvestmentsDataFromDb>>,
+      ) => void;
+      const loadSpy = jest.spyOn(financeLoaders, 'loadInvestmentsDataFromDb').mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve;
+          }),
+      );
+
+      try {
+        const firstRefresh = harness.current.refresh();
+        const duplicateRefresh = harness.current.refresh();
+        const staleCheck = harness.current.refreshIfStale();
+
+        await new Promise((r) => setTimeout(r, 10));
+        expect(loadSpy).toHaveBeenCalledTimes(1);
+
+        resolveFirst(initialResult);
+        await Promise.all([firstRefresh, duplicateRefresh, staleCheck]);
+
+        expect(loadSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        loadSpy.mockRestore();
+        harness.unmount();
+      }
+    });
+
+    it('coalesces multiple mid-flight notifications into one trailing refresh and never loses a notification during trailing run', async () => {
+      const harness = createHookHarness(useInvestmentsData, true as boolean);
+      await harness.current.refresh();
+      harness.rerender();
+
+      const initialResult = await financeLoaders.loadInvestmentsDataFromDb();
+      let resolveFirst!: (
+        val: Awaited<ReturnType<typeof financeLoaders.loadInvestmentsDataFromDb>>,
+      ) => void;
+      let resolveSecond!: (
+        val: Awaited<ReturnType<typeof financeLoaders.loadInvestmentsDataFromDb>>,
+      ) => void;
+
+      const loadSpy = jest
+        .spyOn(financeLoaders, 'loadInvestmentsDataFromDb')
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveFirst = resolve;
+            }),
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveSecond = resolve;
+            }),
+        );
+
+      try {
+        const firstRefresh = harness.current.refresh();
+        await new Promise((r) => setTimeout(r, 10));
+
+        const n1 = notifyDataChanged('investments');
+        const n2 = notifyDataChanged('investments');
+        await new Promise((r) => setTimeout(r, 10));
+
+        let firstResolved = false;
+        void firstRefresh.then(() => {
+          firstResolved = true;
+        });
+
+        resolveFirst(initialResult);
+        await new Promise((r) => setTimeout(r, 10));
+        expect(loadSpy).toHaveBeenCalledTimes(2);
+        expect(firstResolved).toBe(false);
+
+        const fdPromise = createFixedDeposit(db, {
+          bankName: 'Trailing FD',
+          principalPaise: 500000,
+          interestRate: 7.0,
+          startDate: '2026-03-01',
+          tenure: { years: 1, months: 0, days: 0 },
+          maturityDate: '2027-03-01',
+          payoutType: 'cumulative',
+          compoundingFrequency: 'quarterly',
+        });
+        await new Promise((r) => setTimeout(r, 10));
+        resolveSecond(initialResult);
+
+        await Promise.all([firstRefresh, n1, n2, fdPromise]);
+        harness.rerender();
+
+        expect(loadSpy).toHaveBeenCalledTimes(3);
+        expect(harness.current.data!.fixedDeposits).toHaveLength(1);
+        expect(harness.current.data!.fixedDeposits[0].bankName).toBe('Trailing FD');
+      } finally {
+        loadSpy.mockRestore();
+        harness.unmount();
+      }
+    });
+
+    it('triggers only one loadInvestmentsDataFromDb call for RD create, edit, and pending accept/edit/skip', async () => {
+      const loadSpy = jest.spyOn(financeLoaders, 'loadInvestmentsDataFromDb');
+      const harness = createHookHarness(useInvestmentsData, true as boolean);
+      try {
+        await harness.current.refresh();
+        harness.rerender();
+
+        loadSpy.mockClear();
+        const rd = await createRecurringDeposit(db, {
+          bankName: 'Axis RD',
+          instalmentPaise: 500000,
+          instalmentFrequency: 'monthly',
+          interestRate: 7.0,
+          startDate: '2026-01-01',
+          tenure: { years: 2, months: 0, days: 0 },
+          maturityDate: '2028-01-01',
+          compoundingFrequency: 'quarterly',
+          notificationsEnabled: true,
+        });
+        await harness.current.refreshIfStale();
+        harness.rerender();
+        expect(loadSpy).toHaveBeenCalledTimes(1);
+        expect(harness.current.data!.recurringDeposits).toHaveLength(1);
+
+        loadSpy.mockClear();
+        await updateRecurringDeposit(db, rd.id, {
+          bankName: 'Axis RD Updated',
+          instalmentPaise: 600000,
+          instalmentFrequency: 'monthly',
+          interestRate: 7.2,
+          startDate: '2026-01-01',
+          tenure: { years: 2, months: 0, days: 0 },
+          maturityDate: '2028-01-01',
+          compoundingFrequency: 'quarterly',
+          notificationsEnabled: true,
+        });
+        await harness.current.refreshIfStale();
+        harness.rerender();
+        expect(loadSpy).toHaveBeenCalledTimes(1);
+        expect(harness.current.data!.recurringDeposits[0].bankName).toBe('Axis RD Updated');
+
+        await db.run(
+          "UPDATE recurring_deposits SET schedule_generated_through = '2026-08-01' WHERE id = ?",
+          [rd.id],
+        );
+        await db.run(
+          "DELETE FROM recurring_deposit_transactions WHERE rd_id = ? AND local_date > '2026-08-01'",
+          [rd.id],
+        );
+        await generateDueRecurringDepositPending(db);
+        await harness.current.refresh();
+        harness.rerender();
+
+        const pending = harness.current.data!.rdPending;
+        expect(pending.length).toBeGreaterThanOrEqual(3);
+
+        loadSpy.mockClear();
+        await updateRecurringDepositPending(db, pending[0].id, {
+          amountPaise: 650000,
+          localDate: pending[0].scheduledDate,
+        });
+        await harness.current.refreshIfStale();
+        harness.rerender();
+        expect(loadSpy).toHaveBeenCalledTimes(1);
+
+        const initialTxCount = harness.current.data!.rdTransactions.length;
+        loadSpy.mockClear();
+        await acceptRecurringDepositPending(db, pending[0].id);
+        await harness.current.refreshIfStale();
+        harness.rerender();
+        expect(loadSpy).toHaveBeenCalledTimes(1);
+        expect(harness.current.data!.rdTransactions).toHaveLength(initialTxCount + 1);
+        expect(
+          harness.current.data!.rdTransactions.some((t) => t.amountPaise === 650000),
+        ).toBe(true);
+
+        loadSpy.mockClear();
+        await skipRecurringDepositPending(db, pending[1].id);
+        await harness.current.refreshIfStale();
+        harness.rerender();
+        expect(loadSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        loadSpy.mockRestore();
+        harness.unmount();
+      }
+    });
+
+    it('triggers single reloads for MF create, edit, transaction updates, and refreshes Home when MF operation notifies all', async () => {
+      const invLoadSpy = jest.spyOn(financeLoaders, 'loadInvestmentsDataFromDb');
+      const homeLoadSpy = jest.spyOn(financeLoaders, 'loadHomeDataFromDb');
+
+      const invHarness = createHookHarness(useInvestmentsData, true as boolean);
+      const homeHarness = createHookHarness(useHomeData, true as boolean);
+      try {
+        await Promise.all([invHarness.current.refresh(), homeHarness.current.refresh()]);
+        invHarness.rerender();
+        homeHarness.rerender();
+
+        invLoadSpy.mockClear();
+        homeLoadSpy.mockClear();
+
+        const mf = await createMutualFund(
+          db,
+          {
+            name: 'Nifty 50 SIP',
+            category: 'index_fund',
+            investmentType: 'sip',
+            startDate: '2025-01-01',
+            amountPaise: 500000,
+          },
+          '2025-03-10',
+        );
+        await invHarness.current.refreshIfStale();
+        invHarness.rerender();
+        expect(invLoadSpy).toHaveBeenCalledTimes(1);
+        expect(invHarness.current.data!.mutualFunds).toHaveLength(1);
+
+        invLoadSpy.mockClear();
+        await updateMutualFund(db, mf.id, {
+          name: 'Nifty 50 Direct',
+          category: 'index_fund',
+          investmentType: 'sip',
+          startDate: '2025-01-01',
+          amountPaise: 500000,
+          notes: 'Core holding',
+        });
+        await invHarness.current.refreshIfStale();
+        invHarness.rerender();
+        expect(invLoadSpy).toHaveBeenCalledTimes(1);
+        expect(invHarness.current.data!.mutualFunds[0].name).toBe('Nifty 50 Direct');
+
+        // MF transaction addition and deletion
+        invLoadSpy.mockClear();
+        await addMutualFundInvestment(db, mf.id, {
+          amountPaise: 250000,
+          transactionDate: '2025-03-11',
+          transactionType: 'lumpsum',
+        });
+        await invHarness.current.refreshIfStale();
+        invHarness.rerender();
+        expect(invLoadSpy).toHaveBeenCalledTimes(1);
+        const extraTx = invHarness.current.data!.mfTransactions.find(
+          (tx) => tx.amountPaise === 250000,
+        );
+        expect(extraTx).toBeDefined();
+
+        invLoadSpy.mockClear();
+        await deleteMutualFundTransaction(db, extraTx!.id);
+        await invHarness.current.refreshIfStale();
+        invHarness.rerender();
+        expect(invLoadSpy).toHaveBeenCalledTimes(1);
+
+        // MF operation that notifies 'all' refreshes both Investments and Home once each
+        await generateDueMutualFundPending(db, '2025-04-10');
+        await invHarness.current.refresh();
+        invHarness.rerender();
+        const pendingMf = invHarness.current.data!.mfPending;
+        expect(pendingMf.length).toBeGreaterThanOrEqual(1);
+
+        invLoadSpy.mockClear();
+        homeLoadSpy.mockClear();
+        await updateMutualFundPending(db, pendingMf[0].id, {
+          amountPaise: 550000,
+          scheduledDate: pendingMf[0].scheduledDate,
+        });
+        await invHarness.current.refreshIfStale();
+        invHarness.rerender();
+        homeHarness.rerender();
+        expect(invLoadSpy).toHaveBeenCalledTimes(1);
+        expect(homeLoadSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        invLoadSpy.mockRestore();
+        homeLoadSpy.mockRestore();
+        invHarness.unmount();
+        homeHarness.unmount();
+      }
     });
   });
 });

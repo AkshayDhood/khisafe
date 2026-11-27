@@ -4,9 +4,12 @@ import type { DbClient } from '../src/core/database/connection/adapter';
 import { migrate } from '../src/core/database/initialization/migrate';
 import { seedIfEmpty } from '../src/core/database/initialization/seed';
 import * as expoClient from '../src/core/database/connection/expoClient';
+import * as financeLoaders from '../src/core/data/financeLoaders';
+import { notifyDataChanged } from '../src/core/database/initialization/notify';
 import {
   createTransaction,
   deleteTransaction,
+  updateTransaction,
 } from '../src/core/database/repositories/transactions';
 import { createAccount, listAccounts } from '../src/core/database/repositories/accounts';
 import { listCategories } from '../src/core/database/repositories/categories';
@@ -360,6 +363,182 @@ describe('Home Dashboard Data Refresh and State Synchronization Tests', () => {
       // Current month expense total should ONLY count the current month transaction (200,000)
       expect(harness.current.data!.totals?.expensePaise).toBe(200000);
 
+      harness.unmount();
+    });
+  });
+
+  describe('Single-Flight Coalescing and Post-Save Refresh Count', () => {
+    it('triggers only one loadHomeDataFromDb call on transaction create and edit', async () => {
+      const loadSpy = jest.spyOn(financeLoaders, 'loadHomeDataFromDb');
+      const harness = createHookHarness(useHomeData, true as boolean);
+      await harness.current.refresh();
+      harness.rerender();
+
+      loadSpy.mockClear();
+      const created = await createTransaction(db, {
+        type: 'expense',
+        amountPaise: 50000,
+        accountId: secondBankAccountId,
+        categoryId: expenseCategoryId,
+        localDate: today,
+      });
+      harness.rerender();
+      expect(loadSpy).toHaveBeenCalledTimes(1);
+      expect(harness.current.data!.totals?.expensePaise).toBe(50000);
+
+      loadSpy.mockClear();
+      await updateTransaction(db, created.id, {
+        type: 'expense',
+        amountPaise: 85000,
+        accountId: secondBankAccountId,
+        categoryId: expenseCategoryId,
+        localDate: today,
+      });
+      harness.rerender();
+      expect(loadSpy).toHaveBeenCalledTimes(1);
+      expect(harness.current.data!.totals?.expensePaise).toBe(85000);
+
+      loadSpy.mockRestore();
+      harness.unmount();
+    });
+
+    it('coalesces concurrent refreshes and executes a trailing refresh when notified mid-flight', async () => {
+      const harness = createHookHarness(useHomeData, true as boolean);
+      await harness.current.refresh();
+      harness.rerender();
+
+      const initialResult = await financeLoaders.loadHomeDataFromDb();
+      let resolveFirst!: (val: Awaited<ReturnType<typeof financeLoaders.loadHomeDataFromDb>>) => void;
+      const realLoad = financeLoaders.loadHomeDataFromDb;
+      let callCount = 0;
+      const loadSpy = jest.spyOn(financeLoaders, 'loadHomeDataFromDb').mockImplementation(async () => {
+        callCount += 1;
+        if (callCount === 1) {
+          return new Promise((resolve) => {
+            resolveFirst = resolve;
+          });
+        }
+        return realLoad();
+      });
+
+      const firstRefresh = harness.current.refresh();
+      const secondRefresh = harness.current.refresh();
+      const txPromise = createTransaction(db, {
+        type: 'expense',
+        amountPaise: 42000,
+        accountId: secondBankAccountId,
+        categoryId: expenseCategoryId,
+        localDate: today,
+      });
+
+      await new Promise((r) => setTimeout(r, 20));
+      resolveFirst(initialResult);
+      await Promise.all([firstRefresh, secondRefresh, txPromise]);
+      harness.rerender();
+
+      expect(loadSpy).toHaveBeenCalledTimes(2);
+      expect(harness.current.data!.totals?.expensePaise).toBe(42000);
+
+      loadSpy.mockRestore();
+      harness.unmount();
+    });
+
+    it('shares in-flight promise for duplicate refresh requests without triggering a second reload', async () => {
+      const harness = createHookHarness(useHomeData, true as boolean);
+      await harness.current.refresh();
+      harness.rerender();
+
+      const initialResult = await financeLoaders.loadHomeDataFromDb();
+      let resolveFirst!: (val: Awaited<ReturnType<typeof financeLoaders.loadHomeDataFromDb>>) => void;
+      const loadSpy = jest.spyOn(financeLoaders, 'loadHomeDataFromDb').mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve;
+          }),
+      );
+
+      const firstRefresh = harness.current.refresh();
+      const duplicateRefresh = harness.current.refresh();
+      const thirdRefresh = harness.current.refresh();
+
+      await new Promise((r) => setTimeout(r, 10));
+      expect(loadSpy).toHaveBeenCalledTimes(1);
+
+      resolveFirst(initialResult);
+      await Promise.all([firstRefresh, duplicateRefresh, thirdRefresh]);
+
+      expect(loadSpy).toHaveBeenCalledTimes(1);
+
+      loadSpy.mockRestore();
+      harness.unmount();
+    });
+
+    it('coalesces multiple mid-flight notifications into one trailing refresh and never loses a notification during trailing run', async () => {
+      const harness = createHookHarness(useHomeData, true as boolean);
+      await harness.current.refresh();
+      harness.rerender();
+
+      const initialResult = await financeLoaders.loadHomeDataFromDb();
+      const realLoad = financeLoaders.loadHomeDataFromDb;
+      let resolveFirst!: (val: Awaited<ReturnType<typeof financeLoaders.loadHomeDataFromDb>>) => void;
+      let resolveSecond!: (
+        val: Awaited<ReturnType<typeof financeLoaders.loadHomeDataFromDb>>,
+      ) => void;
+      let callCount = 0;
+
+      const loadSpy = jest.spyOn(financeLoaders, 'loadHomeDataFromDb').mockImplementation(async () => {
+        callCount += 1;
+        if (callCount === 1) {
+          return new Promise((resolve) => {
+            resolveFirst = resolve;
+          });
+        }
+        if (callCount === 2) {
+          return new Promise((resolve) => {
+            resolveSecond = resolve;
+          });
+        }
+        return realLoad();
+      });
+
+      const firstRefresh = harness.current.refresh();
+      await new Promise((r) => setTimeout(r, 10));
+
+      // Multiple notifications during active refresh coalesce into one trailing refresh
+      const n1 = notifyDataChanged('transactions');
+      const n2 = notifyDataChanged('accounts');
+      const n3 = notifyDataChanged('budgets');
+      await new Promise((r) => setTimeout(r, 10));
+
+      let firstResolved = false;
+      void firstRefresh.then(() => {
+        firstResolved = true;
+      });
+
+      resolveFirst(initialResult);
+      await new Promise((r) => setTimeout(r, 10));
+      expect(callCount).toBe(2);
+      // Caller must not resolve until trailing refresh completes
+      expect(firstResolved).toBe(false);
+
+      // Notification arriving while the trailing refresh is running triggers another trailing run
+      const txPromise = createTransaction(db, {
+        type: 'expense',
+        amountPaise: 77000,
+        accountId: secondBankAccountId,
+        categoryId: expenseCategoryId,
+        localDate: today,
+      });
+      await new Promise((r) => setTimeout(r, 10));
+      resolveSecond(initialResult);
+
+      await Promise.all([firstRefresh, n1, n2, n3, txPromise]);
+      harness.rerender();
+
+      expect(callCount).toBe(3);
+      expect(harness.current.data!.totals?.expensePaise).toBe(77000);
+
+      loadSpy.mockRestore();
       harness.unmount();
     });
   });

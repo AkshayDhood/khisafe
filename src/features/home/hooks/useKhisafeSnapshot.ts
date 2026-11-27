@@ -16,6 +16,7 @@ import {
   listBudgets,
   listCategories,
   listRecurring,
+  type RememberedPaymentMethod,
 } from '../../../core/database/repositories';
 import { listPendingSmsTransactions } from '../../../core/database/repositories/smsReview';
 import { toLocalDateString, yearMonthOf } from '../../../shared/utils/dates';
@@ -225,6 +226,30 @@ export function useKhisafeSnapshot() {
     [clearSensitiveData, requestRefresh],
   );
 
+  const updateLastUsedAccountInSnapshot = useCallback(
+    (paymentMethod: RememberedPaymentMethod, accountId: string | null) => {
+      setSnapshot((prev) => {
+        if (
+          !prev ||
+          !prev.lastUsedAccountsByPaymentMethod ||
+          prev.lastUsedAccountsByPaymentMethod[paymentMethod] === accountId
+        ) {
+          return prev;
+        }
+        const next = {
+          ...prev,
+          lastUsedAccountsByPaymentMethod: {
+            ...prev.lastUsedAccountsByPaymentMethod,
+            [paymentMethod]: accountId,
+          },
+        };
+        latestSnapshotRef.current = next;
+        return next;
+      });
+    },
+    [],
+  );
+
   return {
     snapshot,
     busy,
@@ -235,6 +260,7 @@ export function useKhisafeSnapshot() {
     setSmsPermissionGranted,
     snapshotComplete,
     refresh: requestRefresh,
+    updateLastUsedAccountInSnapshot,
     clearSensitiveData,
     setLocked,
   };

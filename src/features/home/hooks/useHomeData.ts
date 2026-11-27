@@ -15,6 +15,9 @@ export function useHomeData(enabled: boolean) {
   const staleRef = useRef(true);
   const dataRef = useRef<HomeData | null>(store?.homeData ?? null);
   const enabledRef = useRef(enabled);
+  const inFlightPromiseRef = useRef<Promise<void> | null>(null);
+  const invalidationSeqRef = useRef(0);
+  const activeForceRef = useRef(false);
 
   useEffect(() => {
     enabledRef.current = enabled;
@@ -24,6 +27,7 @@ export function useHomeData(enabled: boolean) {
     if (!store) return;
     return store.subscribe('home', () => {
       dataRef.current = store.homeData;
+      staleRef.current = store.homeStale;
       setData(store.homeData);
       if (store.homeData !== null) {
         setLoading(false);
@@ -34,30 +38,63 @@ export function useHomeData(enabled: boolean) {
   const fetchHomeData = useCallback(
     async (force = false) => {
       if (!enabledRef.current && !force) return;
-      const currentVersion = ++versionRef.current;
-      if (dataRef.current === null) {
-        setLoading(true);
+      if (force) {
+        activeForceRef.current = true;
       }
+      if (inFlightPromiseRef.current) {
+        return inFlightPromiseRef.current;
+      }
+
+      const run = (async () => {
+        let shouldRun = true;
+        while (shouldRun) {
+          shouldRun = false;
+          if (!enabledRef.current && !activeForceRef.current) {
+            break;
+          }
+          const startedInvalidationSeq = invalidationSeqRef.current;
+          const currentVersion = ++versionRef.current;
+          if (dataRef.current === null) {
+            setLoading(true);
+          }
+          try {
+            const { homeData, recentCache } = await loadHomeDataFromDb();
+
+            if (currentVersion === versionRef.current) {
+              staleRef.current = invalidationSeqRef.current !== startedInvalidationSeq;
+              dataRef.current = homeData;
+              setData(homeData);
+              setError(null);
+              if (store) {
+                store.setHomeResult(homeData, recentCache);
+                store.schedulePrewarm();
+              }
+            }
+          } catch (cause) {
+            if (currentVersion === versionRef.current) {
+              setError(cause instanceof Error ? cause.message : 'Could not load dashboard data');
+            }
+          } finally {
+            if (currentVersion === versionRef.current) {
+              setLoading(false);
+            }
+          }
+          if (
+            invalidationSeqRef.current !== startedInvalidationSeq &&
+            (enabledRef.current || activeForceRef.current)
+          ) {
+            shouldRun = true;
+          }
+        }
+      })();
+
+      inFlightPromiseRef.current = run;
       try {
-        const { homeData, recentCache } = await loadHomeDataFromDb();
-
-        if (currentVersion !== versionRef.current) return;
-
-        staleRef.current = false;
-        dataRef.current = homeData;
-        setData(homeData);
-        setError(null);
-        if (store) {
-          store.setHomeResult(homeData, recentCache);
-          store.schedulePrewarm();
-        }
-      } catch (cause) {
-        if (currentVersion === versionRef.current) {
-          setError(cause instanceof Error ? cause.message : 'Could not load dashboard data');
-        }
+        await run;
       } finally {
-        if (currentVersion === versionRef.current) {
-          setLoading(false);
+        if (inFlightPromiseRef.current === run) {
+          inFlightPromiseRef.current = null;
+          activeForceRef.current = false;
         }
       }
     },
@@ -74,15 +111,16 @@ export function useHomeData(enabled: boolean) {
     const isDifferentDay = dataRef.current && dataRef.current.currentDate !== toLocalDateString();
     const isStale = store ? store.homeStale : staleRef.current;
     if (enabled && (isStale || dataRef.current === null || isDifferentDay)) {
-      void fetchHomeData();
+      void fetchHomeDataRef.current();
     } else if (enabled && dataRef.current !== null && store) {
       store.schedulePrewarm();
     }
-  }, [enabled, fetchHomeData, store]);
+  }, [enabled, store]);
 
   useEffect(() => {
     const unsubscribe = onDataChanged(async () => {
       staleRef.current = true;
+      invalidationSeqRef.current += 1;
       if (enabledRef.current) {
         await fetchHomeDataRef.current();
       }

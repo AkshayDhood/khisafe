@@ -1,5 +1,9 @@
-import { describe, expect, it } from '@jest/globals';
+import { describe, expect, it, jest } from '@jest/globals';
+import * as expoClient from '../src/core/database/connection/expoClient';
+import { onDataChanged } from '../src/core/database/initialization/notify';
 import { createSqlJsClient } from '../src/core/database/transactions/sqljs';
+import { useKhisafeSnapshot } from '../src/features/home/hooks/useKhisafeSnapshot';
+import { createHookHarness } from './setup/hookTestRunner';
 import { migrate } from '../src/core/database/initialization/migrate';
 import { seedIfEmpty } from '../src/core/database/initialization/seed';
 import { archiveAccount, createAccount } from '../src/core/database/repositories/accounts';
@@ -26,6 +30,23 @@ import {
   ValidationError,
   isAccountCompatibleWithPaymentMethod,
 } from '../src/shared/utils/validation';
+
+jest.mock('react-native', () => ({
+  AppState: {
+    addEventListener: jest.fn(() => ({ remove: jest.fn() })),
+  },
+  Platform: {
+    OS: 'android',
+  },
+  PermissionsAndroid: {
+    PERMISSIONS: {
+      RECEIVE_SMS: 'android.permission.RECEIVE_SMS',
+      READ_SMS: 'android.permission.READ_SMS',
+    },
+    check: jest.fn(async () => false),
+  },
+  NativeModules: {},
+}));
 
 function makeAccount(id: string, type: Account['type'], isArchived = false): Account {
   return {
@@ -338,5 +359,78 @@ describe('Phase 4: Manual Transaction Account Behavior', () => {
     expect(transfer.type).toBe('transfer');
     expect(transfer.accountId).toBe(bank1.id);
     expect(transfer.counterpartyAccountId).toBe(bank2.id);
+  });
+
+  it('15. setLastUsedAccountForPaymentMethod persists without emitting settings notification when notify is false and updates snapshot consistently', async () => {
+    const db = await createSqlJsClient();
+    await migrate(db);
+    const dbSpy = jest.spyOn(expoClient, 'getDatabase').mockResolvedValue(db);
+
+    const bank1 = await createAccount(db, {
+      name: 'Bank 1',
+      type: 'bank',
+      openingBalancePaise: 50_000,
+    });
+    const bank2 = await createAccount(db, {
+      name: 'Bank 2',
+      type: 'savings',
+      openingBalancePaise: 10_000,
+    });
+
+    const harness = createHookHarness(() => useKhisafeSnapshot(), undefined);
+    let settingsNotifications = 0;
+    const unsubscribe = onDataChanged(() => {
+      settingsNotifications += 1;
+    }, ['settings']);
+
+    try {
+      await harness.current.refresh();
+      harness.rerender();
+
+      // Persist with notify: false and update in-memory snapshot directly
+      await setLastUsedAccountForPaymentMethod(db, 'upi', bank1.id, { notify: false });
+      harness.current.updateLastUsedAccountInSnapshot('upi', bank1.id);
+      harness.rerender();
+
+      expect(settingsNotifications).toBe(0);
+      expect((await getLastUsedAccountsByPaymentMethod(db)).upi).toBe(bank1.id);
+      expect(harness.current.snapshot?.lastUsedAccountsByPaymentMethod?.upi).toBe(bank1.id);
+
+      // Null account IDs clear both persisted value and in-memory snapshot
+      await setLastUsedAccountForPaymentMethod(db, 'upi', null, { notify: false });
+      harness.current.updateLastUsedAccountInSnapshot('upi', null);
+      harness.rerender();
+
+      expect(settingsNotifications).toBe(0);
+      expect((await getLastUsedAccountsByPaymentMethod(db)).upi).toBeNull();
+      expect(harness.current.snapshot?.lastUsedAccountsByPaymentMethod?.upi).toBeNull();
+
+      // Errors reject before updating snapshot so stale preferences are not left behind
+      await setLastUsedAccountForPaymentMethod(db, 'upi', bank1.id, { notify: false });
+      harness.current.updateLastUsedAccountInSnapshot('upi', bank1.id);
+      harness.rerender();
+
+      let saveFailed = false;
+      try {
+        await setLastUsedAccountForPaymentMethod(db, 'upi', 'non-existent-account', {
+          notify: false,
+        });
+        harness.current.updateLastUsedAccountInSnapshot('upi', 'non-existent-account');
+      } catch {
+        saveFailed = true;
+      }
+      expect(saveFailed).toBe(true);
+      expect(harness.current.snapshot?.lastUsedAccountsByPaymentMethod?.upi).toBe(bank1.id);
+      expect((await getLastUsedAccountsByPaymentMethod(db)).upi).toBe(bank1.id);
+
+      // Default callers without options still emit settings notification
+      await setLastUsedAccountForPaymentMethod(db, 'upi', bank2.id);
+      expect(settingsNotifications).toBe(1);
+      expect((await getLastUsedAccountsByPaymentMethod(db)).upi).toBe(bank2.id);
+    } finally {
+      unsubscribe();
+      harness.unmount();
+      dbSpy.mockRestore();
+    }
   });
 });

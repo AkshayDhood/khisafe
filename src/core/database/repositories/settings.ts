@@ -202,11 +202,12 @@ export async function setLastUsedAccountForPaymentMethod(
   db: DbClient,
   paymentMethod: RememberedPaymentMethod,
   accountId: string | null,
+  options: { notify?: boolean } = {},
 ): Promise<void> {
   const key = lastUsedAccountKey(paymentMethod);
   const trimmed = accountId?.trim() ?? '';
   if (!trimmed) {
-    await setSetting(db, key, '');
+    await setSetting(db, key, '', options);
     return;
   }
   const account = await db.get<{ id: string; type: AccountType; is_archived: number }>(
@@ -222,7 +223,7 @@ export async function setLastUsedAccountForPaymentMethod(
   if (!isAccountCompatibleWithPaymentMethod(account.type, paymentMethod)) {
     throw new ValidationError(`Selected account is not compatible with ${paymentMethod}`);
   }
-  await setSetting(db, key, trimmed);
+  await setSetting(db, key, trimmed, options);
 }
 
 export async function getLastUsedAccountsByPaymentMethod(

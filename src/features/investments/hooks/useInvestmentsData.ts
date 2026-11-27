@@ -14,6 +14,9 @@ export function useInvestmentsData(enabled: boolean) {
   const staleRef = useRef(store?.investmentsData === null || Boolean(store?.investmentsStale));
   const dataRef = useRef<InvestmentsData | null>(store?.investmentsData ?? null);
   const enabledRef = useRef(enabled);
+  const inFlightPromiseRef = useRef<Promise<void> | null>(null);
+  const invalidationSeqRef = useRef(0);
+  const activeForceRef = useRef(false);
 
   useEffect(() => {
     enabledRef.current = enabled;
@@ -34,27 +37,60 @@ export function useInvestmentsData(enabled: boolean) {
   const fetchInvestments = useCallback(
     async (force = false) => {
       if (!enabledRef.current && !force) return;
-      const currentVersion = ++versionRef.current;
-      if (dataRef.current === null) {
-        setLoading(true);
+      if (force) {
+        activeForceRef.current = true;
       }
-      setError(null);
-      try {
-        const nextData = await loadInvestmentsDataFromDb();
+      if (inFlightPromiseRef.current) {
+        return inFlightPromiseRef.current;
+      }
 
-        if (currentVersion !== versionRef.current) return;
+      const run = (async () => {
+        let shouldRun = true;
+        while (shouldRun) {
+          shouldRun = false;
+          if (!enabledRef.current && !activeForceRef.current) {
+            break;
+          }
+          const startedInvalidationSeq = invalidationSeqRef.current;
+          const currentVersion = ++versionRef.current;
+          if (dataRef.current === null) {
+            setLoading(true);
+          }
+          setError(null);
+          try {
+            const nextData = await loadInvestmentsDataFromDb();
 
-        staleRef.current = false;
-        dataRef.current = nextData;
-        setData(nextData);
-        store?.setInvestmentsResult(nextData);
-      } catch (cause) {
-        if (currentVersion === versionRef.current) {
-          setError(cause instanceof Error ? cause.message : 'Could not load investments data');
+            if (currentVersion === versionRef.current) {
+              staleRef.current = invalidationSeqRef.current !== startedInvalidationSeq;
+              dataRef.current = nextData;
+              setData(nextData);
+              store?.setInvestmentsResult(nextData);
+            }
+          } catch (cause) {
+            if (currentVersion === versionRef.current) {
+              setError(cause instanceof Error ? cause.message : 'Could not load investments data');
+            }
+          } finally {
+            if (currentVersion === versionRef.current) {
+              setLoading(false);
+            }
+          }
+          if (
+            invalidationSeqRef.current !== startedInvalidationSeq &&
+            (enabledRef.current || activeForceRef.current)
+          ) {
+            shouldRun = true;
+          }
         }
+      })();
+
+      inFlightPromiseRef.current = run;
+      try {
+        await run;
       } finally {
-        if (currentVersion === versionRef.current) {
-          setLoading(false);
+        if (inFlightPromiseRef.current === run) {
+          inFlightPromiseRef.current = null;
+          activeForceRef.current = false;
         }
       }
     },
@@ -70,13 +106,14 @@ export function useInvestmentsData(enabled: boolean) {
   useEffect(() => {
     const isStale = store ? store.investmentsStale : staleRef.current;
     if (enabled && (isStale || dataRef.current === null)) {
-      void fetchInvestments();
+      void fetchInvestmentsRef.current();
     }
-  }, [enabled, fetchInvestments, store]);
+  }, [enabled, store]);
 
   useEffect(() => {
     const unsubscribe = onDataChanged(async () => {
       staleRef.current = true;
+      invalidationSeqRef.current += 1;
       if (enabledRef.current) {
         await fetchInvestmentsRef.current();
       }
@@ -94,11 +131,23 @@ export function useInvestmentsData(enabled: boolean) {
     setData(null);
   }, []);
 
+  const refreshIfStale = useCallback(async () => {
+    const isStale = store ? store.investmentsStale : staleRef.current;
+    if (inFlightPromiseRef.current) {
+      await inFlightPromiseRef.current;
+      return;
+    }
+    if (isStale || dataRef.current === null) {
+      await fetchInvestments(true);
+    }
+  }, [fetchInvestments, store]);
+
   return {
     data,
     loading,
     error,
     refresh: () => fetchInvestments(true),
+    refreshIfStale,
     clearData,
   };
 }

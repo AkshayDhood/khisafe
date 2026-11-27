@@ -377,7 +377,8 @@ describe('Phase 2: First-Launch Bank Account Onboarding', () => {
       const rollbackDb = await createSqlJsClient();
       await migrate(rollbackDb);
       await seedIfEmpty(rollbackDb);
-      const { createAccount: createAcc } = await import('../src/core/database/repositories/accounts');
+      const { createAccount: createAcc } =
+        await import('../src/core/database/repositories/accounts');
       await createAcc(rollbackDb, {
         name: 'SBI Existing',
         type: 'bank',
