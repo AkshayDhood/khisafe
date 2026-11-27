@@ -66,13 +66,20 @@ export async function getAppSettings(db: DbClient): Promise<AppSettings> {
   };
 }
 
-export async function setSetting(db: DbClient, key: string, value: string): Promise<void> {
+export async function setSetting(
+  db: DbClient,
+  key: string,
+  value: string,
+  options: { notify?: boolean } = {},
+): Promise<void> {
   await db.run(
     `INSERT INTO app_settings (key, value) VALUES (?, ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
     [key, value],
   );
-  await notifyDataChanged('settings');
+  if (options.notify !== false) {
+    await notifyDataChanged('settings');
+  }
 }
 
 export async function setHideAmounts(db: DbClient, hide: boolean): Promise<void> {
@@ -84,10 +91,14 @@ export async function setThemeMode(db: DbClient, mode: ThemeMode): Promise<void>
   await setSetting(db, KEYS.themeMode, mode);
 }
 
-export async function setDefaultAccount(db: DbClient, accountId: string | null): Promise<void> {
+export async function setDefaultAccount(
+  db: DbClient,
+  accountId: string | null,
+  options: { notify?: boolean } = {},
+): Promise<void> {
   const trimmed = accountId?.trim() ?? '';
   if (!trimmed) {
-    await setSetting(db, KEYS.defaultAccountId, '');
+    await setSetting(db, KEYS.defaultAccountId, '', options);
     return;
   }
   const account = await db.get<{ id: string; is_archived: number }>(
@@ -100,14 +111,15 @@ export async function setDefaultAccount(db: DbClient, accountId: string | null):
   if (account.is_archived === 1) {
     throw new ValidationError('Default account must be active');
   }
-  await setSetting(db, KEYS.defaultAccountId, trimmed);
+  await setSetting(db, KEYS.defaultAccountId, trimmed, options);
 }
 
 export async function setBankAccountOnboardingCompleted(
   db: DbClient,
   completed: boolean,
+  options: { notify?: boolean } = {},
 ): Promise<void> {
-  await setSetting(db, KEYS.bankAccountOnboardingCompleted, completed ? '1' : '0');
+  await setSetting(db, KEYS.bankAccountOnboardingCompleted, completed ? '1' : '0', options);
 }
 
 export async function setDefaultExpenseAccount(

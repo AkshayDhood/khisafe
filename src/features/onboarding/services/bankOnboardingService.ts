@@ -1,4 +1,5 @@
 import type { DbClient } from '../../../core/database/connection/adapter';
+import { notifyDataChanged } from '../../../core/database/initialization/notify';
 import { createAccount } from '../../../core/database/repositories/accounts';
 import {
   getAppSettings,
@@ -60,8 +61,9 @@ export function parseOptionalOpeningBalancePaise(rawInput: string): number {
 
 export async function skipBankAccountOnboarding(db: DbClient): Promise<void> {
   await db.withExclusiveTransaction(async (txDb) => {
-    await setBankAccountOnboardingCompleted(txDb, true);
+    await setBankAccountOnboardingCompleted(txDb, true, { notify: false });
   });
+  await notifyDataChanged('settings');
 }
 
 export async function completeBankAccountOnboarding(
@@ -98,7 +100,7 @@ export async function completeBankAccountOnboarding(
     }
   }
 
-  return db.withExclusiveTransaction(async (txDb) => {
+  const result = await db.withExclusiveTransaction(async (txDb) => {
     const existingSettings = await getAppSettings(txDb);
     if (existingSettings.bankAccountOnboardingCompleted) {
       return { accounts: [], defaultAccountId: existingSettings.defaultAccountId };
@@ -106,14 +108,18 @@ export async function completeBankAccountOnboarding(
 
     const createdAccounts: Account[] = [];
     for (const item of normalizedEntries) {
-      const created = await createAccount(txDb, {
-        name: item.bank.institutionName,
-        type: 'bank',
-        openingBalancePaise: item.openingBalancePaise,
-        institutionCode: item.bank.institutionCode,
-        institutionName: item.bank.institutionName,
-        lastFourDigits: null,
-      });
+      const created = await createAccount(
+        txDb,
+        {
+          name: item.bank.institutionName,
+          type: 'bank',
+          openingBalancePaise: item.openingBalancePaise,
+          institutionCode: item.bank.institutionCode,
+          institutionName: item.bank.institutionName,
+          lastFourDigits: null,
+        },
+        { notify: false },
+      );
       createdAccounts.push(created);
     }
 
@@ -126,12 +132,19 @@ export async function completeBankAccountOnboarding(
       throw new ValidationError('Choose one of your selected banks as your default account');
     }
 
-    await setDefaultAccount(txDb, targetAccount.id);
-    await setBankAccountOnboardingCompleted(txDb, true);
+    await setDefaultAccount(txDb, targetAccount.id, { notify: false });
+    await setBankAccountOnboardingCompleted(txDb, true, { notify: false });
 
     return {
       accounts: createdAccounts,
       defaultAccountId: targetAccount.id,
     };
   });
+
+  if (result.accounts.length > 0) {
+    await notifyDataChanged('accounts');
+    await notifyDataChanged('settings');
+  }
+
+  return result;
 }

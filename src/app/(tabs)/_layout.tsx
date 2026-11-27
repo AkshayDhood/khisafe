@@ -43,6 +43,7 @@ function PersistentTabBar({
   const tab = routeNameToTab(activeRouteName);
   if (
     locked ||
+    snapshot === null ||
     (tab === 'investments' && nestedInvestment) ||
     shouldShowBankOnboarding({ locked, busy, snapshot })
   ) {

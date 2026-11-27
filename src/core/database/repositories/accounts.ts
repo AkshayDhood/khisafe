@@ -118,6 +118,7 @@ export async function createAccount(
     institutionName?: string | null;
     lastFourDigits?: string | null;
   },
+  options: { notify?: boolean } = {},
 ): Promise<Account> {
   if (!input.name.trim()) {
     throw new ValidationError('Account name is required');
@@ -167,7 +168,9 @@ export async function createAccount(
       timestamp,
     ],
   );
-  await notifyDataChanged('accounts');
+  if (options.notify !== false) {
+    await notifyDataChanged('accounts');
+  }
   return account;
 }
 

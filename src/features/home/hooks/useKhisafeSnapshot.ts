@@ -34,11 +34,13 @@ export function useKhisafeSnapshot() {
   const [snapshotComplete, setSnapshotComplete] = useState(false);
   const refreshVersion = useRef(0);
   const isLockedRef = useRef(false);
+  const latestSnapshotRef = useRef<KhisafeSnapshot | null>(null);
+  const lastRefreshErrorRef = useRef<unknown>(null);
   const refreshCoordinator = useRef<ReturnType<typeof createPendingSmsRefreshCoordinator> | null>(
     null,
   );
 
-  const refresh = useCallback(async () => {
+  const performRefresh = useCallback(async (throwOnError = false) => {
     if (isLockedRef.current) return;
     const version = ++refreshVersion.current;
     try {
@@ -97,28 +99,54 @@ export function useKhisafeSnapshot() {
         investments: null,
       };
 
+      latestSnapshotRef.current = baseSnapshot;
+      lastRefreshErrorRef.current = null;
       setSnapshot(baseSnapshot);
       setError(null);
       setSnapshotComplete(true);
       setBusy(false);
     } catch (cause) {
+      lastRefreshErrorRef.current = cause;
       if (version === refreshVersion.current) {
         const message = cause instanceof Error ? cause.message : 'Could not load your expense data';
         setError(message);
         setBusy(false);
       }
+      if (throwOnError) {
+        throw cause;
+      }
     }
   }, []);
 
-  const requestRefresh = useCallback(() => {
-    return refreshCoordinator.current?.request() ?? refresh();
-  }, [refresh]);
+  const refresh = useCallback(async () => {
+    await performRefresh(false);
+  }, [performRefresh]);
+
+  const requestRefresh = useCallback(
+    async (options?: { throwOnError?: boolean }) => {
+      await (refreshCoordinator.current?.request() ?? performRefresh(false));
+      if (!options?.throwOnError) {
+        return;
+      }
+      if (lastRefreshErrorRef.current) {
+        throw lastRefreshErrorRef.current;
+      }
+      if (!latestSnapshotRef.current?.bankAccountOnboardingCompleted) {
+        await performRefresh(true);
+        if (!latestSnapshotRef.current?.bankAccountOnboardingCompleted) {
+          throw new Error('Could not confirm bank account setup completion. Please try again.');
+        }
+      }
+    },
+    [performRefresh],
+  );
 
   useEffect(() => {
     const coordinator = createPendingSmsRefreshCoordinator(refresh);
     refreshCoordinator.current = coordinator;
 
     return () => {
+      coordinator.stop();
       refreshCoordinator.current = null;
     };
   }, [refresh]);

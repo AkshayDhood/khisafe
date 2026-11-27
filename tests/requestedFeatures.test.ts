@@ -812,14 +812,38 @@ describe('requested app improvements', () => {
       }
     });
     const first = blocked.request();
-    const duplicateEvent = blocked.request();
+    let duplicateResolved = false;
+    const duplicateEvent = blocked.request().then(() => {
+      duplicateResolved = true;
+    });
+    const thirdEvent = blocked.request();
     await Promise.resolve();
     expect(refreshes).toBe(1);
+    expect(duplicateResolved).toBe(false);
     releaseResolve();
-    await Promise.all([first, duplicateEvent]);
-    await Promise.resolve();
+    // Awaiting duplicateEvent alone must not resolve before the queued refresh completes
+    await duplicateEvent;
     expect(refreshes).toBe(2);
-    blocked.stop();
+    await Promise.all([first, thirdEvent]);
+    expect(refreshes).toBe(2);
+
+    // stop() during an active run must not leave callers hanging
+    let stopRelease = () => {};
+    let stopRefreshes = 0;
+    const stoppable = createPendingSmsRefreshCoordinator(async () => {
+      stopRefreshes += 1;
+      if (stopRefreshes === 1) {
+        await new Promise<void>((resolve) => {
+          stopRelease = resolve;
+        });
+      }
+    });
+    const p1 = stoppable.request();
+    const p2 = stoppable.request();
+    stoppable.stop();
+    stopRelease();
+    await Promise.all([p1, p2]);
+    expect(stopRefreshes).toBe(1);
   });
 });
 

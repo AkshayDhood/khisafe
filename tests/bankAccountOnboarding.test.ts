@@ -1,10 +1,14 @@
 import { describe, expect, it, jest } from '@jest/globals';
+import type { ReactElement } from 'react';
 import { createSqlJsClient } from '../src/core/database/transactions/sqljs';
 import type { DbClient } from '../src/core/database/connection/adapter';
+import * as expoClient from '../src/core/database/connection/expoClient';
 import { MIGRATIONS, migrate } from '../src/core/database/initialization/migrate';
+import { onDataChanged } from '../src/core/database/initialization/notify';
 import { seedIfEmpty } from '../src/core/database/initialization/seed';
 import { listAccounts } from '../src/core/database/repositories/accounts';
 import { getAppSettings } from '../src/core/database/repositories/settings';
+import { useKhisafeSnapshot } from '../src/features/home/hooks/useKhisafeSnapshot';
 import {
   completeBankAccountOnboarding,
   parseOptionalOpeningBalancePaise,
@@ -13,12 +17,25 @@ import {
   toggleBankSelection,
 } from '../src/features/onboarding/services/bankOnboardingService';
 import BankOnboardingScreen from '../src/features/onboarding/screens/BankOnboardingScreen';
+import Button from '../src/shared/components/Button/Button';
 import { PREDEFINED_INDIAN_BANKS } from '../src/shared/constants/indianBanks';
 import { DARK, LIGHT, makeStyles } from '../src/shared/theme/makeStyles';
 import { ValidationError } from '../src/shared/utils/validation';
+import { createHookHarness } from './setup/hookTestRunner';
 
 jest.mock('@expo/vector-icons', () => ({
   MaterialCommunityIcons: () => null,
+}));
+
+jest.mock('react-native', () => ({
+  ...jest.requireActual<typeof import('react-native')>('react-native'),
+  AppState: {
+    addEventListener: jest.fn(() => ({ remove: jest.fn() })),
+  },
+  PermissionsAndroid: {
+    PERMISSIONS: { RECEIVE_SMS: 'android.permission.RECEIVE_SMS' },
+    check: jest.fn(async () => false),
+  },
 }));
 
 async function migrateUpToVersion(db: DbClient, maxVersion: number): Promise<void> {
@@ -315,5 +332,223 @@ describe('Phase 2: First-Launch Bank Account Onboarding', () => {
       'UNION',
       'IDFC_FIRST',
     ]);
+  });
+
+  it('16. completeBankAccountOnboarding notifies only after commit and never on rollback', async () => {
+    const db = await createSqlJsClient();
+    await migrate(db);
+    await seedIfEmpty(db);
+
+    let inTransaction = false;
+    const eventsDuringTx: string[] = [];
+    const eventsAfterCommit: string[] = [];
+    const wrappedDb: DbClient = {
+      exec: (sql, ctx) => db.exec(sql, ctx),
+      get: (sql, params) => db.get(sql, params),
+      all: (sql, params) => db.all(sql, params),
+      run: (sql, params) => db.run(sql, params),
+      withTransaction: (fn) => db.withTransaction(fn),
+      withExclusiveTransaction: (fn) =>
+        db.withExclusiveTransaction(async (txDb) => {
+          inTransaction = true;
+          try {
+            return await fn(txDb);
+          } finally {
+            inTransaction = false;
+          }
+        }),
+    };
+
+    const unsubscribe = onDataChanged((scope) => {
+      if (inTransaction) eventsDuringTx.push(String(scope));
+      else eventsAfterCommit.push(String(scope));
+    });
+
+    try {
+      await completeBankAccountOnboarding(wrappedDb, {
+        entries: [{ institutionCode: 'HDFC', openingBalancePaise: 10_000 }],
+      });
+      expect(eventsDuringTx).toEqual([]);
+      expect(eventsAfterCommit).toEqual(['accounts', 'settings']);
+
+      // Rollback must not emit notifications
+      eventsDuringTx.length = 0;
+      eventsAfterCommit.length = 0;
+      const rollbackDb = await createSqlJsClient();
+      await migrate(rollbackDb);
+      await seedIfEmpty(rollbackDb);
+      const { createAccount: createAcc } = await import('../src/core/database/repositories/accounts');
+      await createAcc(rollbackDb, {
+        name: 'SBI Existing',
+        type: 'bank',
+        openingBalancePaise: 1000,
+        institutionCode: 'SBI',
+        institutionName: 'State Bank of India',
+      });
+      eventsDuringTx.length = 0;
+      eventsAfterCommit.length = 0;
+      await expect(
+        completeBankAccountOnboarding(rollbackDb, {
+          entries: [{ institutionCode: 'SBI', openingBalancePaise: 5000 }],
+        }),
+      ).rejects.toThrow(ValidationError);
+      expect(eventsDuringTx).toEqual([]);
+      expect(eventsAfterCommit).toEqual([]);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('17. skipBankAccountOnboarding notifies only after commit and never on rollback', async () => {
+    const db = await createSqlJsClient();
+    await migrate(db);
+    await seedIfEmpty(db);
+
+    let inTransaction = false;
+    const eventsDuringTx: string[] = [];
+    const eventsAfterCommit: string[] = [];
+    let shouldFail = false;
+    const wrappedDb: DbClient = {
+      exec: (sql, ctx) => db.exec(sql, ctx),
+      get: (sql, params) => db.get(sql, params),
+      all: (sql, params) => db.all(sql, params),
+      run: async (sql, params) => {
+        if (shouldFail) throw new Error('Injected skip failure');
+        return db.run(sql, params);
+      },
+      withTransaction: (fn) => db.withTransaction(fn),
+      withExclusiveTransaction: (fn) =>
+        db.withExclusiveTransaction(async (txDb) => {
+          inTransaction = true;
+          try {
+            return await fn({
+              ...txDb,
+              run: wrappedDb.run,
+            });
+          } finally {
+            inTransaction = false;
+          }
+        }),
+    };
+
+    const unsubscribe = onDataChanged((scope) => {
+      if (inTransaction) eventsDuringTx.push(String(scope));
+      else eventsAfterCommit.push(String(scope));
+    });
+
+    try {
+      shouldFail = true;
+      await expect(skipBankAccountOnboarding(wrappedDb)).rejects.toThrow('Injected skip failure');
+      expect(eventsDuringTx).toEqual([]);
+      expect(eventsAfterCommit).toEqual([]);
+
+      shouldFail = false;
+      await skipBankAccountOnboarding(wrappedDb);
+      expect(eventsDuringTx).toEqual([]);
+      expect(eventsAfterCommit).toEqual(['settings']);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('18. useKhisafeSnapshot strict refresh awaits completed onboarding and surfaces refresh errors', async () => {
+    const db = await createSqlJsClient();
+    await migrate(db);
+    await seedIfEmpty(db);
+    const spy = jest.spyOn(expoClient, 'getDatabase').mockResolvedValue(db);
+
+    const harness = createHookHarness(() => useKhisafeSnapshot(), undefined);
+    try {
+      await harness.current.refresh();
+      harness.rerender();
+      expect(harness.current.snapshot?.bankAccountOnboardingCompleted).toBe(false);
+
+      await completeBankAccountOnboarding(db, {
+        entries: [{ institutionCode: 'SBI', openingBalancePaise: 25_000 }],
+      });
+      await harness.current.refresh({ throwOnError: true });
+      harness.rerender();
+      expect(harness.current.snapshot?.bankAccountOnboardingCompleted).toBe(true);
+
+      // Strict refresh surfaces errors while non-strict refresh retains existing error-state behavior
+      spy.mockRejectedValueOnce(new Error('SQLCipher unavailable'));
+      await expect(harness.current.refresh({ throwOnError: true })).rejects.toThrow(
+        'SQLCipher unavailable',
+      );
+
+      spy.mockRejectedValueOnce(new Error('Non-strict failure'));
+      await harness.current.refresh();
+      harness.rerender();
+      expect(harness.current.error).toBe('Non-strict failure');
+    } finally {
+      harness.unmount();
+      spy.mockRestore();
+    }
+  });
+
+  it('19. BankOnboardingScreen restores submitting state on failure and allows retry', async () => {
+    const db = await createSqlJsClient();
+    await migrate(db);
+    await seedIfEmpty(db);
+
+    let failComplete = true;
+    const onComplete = jest.fn(async () => {
+      if (failComplete) {
+        throw new Error('Strict refresh failed');
+      }
+    });
+    const styles = makeStyles(LIGHT);
+
+    const findElements = (
+      node: unknown,
+      predicate: (el: ReactElement<Record<string, unknown>>) => boolean,
+    ): ReactElement<Record<string, unknown>>[] => {
+      if (!node || typeof node !== 'object') return [];
+      if (Array.isArray(node)) return node.flatMap((child) => findElements(child, predicate));
+      const el = node as ReactElement<Record<string, unknown>>;
+      const matches = predicate(el) ? [el] : [];
+      const children = el.props?.children;
+      return children ? [...matches, ...findElements(children, predicate)] : matches;
+    };
+
+    const harness = createHookHarness(
+      () =>
+        BankOnboardingScreen({
+          colors: LIGHT,
+          styles,
+          insets: { top: 0, right: 0, bottom: 0, left: 0 },
+          inTabNavigator: false,
+          openDatabase: async () => db,
+          onComplete,
+        }),
+      undefined,
+    );
+
+    try {
+      // Tap "Skip for now" when onComplete rejects -> error surfaced and button re-enabled via finally
+      const skipBtn = findElements(
+        harness.current,
+        (el) => el.type === Button && el.props.label === 'Skip for now',
+      )[0]!;
+      await Promise.resolve((skipBtn.props.onPress as () => unknown)());
+      await new Promise((r) => setTimeout(r, 20));
+      harness.rerender();
+      expect(onComplete).toHaveBeenCalledTimes(1);
+      const skipBtnAfterFail = findElements(
+        harness.current,
+        (el) => el.type === Button && el.props.label === 'Skip for now',
+      )[0]!;
+      expect(skipBtnAfterFail.props.disabled).toBe(false);
+
+      // Retry succeeds
+      failComplete = false;
+      await Promise.resolve((skipBtnAfterFail.props.onPress as () => unknown)());
+      await new Promise((r) => setTimeout(r, 20));
+      harness.rerender();
+      expect(onComplete).toHaveBeenCalledTimes(2);
+      expect((await getAppSettings(db)).bankAccountOnboardingCompleted).toBe(true);
+    } finally {
+      harness.unmount();
+    }
   });
 });

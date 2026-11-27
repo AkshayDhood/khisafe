@@ -70,7 +70,9 @@ export default function BankOnboardingScreen({
       await skipBankAccountOnboarding(db);
       await onComplete();
     } catch (cause) {
+      console.warn('[onboarding] skip failed');
       setError(cause instanceof Error ? cause.message : 'Could not skip onboarding right now.');
+    } finally {
       submittingRef.current = false;
       setSubmitting(false);
     }
@@ -95,7 +97,9 @@ export default function BankOnboardingScreen({
       });
       await onComplete();
     } catch (cause) {
+      console.warn('[onboarding] submit failed');
       setError(cause instanceof Error ? cause.message : 'Could not save your bank accounts.');
+    } finally {
       submittingRef.current = false;
       setSubmitting(false);
     }

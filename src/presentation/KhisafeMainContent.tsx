@@ -3,6 +3,7 @@ import { File, Paths } from 'expo-file-system';
 import * as DocumentPicker from 'expo-document-picker';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   FlatList,
   PermissionsAndroid,
@@ -2920,10 +2921,27 @@ export default function KhisafeMainContent({
       }
     : undefined;
 
-  if (
-    shouldBlockForLoading(busy, snapshot !== null) ||
-    (snapshot !== null && widgetAddScreen && isWidgetAddRoute && !form)
-  ) {
+  if (shouldBlockForLoading(busy, snapshot !== null)) {
+    return (
+      <View
+        style={[
+          styles.centered,
+          !inTabNavigator && {
+            paddingTop: insets.top + 28,
+            paddingLeft: insets.left + 28,
+            paddingRight: insets.right + 28,
+          },
+        ]}
+        accessibilityLabel="Loading Khisafe"
+        accessibilityState={{ busy: true }}
+      >
+        <ActivityIndicator size="large" color={colors.accent} />
+        <Text style={styles.muted}>Preparing Khisafe...</Text>
+      </View>
+    );
+  }
+
+  if (snapshot !== null && widgetAddScreen && isWidgetAddRoute && !form) {
     const showHomeLoading = pathname === '/';
 
     const detailRoutes = [
@@ -3077,7 +3095,9 @@ export default function KhisafeMainContent({
         insets={insets}
         inTabNavigator={inTabNavigator}
         openDatabase={openDatabase}
-        onComplete={refresh}
+        onComplete={async () => {
+          await refresh({ throwOnError: true });
+        }}
       />
     );
   }

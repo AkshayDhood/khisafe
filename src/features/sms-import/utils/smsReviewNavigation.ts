@@ -82,25 +82,30 @@ export function createPendingSmsRefreshCoordinator(
   refresh: () => Promise<void>,
   isActive: () => boolean = () => true,
 ): { request: () => Promise<void>; stop: () => void } {
-  let running = false;
+  let activeRun: Promise<void> | null = null;
   let queued = false;
   let stopped = false;
 
-  const request = async (): Promise<void> => {
-    if (stopped || !isActive()) return;
-    if (running) {
+  const request = (): Promise<void> => {
+    if (stopped || !isActive()) return Promise.resolve();
+    if (activeRun) {
       queued = true;
-      return;
+      return activeRun;
     }
-    running = true;
-    try {
-      do {
-        queued = false;
-        await refresh();
-      } while (!stopped && isActive() && queued);
-    } finally {
-      running = false;
-    }
+
+    const run = (async () => {
+      try {
+        do {
+          queued = false;
+          await refresh();
+        } while (!stopped && isActive() && queued);
+      } finally {
+        activeRun = null;
+      }
+    })();
+
+    activeRun = run;
+    return run;
   };
 
   return {
