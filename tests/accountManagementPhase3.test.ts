@@ -17,7 +17,10 @@ import {
   setDefaultAccount,
   setLastUsedAccountForPaymentMethod,
 } from '../src/core/database/repositories/settings';
-import { createTransaction, listTransactions } from '../src/core/database/repositories/transactions';
+import {
+  createTransaction,
+  listTransactions,
+} from '../src/core/database/repositories/transactions';
 import { computeAccountBalance } from '../src/features/home/services/accounting';
 import { PREDEFINED_INDIAN_BANKS } from '../src/shared/constants/indianBanks';
 import { ValidationError } from '../src/shared/utils/validation';

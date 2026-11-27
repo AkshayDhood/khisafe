@@ -13,8 +13,14 @@ import {
   listPendingSmsTransferCandidates,
   rejectSmsTransferCandidate,
 } from '../src/core/database/repositories/smsReview';
-import { createTransaction, listTransactions } from '../src/core/database/repositories/transactions';
-import { incomeExpenseTotals, computeAccountBalance } from '../src/features/home/services/accounting';
+import {
+  createTransaction,
+  listTransactions,
+} from '../src/core/database/repositories/transactions';
+import {
+  incomeExpenseTotals,
+  computeAccountBalance,
+} from '../src/features/home/services/accounting';
 import {
   TRANSFER_WINDOW_MS,
   evaluateTransferCandidateMatch,
@@ -103,12 +109,7 @@ describe('Phase 6: SMS Bank Transfer Matching', () => {
     };
 
     // 1 & 4. Inclusive 30-minute boundary + matching UTR
-    const matched = evaluateTransferCandidateMatch(
-      creditAt30Min,
-      [debit],
-      accountTypes,
-      new Set(),
-    );
+    const matched = evaluateTransferCandidateMatch(creditAt30Min, [debit], accountTypes, new Set());
     expect(matched).toEqual({
       kind: 'unique',
       debitPendingSmsId: 'd1',
@@ -120,12 +121,7 @@ describe('Phase 6: SMS Bank Transfer Matching', () => {
     });
 
     // 6. Reverse arrival order (credit arrives first, debit arrives later)
-    const reverse = evaluateTransferCandidateMatch(
-      debit,
-      [creditAt30Min],
-      accountTypes,
-      new Set(),
-    );
+    const reverse = evaluateTransferCandidateMatch(debit, [creditAt30Min], accountTypes, new Set());
     expect(reverse).toEqual(matched);
 
     // 5. > 30 minutes apart never matches even with identical UTR

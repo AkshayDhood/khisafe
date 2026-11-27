@@ -285,7 +285,9 @@ describe('Production APK Permission Security Verification', () => {
       'android.permission.POST_NOTIFICATIONS',
     ]);
     expect(
-      parseAaptBadgingPackage("package: name='com.khisafe.app' versionCode='1' versionName='1.0.0'"),
+      parseAaptBadgingPackage(
+        "package: name='com.khisafe.app' versionCode='1' versionName='1.0.0'",
+      ),
     ).toBe('com.khisafe.app');
 
     const mockedInspect = inspectApkWithTool(

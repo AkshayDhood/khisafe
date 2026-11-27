@@ -48,7 +48,12 @@ function validateEnvironment(appEnv) {
   return normalized;
 }
 
-function resolveApkPath(env = process.env, projectRoot = path.resolve(__dirname, '..'), existsSync = fs.existsSync, statSync = fs.statSync) {
+function resolveApkPath(
+  env = process.env,
+  projectRoot = path.resolve(__dirname, '..'),
+  existsSync = fs.existsSync,
+  statSync = fs.statSync,
+) {
   const explicitPath = env.KHISAFE_APK_PATH?.trim();
   const candidate = explicitPath
     ? path.resolve(projectRoot, explicitPath)
@@ -74,7 +79,8 @@ function findExecutableInSdk(sdkRoot, kind, existsSync) {
   if (!sdkRoot || !existsSync(sdkRoot)) return null;
 
   if (kind === 'apkanalyzer') {
-    const exeNames = process.platform === 'win32' ? ['apkanalyzer.bat', 'apkanalyzer'] : ['apkanalyzer'];
+    const exeNames =
+      process.platform === 'win32' ? ['apkanalyzer.bat', 'apkanalyzer'] : ['apkanalyzer'];
     const cmdlineToolsDir = path.join(sdkRoot, 'cmdline-tools');
     if (existsSync(cmdlineToolsDir)) {
       const versions = fs.readdirSync(cmdlineToolsDir).sort().reverse();
@@ -214,9 +220,7 @@ function parseAaptPermissions(output) {
       continue;
     }
 
-    const permMatch = line.match(
-      /^uses-permission(?:-sdk-23)?:\s+name=['"]([^'"]+)['"]/,
-    );
+    const permMatch = line.match(/^uses-permission(?:-sdk-23)?:\s+name=['"]([^'"]+)['"]/);
     if (permMatch) {
       permissions.add(permMatch[1]);
     }
@@ -233,39 +237,37 @@ function parseAaptBadgingPackage(output) {
 function inspectApkWithTool(apkPath, toolInfo, execFile = execFileSync) {
   try {
     if (toolInfo.tool === 'apkanalyzer') {
-      const permissionsOutput = execFile(
-        toolInfo.command,
-        ['manifest', 'permissions', apkPath],
-        { encoding: 'utf8', timeout: 30000 },
-      );
-      const appIdOutput = execFile(
-        toolInfo.command,
-        ['manifest', 'application-id', apkPath],
-        { encoding: 'utf8', timeout: 30000 },
-      );
+      const permissionsOutput = execFile(toolInfo.command, ['manifest', 'permissions', apkPath], {
+        encoding: 'utf8',
+        timeout: 30000,
+      });
+      const appIdOutput = execFile(toolInfo.command, ['manifest', 'application-id', apkPath], {
+        encoding: 'utf8',
+        timeout: 30000,
+      });
 
       const packageName = parseApkanalyzerApplicationId(appIdOutput);
       const permissions = parseApkanalyzerPermissions(permissionsOutput);
       if (!packageName) {
-        throw new Error(`Could not determine application package from APK using apkanalyzer: ${apkPath}`);
+        throw new Error(
+          `Could not determine application package from APK using apkanalyzer: ${apkPath}`,
+        );
       }
       return { packageName, permissions };
     }
 
-    const permissionsOutput = execFile(
-      toolInfo.command,
-      ['dump', 'permissions', apkPath],
-      { encoding: 'utf8', timeout: 30000 },
-    );
+    const permissionsOutput = execFile(toolInfo.command, ['dump', 'permissions', apkPath], {
+      encoding: 'utf8',
+      timeout: 30000,
+    });
     const parsed = parseAaptPermissions(permissionsOutput);
     let packageName = parsed.packageName;
 
     if (!packageName) {
-      const badgingOutput = execFile(
-        toolInfo.command,
-        ['dump', 'badging', apkPath],
-        { encoding: 'utf8', timeout: 30000 },
-      );
+      const badgingOutput = execFile(toolInfo.command, ['dump', 'badging', apkPath], {
+        encoding: 'utf8',
+        timeout: 30000,
+      });
       packageName = parseAaptBadgingPackage(badgingOutput);
     }
 
@@ -275,7 +277,10 @@ function inspectApkWithTool(apkPath, toolInfo, execFile = execFileSync) {
 
     return { packageName, permissions: parsed.permissions };
   } catch (error) {
-    if (error instanceof Error && error.message.startsWith('Could not determine application package')) {
+    if (
+      error instanceof Error &&
+      error.message.startsWith('Could not determine application package')
+    ) {
       throw error;
     }
     throw new Error(
@@ -304,8 +309,12 @@ function evaluatePermissionsPolicy(inspection, apkPath, appEnv = 'production') {
     passed: permissionSet.has(permission),
   }));
 
-  const failedProhibited = prohibitedResults.filter((item) => !item.passed).map((item) => item.permission);
-  const missingRequired = requiredResults.filter((item) => !item.passed).map((item) => item.permission);
+  const failedProhibited = prohibitedResults
+    .filter((item) => !item.passed)
+    .map((item) => item.permission);
+  const missingRequired = requiredResults
+    .filter((item) => !item.passed)
+    .map((item) => item.permission);
   const passed = failedProhibited.length === 0 && missingRequired.length === 0;
 
   return {
@@ -343,9 +352,7 @@ function formatAuditReport(result) {
         : `[FAIL] ${item.permission} missing (required)`,
     ),
     '',
-    result.passed
-      ? 'RESULT: ALL SECURITY CHECKS PASSED'
-      : 'RESULT: SECURITY CHECKS FAILED',
+    result.passed ? 'RESULT: ALL SECURITY CHECKS PASSED' : 'RESULT: SECURITY CHECKS FAILED',
   ];
 
   return lines.join('\n');
@@ -370,7 +377,9 @@ function runProductionPermissionAudit(options = {}) {
   }
 
   const apkPath = resolveApkPath(env, projectRoot, options.existsSync, options.statSync);
-  const toolInfo = options.toolInfo ?? detectInspectionTool({ env, existsSync: options.existsSync, execFile: options.execFile });
+  const toolInfo =
+    options.toolInfo ??
+    detectInspectionTool({ env, existsSync: options.existsSync, execFile: options.execFile });
   const inspection = options.inspectApk
     ? options.inspectApk(apkPath, toolInfo)
     : inspectApkWithTool(apkPath, toolInfo, options.execFile);

@@ -638,7 +638,7 @@ describe('C2 Vault Key Invalidation, Security Upgrade & Recovery Flow', () => {
       amountPaise: 9900,
       accountId: acc.id,
       categoryId: cat.id,
-      paymentMethod: 'cash',
+      paymentMethod: acc.type === 'cash' ? 'cash' : 'upi',
       localDate: '2026-11-23',
       note: 'Finance Only Backup Tx',
     });
@@ -863,7 +863,7 @@ describe('C2 Vault Key Invalidation, Security Upgrade & Recovery Flow', () => {
       amountPaise: 1200,
       accountId: acc.id,
       categoryId: cat.id,
-      paymentMethod: 'cash',
+      paymentMethod: acc.type === 'cash' ? 'cash' : 'upi',
       localDate: '2026-11-24',
       note: 'Existing Finance Row',
     });
@@ -904,7 +904,7 @@ describe('C2 Vault Key Invalidation, Security Upgrade & Recovery Flow', () => {
       amountPaise: 2400,
       accountId: acc.id,
       categoryId: cat.id,
-      paymentMethod: 'cash',
+      paymentMethod: acc.type === 'cash' ? 'cash' : 'upi',
       localDate: '2026-11-24',
       note: 'Finance Intact Encrypt Fail',
     });

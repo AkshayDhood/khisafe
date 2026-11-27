@@ -15,10 +15,7 @@ import {
   shouldShowPendingSmsReview,
 } from '../../sms-import/utils/smsReviewNavigation';
 import { formatDisplayDate } from '../../../shared/utils/dates';
-import {
-  formatAccountSubtitle,
-  groupActiveAccountsForHome,
-} from '../services/accountOverview';
+import { formatAccountSubtitle, groupActiveAccountsForHome } from '../services/accountOverview';
 import Card from '../../../shared/components/Card/Card';
 import EmptyState from '../../../shared/components/EmptyState/EmptyState';
 import MetricCard from '../../../shared/components/MetricCard/MetricCard';
@@ -529,9 +526,7 @@ export default function HomeScreen({
                       style={[styles.transactionRow, styles.compactRow]}
                       onPress={() => onOpenAccount?.(account.id)}
                     >
-                      <View
-                        style={[styles.categoryDot, { backgroundColor: colors.accentSoft }]}
-                      >
+                      <View style={[styles.categoryDot, { backgroundColor: colors.accentSoft }]}>
                         <MaterialCommunityIcons
                           name={account.type === 'cash' ? 'wallet-outline' : 'bank-outline'}
                           size={18}
@@ -566,9 +561,7 @@ export default function HomeScreen({
                       style={[styles.transactionRow, styles.compactRow]}
                       onPress={() => onOpenAccount?.(account.id)}
                     >
-                      <View
-                        style={[styles.categoryDot, { backgroundColor: colors.accentSoft }]}
-                      >
+                      <View style={[styles.categoryDot, { backgroundColor: colors.accentSoft }]}>
                         <MaterialCommunityIcons
                           name="credit-card-outline"
                           size={18}

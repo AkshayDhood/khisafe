@@ -692,10 +692,7 @@ export async function confirmSmsTransferCandidate(
   return transferTx;
 }
 
-export async function rejectSmsTransferCandidate(
-  db: DbClient,
-  candidateId: string,
-): Promise<void> {
+export async function rejectSmsTransferCandidate(db: DbClient, candidateId: string): Promise<void> {
   await withSqliteBusyRetry(() =>
     db.withExclusiveTransaction(async (transactionDb) => {
       await transactionDb.run(

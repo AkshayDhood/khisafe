@@ -34,8 +34,7 @@ export function suggestCreditCardAccountId(
       return exactMatches.length === 1 ? exactMatches[0].id : null;
     }
     const nameMatches = scopedCards.filter(
-      (account) =>
-        !account.lastFourDigits && account.name.replace(/\D/g, '').endsWith(lastFour),
+      (account) => !account.lastFourDigits && account.name.replace(/\D/g, '').endsWith(lastFour),
     );
     return nameMatches.length === 1 ? nameMatches[0].id : null;
   }

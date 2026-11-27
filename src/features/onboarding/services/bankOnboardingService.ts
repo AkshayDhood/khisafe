@@ -86,9 +86,7 @@ export async function completeBankAccountOnboarding(
     }
     seenCodes.add(bank.institutionCode);
     if (!Number.isSafeInteger(entry.openingBalancePaise) || entry.openingBalancePaise < 0) {
-      throw new ValidationError(
-        `Opening balance for ${bank.institutionName} cannot be negative`,
-      );
+      throw new ValidationError(`Opening balance for ${bank.institutionName} cannot be negative`);
     }
     return { bank, openingBalancePaise: entry.openingBalancePaise };
   });

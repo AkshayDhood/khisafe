@@ -343,9 +343,7 @@ describe('Phase 8: Backup, Restore & Data Integrity Verification', () => {
     await seedIfEmpty(freshInstallDb);
     await restoreBackup(freshInstallDb, backup);
     expect(await listPendingSmsTransactions(freshInstallDb)).toHaveLength(0);
-    expect(
-      await freshInstallDb.all('SELECT id FROM sms_transfer_candidates'),
-    ).toHaveLength(0);
+    expect(await freshInstallDb.all('SELECT id FROM sms_transfer_candidates')).toHaveLength(0);
   });
 
   it('3. rejects unsupported future versions, corrupted JSON, invalid account metadata, and rolls back atomically on injected failure', async () => {
@@ -364,9 +362,9 @@ describe('Phase 8: Backup, Restore & Data Integrity Verification', () => {
     const base = parseAndValidateBackup(JSON.stringify(await createBackup(db)));
 
     // Unsupported future version
-    expect(() =>
-      parseAndValidateBackup(JSON.stringify({ ...base, version: 99 })),
-    ).toThrow(ValidationError);
+    expect(() => parseAndValidateBackup(JSON.stringify({ ...base, version: 99 }))).toThrow(
+      ValidationError,
+    );
 
     // Corrupted / truncated JSON
     expect(() => parseAndValidateBackup('{"format":"khisafe-backup"')).toThrow(ValidationError);
@@ -629,9 +627,9 @@ describe('Phase 8: Backup, Restore & Data Integrity Verification', () => {
     // Balance: 100,000 opening - 12,500 expense - 20,000 lent + 5,000 repayment = 72,500
     const destAccounts = await listAccounts(destDb);
     const balances = await getAccountBalancesAndDues(destDb, destAccounts);
-    expect(
-      balances.accountBalances.find((b) => b.account.id === 'v1-acc-bank')?.balance,
-    ).toBe(72_500);
+    expect(balances.accountBalances.find((b) => b.account.id === 'v1-acc-bank')?.balance).toBe(
+      72_500,
+    );
   });
 
   it('5. round-trips all 11 investment tables with IDs and foreign-key relationships intact', async () => {
@@ -738,14 +736,49 @@ describe('Phase 8: Backup, Restore & Data Integrity Verification', () => {
 
     expect(await destDb.all('SELECT module FROM investment_modules')).toHaveLength(3);
     expect(await listFixedDeposits(destDb)).toHaveLength(1);
-    expect(await destDb.get<{ id: string }>('SELECT id FROM recurring_deposits WHERE id = ?', ['rd-1'])).toEqual({ id: 'rd-1' });
-    expect(await destDb.get<{ rd_id: string }>('SELECT rd_id FROM recurring_deposit_transactions WHERE id = ?', ['rd-tx-1'])).toEqual({ rd_id: 'rd-1' });
-    expect(await destDb.get<{ rd_id: string }>('SELECT rd_id FROM recurring_deposit_pending WHERE id = ?', ['rd-pend-1'])).toEqual({ rd_id: 'rd-1' });
-    expect(await destDb.get<{ id: string }>('SELECT id FROM mutual_funds WHERE id = ?', ['mf-1'])).toEqual({ id: 'mf-1' });
-    expect(await destDb.get<{ mf_id: string }>('SELECT mf_id FROM mf_transactions WHERE id = ?', ['mf-tx-1'])).toEqual({ mf_id: 'mf-1' });
-    expect(await destDb.get<{ mf_id: string }>('SELECT mf_id FROM mf_recurring_schedules WHERE id = ?', ['mf-sched-1'])).toEqual({ mf_id: 'mf-1' });
-    expect(await destDb.get<{ mf_id: string }>('SELECT mf_id FROM mf_pending_entries WHERE id = ?', ['mf-pend-1'])).toEqual({ mf_id: 'mf-1' });
-    expect(await destDb.get<{ mf_id: string }>('SELECT mf_id FROM mf_valuations WHERE id = ?', ['mf-val-1'])).toEqual({ mf_id: 'mf-1' });
-    expect(await destDb.get<{ investment_id: string }>('SELECT investment_id FROM investment_activities WHERE id = ?', ['inv-act-1'])).toEqual({ investment_id: 'mf-1' });
+    expect(
+      await destDb.get<{ id: string }>('SELECT id FROM recurring_deposits WHERE id = ?', ['rd-1']),
+    ).toEqual({ id: 'rd-1' });
+    expect(
+      await destDb.get<{ rd_id: string }>(
+        'SELECT rd_id FROM recurring_deposit_transactions WHERE id = ?',
+        ['rd-tx-1'],
+      ),
+    ).toEqual({ rd_id: 'rd-1' });
+    expect(
+      await destDb.get<{ rd_id: string }>(
+        'SELECT rd_id FROM recurring_deposit_pending WHERE id = ?',
+        ['rd-pend-1'],
+      ),
+    ).toEqual({ rd_id: 'rd-1' });
+    expect(
+      await destDb.get<{ id: string }>('SELECT id FROM mutual_funds WHERE id = ?', ['mf-1']),
+    ).toEqual({ id: 'mf-1' });
+    expect(
+      await destDb.get<{ mf_id: string }>('SELECT mf_id FROM mf_transactions WHERE id = ?', [
+        'mf-tx-1',
+      ]),
+    ).toEqual({ mf_id: 'mf-1' });
+    expect(
+      await destDb.get<{ mf_id: string }>('SELECT mf_id FROM mf_recurring_schedules WHERE id = ?', [
+        'mf-sched-1',
+      ]),
+    ).toEqual({ mf_id: 'mf-1' });
+    expect(
+      await destDb.get<{ mf_id: string }>('SELECT mf_id FROM mf_pending_entries WHERE id = ?', [
+        'mf-pend-1',
+      ]),
+    ).toEqual({ mf_id: 'mf-1' });
+    expect(
+      await destDb.get<{ mf_id: string }>('SELECT mf_id FROM mf_valuations WHERE id = ?', [
+        'mf-val-1',
+      ]),
+    ).toEqual({ mf_id: 'mf-1' });
+    expect(
+      await destDb.get<{ investment_id: string }>(
+        'SELECT investment_id FROM investment_activities WHERE id = ?',
+        ['inv-act-1'],
+      ),
+    ).toEqual({ investment_id: 'mf-1' });
   });
 });

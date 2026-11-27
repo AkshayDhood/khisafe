@@ -236,10 +236,7 @@ import {
 } from '../core/vault';
 import { onDataChanged, notifyDataChanged } from '../core/database/initialization/notify';
 import { PAYMENT_OPTIONS, ACCOUNT_OPTIONS, TRANSACTION_OPTIONS } from '../shared/utils/constants';
-import {
-  PREDEFINED_INDIAN_BANKS,
-  findPredefinedBankByCode,
-} from '../shared/constants/indianBanks';
+import { PREDEFINED_INDIAN_BANKS, findPredefinedBankByCode } from '../shared/constants/indianBanks';
 import BottomNavigation from '../shared/components/BottomNavigation/BottomNavigation';
 import BankOnboardingScreen from '../features/onboarding/screens/BankOnboardingScreen';
 import { shouldShowBankOnboarding } from '../features/onboarding/services/bankOnboardingService';
@@ -913,7 +910,9 @@ export default function KhisafeMainContent({
 
   const homeData = useHomeData(!locked && isFocused && pathname === '/');
   const paginatedTransactions = usePaginatedTransactions(
-    !locked && isFocused && (showTransactions || (showAccountDetails && Boolean(selectedAccountId))),
+    !locked &&
+      isFocused &&
+      (showTransactions || (showAccountDetails && Boolean(selectedAccountId))),
     snapshot?.categories ?? [],
     snapshot?.accounts ?? [],
     currentDate,
@@ -1385,9 +1384,7 @@ export default function KhisafeMainContent({
           placeholder: '1234',
           keyboardType: 'numeric',
           isVisible: (values) =>
-            values.type === 'bank' ||
-            values.type === 'savings' ||
-            values.type === 'credit_card',
+            values.type === 'bank' || values.type === 'savings' || values.type === 'credit_card',
         },
         {
           key: 'openingBalance',
@@ -2292,9 +2289,7 @@ export default function KhisafeMainContent({
               },
             ]
           : []),
-        ...(account.type === 'bank' ||
-        account.type === 'savings' ||
-        account.type === 'credit_card'
+        ...(account.type === 'bank' || account.type === 'savings' || account.type === 'credit_card'
           ? [
               {
                 key: 'lastFourDigits',
@@ -2325,8 +2320,10 @@ export default function KhisafeMainContent({
             account.type === 'credit_card'
               ? parseRupeeInput(values.creditLimit || '0', true)
               : null,
-          institutionCode: account.type === 'bank' ? metadata.institutionCode : account.institutionCode,
-          institutionName: account.type === 'bank' ? metadata.institutionName : account.institutionName,
+          institutionCode:
+            account.type === 'bank' ? metadata.institutionCode : account.institutionCode,
+          institutionName:
+            account.type === 'bank' ? metadata.institutionName : account.institutionName,
           lastFourDigits: metadata.lastFourDigits,
         });
       },
@@ -3958,7 +3955,9 @@ export default function KhisafeMainContent({
           renderSmsReview()
         ) : showAccountDetails ? (
           (() => {
-            const selectedAccount = selectedAccountId ? accountMap.get(selectedAccountId) : undefined;
+            const selectedAccount = selectedAccountId
+              ? accountMap.get(selectedAccountId)
+              : undefined;
             const selectedBalanceRaw =
               accountBalances.find((item) => item.account.id === selectedAccountId)?.balance ?? 0;
             const isCreditCard = selectedAccount?.type === 'credit_card';

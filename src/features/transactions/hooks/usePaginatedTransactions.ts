@@ -90,7 +90,11 @@ export function usePaginatedTransactions(
     } catch {
       return null;
     }
-    if ((start && start > currentDate) || (end && end > currentDate) || (start && end && start > end)) {
+    if (
+      (start && start > currentDate) ||
+      (end && end > currentDate) ||
+      (start && end && start > end)
+    ) {
       return null;
     }
 

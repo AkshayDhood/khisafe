@@ -22,7 +22,10 @@ import {
 import { validateTransactionForm } from '../src/features/transactions/validation/formValidation';
 import type { Account, Category } from '../src/shared/types/domain';
 import { PAYMENT_OPTIONS } from '../src/shared/utils/constants';
-import { ValidationError, isAccountCompatibleWithPaymentMethod } from '../src/shared/utils/validation';
+import {
+  ValidationError,
+  isAccountCompatibleWithPaymentMethod,
+} from '../src/shared/utils/validation';
 
 function makeAccount(id: string, type: Account['type'], isArchived = false): Account {
   return {
@@ -64,19 +67,27 @@ describe('Phase 4: Manual Transaction Account Behavior', () => {
     expect(isAccountCompatibleWithPaymentMethod('bank', 'debit_card', 'expense')).toBe(true);
     expect(isAccountCompatibleWithPaymentMethod('savings', 'debit_card', 'expense')).toBe(true);
     expect(isAccountCompatibleWithPaymentMethod('cash', 'debit_card', 'expense')).toBe(false);
-    expect(isAccountCompatibleWithPaymentMethod('credit_card', 'debit_card', 'expense')).toBe(false);
+    expect(isAccountCompatibleWithPaymentMethod('credit_card', 'debit_card', 'expense')).toBe(
+      false,
+    );
 
     // Credit Card -> credit_card only (and never for income)
-    expect(isAccountCompatibleWithPaymentMethod('credit_card', 'credit_card', 'expense')).toBe(true);
+    expect(isAccountCompatibleWithPaymentMethod('credit_card', 'credit_card', 'expense')).toBe(
+      true,
+    );
     expect(isAccountCompatibleWithPaymentMethod('credit_card', 'credit_card', 'refund')).toBe(true);
-    expect(isAccountCompatibleWithPaymentMethod('credit_card', 'credit_card', 'income')).toBe(false);
+    expect(isAccountCompatibleWithPaymentMethod('credit_card', 'credit_card', 'income')).toBe(
+      false,
+    );
     expect(isAccountCompatibleWithPaymentMethod('bank', 'credit_card', 'expense')).toBe(false);
 
     // Bank Transfer -> bank or savings only
     expect(isAccountCompatibleWithPaymentMethod('bank', 'bank_transfer', 'expense')).toBe(true);
     expect(isAccountCompatibleWithPaymentMethod('savings', 'bank_transfer', 'expense')).toBe(true);
     expect(isAccountCompatibleWithPaymentMethod('cash', 'bank_transfer', 'expense')).toBe(false);
-    expect(isAccountCompatibleWithPaymentMethod('credit_card', 'bank_transfer', 'expense')).toBe(false);
+    expect(isAccountCompatibleWithPaymentMethod('credit_card', 'bank_transfer', 'expense')).toBe(
+      false,
+    );
 
     // Form validation also rejects incompatible pairs
     const formError = validateTransactionForm(

@@ -213,11 +213,7 @@ export default function BankOnboardingScreen({
 
             <View style={{ gap: 10, marginTop: 6 }}>
               <Button
-                label={
-                  selectedCodes.length > 0
-                    ? `Continue (${selectedCodes.length})`
-                    : 'Continue'
-                }
+                label={selectedCodes.length > 0 ? `Continue (${selectedCodes.length})` : 'Continue'}
                 disabled={selectedCodes.length === 0 || submitting}
                 onPress={() => {
                   setError(null);

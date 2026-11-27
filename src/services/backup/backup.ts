@@ -1771,9 +1771,7 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
             [key],
           );
           const shouldBackfillDefaultAccount =
-            key === 'default_account_id' &&
-            existingLocalSetting?.value === '' &&
-            row.value !== '';
+            key === 'default_account_id' && existingLocalSetting?.value === '' && row.value !== '';
           if (
             (!existingLocalSetting || shouldBackfillDefaultAccount) &&
             isValidBackfillDeviceSettingValue(

@@ -17,11 +17,7 @@ import {
   setDefaultAccount,
 } from '../src/core/database/repositories/settings';
 import { listTransactions } from '../src/core/database/repositories/transactions';
-import {
-  createBackup,
-  parseAndValidateBackup,
-  restoreBackup,
-} from '../src/services/backup/backup';
+import { createBackup, parseAndValidateBackup, restoreBackup } from '../src/services/backup/backup';
 import { ValidationError } from '../src/shared/utils/validation';
 
 async function migrateUpToVersion(db: DbClient, maxVersion: number): Promise<void> {

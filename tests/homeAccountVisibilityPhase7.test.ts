@@ -14,7 +14,10 @@ import {
   formatAccountTransactionDirection,
   groupActiveAccountsForHome,
 } from '../src/features/home/services/accountOverview';
-import { computeAccountBalance, incomeExpenseTotals } from '../src/features/home/services/accounting';
+import {
+  computeAccountBalance,
+  incomeExpenseTotals,
+} from '../src/features/home/services/accounting';
 import { getAppRouteState } from '../src/navigation/routeState';
 import { formatPaise } from '../src/shared/utils/format';
 

@@ -59,7 +59,10 @@ export function useSmsReviewData(enabled: boolean) {
       loadedRef.current = true;
       setPendingSmsTransactions(pending);
       setTransferCandidates(candidates);
-      store?.setSmsReviewResult({ pendingSmsTransactions: pending, transferCandidates: candidates });
+      store?.setSmsReviewResult({
+        pendingSmsTransactions: pending,
+        transferCandidates: candidates,
+      });
     } finally {
       if (currentVersion === versionRef.current && enabled) {
         setLoading(false);

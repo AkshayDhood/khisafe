@@ -137,8 +137,7 @@ export default function FormSheet({
           transactionType: (current.type ?? selectedType) as TransactionType,
           paymentMethod: nextMethod,
           defaultAccountId: request.accountSelection.defaultAccountId,
-          lastUsedAccountsByPaymentMethod:
-            request.accountSelection.lastUsedAccountsByPaymentMethod,
+          lastUsedAccountsByPaymentMethod: request.accountSelection.lastUsedAccountsByPaymentMethod,
         });
         return {
           ...current,

@@ -127,9 +127,7 @@ export function AccountsSettingsCard({
       <Text style={styles.formLabel}>Default account</Text>
       {(() => {
         const activeAccounts = snapshot.accounts.filter((item) => !item.isArchived);
-        const currentDefault = activeAccounts.find(
-          (item) => item.id === snapshot.defaultAccountId,
-        );
+        const currentDefault = activeAccounts.find((item) => item.id === snapshot.defaultAccountId);
         return (
           <>
             <Text style={styles.smallMuted}>

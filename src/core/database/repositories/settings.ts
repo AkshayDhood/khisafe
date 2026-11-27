@@ -84,10 +84,7 @@ export async function setThemeMode(db: DbClient, mode: ThemeMode): Promise<void>
   await setSetting(db, KEYS.themeMode, mode);
 }
 
-export async function setDefaultAccount(
-  db: DbClient,
-  accountId: string | null,
-): Promise<void> {
+export async function setDefaultAccount(db: DbClient, accountId: string | null): Promise<void> {
   const trimmed = accountId?.trim() ?? '';
   if (!trimmed) {
     await setSetting(db, KEYS.defaultAccountId, '');
@@ -227,10 +224,9 @@ export async function getLastUsedAccountForPaymentMethod(
   db: DbClient,
   paymentMethod: RememberedPaymentMethod,
 ): Promise<string | null> {
-  const row = await db.get<{ value: string }>(
-    'SELECT value FROM app_settings WHERE key = ?',
-    [lastUsedAccountKey(paymentMethod)],
-  );
+  const row = await db.get<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', [
+    lastUsedAccountKey(paymentMethod),
+  ]);
   const accountId = emptyToNull(row?.value);
   if (!accountId) return null;
 
