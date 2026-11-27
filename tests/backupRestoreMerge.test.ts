@@ -4,6 +4,12 @@ import type { DbClient } from '../src/core/database/connection/adapter';
 import { migrate } from '../src/core/database/initialization/migrate';
 import { seedIfEmpty } from '../src/core/database/initialization/seed';
 import * as notifyModule from '../src/core/database/initialization/notify';
+import * as databaseReadiness from '../src/core/database/connection/databaseReadiness';
+import { clearFinancialData } from '../src/core/database/repositories/clearData';
+import {
+  isInvestmentPendingSyncNeeded,
+  markInvestmentPendingSynced,
+} from '../src/core/database/repositories/investments';
 import {
   addRecurringDepositInstalment,
   createAccount,
@@ -1001,5 +1007,63 @@ describe('C3 Safe Backup Merge Restore', () => {
     expect(notes).toEqual(['Backup Merged Kept', 'Local Merged Kept']);
     void BACKUP_VERSION;
     void localTx;
+  });
+
+  it('invalidates investment pending-generation cache on successful restore and clearFinancialData, but not on failed restore', async () => {
+    const db = await createSqlJsClient();
+    await migrate(db);
+    await seedIfEmpty(db);
+
+    const today = '2026-11-27';
+    markInvestmentPendingSynced(db, today);
+    expect(isInvestmentPendingSyncNeeded(db, today)).toBe(false);
+
+    // Failed restore (e.g., FK check failure inside transaction) rolls back and preserves cache state
+    const badBackup = clonePayload(await createBackup(db));
+    badBackup.data.transactions = [
+      {
+        id: 'tx-invalid-fk',
+        type: 'expense',
+        amount_paise: 1000,
+        category_id: 'missing-category-id',
+        account_id: 'missing-account-id',
+        counterparty_account_id: null,
+        payment_method: 'upi',
+        local_date: '2026-11-01',
+        note: 'Should Rollback',
+        merchant: null,
+        loan_id: null,
+        linked_transaction_id: null,
+        created_at: '2026-11-01T00:00:00.000Z',
+        updated_at: '2026-11-01T00:00:00.000Z',
+      },
+    ];
+    await expect(restoreBackup(db, badBackup)).rejects.toThrow();
+    expect(isInvestmentPendingSyncNeeded(db, today)).toBe(false);
+    expect(await listTransactions(db)).toHaveLength(0);
+
+    // Successful restore invalidates the cache directly even without FinanceDataProvider
+    const validBackup = clonePayload(await createBackup(db));
+    await restoreBackup(db, validBackup);
+    expect(isInvestmentPendingSyncNeeded(db, today)).toBe(true);
+
+    // Successful clearFinancialData invalidates the cache directly even without FinanceDataProvider
+    markInvestmentPendingSynced(db, today);
+    expect(isInvestmentPendingSyncNeeded(db, today)).toBe(false);
+    await clearFinancialData(db);
+    expect(isInvestmentPendingSyncNeeded(db, today)).toBe(true);
+
+    // clearFinancialData invalidates the cache immediately after DB commit even if clearDeferredSmsQueue fails
+    markInvestmentPendingSynced(db, today);
+    expect(isInvestmentPendingSyncNeeded(db, today)).toBe(false);
+    const smsQueueSpy = jest
+      .spyOn(databaseReadiness, 'clearDeferredSmsQueue')
+      .mockRejectedValueOnce(new Error('SMS queue cleanup failed'));
+    try {
+      await expect(clearFinancialData(db)).rejects.toThrow('SMS queue cleanup failed');
+      expect(isInvestmentPendingSyncNeeded(db, today)).toBe(true);
+    } finally {
+      smsQueueSpy.mockRestore();
+    }
   });
 });

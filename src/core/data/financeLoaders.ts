@@ -16,6 +16,10 @@ import {
   listRecurringDeposits,
   listRecurringDepositTransactions,
 } from '../database/repositories';
+import {
+  isInvestmentPendingSyncNeeded,
+  markInvestmentPendingSynced,
+} from '../database/repositories/investments';
 import { listLoans, listRepayments } from '../database/repositories/loans';
 import { listRecurring } from '../database/repositories/recurring';
 import { countPendingSmsTransactions } from '../database/repositories/smsReview';
@@ -264,8 +268,11 @@ export async function loadInvestmentsDataFromDb(): Promise<InvestmentsData> {
   const db = await getDatabase();
   const today = toLocalDateString();
 
-  await generateDueRecurringDepositPending(db, today);
-  await generateDueMutualFundPending(db, today);
+  if (isInvestmentPendingSyncNeeded(db, today)) {
+    await generateDueRecurringDepositPending(db, today);
+    await generateDueMutualFundPending(db, today);
+    markInvestmentPendingSynced(db, today);
+  }
 
   const [
     fixedDeposits,

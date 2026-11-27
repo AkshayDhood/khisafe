@@ -23,7 +23,11 @@ import {
   type RecurringDepositTransactionRow,
 } from '../mappers';
 import { notifyDataChanged } from '../initialization/notify';
-import { ensureInvestmentModule, logInvestmentActivity } from './investments';
+import {
+  ensureInvestmentModule,
+  invalidateInvestmentPendingSync,
+  logInvestmentActivity,
+} from './investments';
 
 export async function listRecurringDeposits(db: DbClient): Promise<RecurringDeposit[]> {
   const rows = await db.all<RecurringDepositRow>(
@@ -111,11 +115,12 @@ export async function updateRecurringDeposit(
   input: RecurringDepositInput,
 ): Promise<RecurringDeposit> {
   requireValidRecurringDeposit(input);
+  let scheduleChanged = false;
   await db.withExclusiveTransaction(async (tx) => {
     const existing = await getRd(tx, id);
     if (existing.closureDate)
       throw new ValidationError('A closed recurring deposit cannot be edited.');
-    const scheduleChanged =
+    scheduleChanged =
       existing.startDate !== input.startDate ||
       existing.instalmentFrequency !== input.instalmentFrequency ||
       existing.maturityDate !== input.maturityDate;
@@ -147,6 +152,9 @@ export async function updateRecurringDeposit(
       await tx.run('DELETE FROM recurring_deposit_pending WHERE rd_id = ?', [id]);
     }
   });
+  if (scheduleChanged) {
+    invalidateInvestmentPendingSync(db);
+  }
   await notifyDataChanged('investments');
   return getRd(db, id);
 }
@@ -229,6 +237,9 @@ export async function setRecurringDepositPaused(
       [paused ? 1 : 0, generatedThrough, nowIso(), id],
     );
   });
+  if (!paused) {
+    invalidateInvestmentPendingSync(db);
+  }
   await notifyDataChanged('investments');
 }
 

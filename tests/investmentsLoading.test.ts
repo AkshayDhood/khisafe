@@ -14,10 +14,14 @@ import {
   acceptRecurringDepositPending,
   createRecurringDeposit,
   generateDueRecurringDepositPending,
+  setRecurringDepositPaused,
   skipRecurringDepositPending,
   updateRecurringDeposit,
   updateRecurringDepositPending,
 } from '../src/core/database/repositories/recurringDeposits';
+import * as rdRepo from '../src/core/database/repositories/recurringDeposits';
+import * as mfRepo from '../src/core/database/repositories/mutualFunds';
+import * as dateUtils from '../src/shared/utils/dates';
 import {
   addMutualFundInvestment,
   createMutualFund,
@@ -592,6 +596,99 @@ describe('Investments Module Loading and Empty State Verification', () => {
         homeLoadSpy.mockRestore();
         invHarness.unmount();
         homeHarness.unmount();
+      }
+    });
+
+    it('runs pending generation on initial load, date rollover, and RD schedule edit/resume while skipping redundant same-day reloads', async () => {
+      const genRdSpy = jest.spyOn(rdRepo, 'generateDueRecurringDepositPending');
+      const genMfSpy = jest.spyOn(mfRepo, 'generateDueMutualFundPending');
+      const todaySpy = jest.spyOn(dateUtils, 'toLocalDateString').mockReturnValue('2026-11-27');
+
+      try {
+        // 1. Initial load runs both generators once
+        await financeLoaders.loadInvestmentsDataFromDb();
+        expect(genRdSpy).toHaveBeenCalledTimes(1);
+        expect(genMfSpy).toHaveBeenCalledTimes(1);
+
+        // 2. Same-day FD create + reload skips redundant pending generation
+        genRdSpy.mockClear();
+        genMfSpy.mockClear();
+        await createFixedDeposit(db, {
+          bankName: 'HDFC FD',
+          principalPaise: 1000000,
+          interestRate: 7.0,
+          startDate: '2026-01-01',
+          tenure: { years: 1, months: 0, days: 0 },
+          maturityDate: '2027-01-01',
+          payoutType: 'cumulative',
+          compoundingFrequency: 'quarterly',
+        });
+        await financeLoaders.loadInvestmentsDataFromDb();
+        expect(genRdSpy).toHaveBeenCalledTimes(0);
+        expect(genMfSpy).toHaveBeenCalledTimes(0);
+
+        // 3. Date rollover (e.g. app resume next day) re-runs pending generation without duplicating existing entries
+        const rd = await createRecurringDeposit(db, {
+          bankName: 'Rollover RD',
+          instalmentPaise: 300000,
+          instalmentFrequency: 'monthly',
+          interestRate: 7.0,
+          startDate: '2026-10-01',
+          tenure: { years: 1, months: 0, days: 0 },
+          maturityDate: '2027-10-01',
+          compoundingFrequency: 'quarterly',
+          notificationsEnabled: true,
+        });
+        todaySpy.mockReturnValue('2026-12-02');
+        genRdSpy.mockClear();
+        genMfSpy.mockClear();
+        const afterRollover = await financeLoaders.loadInvestmentsDataFromDb();
+        expect(genRdSpy).toHaveBeenCalledTimes(1);
+        expect(genMfSpy).toHaveBeenCalledTimes(1);
+        expect(
+          afterRollover.rdPending.filter((p) => p.rdId === rd.id && p.scheduledDate === '2026-12-01'),
+        ).toHaveLength(1);
+
+        // Reload again on the same rolled-over date does not duplicate or re-run generators
+        genRdSpy.mockClear();
+        genMfSpy.mockClear();
+        const sameDayAgain = await financeLoaders.loadInvestmentsDataFromDb();
+        expect(genRdSpy).toHaveBeenCalledTimes(0);
+        expect(genMfSpy).toHaveBeenCalledTimes(0);
+        expect(
+          sameDayAgain.rdPending.filter((p) => p.rdId === rd.id && p.scheduledDate === '2026-12-01'),
+        ).toHaveLength(1);
+
+        // 4. RD schedule edit invalidates the guard even on the same date
+        await updateRecurringDeposit(db, rd.id, {
+          bankName: 'Rollover RD',
+          instalmentPaise: 300000,
+          instalmentFrequency: 'monthly',
+          interestRate: 7.0,
+          startDate: '2026-10-02',
+          tenure: { years: 1, months: 0, days: 0 },
+          maturityDate: '2027-10-02',
+          compoundingFrequency: 'quarterly',
+          notificationsEnabled: true,
+        });
+        genRdSpy.mockClear();
+        genMfSpy.mockClear();
+        await financeLoaders.loadInvestmentsDataFromDb();
+        expect(genRdSpy).toHaveBeenCalledTimes(1);
+        expect(genMfSpy).toHaveBeenCalledTimes(1);
+
+        // 5. RD pause + resume invalidates the guard on resume
+        await setRecurringDepositPaused(db, rd.id, true, '2026-12-02');
+        await setRecurringDepositPaused(db, rd.id, false, '2026-12-02');
+        genRdSpy.mockClear();
+        genMfSpy.mockClear();
+        await financeLoaders.loadInvestmentsDataFromDb();
+        expect(genRdSpy).toHaveBeenCalledTimes(1);
+        expect(genMfSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        genRdSpy.mockRestore();
+        genMfSpy.mockRestore();
+        todaySpy.mockRestore();
       }
     });
   });

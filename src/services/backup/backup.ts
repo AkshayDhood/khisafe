@@ -17,6 +17,7 @@ import {
   validateLastFourDigits,
 } from '../../core/database/repositories/accounts';
 import { getAllSettingsMap } from '../../core/database/repositories/settings';
+import { invalidateInvestmentPendingSync } from '../../core/database/repositories/investments';
 import { nowIso } from '../../shared/utils/dates';
 import { ValidationError } from '../../shared/utils/validation';
 import { refreshWidgetAfterCommit } from '../../core/database/repositories/transactions';
@@ -1986,6 +1987,7 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
   if (preparedVault.freshKeyMetadata) {
     resetVaultSessionState('unlocked');
   }
+  invalidateInvestmentPendingSync(db);
 
   const cleanupErrors: unknown[] = [];
   try {

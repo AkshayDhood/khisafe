@@ -70,3 +70,21 @@ export async function listInvestmentActivities(db: DbClient): Promise<Investment
   );
   return rows.map(mapInvestmentActivity);
 }
+
+let lastPendingGeneratedDateByDb = new WeakMap<DbClient, string>();
+
+export function isInvestmentPendingSyncNeeded(db: DbClient, today: string): boolean {
+  return lastPendingGeneratedDateByDb.get(db) !== today;
+}
+
+export function markInvestmentPendingSynced(db: DbClient, today: string): void {
+  lastPendingGeneratedDateByDb.set(db, today);
+}
+
+export function invalidateInvestmentPendingSync(db?: DbClient): void {
+  if (db) {
+    lastPendingGeneratedDateByDb.delete(db);
+  } else {
+    lastPendingGeneratedDateByDb = new WeakMap<DbClient, string>();
+  }
+}

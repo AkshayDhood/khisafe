@@ -3,6 +3,7 @@ import { notifyDataChanged } from '../initialization/notify';
 import { seedIfEmpty } from '../initialization/seed';
 import { clearDeferredSmsQueue } from '../connection/databaseReadiness';
 import { refreshWidgetAfterCommit } from './transactions';
+import { invalidateInvestmentPendingSync } from './investments';
 
 export async function clearFinancialData(db: DbClient): Promise<void> {
   await db.withExclusiveTransaction(async (transactionDb) => {
@@ -30,6 +31,7 @@ export async function clearFinancialData(db: DbClient): Promise<void> {
     await transactionDb.run("DELETE FROM app_settings where key <> 'theme_mode'");
     await seedIfEmpty(transactionDb);
   });
+  invalidateInvestmentPendingSync(db);
   await clearDeferredSmsQueue();
   refreshWidgetAfterCommit();
   await notifyDataChanged();

@@ -9,6 +9,7 @@ import {
   type ReportsData,
 } from '../core/data/financeLoaders';
 import { onDataChanged, type DataChangeScope } from '../core/database/initialization/notify';
+import { invalidateInvestmentPendingSync } from '../core/database/repositories/investments';
 import type { PendingSmsTransaction } from '../core/database/repositories/smsReview';
 import type { SmsTransferCandidate } from '../features/sms-import/services/smsTransferMatching';
 import type { VaultCategory, VaultRecoveryInfo } from '../core/vault/types';
@@ -158,6 +159,7 @@ export class FinanceDataStore {
 
   handleDataChanged(scope: DataChangeScope = 'all'): void {
     if (scope === 'all') {
+      invalidateInvestmentPendingSync();
       this.clearAll();
       return;
     }
