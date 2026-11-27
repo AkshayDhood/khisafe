@@ -478,7 +478,7 @@ export default function KhisafeMainContent({
       });
     } catch (err) {
       const classified = classifyVaultError(err);
-      console.warn('[vault] load error', classified.code, err);
+      console.warn('[vault] load error', classified.code);
       setVaultUnlocked(false);
       setVaultRecoveryInfo(classified);
       setVaultLoaded(true);

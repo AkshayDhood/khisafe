@@ -80,7 +80,7 @@ export function useBiometricLock(onError: (message: string) => void) {
       sharedUnlocked = false;
       clearDecryptedVaultCache();
       activeLockPromise = lockVault().catch((err) => {
-        console.warn('[vault] lockVault error', err);
+        console.warn('[vault] lockVault error', classifyVaultError(err).code);
       });
     }
   }, []);
@@ -112,12 +112,12 @@ export function useBiometricLock(onError: (message: string) => void) {
           // Vault encryption/keystore failure must never block normal finance functionality
           const info = classifyVaultError(vaultError);
           setVaultFailure(info);
-          console.warn('[vault] post-auth unlock warning', info.code, vaultError);
+          console.warn('[vault] post-auth unlock warning', info.code);
         }
       } else {
         clearDecryptedVaultCache();
         activeLockPromise = lockVault().catch((err) => {
-          console.warn('[vault] lockVault error', err);
+          console.warn('[vault] lockVault error', classifyVaultError(err).code);
         });
       }
 

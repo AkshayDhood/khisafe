@@ -31,8 +31,8 @@ export async function isDeviceAuthenticationRequired(): Promise<boolean> {
     try {
       const required = await authModule.isAuthenticationRequired();
       return Boolean(required);
-    } catch (error) {
-      console.warn('[auth] native isAuthenticationRequired error, attempting fallback', error);
+    } catch {
+      console.warn('[auth] native isAuthenticationRequired error, attempting fallback');
     }
   }
 
@@ -43,8 +43,8 @@ export async function isDeviceAuthenticationRequired(): Promise<boolean> {
   try {
     const level = await LocalAuthentication.getEnrolledLevelAsync();
     return level !== LocalAuthentication.SecurityLevel.NONE;
-  } catch (error) {
-    console.warn('[auth] LocalAuthentication getEnrolledLevelAsync error', error);
+  } catch {
+    console.warn('[auth] LocalAuthentication getEnrolledLevelAsync error');
     return false;
   }
 }
@@ -71,9 +71,9 @@ export async function authenticateUnlock(): Promise<boolean> {
         if (nativeResult === false) {
           return false;
         }
-      } catch (nativeError) {
+      } catch {
         if (!isDev) {
-          console.warn('[auth] native authenticate error in non-dev environment', nativeError);
+          console.warn('[auth] native authenticate error in non-dev environment');
           return false;
         }
       }
@@ -91,8 +91,8 @@ export async function authenticateUnlock(): Promise<boolean> {
         subtitle: 'Authenticate to access your ledger and secure vault',
       });
       return Boolean(nativeResult);
-    } catch (nativeError) {
-      console.warn('[auth] native authenticate error', nativeError);
+    } catch {
+      console.warn('[auth] native authenticate error');
       return false;
     }
   }
