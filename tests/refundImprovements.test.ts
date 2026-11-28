@@ -80,7 +80,7 @@ describe('Refund feature improvements', () => {
     cardAccountId = accounts.find((a) => a.type === 'credit_card')!.id;
 
     const categories = await listCategories(db);
-    foodCategoryId = categories.find((c) => c.kind === 'expense' && c.name === 'Food & Dining')!.id;
+    foodCategoryId = categories.find((c) => c.kind === 'expense' && c.name === 'Food')!.id;
     travelCategoryId = categories.find((c) => c.kind === 'expense' && c.name === 'Travel')!.id;
     salaryCategoryId = categories.find((c) => c.kind === 'income' && c.name === 'Salary')!.id;
   });

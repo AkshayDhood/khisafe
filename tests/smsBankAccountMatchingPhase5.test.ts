@@ -17,11 +17,22 @@ import {
 import { listTransactions } from '../src/core/database/repositories/transactions';
 import {
   normalizeMaskedLastFourDigits,
+  suggestCreditCardAccountId,
   suggestSmsAccountId,
   type SmsAccount,
 } from '../src/features/sms-import/services/smsAccountSuggestion';
 import { isSmsReviewReady } from '../src/features/sms-import/utils/smsReviewNavigation';
 import { ValidationError } from '../src/shared/utils/validation';
+
+declare const require: (id: string) => unknown;
+declare const __dirname: string;
+
+const fs = require('node:fs') as {
+  readFileSync: (targetPath: string, encoding: string) => string;
+};
+const path = require('node:path') as {
+  join: (...parts: string[]) => string;
+};
 
 describe('Phase 5: SMS Bank Account Identification', () => {
   const hdfc1: SmsAccount = {
@@ -329,5 +340,86 @@ describe('Phase 5: SMS Bank Account Identification', () => {
     expect(txs).toHaveLength(1);
     expect(txs[0]?.accountId).toBe(sbiAcc.id);
     expect((await getAppSettings(db)).defaultAccountId).toBe(hdfc.id);
+  });
+
+  it('7. classifies credit card payment received/credited/thank-you SMS as credit_card_payment and matches card 4000', () => {
+    const parserKt = fs.readFileSync(
+      path.join(
+        __dirname,
+        '..',
+        'plugins',
+        'android',
+        'native',
+        'sms',
+        'parser',
+        'BankSmsParser.kt',
+      ),
+      'utf8',
+    );
+    const ccMatch = parserKt.match(
+      /private val creditCardPaymentPattern =\s*Regex\(\s*"""([\s\S]*?)"""/,
+    );
+    const cardAccMatch = parserKt.match(
+      /private val cardAccountPattern =\s*Regex\(\s*"""([\s\S]*?)"""/,
+    );
+    expect(ccMatch?.[1]).toBeDefined();
+    expect(cardAccMatch?.[1]).toBeDefined();
+
+    const ccRegex = new RegExp(ccMatch![1], 'i');
+    const cardAccRegex = new RegExp(cardAccMatch![1], 'i');
+
+    const iciciSms =
+      'Dear Customer, Payment of INR 12,094.21 has been received on your ICICI Bank Credit Card Account 4xxx4000 on 30-OCT-26.Thank you.';
+    const creditedSms =
+      'Payment of Rs. 2,500.00 credited to your HDFC Bank Credit Card XX4000 on 30-OCT-26';
+    const thankYouSms =
+      'Thank you for your payment of INR 3,000 towards your Axis Bank Credit Card XX4000 on 30-OCT-26';
+    const normalDepositSms =
+      'Dear Customer, Payment of INR 12,094.21 has been received in your ICICI Bank Account XX4000 on 30-OCT-26.';
+
+    expect(ccRegex.test(iciciSms)).toBe(true);
+    expect(ccRegex.test(creditedSms)).toBe(true);
+    expect(ccRegex.test(thankYouSms)).toBe(true);
+    expect(ccRegex.test(normalDepositSms)).toBe(false);
+
+    const cardDigitsMatch = iciciSms.match(cardAccRegex);
+    const extractedDigits = cardDigitsMatch?.slice(1).find(Boolean);
+    expect(extractedDigits).toBe('4000');
+
+    const iciciCard: SmsAccount = {
+      id: 'cc-icici-4000',
+      name: 'ICICI Coral',
+      type: 'credit_card',
+      isArchived: false,
+      institutionCode: 'ICICI',
+      lastFourDigits: '4000',
+    };
+    const hdfcCard: SmsAccount = {
+      id: 'cc-hdfc-4000',
+      name: 'HDFC Millennia',
+      type: 'credit_card',
+      isArchived: false,
+      institutionCode: 'HDFC',
+      lastFourDigits: '4000',
+    };
+    const iciciBank: SmsAccount = {
+      id: 'bank-icici-4000',
+      name: 'ICICI Bank',
+      type: 'bank',
+      isArchived: false,
+      institutionCode: 'ICICI',
+      lastFourDigits: '4000',
+    };
+
+    expect(
+      suggestCreditCardAccountId(
+        [iciciBank, iciciCard, hdfcCard],
+        `XXXX${extractedDigits}`,
+        'ICICI',
+      ),
+    ).toBe('cc-icici-4000');
+    expect(
+      suggestCreditCardAccountId([iciciBank, iciciCard, hdfcCard], 'XXXX9999', 'ICICI'),
+    ).toBeNull();
   });
 });

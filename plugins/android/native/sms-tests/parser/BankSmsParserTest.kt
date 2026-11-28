@@ -521,6 +521,45 @@ class BankSmsParserTest {
             )
     assertEquals("credit_card_payment", ccPaidWithIssuerPrefix?.type)
     assertEquals("XXXX5678", ccPaidWithIssuerPrefix?.maskedAccount)
+
+    val iciciPaymentReceived =
+            BankSmsParser.parse(
+                    "VM-ICICIB",
+                    "Dear Customer, Payment of INR 12,094.21 has been received on your ICICI Bank Credit Card Account 4xxx4000 on 30-OCT-26.Thank you.",
+                    fixtureTime(),
+            )
+    assertEquals("credit_card_payment", iciciPaymentReceived?.type)
+    assertEquals(1209421L, iciciPaymentReceived?.amountPaise)
+    assertEquals("2026-10-30", iciciPaymentReceived?.localDate)
+    assertEquals("XXXX4000", iciciPaymentReceived?.maskedAccount)
+    assertEquals("ICICI", iciciPaymentReceived?.institutionCode)
+    assertNotEquals("credit_card", iciciPaymentReceived?.paymentMethod)
+
+    val paymentCredited =
+            BankSmsParser.parse(
+                    "VM-HDFCBK",
+                    "Payment of Rs. 2,500.00 credited to your HDFC Bank Credit Card XX4000 on 30-OCT-26",
+                    fixtureTime(),
+            )
+    assertEquals("credit_card_payment", paymentCredited?.type)
+    assertEquals("XXXX4000", paymentCredited?.maskedAccount)
+
+    val thankYouPayment =
+            BankSmsParser.parse(
+                    "VM-AXISBK",
+                    "Thank you for your payment of INR 3,000 towards your Axis Bank Credit Card XX4000 on 30-OCT-26",
+                    fixtureTime(),
+            )
+    assertEquals("credit_card_payment", thankYouPayment?.type)
+    assertEquals("XXXX4000", thankYouPayment?.maskedAccount)
+
+    val normalBankDeposit =
+            BankSmsParser.parse(
+                    "VM-ICICIB",
+                    "Dear Customer, Payment of INR 12,094.21 has been received in your ICICI Bank Account XX4000 on 30-OCT-26.",
+                    fixtureTime(),
+            )
+    assertEquals("income", normalBankDeposit?.type)
   }
 
   @Test

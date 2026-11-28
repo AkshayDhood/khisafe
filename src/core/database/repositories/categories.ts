@@ -8,8 +8,8 @@ import { mapCategory, type CategoryRow } from '../mappers';
 import { notifyDataChanged } from '../initialization/notify';
 
 const DEFAULT_OTHER_SORT_ORDER: Record<CategoryKind, number> = {
-  expense: 20,
-  income: 7,
+  expense: 7,
+  income: 4,
 };
 
 const DEFAULT_OTHER_NAME: Record<CategoryKind, string> = {

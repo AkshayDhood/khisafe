@@ -467,6 +467,7 @@ class BankSmsReceiver : BroadcastReceiver() {
                                   accountId,
                                   parsed.maskedAccount,
                                   parsed.secondaryMaskedAccount,
+                                  parsed.institutionCode,
                           )
                   if (hasProcessedSmsFingerprint(writeDb, parsed.fingerprint)) {
                     duplicate = true
@@ -919,9 +920,10 @@ class BankSmsReceiver : BroadcastReceiver() {
           accountId: String?,
           maskedAccount: String?,
           secondaryMaskedAccount: String? = null,
+          institutionCode: String? = null,
   ): String? {
     if (type == "credit_card_payment") {
-      return suggestCreditCardAccountId(db, maskedAccount)
+      return suggestCreditCardAccountId(db, maskedAccount, institutionCode)
     }
     if (type == "transfer") {
       val digits = secondaryMaskedAccount?.filter { it.isDigit() }.orEmpty()
@@ -941,19 +943,49 @@ class BankSmsReceiver : BroadcastReceiver() {
     return null
   }
 
-  private fun suggestCreditCardAccountId(db: SQLiteDatabase, maskedAccount: String?): String? {
+  private fun suggestCreditCardAccountId(
+          db: SQLiteDatabase,
+          maskedAccount: String?,
+          institutionCode: String? = null,
+  ): String? {
     val digits = maskedAccount?.filter { it.isDigit() }.orEmpty()
     if (digits.length < 2) return null
-    val cards = mutableListOf<Pair<String, String>>()
+    val cards = mutableListOf<SmsAccountCandidate>()
     db.rawQuery(
-                    "SELECT id, name FROM accounts WHERE type = 'credit_card' AND is_archived = 0",
+                    "SELECT id, name, institution_code, last_four_digits FROM accounts WHERE type = 'credit_card' AND is_archived = 0",
                     null,
             )
             .use { cursor ->
-              while (cursor.moveToNext()) cards += cursor.getString(0) to cursor.getString(1)
+              while (cursor.moveToNext()) {
+                cards +=
+                        SmsAccountCandidate(
+                                id = cursor.getString(0),
+                                name = cursor.getString(1),
+                                type = "credit_card",
+                                isArchived = false,
+                                institutionCode = cursor.getString(2),
+                                lastFourDigits = cursor.getString(3),
+                        )
+              }
+            }
+    val normalizedCode = SmsAccountMatcher.normalizeInstitutionCode(institutionCode)
+    val scopedCards =
+            if (normalizedCode != null) {
+              cards.filter { SmsAccountMatcher.normalizeInstitutionCode(it.institutionCode) == normalizedCode }
+                      .ifEmpty { cards }
+            } else {
+              cards
             }
     val suffix = digits.takeLast(4)
-    val matches = cards.filter { (_, name) -> name.filter { it.isDigit() }.endsWith(suffix) }
+    val exactMatches =
+            scopedCards.filter { it.lastFourDigits == suffix }.map { it.id to it.name }
+    if (exactMatches.isNotEmpty()) {
+      return exactMatches.singleOrNull()?.first
+    }
+    val matches =
+            scopedCards
+                    .filter { it.lastFourDigits.isNullOrBlank() && it.name.filter { ch -> ch.isDigit() }.endsWith(suffix) }
+                    .map { it.id to it.name }
     return matches.singleOrNull()?.first
   }
 

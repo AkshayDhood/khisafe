@@ -471,7 +471,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
 
     // Finance categories have kind (income/expense)
     expect(financeCats.length).toBeGreaterThan(0);
-    expect(financeCats.some((c) => c.name === 'Food & Dining')).toBe(true);
+    expect(financeCats.some((c) => c.name === 'Food')).toBe(true);
 
     // Adding Vault category does not affect Finance categories
     const newVaultCat = await insertVaultCategory(db, 'Cryptocurrency');

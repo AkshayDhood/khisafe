@@ -69,9 +69,7 @@ describe('financial accounting', () => {
     const cash = accounts.find((item) => item.type === 'cash')!;
     const bank = accounts.find((item) => item.type === 'bank')!;
     const card = accounts.find((item) => item.type === 'credit_card')!;
-    const food = categories.find(
-      (item) => item.kind === 'expense' && item.name === 'Food & Dining',
-    )!;
+    const food = categories.find((item) => item.kind === 'expense' && item.name === 'Food')!;
     const salary = categories.find((item) => item.kind === 'income' && item.name === 'Salary')!;
 
     await createTransaction(db, {
@@ -368,9 +366,7 @@ describe('financial accounting', () => {
     const accounts = await listAccounts(db);
     const categories = await listCategories(db);
     const cash = accounts.find((item) => item.type === 'cash')!;
-    const food = categories.find(
-      (item) => item.kind === 'expense' && item.name === 'Food & Dining',
-    )!;
+    const food = categories.find((item) => item.kind === 'expense' && item.name === 'Food')!;
     const original = await createTransaction(db, {
       type: 'expense',
       amountPaise: parseRupeeInput('100'),
@@ -432,9 +428,7 @@ describe('financial accounting', () => {
   it('calculates monthly budgets and keeps migrated user rows intact', async () => {
     const categories = await listCategories(db);
     const accounts = await listAccounts(db);
-    const food = categories.find(
-      (item) => item.kind === 'expense' && item.name === 'Food & Dining',
-    )!;
+    const food = categories.find((item) => item.kind === 'expense' && item.name === 'Food')!;
     const cash = accounts.find((item) => item.type === 'cash')!;
     await createTransaction(db, {
       type: 'expense',
@@ -469,7 +463,7 @@ describe('financial accounting', () => {
     expect(priorVersion?.user_version).toBe(CURRENT_SCHEMA_VERSION);
     const categoriesAfterMigration = await listCategories(db);
     expect(
-      categoriesAfterMigration.some((item) => item.kind === 'expense' && item.name === 'Gifts'),
+      categoriesAfterMigration.some((item) => item.kind === 'expense' && item.name === 'Bills'),
     ).toBe(true);
     expect(
       categoriesAfterMigration.some((item) => item.kind === 'income' && item.name === 'Refunds'),
