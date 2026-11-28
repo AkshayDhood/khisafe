@@ -41,6 +41,7 @@ type Props = {
   editCategory: (category: Category) => void;
   exportBackup: () => Promise<void>;
   importBackup: () => Promise<void>;
+  restoringBackup?: boolean;
   exportFile: (filename: string, content: string, mimeType: string) => Promise<void>;
   openDatabase: () => Promise<DbClient>;
   currentDate: string;
@@ -77,6 +78,7 @@ export default function SettingsScreen({
   editCategory,
   exportBackup,
   importBackup,
+  restoringBackup = false,
   exportFile,
   openDatabase,
   currentDate,
@@ -174,6 +176,7 @@ export default function SettingsScreen({
           <Button
             label="Restore from backup"
             secondary
+            disabled={restoringBackup}
             styles={styles}
             colors={colors}
             onPress={() =>
@@ -383,6 +386,7 @@ export default function SettingsScreen({
         <Button
           label="Restore from backup"
           secondary
+          disabled={restoringBackup}
           styles={styles}
           colors={colors}
           onPress={() =>

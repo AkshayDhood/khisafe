@@ -6,6 +6,7 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
+  Modal,
   PermissionsAndroid,
   Platform,
   Pressable,
@@ -365,6 +366,8 @@ export default function KhisafeMainContent({
   );
   const [vaultRecoveryBusy, setVaultRecoveryBusy] = useState(false);
   const vaultRecoveryBusyRef = useRef(false);
+  const [restoringBackup, setRestoringBackup] = useState(false);
+  const restoringBackupRef = useRef(false);
 
   useEffect(() => {
     if (!store) return;
@@ -1078,6 +1081,7 @@ export default function KhisafeMainContent({
   }
 
   async function importBackup(): Promise<void> {
+    if (restoringBackupRef.current) return;
     try {
       const result = await DocumentPicker.getDocumentAsync({
         type: ['application/json', 'text/json'],
@@ -1105,6 +1109,9 @@ export default function KhisafeMainContent({
           {
             text: 'Restore backup',
             onPress: () => {
+              if (restoringBackupRef.current) return;
+              restoringBackupRef.current = true;
+              setRestoringBackup(true);
               void (async () => {
                 try {
                   await updateTheme((db) => restoreBackup(db, backup));
@@ -1128,6 +1135,9 @@ export default function KhisafeMainContent({
                     }`,
                   );
                   await refresh();
+                } finally {
+                  restoringBackupRef.current = false;
+                  setRestoringBackup(false);
                 }
               })();
             },
@@ -1727,13 +1737,7 @@ export default function KhisafeMainContent({
     const fields: FormField[] = [
       { key: 'type', label: 'Transaction type', options: TRANSACTION_OPTIONS },
       { key: 'amount', label: 'Amount (₹)', placeholder: '0.00', keyboardType: 'decimal-pad' },
-      {
-        key: 'categoryId',
-        label: 'Category',
-        options: snapshot.categories
-          .filter((category) => !category.isArchived)
-          .map((category) => ({ label: category.name, value: category.id, type: category.kind })),
-      },
+      { key: 'paymentMethod', label: 'Payment method', options: PAYMENT_OPTIONS },
       {
         key: 'linkedTransactionId',
         label: 'Original expense (optional)',
@@ -1761,7 +1765,13 @@ export default function KhisafeMainContent({
           type: account.type,
         })),
       },
-      { key: 'paymentMethod', label: 'Payment method', options: PAYMENT_OPTIONS },
+      {
+        key: 'categoryId',
+        label: 'Category',
+        options: snapshot.categories
+          .filter((category) => !category.isArchived)
+          .map((category) => ({ label: category.name, value: category.id, type: category.kind })),
+      },
       {
         key: 'localDate',
         label: 'Date (DD MMM YYYY)',
@@ -4376,6 +4386,7 @@ export default function KhisafeMainContent({
                 editCategory={editCategory}
                 exportBackup={exportBackup}
                 importBackup={importBackup}
+                restoringBackup={restoringBackup}
                 exportFile={exportFile}
                 openDatabase={openDatabase}
                 currentDate={currentDate}
@@ -4418,6 +4429,38 @@ export default function KhisafeMainContent({
             }
           }}
         />
+      )}
+      {restoringBackup && (
+        <Modal transparent animationType="fade" visible onRequestClose={() => {}}>
+          <View
+            style={{
+              flex: 1,
+              backgroundColor: 'rgba(0, 0, 0, 0.45)',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: 24,
+            }}
+            accessibilityLabel="Restoring backup, please wait..."
+            accessibilityState={{ busy: true }}
+          >
+            <View
+              style={{
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+                borderWidth: 1,
+                borderRadius: 16,
+                paddingVertical: 22,
+                paddingHorizontal: 24,
+                alignItems: 'center',
+                gap: 12,
+                minWidth: 240,
+              }}
+            >
+              <ActivityIndicator size="large" color={colors.accent} />
+              <Text style={styles.rowTitle}>Restoring backup, please wait...</Text>
+            </View>
+          </View>
+        </Modal>
       )}
     </View>
   );
