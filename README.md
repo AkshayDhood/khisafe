@@ -49,16 +49,16 @@ Keep important personal information protected in one place.
 
 ## 🛠️ Technology Stack
 
-| Technology | Purpose |
-| --- | --- |
-| React Native | Mobile application |
-| Expo | Development framework |
-| Expo Router | Navigation |
-| TypeScript | Application development |
-| Kotlin | Native Android functionality |
-| SQLCipher | Encrypted database |
-| Android Keystore | Encryption key protection |
-| AES-256-GCM | Sensitive data encryption |
+| Technology       | Purpose                      |
+| ---------------- | ---------------------------- |
+| React Native     | Mobile application           |
+| Expo             | Development framework        |
+| Expo Router      | Navigation                   |
+| TypeScript       | Application development      |
+| Kotlin           | Native Android functionality |
+| SQLCipher        | Encrypted database           |
+| Android Keystore | Encryption key protection    |
+| AES-256-GCM      | Sensitive data encryption    |
 
 ## 🏗️ Architecture
 
