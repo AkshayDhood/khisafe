@@ -329,12 +329,12 @@ export default function InvestmentsScreen(props: Props) {
       >
         <Pressable style={styles.modalBackdrop} onPress={() => setTypeModal(false)}>
           <View style={styles.formSheet}>
-            <Text style={styles.modalTitle}>Add investment</Text>
+            <Text style={{...styles.modalTitle, textAlign: 'center'}}>Add investment</Text>
             {available.map((item) => (
               <Pressable
                 key={item.type}
                 accessibilityRole="button"
-                style={featureStyles.depositCard}
+                style={{...featureStyles.depositCard, paddingLeft: 16}}
                 onPress={() => chooseModule(item.type)}
               >
                 <View style={featureStyles.depositHeader}>
