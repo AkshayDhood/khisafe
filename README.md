@@ -1,124 +1,96 @@
-# 🛡️ Khisafe
+# Khisafe
 
-<h3 align="center">Your Personal Finance Manager</h3>
+**Personal Finance & Secure Vault App**
 
-<p align="center">
-  Track your money. Manage your finances. Stay in control.
-</p>
+Khisafe is an offline-first Android application designed to help you manage your finances and securely store important personal information — all in one place.
 
-<p align="center">
-  <img src="https://img.shields.io/badge/Platform-Android-green?logo=android" />
-  <img src="https://img.shields.io/badge/React%20Native-Expo-blue?logo=expo" />
-  <img src="https://img.shields.io/badge/Language-TypeScript-blue?logo=typescript" />
-  <img src="https://img.shields.io/badge/Database-SQLite-lightgrey?logo=sqlite" />
-  <img src="https://img.shields.io/badge/Native-Kotlin-purple?logo=kotlin" />
-</p>
-
----
-
-## 📖 About
-
-**Khisafe** is a personal finance management application designed to help you manage your money in one place.
-
-Track daily income and expenses, manage accounts and budgets, monitor loans and investments, and get better insights into your financial activities.
+Built with privacy, security, and simplicity in mind, Khisafe keeps your financial data on your device instead of relying on cloud servers.
 
 ## ✨ Features
 
-| Feature                   | Description                                                       |
-| ------------------------- | ----------------------------------------------------------------- |
-| 🏠 Dashboard              | View available balance, income, expenses and financial summaries. |
-| 💸 Transactions           | Manage income, expenses, categories and payment methods.          |
-| 📊 Reports                | Analyze spending patterns and financial activity.                 |
-| 🎯 Budgets                | Create and monitor spending budgets.                              |
-| 🏦 Loans                  | Track loans, repayments and outstanding balances.                 |
-| 📈 Investments            | Manage Fixed Deposits (FDs) and Recurring Deposits (RDs).         |
-| 📩 SMS Detection          | Automatically detect and parse supported bank transaction SMS.    |
-| 🔄 Recurring Transactions | Manage recurring income and expenses with reminders.              |
-| 🔔 Notifications          | Receive reminders for recurring financial activities.             |
-| 📱 Home Widget            | View financial summaries and quickly add transactions.            |
-| 🔐 App Security           | Biometric lock and hide-amount functionality.                     |
-| 📁 Data Management        | Export transactions to CSV and backup or restore data.            |
-| 🎨 Themes                 | Light, dark and system theme support.                             |
+### 💰 Personal Finance Management
 
-## 🛠️ Tech Stack
+- Track income and expenses.
+- Manage cash, credit cards, and multiple bank accounts.
+- View account-wise balances and transaction history.
+- Manage loans and repayments.
+- Create and monitor budgets.
+- Set up recurring transactions and reminders.
+- Track investments, including Fixed Deposits, Recurring Deposits, LIC, Mutual Funds, and NPS.
 
-| Technology   | Purpose                       |
-| ------------ | ----------------------------- |
-| React Native | Mobile application framework  |
-| Expo         | Development and build tooling |
-| TypeScript   | Application development       |
-| SQLite       | Local database                |
-| Kotlin       | Native Android functionality  |
+### 📩 SMS Transaction Management
 
-## 🚀 Getting Started
+- Automatically parse supported bank SMS messages.
+- Identify transaction details such as amount, merchant, and account.
+- Review pending transactions before adding them.
+- Configure custom SMS parsing rules.
+- Optional automatic transaction addition.
+- Identify potential transfers between your bank accounts.
 
-### Prerequisites
+### 🔐 Secure Vault
 
-- Node.js
-- Android Studio
-- Android SDK
-- Java / JDK
+Keep important personal information protected in one place.
 
-### Installation
+- Secure notes.
+- Password storage.
+- Birthday information and reminders.
+- Custom vault categories.
+- Encrypted storage for sensitive information.
 
-```bash
-# Clone the repository
-git clone <repository-url>
+### 🔒 Privacy & Security
 
-# Navigate to project directory
-cd khisafe
+- Offline-first architecture.
+- Encrypted local database using SQLCipher.
+- AES-256-GCM encryption for sensitive vault data.
+- Android Keystore-backed encryption key protection.
+- Biometric/device authentication support.
+- No cloud account required for everyday app usage.
+- No application backend required for core functionality.
 
-# Install dependencies
-npm install
-```
+## 🛠️ Technology Stack
 
-### Run the application
+| Technology | Purpose |
+| --- | --- |
+| React Native | Mobile application |
+| Expo | Development framework |
+| Expo Router | Navigation |
+| TypeScript | Application development |
+| Kotlin | Native Android functionality |
+| SQLCipher | Encrypted database |
+| Android Keystore | Encryption key protection |
+| AES-256-GCM | Sensitive data encryption |
 
-```bash
-npm start
-```
+## 🏗️ Architecture
 
-To build and run the native Android application:
+Khisafe follows an offline-first architecture.
 
-```bash
-npm run android:dev
-```
+- Financial records are stored locally.
+- Sensitive information is encrypted before storage.
+- Native Android modules handle platform-specific functionality.
+- No remote backend is required for core finance and vault features.
 
-## 📂 Project Highlights
+## 🚧 Project Status
 
-- Android-native SMS transaction detection.
-- SQLite-based financial data management.
-- Native Android home-screen widget.
-- Integrated loan and investment tracking.
-- Customizable application themes.
+Khisafe is under active development and is currently intended for personal use.
 
-## 🔒 Privacy & Security
+Features and implementation details may change as development progresses.
 
-- Financial information is stored locally on the device.
-- No backend account is required.
-- Restricted application permissions.
-- Security-focused database configuration.
-- Biometric authentication support.
+## 🔐 Data & Backup Disclaimer
 
-## 🗺️ Roadmap
+Your data is stored locally on your device.
 
-- [ ] Additional financial reports and insights.
-- [ ] Enhanced investment tracking.
-- [ ] Improved transaction categorization.
-- [ ] More dashboard customization.
+**Important:** Uninstalling the application or clearing its data can permanently destroy access to the encrypted database if you do not have a valid backup.
 
-## 📱 Application Details
+Always maintain a secure backup of important information.
 
-| Property     | Value               |
-| ------------ | ------------------- |
-| Application  | Khisafe             |
-| Platform     | Android             |
-| Package      | `com.khisafe.app`   |
-| Currency     | INR (₹)             |
-| Architecture | React Native + Expo |
+## 🎯 Project Philosophy
+
+Khisafe is built around three principles:
+
+1. **Privacy First** – Your personal financial information should remain under your control.
+2. **Offline First** – Essential features should work without depending on internet connectivity.
+3. **Security by Design** – Sensitive information should be protected through encryption, not just application-level restrictions.
 
 ---
 
-<p align="center">
-  <b>🛡️ Khisafe – Secure personal finance management.</b>
-</p>
+**Khisafe — Your finances. Your information. Your control.**
