@@ -296,20 +296,22 @@ export default function SettingsScreen({
           </Text>
         ) : null}
         {shouldShowPendingSmsReview(smsPermissionGranted) && (
-          <Button
-            label={`Review pending transactions (${snapshot.pendingSmsTransactions.length})`}
-            onPress={onOpenSmsReview}
-            styles={styles}
-            colors={colors}
-          />
+          <>
+            <Button
+              label={`Review pending transactions (${snapshot.pendingSmsTransactions.length})`}
+              onPress={onOpenSmsReview}
+              styles={styles}
+              colors={colors}
+            />
+            <Button
+              label="Custom SMS Rules"
+              secondary
+              onPress={onOpenCustomSmsRules}
+              styles={styles}
+              colors={colors}
+            />
+          </>
         )}
-        <Button
-          label="Custom SMS Rules"
-          secondary
-          onPress={onOpenCustomSmsRules}
-          styles={styles}
-          colors={colors}
-        />
       </Card>
 
       <Card styles={styles}>

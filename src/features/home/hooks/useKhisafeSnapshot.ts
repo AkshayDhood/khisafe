@@ -56,7 +56,7 @@ export function useKhisafeSnapshot() {
         settings,
         lastUsedAccountsByPaymentMethod,
         pendingSmsTransactions,
-        permissionGranted,
+        phoneSmsPermissionGranted,
       ] = await Promise.all([
         listAccounts(db),
         listCategories(db),
@@ -71,7 +71,8 @@ export function useKhisafeSnapshot() {
           : Promise.resolve(false),
       ]);
       if (version !== refreshVersion.current || isLockedRef.current) return;
-      setSmsPermissionGranted(permissionGranted);
+      const smsPermission = phoneSmsPermissionGranted && settings.smsDetectionEnabled;
+      setSmsPermissionGranted(smsPermission);
 
       const baseSnapshot: KhisafeSnapshot = {
         accounts,
