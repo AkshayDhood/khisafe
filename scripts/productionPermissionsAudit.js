@@ -19,13 +19,8 @@ const REQUIRED_PERMISSIONS = [
 ];
 
 const DEFAULT_RELEASE_APK_RELATIVE_PATH = path.join(
-  'android',
-  'app',
-  'build',
-  'outputs',
-  'apk',
-  'release',
-  'app-release.apk',
+  'apks',
+  'Khisafe-production.apk',
 );
 
 function shortPermissionName(permission) {
