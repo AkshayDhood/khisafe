@@ -233,7 +233,7 @@ export default function FormSheet({
     <Modal visible animationType="slide" transparent onRequestClose={onClose}>
       <KeyboardAvoidingView
         style={styles.modalBackdrop}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
         <Animated.View style={[styles.formSheet, swipe.sheetStyle]}>
           <View {...swipe.panHandlers}>
