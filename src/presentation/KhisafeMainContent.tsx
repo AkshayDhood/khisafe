@@ -398,7 +398,7 @@ export default function KhisafeMainContent({
         listVaultItems(db, { includeArchived: false, includeDeleted: false }),
         getVaultSetting(db, 'birthday_notifications_enabled'),
       ]);
-      const bdayEnabled = bdaySetting !== '0';
+      const bdayEnabled = bdaySetting === '1';
       setVaultCategories(cats);
       setVaultBirthdayNotificationsEnabled(bdayEnabled);
 
@@ -711,16 +711,10 @@ export default function KhisafeMainContent({
       ...(!transaction ? [{ key: 'type', label: 'Type', options: TRANSACTION_OPTIONS }] : []),
       { key: 'amount', label: 'Amount (₹)', placeholder: '0.00', keyboardType: 'decimal-pad' },
       {
-        key: 'categoryId',
-        label: 'Category',
-        options: snapshot.categories
-          .filter((item) => !item.isArchived)
-          .map((item) => ({ label: item.name, value: item.id, type: item.kind })),
-      },
-      {
         key: 'linkedTransactionId',
         label: 'Original expense (optional)',
       },
+      { key: 'paymentMethod', label: 'Payment method', options: PAYMENT_OPTIONS },
       {
         key: 'accountId',
         label: 'Account',
@@ -731,7 +725,13 @@ export default function KhisafeMainContent({
         label: 'To account',
         options: accounts.map((item) => ({ label: item.name, value: item.id, type: item.type })),
       },
-      { key: 'paymentMethod', label: 'Payment method', options: PAYMENT_OPTIONS },
+      {
+        key: 'categoryId',
+        label: 'Category',
+        options: snapshot.categories
+          .filter((item) => !item.isArchived)
+          .map((item) => ({ label: item.name, value: item.id, type: item.kind })),
+      },
       {
         key: 'localDate',
         label: 'Date (DD MMM YYYY)',

@@ -275,7 +275,7 @@ function createStyles(c: Palette) {
     },
     trendBar: { height: '100%', borderRadius: 5, backgroundColor: c.accent },
     trendAmount: {
-      minWidth: 68,
+      minWidth: 42,
       color: c.text,
       fontSize: 11,
       fontWeight: '700',

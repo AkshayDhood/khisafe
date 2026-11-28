@@ -103,7 +103,7 @@ export function useApplicationNotifications(
           birthdayReminders = null;
         }
 
-        const birthdayNotificationsEnabled = vaultSettings.birthday_notifications_enabled !== '0';
+        const birthdayNotificationsEnabled = vaultSettings.birthday_notifications_enabled === '1';
 
         await syncNotifications(
           db,

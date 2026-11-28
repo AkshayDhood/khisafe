@@ -181,7 +181,7 @@ export default function RefundExpensePicker({
             </Text>
             {resolvedSelected ? (
               <Text style={[styles.smallMuted, { marginTop: 2 }]} numberOfLines={1}>
-                {`${resolvedSelected.categoryId ? (categoryNames.get(resolvedSelected.categoryId) ?? 'Expense') : 'Expense'} · ${formatDisplayDate(resolvedSelected.localDate)} · ${formatPaise(resolvedSelected.amountPaise)} (Rem: ${formatPaise(resolvedSelected.remainingRefundablePaise)})`}
+                {`${resolvedSelected.categoryId ? (categoryNames.get(resolvedSelected.categoryId) ?? 'Expense') : 'Expense'} · ${formatDisplayDate(resolvedSelected.localDate)} · ${formatPaise(resolvedSelected.amountPaise)} (Remaining: ${formatPaise(resolvedSelected.remainingRefundablePaise)})`}
               </Text>
             ) : null}
           </View>
@@ -303,7 +303,7 @@ export default function RefundExpensePicker({
                           {formatPaise(item.amountPaise)}
                         </Text>
                         <Text style={styles.smallMuted}>
-                          {`Rem: ${formatPaise(item.remainingRefundablePaise)}`}
+                          {`Remaining: ${formatPaise(item.remainingRefundablePaise)}`}
                         </Text>
                       </View>
                     </Pressable>
