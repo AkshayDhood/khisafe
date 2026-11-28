@@ -97,7 +97,7 @@ export default function MfValuationForm({
     <Modal visible transparent animationType="slide" onRequestClose={onClose}>
       <KeyboardAvoidingView
         style={styles.modalBackdrop}
-        behavior={Platform.OS === 'android' ? undefined : 'padding'}
+        behavior={Platform.OS === 'android' ? 'height' : 'padding'}
       >
         <Animated.View style={[styles.formSheet, swipe.sheetStyle]}>
           <View {...swipe.panHandlers}>
