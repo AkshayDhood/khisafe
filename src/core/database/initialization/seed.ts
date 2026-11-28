@@ -6,35 +6,19 @@ import type { DbClient } from '../connection/adapter';
 import { seedVaultCategoriesIfEmpty } from '../../vault/repositories/vaultCategoriesRepository';
 
 const EXPENSE_CATEGORIES: { name: string; icon: string }[] = [
-  { name: 'Groceries', icon: 'cart' },
+  { name: 'Food', icon: 'food' },
   { name: 'Fuel', icon: 'gas' },
-  { name: 'Food & Dining', icon: 'food' },
-  { name: 'Transport', icon: 'transport' },
-  { name: 'Rent & Home', icon: 'home' },
-  { name: 'Electricity & Bills', icon: 'bills' },
+  { name: 'Rent', icon: 'home' },
+  { name: 'Bills', icon: 'bills' },
   { name: 'Shopping', icon: 'shopping' },
-  { name: 'Healthcare', icon: 'healthcare' },
   { name: 'Entertainment', icon: 'entertainment' },
-  { name: 'Education', icon: 'education' },
-  { name: 'Mobile & Internet', icon: 'phone' },
   { name: 'Travel', icon: 'travel' },
-  { name: 'Clothing', icon: 'clothing' },
-  { name: 'Repairs', icon: 'repairs' },
-  { name: 'Insurance', icon: 'insurance' },
-  { name: 'Subscriptions', icon: 'subscriptions' },
-  { name: 'Personal Care', icon: 'personal-care' },
-  { name: 'Fitness', icon: 'fitness' },
-  { name: 'Gifts', icon: 'gifts' },
-  { name: 'Fees', icon: 'fees' },
   { name: 'Other', icon: 'other' },
 ];
 
 const INCOME_CATEGORIES: { name: string; icon: string }[] = [
   { name: 'Salary', icon: 'salary' },
-  { name: 'Freelance', icon: 'laptop' },
-  { name: 'Business Income', icon: 'bank' },
   { name: 'Investment Income', icon: 'savings' },
-  { name: 'Gifts', icon: 'gifts' },
   { name: 'Refunds', icon: 'receipt' },
   { name: 'Interest', icon: 'wallet' },
   { name: 'Other Income', icon: 'other' },

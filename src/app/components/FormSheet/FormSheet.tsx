@@ -29,6 +29,7 @@ import RefundExpensePicker, {
 import TransactionDateTimeField from '../TransactionDateTimeField/TransactionDateTimeField';
 import { useSheetSwipe } from '../../../shared/theme/useSheetSwipe';
 import type { RefundableExpenseItem } from '../../../core/database/repositories/transactions';
+import { iconForCategory } from '../../../shared/presentation';
 
 export default function FormSheet({
   request,
@@ -347,6 +348,28 @@ export default function FormSheet({
                                 ),
                               }}
                             />
+                          ) : field.key === 'icon' ? (
+                            <Pressable
+                              key={option.value}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Icon ${option.value}`}
+                              accessibilityState={{ selected: values[field.key] === option.value }}
+                              onPress={() => chooseOption(field, option)}
+                              style={{
+                                padding: 8,
+                                borderRadius: 16,
+                                backgroundColor:
+                                  values[field.key] === option.value
+                                    ? colors.accent
+                                    : colors.border,
+                              }}
+                            >
+                              <MaterialCommunityIcons
+                                name={iconForCategory(option.value)}
+                                size={18}
+                                color="#837e7e"
+                              />
+                            </Pressable>
                           ) : (
                             <Chip
                               key={option.value}
