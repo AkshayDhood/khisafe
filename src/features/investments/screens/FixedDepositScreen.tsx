@@ -227,7 +227,7 @@ export default function FixedDepositScreen({
         </View>
 
         <Card styles={styles}>
-          <SectionHeading title="Fixed Deposits" styles={styles} />
+          <SectionHeading title={`Fixed Deposits (${summary.activeCount})`} styles={styles} />
           {deposits.length === 0 ? (
             <View style={featureStyles.emptyState}>
               <View style={featureStyles.emptyIcon}>
@@ -246,7 +246,6 @@ export default function FixedDepositScreen({
             </View>
           ) : (
             <View>
-              <Text style={featureStyles.activeCount}>{summary.activeCount} active</Text>
               {deposits
                 .filter((deposit) => {
                   const status = calculateFixedDeposit(deposit, today).status;

@@ -51,7 +51,6 @@ function createInvestmentStyles(colors: Palette) {
     },
     emptyTitle: { color: colors.text, fontSize: 14, fontWeight: '800', textAlign: 'center' },
     emptyBody: { color: colors.muted, fontSize: 12, textAlign: 'center', lineHeight: 18 },
-    activeCount: { color: colors.muted, fontSize: 11, marginBottom: 4 },
     depositCard: {
       borderTopWidth: StyleSheet.hairlineWidth,
       borderColor: colors.border,

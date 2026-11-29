@@ -190,6 +190,13 @@ export default function SettingsScreen({
               )
             }
           />
+          <Button
+            label="Clear all data"
+            secondary
+            onPress={confirmClearFinancialData}
+            styles={styles}
+            colors={colors}
+          />
           <Text style={styles.smallMuted}>
             Backups are saved locally in readable plaintext, including Vault items. Store them
             securely. Uninstalling Khisafe or clearing its app data can permanently delete your
@@ -418,7 +425,7 @@ export default function SettingsScreen({
           }
         />
         <Button
-          label="Clear all financial data"
+          label="Clear all data"
           secondary
           onPress={confirmClearFinancialData}
           styles={styles}

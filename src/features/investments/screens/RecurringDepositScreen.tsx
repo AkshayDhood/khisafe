@@ -302,7 +302,7 @@ export default function RecurringDepositScreen(props: Props) {
           onSkip={props.onSkipPending}
         />
         <Card styles={styles}>
-          <SectionHeading title="Recurring Deposits" styles={styles} />
+          <SectionHeading title={`Recurring Deposits (${summary.activeCount})`} styles={styles} />
           {deposits.length === 0 ? (
             <View style={featureStyles.emptyState}>
               <View style={featureStyles.emptyIcon}>
@@ -325,7 +325,6 @@ export default function RecurringDepositScreen(props: Props) {
             </View>
           ) : (
             <View>
-              <Text style={featureStyles.activeCount}>{summary.activeCount} active</Text>
               {open.map(card)}
             </View>
           )}

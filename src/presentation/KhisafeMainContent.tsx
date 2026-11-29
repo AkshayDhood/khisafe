@@ -653,7 +653,7 @@ export default function KhisafeMainContent({
 
   const confirmClearFinancialData = () => {
     Alert.alert(
-      'Clear all financial data?',
+      'Clear all data?',
       'This permanently deletes transactions, loans, repayments, budgets, reminders, pending SMS reviews, and custom account/category data. Default accounts and categories will be recreated; app preferences and the database schema will be kept.',
       [
         { text: 'Cancel', style: 'cancel' },
