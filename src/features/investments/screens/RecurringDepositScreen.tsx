@@ -324,9 +324,7 @@ export default function RecurringDepositScreen(props: Props) {
               />
             </View>
           ) : (
-            <View>
-              {open.map(card)}
-            </View>
+            <View>{open.map(card)}</View>
           )}
         </Card>
         {done.length > 0 ? (

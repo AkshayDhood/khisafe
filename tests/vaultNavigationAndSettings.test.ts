@@ -402,6 +402,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     expect(vaultTreeStrings).toContain('Birthday notifications');
     expect(vaultTreeStrings).toContain('Create full backup');
     expect(vaultTreeStrings).toContain('Restore from backup');
+    expect(vaultTreeStrings).toContain('Clear all data');
 
     // Vault MUST NOT include Finance-only settings:
     expect(vaultTreeStrings).not.toContain('CategoriesSettingsCard');
@@ -409,7 +410,6 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     expect(vaultTreeStrings).not.toContain('Bank transaction SMS');
     expect(vaultTreeStrings).not.toContain('Budgets & Recurring Reminders');
     expect(vaultTreeStrings).not.toContain('Hide monetary amounts');
-    expect(vaultTreeStrings).not.toContain('Clear all financial data');
 
     // B. Finance Settings
     const financeElement = SettingsScreen({
@@ -428,7 +428,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     expect(financeTreeStrings).toContain('Budgets & Recurring Reminders');
     expect(financeTreeStrings).toContain('Create full backup');
     expect(financeTreeStrings).toContain('Restore from backup');
-    expect(financeTreeStrings).toContain('Clear all financial data');
+    expect(financeTreeStrings).toContain('Clear all data');
 
     // Finance MUST NOT include Vault-only settings:
     expect(financeTreeStrings).not.toContain('VaultCategoriesSettingsCard');
