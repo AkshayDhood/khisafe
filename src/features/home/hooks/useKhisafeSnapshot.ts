@@ -90,6 +90,7 @@ export function useKhisafeSnapshot() {
         defaultIncomeAccountId: settings.defaultIncomeAccountId,
         lastUsedAccountsByPaymentMethod,
         bankAccountOnboardingCompleted: settings.bankAccountOnboardingCompleted,
+        creditCardOnboardingCompleted: settings.creditCardOnboardingCompleted,
         smsDetectionEnabled: settings.smsDetectionEnabled,
         smsAutoAddTransactionsEnabled: settings.smsAutoAddTransactionsEnabled,
         smsLastReceivedAt: settings.smsLastReceivedAt ?? null,

@@ -15,6 +15,7 @@ const KEYS = {
   defaultExpenseAccountId: 'default_expense_account_id',
   defaultIncomeAccountId: 'default_income_account_id',
   bankAccountOnboardingCompleted: 'bank_account_onboarding_completed',
+  creditCardOnboardingCompleted: 'credit_card_onboarding_completed',
   smsDetectionEnabled: 'sms_detection_enabled',
   smsAutoAddTransactionsEnabled: 'sms_auto_add_transactions_enabled',
   customSmsRulesEnabled: 'custom_sms_rules_enabled',
@@ -33,6 +34,7 @@ export async function getAppSettings(db: DbClient): Promise<AppSettings> {
     KEYS.defaultExpenseAccountId,
     KEYS.defaultIncomeAccountId,
     KEYS.bankAccountOnboardingCompleted,
+    KEYS.creditCardOnboardingCompleted,
     KEYS.smsDetectionEnabled,
     KEYS.smsAutoAddTransactionsEnabled,
     KEYS.smsLastReceivedAt,
@@ -54,6 +56,7 @@ export async function getAppSettings(db: DbClient): Promise<AppSettings> {
     defaultExpenseAccountId: emptyToNull(map.get(KEYS.defaultExpenseAccountId)),
     defaultIncomeAccountId: emptyToNull(map.get(KEYS.defaultIncomeAccountId)),
     bankAccountOnboardingCompleted: map.get(KEYS.bankAccountOnboardingCompleted) === '1',
+    creditCardOnboardingCompleted: map.get(KEYS.creditCardOnboardingCompleted) === '1',
     smsDetectionEnabled: map.get(KEYS.smsDetectionEnabled) === '1',
     smsAutoAddTransactionsEnabled:
       map.get(KEYS.smsDetectionEnabled) === '1' &&
@@ -120,6 +123,14 @@ export async function setBankAccountOnboardingCompleted(
   options: { notify?: boolean } = {},
 ): Promise<void> {
   await setSetting(db, KEYS.bankAccountOnboardingCompleted, completed ? '1' : '0', options);
+}
+
+export async function setCreditCardOnboardingCompleted(
+  db: DbClient,
+  completed: boolean,
+  options: { notify?: boolean } = {},
+): Promise<void> {
+  await setSetting(db, KEYS.creditCardOnboardingCompleted, completed ? '1' : '0', options);
 }
 
 export async function setSmsDetectionEnabled(db: DbClient, enabled: boolean): Promise<void> {

@@ -348,6 +348,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
       defaultExpenseAccountId: null,
       defaultIncomeAccountId: null,
       bankAccountOnboardingCompleted: true,
+      creditCardOnboardingCompleted: true,
       themeMode: 'dark',
       pendingSmsTransactions: [],
     };

@@ -52,6 +52,7 @@ export type KhisafeSnapshot = {
   defaultIncomeAccountId: string | null;
   lastUsedAccountsByPaymentMethod?: Partial<Record<PaymentMethod, string | null>>;
   bankAccountOnboardingCompleted: boolean;
+  creditCardOnboardingCompleted: boolean;
   smsDetectionEnabled: boolean;
   smsAutoAddTransactionsEnabled: boolean;
   smsLastReceivedAt: string | null;

@@ -3,7 +3,9 @@ import { Alert, Pressable, Text, View } from 'react-native';
 import {
   archiveAccount,
   archiveCategory,
+  deleteAccount,
   deleteCategory,
+  getAccountDeletionFallback,
   isProtectedDefaultCategory,
   setDefaultAccount,
 } from '../../../core/database/repositories';
@@ -31,6 +33,7 @@ type AccountsCardProps = {
   addAccount: () => void;
   editAccount: (account: Account) => void;
   onOpenTransactions: () => void;
+  openDatabase: () => Promise<DbClient>;
 };
 
 export function AccountsSettingsCard({
@@ -42,6 +45,7 @@ export function AccountsSettingsCard({
   addAccount,
   editAccount,
   onOpenTransactions,
+  openDatabase,
 }: AccountsCardProps) {
   return (
     <Card styles={styles}>
@@ -89,9 +93,7 @@ export function AccountsSettingsCard({
                   Alert.alert(
                     `${account.isArchived ? 'Restore' : 'Archive'} account?`,
                     !account.isArchived && isCurrentDefault
-                      ? account.type === 'bank'
-                        ? 'Existing transactions remain unchanged. This is currently your default bank account — archiving it will assign another active bank account as your default.'
-                        : 'Existing transactions remain unchanged. This is currently your default account — archiving it will clear your default until you choose a new one in Settings.'
+                      ? 'Existing transactions remain unchanged. Another active account of the same type, or Cash when none remains, will become the default.'
                       : 'Existing transactions remain unchanged.',
                     [
                       { text: 'Cancel', style: 'cancel' },
@@ -103,17 +105,10 @@ export function AccountsSettingsCard({
                               archiveAccount(db, account.id, !account.isArchived),
                             );
                             if (ok && !account.isArchived && isCurrentDefault) {
-                              if (account.type === 'bank') {
-                                Alert.alert(
-                                  'Default account updated',
-                                  'Your default bank account was archived, so another active bank account was set as your default.',
-                                );
-                              } else {
-                                Alert.alert(
-                                  'Default account cleared',
-                                  'Your default account was archived. You can select a new default account in Settings.',
-                                );
-                              }
+                              Alert.alert(
+                                'Default account updated',
+                                'Your archived default was replaced with the available account fallback.',
+                              );
                             }
                           })(),
                       },
@@ -129,6 +124,44 @@ export function AccountsSettingsCard({
                   color={colors.muted}
                 />
               </Pressable>
+              {account.type !== 'cash' ? (
+                <Pressable
+                  onPress={() =>
+                    void (async () => {
+                      try {
+                        const { account: fallback } = await getAccountDeletionFallback(
+                          await openDatabase(),
+                          account.id,
+                        );
+                        Alert.alert(
+                          `Delete ${account.name}?`,
+                          `This permanently deletes the ${account.type === 'bank' ? 'Bank Account' : 'Credit Card'} and moves its associated history to ${fallback.name}. Historical transactions are preserved.`,
+                          [
+                            { text: 'Cancel', style: 'cancel' },
+                            {
+                              text: 'Delete',
+                              style: 'destructive',
+                              onPress: () =>
+                                void dbAction(async (db) => {
+                                  await deleteAccount(db, account.id);
+                                }),
+                            },
+                          ],
+                        );
+                      } catch (cause) {
+                        Alert.alert(
+                          'Could not prepare account deletion',
+                          cause instanceof Error ? cause.message : 'Please try again.',
+                        );
+                      }
+                    })()
+                  }
+                  style={styles.iconButton}
+                  accessibilityLabel={`Delete ${account.name}`}
+                >
+                  <MaterialCommunityIcons name="delete-outline" size={19} color={colors.danger} />
+                </Pressable>
+              ) : null}
             </View>
           );
         })

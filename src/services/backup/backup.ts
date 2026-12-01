@@ -1919,7 +1919,10 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
           continue;
         }
 
-        if (key === 'bank_account_onboarding_completed') {
+        if (
+          key === 'bank_account_onboarding_completed' ||
+          key === 'credit_card_onboarding_completed'
+        ) {
           if (row.value !== '0' && row.value !== '1') continue;
           if (row.value === '1') {
             await transactionDb.run(

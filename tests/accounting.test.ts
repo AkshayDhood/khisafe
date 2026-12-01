@@ -15,6 +15,7 @@ import { seedIfEmpty } from '../src/core/database/initialization/seed';
 import { skipBankAccountOnboarding } from '../src/features/onboarding/services/bankOnboardingService';
 import {
   addRepayment,
+  createAccount,
   createLoan,
   createTransaction,
   getOverallMonthlyBudget,
@@ -68,7 +69,11 @@ describe('financial accounting', () => {
     const categories = await listCategories(db);
     const cash = accounts.find((item) => item.type === 'cash')!;
     const bank = accounts.find((item) => item.type === 'bank')!;
-    const card = accounts.find((item) => item.type === 'credit_card')!;
+    const card = await createAccount(db, {
+      name: 'Test Card',
+      type: 'credit_card',
+      openingBalancePaise: 0,
+    });
     const food = categories.find((item) => item.kind === 'expense' && item.name === 'Food')!;
     const salary = categories.find((item) => item.kind === 'income' && item.name === 'Salary')!;
 

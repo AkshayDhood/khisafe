@@ -24,10 +24,7 @@ const INCOME_CATEGORIES: { name: string; icon: string }[] = [
   { name: 'Other Income', icon: 'other' },
 ];
 
-const ACCOUNTS: { name: string; type: AccountType }[] = [
-  { name: 'Cash', type: 'cash' },
-  { name: 'Credit Card', type: 'credit_card' },
-];
+const ACCOUNTS: { name: string; type: AccountType }[] = [{ name: 'Cash', type: 'cash' }];
 
 export async function seedIfEmpty(db: DbClient): Promise<void> {
   const categoryCount = await db.get<{ count: number }>('SELECT COUNT(*) as count FROM categories');
@@ -54,6 +51,15 @@ export async function seedIfEmpty(db: DbClient): Promise<void> {
   await ensureSetting(db, 'default_expense_account_id', '');
   await ensureSetting(db, 'default_income_account_id', '');
   await ensureSetting(db, 'bank_account_onboarding_completed', '0');
+  const bankOnboarding = await db.get<{ value: string }>(
+    'SELECT value FROM app_settings WHERE key = ?',
+    ['bank_account_onboarding_completed'],
+  );
+  await ensureSetting(
+    db,
+    'credit_card_onboarding_completed',
+    bankOnboarding?.value === '1' ? '1' : '0',
+  );
   await ensureSetting(db, 'sms_detection_enabled', '0');
   await ensureSetting(db, 'sms_auto_add_transactions_enabled', '0');
 

@@ -617,7 +617,7 @@ describe('requested app improvements', () => {
       });
     }
     const resetAccounts = await listAccounts(db);
-    expect(resetAccounts).toHaveLength(2);
+    expect(resetAccounts).toHaveLength(1);
     expect(resetAccounts.some((item) => item.name === 'Private account')).toBe(false);
     expect(resetAccounts.every((item) => item.openingBalancePaise === 0)).toBe(true);
     const resetCategories = await listCategories(db);

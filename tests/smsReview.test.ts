@@ -19,7 +19,7 @@ import {
   listTransactions,
   updateTransaction,
 } from '../src/core/database/repositories/transactions';
-import { listAccounts } from '../src/core/database/repositories/accounts';
+import { createAccount, listAccounts } from '../src/core/database/repositories/accounts';
 import { listCategories } from '../src/core/database/repositories/categories';
 import { createBackup, restoreBackup } from '../src/services/backup/backup';
 import {
@@ -37,6 +37,11 @@ describe('local SMS transaction review', () => {
     await migrate(db);
     await seedIfEmpty(db);
     await skipBankAccountOnboarding(db);
+    await createAccount(db, {
+      name: 'Test Card',
+      type: 'credit_card',
+      openingBalancePaise: 0,
+    });
   });
 
   it('serializes independent SQLite writers across clients', async () => {

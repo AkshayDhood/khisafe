@@ -406,13 +406,17 @@ export async function getAccountBalancesAndDues(
          COALESCE(SUM(
            CASE
              WHEN t.type IN ('income', 'refund') THEN t.amount_paise
-             WHEN t.type IN ('expense', 'transfer', 'credit_card_payment') THEN -t.amount_paise
+             WHEN t.type = 'expense' THEN -t.amount_paise
+             WHEN t.type IN ('transfer', 'credit_card_payment')
+               AND t.counterparty_account_id IS NOT t.account_id THEN -t.amount_paise
              ELSE 0
            END
          ), 0) AS asset_delta,
          COALESCE(SUM(
            CASE
-             WHEN t.type IN ('expense', 'transfer') THEN t.amount_paise
+             WHEN t.type = 'expense' THEN t.amount_paise
+             WHEN t.type = 'transfer'
+               AND t.counterparty_account_id IS NOT t.account_id THEN t.amount_paise
              WHEN t.type = 'refund' THEN -t.amount_paise
              ELSE 0
            END
@@ -428,6 +432,7 @@ export async function getAccountBalancesAndDues(
          COALESCE(SUM(
            CASE
              WHEN type = 'transfer' THEN amount_paise
+             WHEN type = 'credit_card_payment' THEN amount_paise
              ELSE 0
            END
          ), 0) AS asset_delta,

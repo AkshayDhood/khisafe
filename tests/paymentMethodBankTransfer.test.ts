@@ -192,7 +192,13 @@ describe('bank_transfer payment method end-to-end', () => {
       type: 'bank',
       openingBalancePaise: 0,
     });
-    const card = accounts.find((item) => item.type === 'credit_card')!;
+    const card =
+      accounts.find((item) => item.type === 'credit_card') ??
+      (await createAccount(db, {
+        name: 'Test Card',
+        type: 'credit_card',
+        openingBalancePaise: 0,
+      }));
     const expenseCat = categories.find((item) => item.kind === 'expense')!;
 
     // 1. Expense on credit_card account still normalizes to credit_card payment method
@@ -250,9 +256,10 @@ describe('bank_transfer payment method end-to-end', () => {
     expect(computeAccountBalance(bank, txs, [])).toBe(-parseRupeeInput('1100'));
     expect(computeAccountBalance(bank2, txs, [])).toBe(parseRupeeInput('1000'));
     expect(computeAccountBalance(card, txs, [])).toBe(parseRupeeInput('200'));
-    expect(creditCardDues(accounts, txs, [])).toBe(parseRupeeInput('200'));
+    const accountsWithCard = [...accounts.filter((account) => account.id !== card.id), card, bank2];
+    expect(creditCardDues(accountsWithCard, txs, [])).toBe(parseRupeeInput('200'));
 
-    const sqlBalances = await getAccountBalancesAndDues(db, [...accounts, bank2]);
+    const sqlBalances = await getAccountBalancesAndDues(db, accountsWithCard);
     expect(sqlBalances.dues).toBe(parseRupeeInput('200'));
   });
 });

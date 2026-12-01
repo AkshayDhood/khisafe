@@ -250,6 +250,8 @@ import { PREDEFINED_INDIAN_BANKS, findPredefinedBankByCode } from '../shared/con
 import BottomNavigation from '../shared/components/BottomNavigation/BottomNavigation';
 import BankOnboardingScreen from '../features/onboarding/screens/BankOnboardingScreen';
 import { shouldShowBankOnboarding } from '../features/onboarding/services/bankOnboardingService';
+import CreditCardOnboardingScreen from '../features/onboarding/screens/CreditCardOnboardingScreen';
+import { shouldShowCreditCardOnboarding } from '../features/onboarding/services/creditCardOnboardingService';
 import {
   formatAccountSubtitle,
   formatAccountTransactionDirection,
@@ -3324,6 +3326,28 @@ export default function KhisafeMainContent({
   ) {
     return (
       <BankOnboardingScreen
+        colors={colors}
+        styles={styles}
+        insets={insets}
+        inTabNavigator={inTabNavigator}
+        openDatabase={openDatabase}
+        onComplete={async () => {
+          await refresh({ throwOnError: true });
+        }}
+      />
+    );
+  }
+  if (
+    shouldShowCreditCardOnboarding({
+      locked,
+      busy,
+      snapshot,
+      widgetAddScreen,
+      isWidgetAddRoute,
+    })
+  ) {
+    return (
+      <CreditCardOnboardingScreen
         colors={colors}
         styles={styles}
         insets={insets}

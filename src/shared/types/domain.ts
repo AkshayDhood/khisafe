@@ -396,6 +396,7 @@ export type AppSettings = {
   defaultExpenseAccountId: string | null;
   defaultIncomeAccountId: string | null;
   bankAccountOnboardingCompleted: boolean;
+  creditCardOnboardingCompleted: boolean;
   smsDetectionEnabled: boolean;
   smsAutoAddTransactionsEnabled: boolean;
   smsLastReceivedAt?: string | null;

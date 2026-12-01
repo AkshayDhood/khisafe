@@ -192,6 +192,7 @@ function makeSnapshot(bankAccountOnboardingCompleted: boolean): KhisafeSnapshot 
     defaultIncomeAccountId: null,
     lastUsedAccountsByPaymentMethod: {},
     bankAccountOnboardingCompleted,
+    creditCardOnboardingCompleted: true,
     smsDetectionEnabled: false,
     smsAutoAddTransactionsEnabled: false,
     smsLastReceivedAt: null,

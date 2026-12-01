@@ -371,6 +371,7 @@ export default function SettingsScreen({
         addAccount={addAccount}
         editAccount={editAccount}
         onOpenTransactions={onOpenTransactions}
+        openDatabase={openDatabase}
       />
 
       <CategoriesSettingsCard

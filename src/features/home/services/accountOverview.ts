@@ -72,6 +72,9 @@ export function formatAccountTransactionDirection(
   accountMap: ReadonlyMap<string, Account>,
 ): { label: string | null; signOverride?: '+' | '-' } {
   if (tx.type === 'transfer') {
+    if (tx.accountId === selectedAccountId && tx.counterpartyAccountId === selectedAccountId) {
+      return { label: 'Historical internal transfer', signOverride: undefined };
+    }
     if (tx.accountId === selectedAccountId) {
       const dest = tx.counterpartyAccountId
         ? accountMap.get(tx.counterpartyAccountId)?.name
@@ -90,6 +93,9 @@ export function formatAccountTransactionDirection(
     }
   }
   if (tx.type === 'credit_card_payment') {
+    if (tx.accountId === selectedAccountId && tx.counterpartyAccountId === selectedAccountId) {
+      return { label: 'Historical card payment', signOverride: undefined };
+    }
     if (tx.accountId === selectedAccountId) {
       const card = tx.counterpartyAccountId
         ? accountMap.get(tx.counterpartyAccountId)?.name

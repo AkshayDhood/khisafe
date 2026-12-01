@@ -220,6 +220,7 @@ function applyAssetMovement(accountId: string, balance: number, tx: LedgerTransa
     case 'refund':
       return tx.accountId === accountId ? addPaise(balance, tx.amountPaise) : balance;
     case 'transfer':
+      if (tx.accountId === accountId && tx.counterpartyAccountId === accountId) return balance;
       if (tx.accountId === accountId) {
         return subtractPaise(balance, tx.amountPaise);
       }
@@ -234,7 +235,14 @@ function applyAssetMovement(accountId: string, balance: number, tx: LedgerTransa
     case 'loan_repayment':
       return balance;
     case 'credit_card_payment':
-      return tx.accountId === accountId ? subtractPaise(balance, tx.amountPaise) : balance;
+      if (tx.accountId === accountId && tx.counterpartyAccountId === accountId) return balance;
+      if (tx.accountId === accountId) {
+        return subtractPaise(balance, tx.amountPaise);
+      }
+      if (tx.counterpartyAccountId === accountId) {
+        return addPaise(balance, tx.amountPaise);
+      }
+      return balance;
     default:
       return balance;
   }
@@ -255,6 +263,9 @@ function applyCreditCardMovement(
         ? subtractPaise(duePaise, tx.amountPaise)
         : duePaise;
     case 'transfer':
+      if (tx.accountId === accountId && tx.counterpartyAccountId === accountId) {
+        return duePaise;
+      }
       if (tx.accountId === accountId) {
         return addPaise(duePaise, tx.amountPaise);
       }

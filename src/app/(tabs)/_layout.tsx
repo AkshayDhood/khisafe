@@ -4,6 +4,7 @@ import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { shouldBlockForLoading } from '../../features/sms-import/utils/smsReviewNavigation';
 import { shouldShowBankOnboarding } from '../../features/onboarding/services/bankOnboardingService';
+import { shouldShowCreditCardOnboarding } from '../../features/onboarding/services/creditCardOnboardingService';
 import {
   useSharedBiometricLock,
   useSharedKhisafeSnapshot,
@@ -45,7 +46,8 @@ function PersistentTabBar({
     locked ||
     snapshot === null ||
     (tab === 'investments' && nestedInvestment) ||
-    shouldShowBankOnboarding({ locked, busy, snapshot })
+    shouldShowBankOnboarding({ locked, busy, snapshot }) ||
+    shouldShowCreditCardOnboarding({ locked, busy, snapshot })
   ) {
     return null;
   }

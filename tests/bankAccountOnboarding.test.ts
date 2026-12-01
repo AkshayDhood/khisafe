@@ -49,13 +49,13 @@ async function migrateUpToVersion(db: DbClient, maxVersion: number): Promise<voi
 }
 
 describe('Phase 2: First-Launch Bank Account Onboarding', () => {
-  it('1. new installation seeds Cash and Credit Card without generic Bank Account and shows onboarding', async () => {
+  it('1. new installation seeds only Cash before optional onboarding and shows onboarding', async () => {
     const db = await createSqlJsClient();
     await migrate(db);
     await seedIfEmpty(db);
 
     const seededAccounts = await listAccounts(db);
-    expect(seededAccounts.map((account) => account.type).sort()).toEqual(['cash', 'credit_card']);
+    expect(seededAccounts.map((account) => account.type)).toEqual(['cash']);
     expect(seededAccounts.some((account) => account.name === 'Bank Account')).toBe(false);
 
     const settings = await getAppSettings(db);

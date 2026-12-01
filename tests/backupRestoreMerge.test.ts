@@ -214,8 +214,12 @@ describe('C3 Safe Backup Merge Restore', () => {
   });
 
   it('6-7. merges transactions with linked_transaction_id in any array order and restores explicit null links', async () => {
-    const bank = (await listAccounts(db))[0]!;
-    const cash = (await listAccounts(db))[1]!;
+    const cash = (await listAccounts(db)).find((account) => account.type === 'cash')!;
+    const bank = await createAccount(db, {
+      name: 'Bank',
+      type: 'bank',
+      openingBalancePaise: 0,
+    });
     const cat = (await listCategories(db, 'expense'))[0]!;
 
     // Existing local transactions with a link that backup later clears to null
