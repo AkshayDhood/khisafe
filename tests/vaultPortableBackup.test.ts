@@ -101,11 +101,25 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
         birthday_day_enabled: '1',
       },
     );
+    const reminder = await saveVaultItemWithFields(
+      db,
+      { type: 'REMINDER', title: 'Reminder', categoryId: customCat.id },
+      {
+        reminder_title: 'Renew insurance',
+        notes: 'Private note',
+        reminder_date: '2099-12-20',
+        reminder_time: '09:00',
+        notification_enabled: '1',
+        advance_notification_enabled: '1',
+        advance_days: '7',
+        completed_at: '',
+      },
+    );
     await setVaultSetting(db, 'birthday_notifications_enabled', '0');
 
     const backup = await createBackup(db);
     expect(backup.version).toBe(BACKUP_VERSION);
-    expect(backup.data.vault_items_portable).toHaveLength(3);
+    expect(backup.data.vault_items_portable).toHaveLength(4);
 
     const exportedNote = backup.data.vault_items_portable!.find((item) => item.id === note.id)!;
     expect(exportedNote).toMatchObject({
@@ -142,10 +156,86 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
         birthday_day_enabled: '1',
       },
     });
+    expect(
+      backup.data.vault_items_portable!.find((item) => item.id === reminder.id)?.fields,
+    ).toEqual({
+      reminder_title: 'Renew insurance',
+      notes: 'Private note',
+      reminder_date: '2099-12-20',
+      reminder_time: '09:00',
+      notification_enabled: '1',
+      advance_notification_enabled: '1',
+      advance_days: '7',
+      completed_at: '',
+    });
     expect(backup.data.vault_settings).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ key: 'birthday_notifications_enabled', value: '0' }),
       ]),
+    );
+  });
+
+  it('rejects malformed portable Reminder fields while accepting the generated field shape', async () => {
+    const invalidFields: [string, string][] = [
+      ['reminder_title', ' '],
+      ['reminder_date', '2026-02-30'],
+      ['reminder_time', '25:00'],
+      ['notification_enabled', 'yes'],
+      ['advance_notification_enabled', 'yes'],
+      ['advance_days', '0'],
+      ['completed_at', 'not-a-timestamp'],
+    ];
+
+    for (const [fieldKey, invalidValue] of invalidFields) {
+      const backup = await createBackup(db);
+      backup.data.vault_items_portable!.push({
+        id: `invalid-reminder-${fieldKey}`,
+        type: 'REMINDER',
+        title: 'Reminder',
+        category_id: null,
+        is_archived: 0,
+        is_deleted: 0,
+        deleted_at: null,
+        created_at: '2026-12-01T00:00:00.000Z',
+        updated_at: '2026-12-01T00:00:00.000Z',
+        fields: {
+          reminder_title: 'Renew insurance',
+          reminder_date: '2099-12-20',
+          reminder_time: '09:00',
+          notification_enabled: '1',
+          advance_notification_enabled: '0',
+          advance_days: '7',
+          completed_at: '',
+          [fieldKey]: invalidValue,
+        },
+      });
+
+      expect(() => parseAndValidateBackup(JSON.stringify(backup))).toThrow(/Reminder/i);
+    }
+
+    const validBackup = await createBackup(db);
+    validBackup.data.vault_items_portable!.push({
+      id: 'valid-reminder',
+      type: 'REMINDER',
+      title: 'Reminder',
+      category_id: null,
+      is_archived: 0,
+      is_deleted: 0,
+      deleted_at: null,
+      created_at: '2026-12-01T00:00:00.000Z',
+      updated_at: '2026-12-01T00:00:00.000Z',
+      fields: {
+        reminder_title: 'Renew insurance',
+        reminder_date: '2099-12-20',
+        reminder_time: '09:00',
+        notification_enabled: '1',
+        advance_notification_enabled: '1',
+        advance_days: '7',
+        completed_at: '2026-12-01T12:30:00.000Z',
+      },
+    });
+    expect(parseAndValidateBackup(JSON.stringify(validBackup)).data.vault_items_portable).toHaveLength(
+      1,
     );
   });
 
@@ -228,6 +318,20 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
         birthday_day_enabled: '1',
       },
     );
+    const reminder = await saveVaultItemWithFields(
+      db,
+      { type: 'REMINDER', title: 'Reminder' },
+      {
+        reminder_title: 'Restored reminder',
+        notes: 'Private restored note',
+        reminder_date: '2099-12-20',
+        reminder_time: '09:00',
+        notification_enabled: '1',
+        advance_notification_enabled: '0',
+        advance_days: '1',
+        completed_at: '',
+      },
+    );
     const sourceCipher = await getVaultItemData(db, item.id, 'password');
     const rawBackup = JSON.stringify(await createBackup(db));
 
@@ -263,6 +367,21 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
       reminder_enabled: '1',
       reminder_days_before: '7',
       birthday_day_enabled: '1',
+    });
+    expect((await getVaultItemWithDecryptedFields(destDb, reminder.id))?.fields).toMatchObject({
+      reminder_title: 'Restored reminder',
+      notes: 'Private restored note',
+      reminder_date: '2099-12-20',
+    });
+    expect((await getVaultItemWithDecryptedFields(destDb, reminder.id))?.fields).toEqual({
+      reminder_title: 'Restored reminder',
+      notes: 'Private restored note',
+      reminder_date: '2099-12-20',
+      reminder_time: '09:00',
+      notification_enabled: '1',
+      advance_notification_enabled: '0',
+      advance_days: '1',
+      completed_at: '',
     });
   });
 

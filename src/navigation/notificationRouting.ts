@@ -7,7 +7,9 @@ type NotificationRoute =
   | '/loans'
   | '/investments'
   | { pathname: '/investments'; params: { open: string } }
-  | '/vault';
+  | '/vault'
+  | VaultReminderRoute;
+type VaultReminderRoute = { pathname: '/vault'; params: { id: string } };
 
 export function getNotificationRoute(
   data: Record<string, unknown> | null | undefined,
@@ -33,6 +35,10 @@ export function getNotificationRoute(
     }
     case 'birthday':
       return '/vault';
+    case 'vault_reminder': {
+      const reminderId = typeof data?.reminderId === 'string' ? data.reminderId : null;
+      return reminderId ? { pathname: '/vault', params: { id: reminderId } } : '/vault';
+    }
     default:
       return null;
   }

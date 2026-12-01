@@ -29,8 +29,13 @@ import {
   isVaultExplicitlyLocked,
   isVaultUnlocked,
   listVaultItems,
+  validateVaultReminderFields,
 } from '../core/vault';
-import type { BirthdayReminderInput } from '../core/notifications/notificationReminders';
+import type {
+  BirthdayReminderInput,
+  VaultReminderInput,
+  VaultReminderReconciliation,
+} from '../core/notifications/notificationReminders';
 
 export function useApplicationNotifications(
   active: boolean,
@@ -70,6 +75,7 @@ export function useApplicationNotifications(
           mfPending,
           vaultSettings,
           birthdayItems,
+          reminderItems,
           emiSchedules,
           emiEntries,
         ] = await Promise.all([
@@ -84,6 +90,7 @@ export function useApplicationNotifications(
           listNotificationMutualFundPendingEntries(db),
           getAllVaultSettings(db),
           listVaultItems(db, { type: 'BIRTHDAY', includeArchived: false, includeDeleted: false }),
+          listVaultItems(db, { type: 'REMINDER', includeArchived: false, includeDeleted: false }),
           listNotificationLoanEmiSchedules(db),
           listLoanEmiEntries(db),
         ]);
@@ -100,10 +107,13 @@ export function useApplicationNotifications(
         });
 
         let birthdayReminders: BirthdayReminderInput[] | null = null;
+        let vaultReminders: VaultReminderReconciliation = { status: 'unavailable' };
         const isExplicitlyLocked = isVaultExplicitlyLocked();
         const vaultUnlocked = !isExplicitlyLocked && (await isVaultUnlocked());
         if (vaultUnlocked) {
           const reminders: BirthdayReminderInput[] = [];
+          const notificationReminders: VaultReminderInput[] = [];
+          const unreadableReminderIds: string[] = [];
           for (const item of birthdayItems) {
             try {
               const data = await getVaultItemWithDecryptedFields(db, item.id);
@@ -138,9 +148,40 @@ export function useApplicationNotifications(
               // Gracefully handle item read failure
             }
           }
+          for (const item of reminderItems) {
+            try {
+              const data = await getVaultItemWithDecryptedFields(db, item.id);
+              const fields = data?.fields;
+              if (!fields) throw new Error('Vault Reminder data was unavailable');
+              validateVaultReminderFields(fields);
+              notificationReminders.push({
+                reminderId: item.id,
+                title: fields.reminder_title,
+                reminderDate: fields.reminder_date,
+                reminderTime: fields.reminder_time,
+                notificationEnabled: fields.notification_enabled !== '0',
+                advanceNotificationEnabled: fields.advance_notification_enabled === '1',
+                advanceDays: parseInt(fields.advance_days ?? '1', 10),
+                completedAt: fields.completed_at || null,
+              });
+            } catch (cause) {
+              unreadableReminderIds.push(item.id);
+              console.warn(
+                '[notifications] vault_reminder_read_failed',
+                item.id,
+                cause instanceof Error ? cause.message : 'unknown error',
+              );
+            }
+          }
           birthdayReminders = reminders;
-        } else {
-          birthdayReminders = null;
+          vaultReminders =
+            unreadableReminderIds.length > 0
+              ? {
+                  status: 'partial',
+                  reminders: notificationReminders,
+                  unreadableReminderIds,
+                }
+              : { status: 'complete', reminders: notificationReminders };
         }
 
         const birthdayNotificationsEnabled = vaultSettings.birthday_notifications_enabled === '1';
@@ -169,6 +210,7 @@ export function useApplicationNotifications(
           birthdayReminders,
           birthdayNotificationsEnabled,
           emiReminders,
+          vaultReminders,
         );
         await generateDueLoanEmiEntries(db);
       } catch (cause) {

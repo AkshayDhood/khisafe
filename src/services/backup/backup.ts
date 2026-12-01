@@ -44,6 +44,7 @@ import {
   validateVaultCategoryName,
   validateVaultFieldKey,
   validateVaultItemInput,
+  validateVaultReminderFields,
   validateVaultSettingKey,
   type VaultCategoryRow,
   type VaultItemDataRow,
@@ -544,6 +545,9 @@ function validatePortableVaultItemsPayload(items: unknown, categoryIds: Set<stri
       if (typeof fieldValue !== 'string') {
         throw new ValidationError(`Backup Vault field "${fieldKey}" must have a string value`);
       }
+    }
+    if (item.type === 'REMINDER') {
+      validateVaultReminderFields(item.fields);
     }
   }
 }

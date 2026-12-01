@@ -48,7 +48,11 @@ import { nativeBirthdayRecords, syncNotifications } from '../src/core/notificati
 import { createBackup, restoreBackup, type BackupPayload } from '../src/services/backup/backup';
 import { useAppNavigation } from '../src/navigation/useAppNavigation';
 import SettingsScreen from '../src/features/settings/screens/SettingsScreen';
-import VaultHomeScreen, { VaultHomeHeader } from '../src/features/vault/screens/VaultHomeScreen';
+import VaultHomeScreen, {
+  VaultHomeHeader,
+  useReminderStatusClock,
+} from '../src/features/vault/screens/VaultHomeScreen';
+import { reminderStatus } from '../src/features/vault/services/reminders';
 import {
   saveVaultItemWithFields,
   getVaultItemWithDecryptedFields,
@@ -124,6 +128,7 @@ interface ScheduledNotificationMock {
 
 let mockScheduledNotifications: ScheduledNotificationMock[] = [];
 let mockNotificationPermissionStatus = 'granted';
+const mockAppStateChangeListeners: ((state: string) => void)[] = [];
 const birthdayNotificationsFor = (birthdayId: string) =>
   mockScheduledNotifications.filter(
     (notification) => notification.content.data?.birthdayId === birthdayId,
@@ -164,6 +169,18 @@ jest.mock('react-native', () => {
     Platform: {
       ...actualRN.Platform,
       OS: 'android',
+    },
+    AppState: {
+      ...actualRN.AppState,
+      addEventListener: jest.fn((_event: string, listener: (state: string) => void) => {
+        mockAppStateChangeListeners.push(listener);
+        return {
+          remove: jest.fn(() => {
+            const index = mockAppStateChangeListeners.indexOf(listener);
+            if (index !== -1) mockAppStateChangeListeners.splice(index, 1);
+          }),
+        };
+      }),
     },
     NativeModules: {
       ...actualRN.NativeModules,
@@ -251,6 +268,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     backHandlerListeners.length = 0;
+    mockAppStateChangeListeners.length = 0;
     resetVaultSessionState('auth_required');
     mockScheduledNotifications = [];
     mockNotificationPermissionStatus = 'granted';
@@ -1160,6 +1178,344 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
         'reminder_notification_notified_loan_due:2099-12-20',
       ]),
     ).toBeUndefined();
+  });
+
+  it('13i. schedules Vault Reminder main and advance without private note content', async () => {
+    const reminders = [
+      {
+        reminderId: 'reminder-sync',
+        title: 'Renew insurance',
+        reminderDate: '2099-12-20',
+        reminderTime: '09:00',
+        notificationEnabled: true,
+        advanceNotificationEnabled: true,
+        advanceDays: 7,
+        completedAt: null,
+      },
+    ];
+    await syncNotifications(
+      db,
+      [],
+      [],
+      [],
+      new Map(),
+      true,
+      '09:00',
+      [],
+      [],
+      null,
+      true,
+      [],
+      reminders,
+    );
+    const scheduled = mockScheduledNotifications.filter(
+      (notification) => notification.content.data?.reminderType === 'vault_reminder',
+    );
+    expect(scheduled).toHaveLength(2);
+    expect(scheduled.every((notification) => notification.content.body === 'Renew insurance')).toBe(
+      true,
+    );
+    expect(
+      scheduled.every((notification) => notification.content.title === 'Khisafe — Reminder'),
+    ).toBe(true);
+
+    await syncNotifications(
+      db,
+      [],
+      [],
+      [],
+      new Map(),
+      true,
+      '09:00',
+      [],
+      [],
+      null,
+      true,
+      [],
+      reminders,
+    );
+    expect(
+      mockScheduledNotifications.filter(
+        (notification) => notification.content.data?.reminderType === 'vault_reminder',
+      ),
+    ).toHaveLength(2);
+
+    await syncNotifications(
+      db,
+      [],
+      [],
+      [],
+      new Map(),
+      true,
+      '09:00',
+      [],
+      [],
+      null,
+      true,
+      [],
+      [{ ...reminders[0]!, completedAt: '2099-12-01T09:00:00Z' }],
+    );
+    expect(
+      mockScheduledNotifications.filter(
+        (notification) => notification.content.data?.reminderType === 'vault_reminder',
+      ),
+    ).toHaveLength(0);
+  });
+
+  it('13j. reconciles Reminder content changes and preserves schedules while Vault is locked', async () => {
+    const reminder = {
+      reminderId: 'reminder-edit',
+      title: 'Old title',
+      reminderDate: '2099-12-20',
+      reminderTime: '09:00',
+      notificationEnabled: true,
+      advanceNotificationEnabled: false,
+      advanceDays: 1,
+      completedAt: null,
+    };
+    await syncNotifications(
+      db,
+      [],
+      [],
+      [],
+      new Map(),
+      true,
+      '09:00',
+      [],
+      [],
+      null,
+      true,
+      [],
+      [reminder],
+    );
+    await syncNotifications(
+      db,
+      [],
+      [],
+      [],
+      new Map(),
+      true,
+      '09:00',
+      [],
+      [],
+      null,
+      true,
+      [],
+      [{ ...reminder, title: 'New title' }],
+    );
+    expect(
+      mockScheduledNotifications.filter(
+        (notification) => notification.content.data?.reminderType === 'vault_reminder',
+      )[0]?.content.body,
+    ).toBe('New title');
+
+    await syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], null, true, [], null);
+    expect(
+      mockScheduledNotifications.filter(
+        (notification) => notification.content.data?.reminderType === 'vault_reminder',
+      ),
+    ).toHaveLength(1);
+  });
+
+  it('13k. cancels obsolete Vault requests but preserves valid Finance and Birthday requests without permission', async () => {
+    const makeReminder = (reminderId: string, title = reminderId) => ({
+      reminderId,
+      title,
+      reminderDate: '2099-12-20',
+      reminderTime: '09:00',
+      notificationEnabled: true,
+      advanceNotificationEnabled: false,
+      advanceDays: 1,
+      completedAt: null,
+    });
+    const first = makeReminder('permission-first');
+    const obsolete = makeReminder('permission-obsolete');
+
+    await syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], null, true, [], [
+      first,
+      obsolete,
+    ]);
+    const firstRequest = mockScheduledNotifications.find(
+      (notification) => notification.content.data?.reminderId === first.reminderId,
+    )!;
+    mockScheduledNotifications.push(
+      { ...firstRequest, identifier: `${firstRequest.identifier}-duplicate` },
+      {
+        identifier: 'finance-valid',
+        content: { data: { reminderType: 'loan_due', planKey: 'loan_due:2099-12-20' } },
+        trigger: null,
+      },
+      {
+        identifier: 'birthday-valid',
+        content: { data: { reminderType: 'birthday', birthdayId: 'birthday-1' } },
+        trigger: null,
+      },
+    );
+
+    mockNotificationPermissionStatus = 'denied';
+    await expect(
+      syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], null, true, [], [
+        first,
+        makeReminder('permission-new'),
+      ]),
+    ).rejects.toThrow('Allow notifications in device settings');
+
+    expect(
+      mockScheduledNotifications.filter(
+        (notification) => notification.content.data?.reminderId === first.reminderId,
+      ),
+    ).toHaveLength(1);
+    expect(
+      mockScheduledNotifications.some(
+        (notification) => notification.content.data?.reminderId === obsolete.reminderId,
+      ),
+    ).toBe(false);
+    expect(
+      mockScheduledNotifications.some(
+        (notification) => notification.content.data?.reminderId === 'permission-new',
+      ),
+    ).toBe(false);
+    expect(mockScheduledNotifications.map((notification) => notification.identifier)).toEqual(
+      expect.arrayContaining(['finance-valid', 'birthday-valid']),
+    );
+  });
+
+  it('13l. preserves unreadable Reminder requests while reconciling readable and deleted items', async () => {
+    const makeReminder = (reminderId: string, title = reminderId) => ({
+      reminderId,
+      title,
+      reminderDate: '2099-12-20',
+      reminderTime: '09:00',
+      notificationEnabled: true,
+      advanceNotificationEnabled: false,
+      advanceDays: 1,
+      completedAt: null,
+    });
+    const unreadable = makeReminder('partial-unreadable', 'Preserve title');
+    const readable = makeReminder('partial-readable', 'Old title');
+    const deleted = makeReminder('partial-deleted');
+
+    await syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], null, true, [], [
+      unreadable,
+      readable,
+      deleted,
+    ]);
+    const unreadableRequest = mockScheduledNotifications.find(
+      (notification) => notification.content.data?.reminderId === unreadable.reminderId,
+    )!;
+
+    await syncNotifications(
+      db,
+      [],
+      [],
+      [],
+      new Map(),
+      true,
+      '09:00',
+      [],
+      [],
+      null,
+      true,
+      [],
+      {
+        status: 'partial',
+        reminders: [makeReminder(readable.reminderId, 'Updated title')],
+        unreadableReminderIds: [unreadable.reminderId],
+      },
+    );
+
+    expect(
+      mockScheduledNotifications.find(
+        (notification) => notification.content.data?.reminderId === unreadable.reminderId,
+      )?.identifier,
+    ).toBe(unreadableRequest.identifier);
+    expect(
+      mockScheduledNotifications.some(
+        (notification) => notification.content.data?.reminderId === deleted.reminderId,
+      ),
+    ).toBe(false);
+    expect(
+      mockScheduledNotifications.find(
+        (notification) => notification.content.data?.reminderId === readable.reminderId,
+      )?.content.body,
+    ).toBe('Updated title');
+
+    await syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], null, true, [], [
+      makeReminder(readable.reminderId, 'Updated title'),
+    ]);
+    expect(
+      mockScheduledNotifications.some(
+        (notification) => notification.content.data?.reminderId === unreadable.reminderId,
+      ),
+    ).toBe(false);
+
+    await syncNotifications(
+      db,
+      [],
+      [],
+      [],
+      new Map(),
+      true,
+      '09:00',
+      [],
+      [],
+      null,
+      true,
+      [],
+      [makeReminder('locked-preserved')],
+    );
+    const lockedRequest = mockScheduledNotifications.find(
+      (notification) => notification.content.data?.reminderId === 'locked-preserved',
+    )!;
+    await syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], null, true, [], null);
+    expect(
+      mockScheduledNotifications.some(
+        (notification) => notification.identifier === lockedRequest.identifier,
+      ),
+    ).toBe(true);
+  });
+
+  it('13m. updates Reminder status at its due time and when returning to the foreground', () => {
+    jest.useFakeTimers();
+    try {
+      const reminders = [
+        {
+          id: 'clock-reminder',
+          type: 'REMINDER' as const,
+          title: 'Pay bill',
+          categoryId: null,
+          createdAt: '',
+          updatedAt: '',
+          reminderDate: '2026-12-01',
+          reminderTime: '10:00',
+          completedAt: null,
+        },
+      ];
+
+      jest.setSystemTime(new Date(2026, 11, 1, 9, 59, 59));
+      const timerHarness = createHookHarness(useReminderStatusClock, reminders);
+      expect(reminderStatus('2026-12-01', '10:00', null, timerHarness.current)).toBe('upcoming');
+      jest.advanceTimersByTime(1001);
+      timerHarness.rerender();
+      expect(reminderStatus('2026-12-01', '10:00', null, timerHarness.current)).toBe('overdue');
+      timerHarness.unmount();
+
+      jest.setSystemTime(new Date(2026, 11, 1, 9, 59, 59));
+      const foregroundHarness = createHookHarness(useReminderStatusClock, reminders);
+      expect(reminderStatus('2026-12-01', '10:00', null, foregroundHarness.current)).toBe(
+        'upcoming',
+      );
+      jest.setSystemTime(new Date(2026, 11, 1, 10, 1, 0));
+      mockAppStateChangeListeners.forEach((listener) => listener('active'));
+      foregroundHarness.rerender();
+      expect(reminderStatus('2026-12-01', '10:00', null, foregroundHarness.current)).toBe(
+        'overdue',
+      );
+
+      foregroundHarness.unmount();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   // 13. Finance data isolation from Vault operations

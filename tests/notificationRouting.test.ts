@@ -15,6 +15,9 @@ describe('notification routing', () => {
       '/recurring-reminders',
     );
     expect(getNotificationRoute({ reminderType: 'loan_due' })).toBe('/loans');
+    expect(
+      getNotificationRoute({ reminderType: 'vault_reminder', reminderId: 'reminder-1' }),
+    ).toEqual({ pathname: '/vault', params: { id: 'reminder-1' } });
     expect(getNotificationRoute({ type: 'bank_sms_transaction_added' })).toBe('/transactions');
   });
 

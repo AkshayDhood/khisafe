@@ -7,6 +7,8 @@ import type { makeInvestmentStyles } from '../../investments/utils/investmentSty
 import type { VaultItemWithDetails } from './VaultHomeScreen';
 import { formatDisplayDate, formatLocalTime12, parseDateInput } from '../../../shared/utils/dates';
 import { useLocalBackHandler } from '../../../navigation/AppBackHandler';
+import Button from '../../../shared/components/Button/Button';
+import { reminderStatus } from '../services/reminders';
 
 type Props = {
   item: VaultItemWithDetails;
@@ -20,6 +22,8 @@ type Props = {
   onBack: () => void;
   onEdit: () => void;
   onDelete: () => void;
+  onCompleteReminder?: () => void;
+  onRescheduleReminder?: () => void;
 };
 
 export function getBirthdayReminderStatus(input: {
@@ -109,6 +113,8 @@ export default function VaultItemDetailScreen({
   onBack,
   onEdit,
   onDelete,
+  onCompleteReminder,
+  onRescheduleReminder,
 }: Props) {
   // Passwords must remain masked by default for security
   const [showPassword, setShowPassword] = useState(false);
@@ -146,6 +152,12 @@ export default function VaultItemDetailScreen({
           headerTitle: 'Birthday details',
           icon: 'cake-variant-outline' as const,
           badgeLabel: 'Birthday',
+        };
+      case 'REMINDER':
+        return {
+          headerTitle: 'Reminder details',
+          icon: 'bell-outline' as const,
+          badgeLabel: 'Reminder',
         };
       default:
         return {
@@ -416,6 +428,57 @@ export default function VaultItemDetailScreen({
             </View>
           </View>
         )}
+
+        {item.type === 'REMINDER' && item.reminderDate && item.reminderTime ? (
+          <View style={{ marginTop: 14, gap: 12 }}>
+            <View style={featureStyles.detailsGrid}>
+              <View style={featureStyles.detailValueItem}>
+                <Text style={featureStyles.depositMetricLabel}>SCHEDULED DATE</Text>
+                <Text style={[featureStyles.depositValue, { fontSize: 16, marginTop: 2 }]}>
+                  {formatDisplayDate(item.reminderDate)}
+                </Text>
+              </View>
+              <View style={featureStyles.detailValueItem}>
+                <Text style={featureStyles.depositMetricLabel}>TIME</Text>
+                <Text style={[featureStyles.depositValue, { fontSize: 16, marginTop: 2 }]}>
+                  {formatLocalTime12(`${item.reminderTime}:00`)}
+                </Text>
+              </View>
+              <View style={featureStyles.detailValueItem}>
+                <Text style={featureStyles.depositMetricLabel}>STATUS</Text>
+                <Text style={[featureStyles.depositValue, { fontSize: 16, marginTop: 2 }]}>
+                  {reminderStatus(item.reminderDate, item.reminderTime, item.completedAt ?? null)}
+                </Text>
+              </View>
+              <View style={featureStyles.detailValueItem}>
+                <Text style={featureStyles.depositMetricLabel}>ADVANCE</Text>
+                <Text style={[featureStyles.depositValue, { fontSize: 16, marginTop: 2 }]}>
+                  {item.advanceNotificationEnabled
+                    ? `${item.advanceDays ?? 1} day${(item.advanceDays ?? 1) === 1 ? '' : 's'} before`
+                    : 'Off'}
+                </Text>
+              </View>
+            </View>
+            {item.notes ? <Text style={styles.smallMuted}>{item.notes}</Text> : null}
+            <View style={{ gap: 8 }}>
+              {item.completedAt ? null : (
+                <Button
+                  label="Mark completed"
+                  onPress={() => onCompleteReminder?.()}
+                  styles={styles}
+                  colors={colors}
+                />
+              )}
+              <Button
+                label="Reschedule"
+                secondary
+                onPress={() => onRescheduleReminder?.()}
+                styles={styles}
+                colors={colors}
+              />
+            </View>
+          </View>
+        ) : null}
 
         {/* Metadata Footer Grid */}
         <View style={[featureStyles.detailsGrid, { marginTop: 18 }]}>

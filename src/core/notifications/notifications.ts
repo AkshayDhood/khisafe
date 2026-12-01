@@ -4,10 +4,13 @@ import { NativeModules, Platform } from 'react-native';
 import { toLocalDateString } from '../../shared/utils/dates';
 import {
   buildBirthdayReminderSchedules,
+  buildVaultReminderSchedules,
   buildReminderWindowSchedules,
   parseReminderTime,
   type BirthdayReminderInput,
   type ReminderWindowSchedule,
+  type VaultReminderReconciliation,
+  type VaultReminderInput,
 } from './notificationReminders';
 import type { RecurringDepositReminder } from '../../features/investments/services/recurringDeposits';
 import type {
@@ -21,6 +24,7 @@ import type { DbClient } from '../database/connection/adapter';
 
 const CHANNEL_ID = 'loan-due-reminders';
 const BIRTHDAY_CHANNEL_ID = 'birthday-reminders';
+const VAULT_REMINDER_CHANNEL_ID = 'vault-reminders';
 const LEGACY_RUNTIME_PREFIXES = [
   'loan_due_notified_',
   'reminder_window_notified_',
@@ -224,11 +228,98 @@ export async function requestNotificationPermission(): Promise<boolean> {
       description: 'Reminders for upcoming birthdays',
       importance: AndroidImportance.DEFAULT,
     });
+    await Notifications.setNotificationChannelAsync(VAULT_REMINDER_CHANNEL_ID, {
+      name: 'Vault reminders',
+      description: 'Private one-time Vault reminders',
+      importance: AndroidImportance.DEFAULT,
+    });
   }
   const current = await Notifications.getPermissionsAsync();
   const permission =
     current.status === 'granted' ? current : await Notifications.requestPermissionsAsync();
   return permission.status === 'granted';
+}
+
+type VaultReminderSyncInput = VaultReminderReconciliation | VaultReminderInput[] | null;
+
+function normalizeVaultReminderReconciliation(
+  input: VaultReminderSyncInput,
+): VaultReminderReconciliation {
+  if (input === null) return { status: 'unavailable' };
+  if (Array.isArray(input)) return { status: 'complete', reminders: input };
+  return input;
+}
+
+function vaultReminderPlanSignature(
+  plan: ReturnType<typeof buildVaultReminderSchedules>[number],
+): string {
+  return JSON.stringify({
+    planKey: plan.key,
+    reminderId: plan.reminderId,
+    kind: plan.kind,
+    title: plan.title,
+    triggerAt: plan.triggerDate.toISOString(),
+  });
+}
+
+async function reconcileVaultReminderNotifications(
+  existing: Notifications.NotificationRequest[],
+  input: VaultReminderSyncInput,
+  canSchedule: boolean,
+): Promise<void> {
+  const reconciliation = normalizeVaultReminderReconciliation(input);
+  if (reconciliation.status === 'unavailable') return;
+
+  const plans = buildVaultReminderSchedules({
+    reminders: reconciliation.reminders,
+    now: new Date(),
+  });
+  const desired = new Map(plans.map((plan) => [plan.key, plan]));
+  const unreadableIds = new Set(
+    reconciliation.status === 'partial' ? reconciliation.unreadableReminderIds : [],
+  );
+  const existingVault = existing.filter(
+    (notification) => notification.content.data?.reminderType === 'vault_reminder',
+  );
+  const retained = new Map<string, Notifications.NotificationRequest>();
+
+  for (const notification of existingVault) {
+    const data = notification.content.data;
+    const reminderId = typeof data?.reminderId === 'string' ? data.reminderId : null;
+    if (reminderId && unreadableIds.has(reminderId)) continue;
+
+    const key = typeof data?.planKey === 'string' ? data.planKey : null;
+    const plan = key ? desired.get(key) : undefined;
+    if (!plan || !key || retained.has(key)) {
+      await Notifications.cancelScheduledNotificationAsync(notification.identifier);
+      continue;
+    }
+
+    if (data?.planSignature !== vaultReminderPlanSignature(plan)) {
+      await Notifications.cancelScheduledNotificationAsync(notification.identifier);
+      continue;
+    }
+    retained.set(key, notification);
+  }
+
+  if (!canSchedule) return;
+  for (const plan of plans) {
+    if (retained.has(plan.key)) continue;
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title: 'Khisafe — Reminder',
+        body: plan.title,
+        data: {
+          reminderType: 'vault_reminder',
+          reminderId: plan.reminderId,
+          planKey: plan.key,
+          planSignature: vaultReminderPlanSignature(plan),
+        },
+        ...(Platform.OS === 'android' ? { channelId: VAULT_REMINDER_CHANNEL_ID } : {}),
+      },
+      trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: plan.triggerDate },
+    });
+  }
 }
 
 export function syncNotifications(
@@ -244,6 +335,7 @@ export function syncNotifications(
   birthdayReminders: BirthdayReminderInput[] | null = null,
   birthdayNotificationsEnabled = true,
   emiReminders: LoanEmiReminder[] = [],
+  vaultReminders: VaultReminderSyncInput = null,
 ): Promise<void> {
   const operation = syncQueue.then(() =>
     syncNotificationsNow(
@@ -259,6 +351,7 @@ export function syncNotifications(
       birthdayReminders,
       birthdayNotificationsEnabled,
       emiReminders,
+      vaultReminders,
     ),
   );
   syncQueue = operation.catch(() => undefined);
@@ -278,6 +371,7 @@ async function syncNotificationsNow(
   birthdayReminders: BirthdayReminderInput[] | null = null,
   birthdayNotificationsEnabled = true,
   emiReminders: LoanEmiReminder[] = [],
+  vaultReminders: VaultReminderSyncInput = null,
 ): Promise<void> {
   const scheduled = await Notifications.getAllScheduledNotificationsAsync();
   const existing = scheduled.filter(
@@ -309,6 +403,7 @@ async function syncNotificationsNow(
 
   const permission = await Notifications.getPermissionsAsync();
   if (permission.status !== 'granted') {
+    await reconcileVaultReminderNotifications(existing, vaultReminders, false);
     await clearLegacyRuntimeMarkers(db);
     throw new Error('Allow notifications in device settings to receive reminders');
   }
@@ -322,6 +417,11 @@ async function syncNotificationsNow(
     await Notifications.setNotificationChannelAsync(BIRTHDAY_CHANNEL_ID, {
       name: 'Birthday reminders',
       description: 'Reminders for upcoming birthdays',
+      importance: AndroidImportance.DEFAULT,
+    });
+    await Notifications.setNotificationChannelAsync(VAULT_REMINDER_CHANNEL_ID, {
+      name: 'Vault reminders',
+      description: 'Private one-time Vault reminders',
       importance: AndroidImportance.DEFAULT,
     });
   }
@@ -340,7 +440,10 @@ async function syncNotificationsNow(
   const planned = new Map(plans.map((plan) => [notificationKey(plan.type, plan.key), plan]));
   const scheduledByPlan = new Map<string, Notifications.NotificationRequest>();
   const existingFinance = existing.filter(
-    (n) => n.content.data?.reminderType !== 'birthday' && !n.identifier.startsWith('birthday:'),
+    (n) =>
+      n.content.data?.reminderType !== 'birthday' &&
+      n.content.data?.reminderType !== 'vault_reminder' &&
+      !n.identifier.startsWith('birthday:'),
   );
   for (const notification of existingFinance) {
     const data = notification.content.data;
@@ -403,113 +506,99 @@ async function syncNotificationsNow(
     (n) => n.content.data?.reminderType === 'birthday' || n.identifier.startsWith('birthday:'),
   );
 
-  // If Vault is unavailable (locked, initializing, or read error), preserve all existing birthday notifications!
-  if (birthdayReminders === null) {
-    await clearLegacyRuntimeMarkers(db);
-    return;
-  }
-
-  if (!birthdayNotificationsEnabled) {
+  if (birthdayReminders !== null && !birthdayNotificationsEnabled) {
     for (const notification of existingBirthdayNotifications) {
       await Notifications.cancelScheduledNotificationAsync(notification.identifier);
     }
     await clearLegacyRuntimeMarkers(db);
-    return;
   }
 
-  if (nativeBirthday) {
+  if (birthdayReminders !== null && nativeBirthday) {
     for (const notification of existingBirthdayNotifications) {
       await Notifications.cancelScheduledNotificationAsync(notification.identifier);
     }
     await clearLegacyRuntimeMarkers(db);
-    return;
-  }
-
-  const birthdayPlans = buildBirthdayReminderSchedules({
-    birthdays: birthdayReminders,
-    time,
-    today: toLocalDateString(),
-    now: new Date(),
-    globalEnabled: enabled,
-    birthdayNotificationsEnabled,
-  });
-
-  const plannedBirthdays = new Map(birthdayPlans.map((plan) => [plan.key, plan]));
-  const scheduledBirthdayByKey = new Map<string, Notifications.NotificationRequest>();
-
-  for (const notification of existingBirthdayNotifications) {
-    const data = notification.content.data;
-    const key =
-      typeof data?.reminderWindowKey === 'string'
-        ? data.reminderWindowKey
-        : notification.identifier.startsWith('birthday:')
-          ? notification.identifier.slice('birthday:'.length)
-          : null;
-
-    const plan = key ? plannedBirthdays.get(key) : undefined;
-    if (!plan || !key || scheduledBirthdayByKey.has(key)) {
-      await Notifications.cancelScheduledNotificationAsync(notification.identifier);
-      continue;
-    }
-
-    const signature = JSON.stringify({
-      planKey: plan.key,
-      kind: plan.kind,
-      birthdayId: plan.birthdayId,
-      name: plan.name,
-      birthdayDate: plan.birthdayDate,
-      reminderDate: plan.reminderDate,
+  } else if (birthdayReminders !== null) {
+    const birthdayPlans = buildBirthdayReminderSchedules({
+      birthdays: birthdayReminders,
       time,
-      triggerAt: plan.triggerDate.toISOString(),
-    });
-    if (data?.time !== time || data?.planSignature !== signature) {
-      await Notifications.cancelScheduledNotificationAsync(notification.identifier);
-      continue;
-    }
-
-    scheduledBirthdayByKey.set(key, notification);
-  }
-
-  for (const plan of birthdayPlans) {
-    if (scheduledBirthdayByKey.has(plan.key)) continue;
-
-    const signature = JSON.stringify({
-      planKey: plan.key,
-      kind: plan.kind,
-      birthdayId: plan.birthdayId,
-      name: plan.name,
-      birthdayDate: plan.birthdayDate,
-      reminderDate: plan.reminderDate,
-      time,
-      triggerAt: plan.triggerDate.toISOString(),
+      today: toLocalDateString(),
+      now: new Date(),
+      globalEnabled: enabled,
+      birthdayNotificationsEnabled,
     });
 
-    await Notifications.scheduleNotificationAsync({
-      content: {
-        title: plan.kind === 'birthday_day' ? 'Birthday today' : 'Birthday reminder',
-        body:
-          plan.kind === 'birthday_day'
-            ? `Today is ${plan.name}'s birthday!`
-            : plan.daysBefore === 1
-              ? `Tomorrow is ${plan.name}'s birthday!`
-              : `${plan.name}'s birthday is in ${plan.daysBefore} days!`,
-        data: {
-          reminderType: 'birthday',
-          birthdayId: plan.birthdayId,
-          birthdayKind: plan.kind,
-          planKey: plan.key,
-          planSignature: signature,
-          reminderWindowKey: plan.key,
-          time,
+    const plannedBirthdays = new Map(birthdayPlans.map((plan) => [plan.key, plan]));
+    const scheduledBirthdayByKey = new Map<string, Notifications.NotificationRequest>();
+
+    for (const notification of existingBirthdayNotifications) {
+      const data = notification.content.data;
+      const key =
+        typeof data?.reminderWindowKey === 'string'
+          ? data.reminderWindowKey
+          : notification.identifier.startsWith('birthday:')
+            ? notification.identifier.slice('birthday:'.length)
+            : null;
+      const plan = key ? plannedBirthdays.get(key) : undefined;
+      if (!plan || !key || scheduledBirthdayByKey.has(key)) {
+        await Notifications.cancelScheduledNotificationAsync(notification.identifier);
+        continue;
+      }
+      const signature = JSON.stringify({
+        planKey: plan.key,
+        kind: plan.kind,
+        birthdayId: plan.birthdayId,
+        name: plan.name,
+        birthdayDate: plan.birthdayDate,
+        reminderDate: plan.reminderDate,
+        time,
+        triggerAt: plan.triggerDate.toISOString(),
+      });
+      if (data?.time !== time || data?.planSignature !== signature) {
+        await Notifications.cancelScheduledNotificationAsync(notification.identifier);
+        continue;
+      }
+      scheduledBirthdayByKey.set(key, notification);
+    }
+
+    for (const plan of birthdayPlans) {
+      if (scheduledBirthdayByKey.has(plan.key)) continue;
+      const signature = JSON.stringify({
+        planKey: plan.key,
+        kind: plan.kind,
+        birthdayId: plan.birthdayId,
+        name: plan.name,
+        birthdayDate: plan.birthdayDate,
+        reminderDate: plan.reminderDate,
+        time,
+        triggerAt: plan.triggerDate.toISOString(),
+      });
+      await Notifications.scheduleNotificationAsync({
+        content: {
+          title: plan.kind === 'birthday_day' ? 'Birthday today' : 'Birthday reminder',
+          body:
+            plan.kind === 'birthday_day'
+              ? `Today is ${plan.name}'s birthday!`
+              : plan.daysBefore === 1
+                ? `Tomorrow is ${plan.name}'s birthday!`
+                : `${plan.name}'s birthday is in ${plan.daysBefore} days!`,
+          data: {
+            reminderType: 'birthday',
+            birthdayId: plan.birthdayId,
+            birthdayKind: plan.kind,
+            planKey: plan.key,
+            planSignature: signature,
+            reminderWindowKey: plan.key,
+            time,
+          },
+          ...(Platform.OS === 'android' ? { channelId: BIRTHDAY_CHANNEL_ID } : {}),
         },
-        ...(Platform.OS === 'android' ? { channelId: BIRTHDAY_CHANNEL_ID } : {}),
-      },
-      trigger: {
-        type: Notifications.SchedulableTriggerInputTypes.DATE,
-        date: plan.triggerDate,
-      },
-    });
+        trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: plan.triggerDate },
+      });
+    }
   }
+
+  await reconcileVaultReminderNotifications(existing, vaultReminders, true);
 
   await clearLegacyRuntimeMarkers(db);
 }

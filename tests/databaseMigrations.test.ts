@@ -404,20 +404,20 @@ async function tableExists(db: DbClient, table: string): Promise<boolean> {
 
 describe('canonical modular migration database initialization', () => {
   it('enforces canonical migrations in strictly ascending version order', () => {
-    expect(MIGRATIONS.length).toBeLessThanOrEqual(7);
-    expect(MIGRATIONS).toHaveLength(7);
-    expect(CURRENT_SCHEMA_VERSION).toBe(7);
-    expect(schemaConfig.version).toBe(7);
-    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(MIGRATIONS.length).toBeLessThanOrEqual(8);
+    expect(MIGRATIONS).toHaveLength(8);
+    expect(CURRENT_SCHEMA_VERSION).toBe(8);
+    expect(schemaConfig.version).toBe(8);
+    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
   });
 
   it('creates every table and all current schema columns on a fresh database', async () => {
     const db = await createSqlJsClient();
     await migrate(db);
 
-    expect(CURRENT_SCHEMA_VERSION).toBe(7);
+    expect(CURRENT_SCHEMA_VERSION).toBe(8);
     const userVersionRow = await db.get<{ user_version: number }>('PRAGMA user_version');
-    expect(userVersionRow?.user_version).toBe(7);
+    expect(userVersionRow?.user_version).toBe(8);
 
     const tables = await db.all<{ name: string }>(
       "SELECT name FROM sqlite_master WHERE type = 'table'",
@@ -492,7 +492,7 @@ describe('canonical modular migration database initialization', () => {
     await migrate(db);
 
     const userVersion = await db.get<{ user_version: number }>('PRAGMA user_version');
-    expect(userVersion?.user_version).toBe(7);
+    expect(userVersion?.user_version).toBe(8);
 
     expect(
       await db.all<{ name: string }>(
@@ -551,13 +551,50 @@ describe('canonical modular migration database initialization', () => {
     ).toEqual({ loan_id: 'legacy-loan', amount_paise: 100000 });
   });
 
+  it('upgrades Vault schema to REMINDER without losing encrypted data', async () => {
+    const db = await createSqlJsClient();
+    for (const migration of MIGRATIONS.filter((item) => item.version <= 7)) {
+      await db.exec(migration.sql, `legacy_${migration.version}`);
+    }
+    await db.exec('PRAGMA user_version = 7', 'legacy_version');
+    const timestamp = '2026-01-01T00:00:00.000Z';
+    await db.run(
+      `INSERT INTO vault_items (
+        id, type, title, category_id, is_archived, is_deleted, created_at, updated_at
+      ) VALUES ('legacy-note', 'NOTE', 'Note', NULL, 0, 0, ?, ?)`,
+      [timestamp, timestamp],
+    );
+    await db.run(
+      `INSERT INTO vault_item_data (
+        id, item_id, field_key, ciphertext, iv, auth_tag, key_version, algorithm, created_at, updated_at
+      ) VALUES ('legacy-data', 'legacy-note', 'content', 'cipher', 'iv', 'tag', 1, 'AES-256-GCM', ?, ?)`,
+      [timestamp, timestamp],
+    );
+
+    await migrate(db);
+    await db.run(
+      `INSERT INTO vault_items (
+        id, type, title, category_id, is_archived, is_deleted, created_at, updated_at
+      ) VALUES ('reminder', 'REMINDER', 'Reminder', NULL, 0, 0, ?, ?)`,
+      [timestamp, timestamp],
+    );
+    expect(
+      await db.get('SELECT item_id, field_key, ciphertext FROM vault_item_data WHERE id = ?', [
+        'legacy-data',
+      ]),
+    ).toEqual({ item_id: 'legacy-note', field_key: 'content', ciphertext: 'cipher' });
+    expect(await db.get('SELECT type FROM vault_items WHERE id = ?', ['reminder'])).toEqual({
+      type: 'REMINDER',
+    });
+  });
+
   it('serializes concurrent initialization attempts', async () => {
     const db = await createSqlJsClient();
 
     await Promise.all([migrate(db), migrate(db)]);
 
     const userVersion = await db.get<{ user_version: number }>('PRAGMA user_version');
-    expect(userVersion?.user_version).toBe(7);
+    expect(userVersion?.user_version).toBe(8);
     expect(await tableExists(db, 'fixed_deposits')).toBe(true);
     expect(await tableExists(db, 'vault_items')).toBe(true);
   });
@@ -576,9 +613,9 @@ describe('canonical modular migration database initialization', () => {
     );
     const backup = await createBackup(db);
 
-    expect(CURRENT_SCHEMA_VERSION).toBe(7);
-    expect(readyVersions).toEqual([7]);
-    expect(backup.schemaVersion).toBe(7);
+    expect(CURRENT_SCHEMA_VERSION).toBe(8);
+    expect(readyVersions).toEqual([8]);
+    expect(backup.schemaVersion).toBe(8);
   });
 
   it('restores legacy finance backup while preserving Vault tables and Vault key metadata', async () => {
@@ -685,6 +722,6 @@ describe('canonical modular migration database initialization', () => {
 
     // Verify PRAGMA user_version is preserved at 7
     const finalVersion = await db.get<{ user_version: number }>('PRAGMA user_version');
-    expect(finalVersion?.user_version).toBe(7);
+    expect(finalVersion?.user_version).toBe(8);
   });
 });

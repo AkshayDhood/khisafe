@@ -1,6 +1,15 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { memo, useMemo, useState } from 'react';
-import { Alert, Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { memo, useEffect, useMemo, useState } from 'react';
+import {
+  Alert,
+  AppState,
+  Modal,
+  Pressable,
+  ScrollView,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import Button from '../../../shared/components/Button/Button';
 import Card from '../../../shared/components/Card/Card';
 import Chip from '../../../shared/components/Chip/Chip';
@@ -12,6 +21,7 @@ import type { Palette, makeStyles } from '../../../shared/theme/makeStyles';
 import { makeInvestmentStyles } from '../../investments/utils/investmentStyles';
 import VaultItemDetailScreen from './VaultItemDetailScreen';
 import { formatDisplayDate, parseDateInput } from '../../../shared/utils/dates';
+import { reminderDateTime, reminderStatus } from '../services/reminders';
 
 export type VaultItemWithDetails = {
   id: string;
@@ -30,10 +40,17 @@ export type VaultItemWithDetails = {
   reminderDaysBefore?: number;
   reminderEnabled?: boolean;
   birthdayDayEnabled?: boolean;
+  reminderDate?: string;
+  reminderTime?: string;
+  notificationEnabled?: boolean;
+  advanceNotificationEnabled?: boolean;
+  advanceDays?: number;
+  completedAt?: string | null;
   decryptError?: string;
 };
 
 type Props = {
+  initialSelectedId?: string | null;
   items: VaultItemWithDetails[];
   categories: VaultCategory[];
   loading?: boolean;
@@ -51,10 +68,66 @@ type Props = {
   onAddItem: (type?: VaultItemType) => void;
   onEditItem: (item: VaultItemWithDetails) => void;
   onDeleteItem: (item: VaultItemWithDetails) => void;
+  onCompleteReminder?: (item: VaultItemWithDetails) => void;
+  onRescheduleReminder?: (item: VaultItemWithDetails) => void;
   onRetryUnlock?: () => void;
   onRestoreFromBackup?: () => void;
   onResetVault?: () => void;
 };
+
+export function useReminderStatusClock(items: VaultItemWithDetails[]): Date {
+  const [statusNow, setStatusNow] = useState(() => new Date());
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleNextTransition = () => {
+      if (timer) clearTimeout(timer);
+      const now = new Date();
+      let nextTransitionAt = Number.POSITIVE_INFINITY;
+      for (const item of items) {
+        if (
+          item.type !== 'REMINDER' ||
+          item.completedAt ||
+          !item.reminderDate ||
+          !item.reminderTime
+        ) {
+          continue;
+        }
+        try {
+          const dueAt = reminderDateTime(item.reminderDate, item.reminderTime).getTime();
+          if (dueAt > now.getTime() && dueAt < nextTransitionAt) {
+            nextTransitionAt = dueAt;
+          }
+        } catch {
+          continue;
+        }
+      }
+      if (Number.isFinite(nextTransitionAt)) {
+        const delay = Math.min(
+          Math.max(1, nextTransitionAt - now.getTime() + 1),
+          2_147_483_647,
+        );
+        timer = setTimeout(() => {
+          setStatusNow(new Date());
+          scheduleNextTransition();
+        }, delay);
+      }
+    };
+    const appStateSubscription = AppState?.addEventListener?.('change', (state) => {
+      if (state !== 'active') return;
+      setStatusNow(new Date());
+      scheduleNextTransition();
+    });
+    setStatusNow(new Date());
+    scheduleNextTransition();
+    return () => {
+      if (timer) clearTimeout(timer);
+      appStateSubscription?.remove();
+    };
+  }, [items]);
+
+  return statusNow;
+}
 
 export const VaultHomeHeader = memo(function VaultHomeHeader({
   styles,
@@ -144,6 +217,7 @@ function recoveryCopy(info: VaultRecoveryInfo): { title: string; body: string } 
 }
 
 export default function VaultHomeScreen({
+  initialSelectedId = null,
   items,
   categories,
   loading = false,
@@ -161,6 +235,8 @@ export default function VaultHomeScreen({
   onAddItem,
   onEditItem,
   onDeleteItem,
+  onCompleteReminder,
+  onRescheduleReminder,
   onRetryUnlock,
   onRestoreFromBackup,
   onResetVault,
@@ -169,7 +245,10 @@ export default function VaultHomeScreen({
   const authPromptRequired =
     !recoveryRequired &&
     (recoveryInfo?.kind === 'auth_required' || recoveryInfo?.kind === 'locked' || !unlocked);
-  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+  const [selectedItemId, setSelectedItemId] = useState<string | null>(initialSelectedId);
+  useEffect(() => {
+    if (initialSelectedId) setSelectedItemId(initialSelectedId);
+  }, [initialSelectedId]);
   const [showSearch, setShowSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [typeModal, setTypeModal] = useState(false);
@@ -177,6 +256,10 @@ export default function VaultHomeScreen({
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | 'ALL' | 'UNCATEGORIZED'>(
     'ALL',
   );
+  const [reminderFilter, setReminderFilter] = useState<
+    'ALL' | 'UPCOMING' | 'OVERDUE' | 'COMPLETED'
+  >('ALL');
+  const statusNow = useReminderStatusClock(items);
 
   const featureStyles = useMemo(() => makeInvestmentStyles(colors), [colors]);
 
@@ -193,6 +276,20 @@ export default function VaultHomeScreen({
     return items.filter((item) => {
       if (selectedType !== 'ALL' && item.type !== selectedType) {
         return false;
+      }
+      if (
+        item.type === 'REMINDER' &&
+        reminderFilter !== 'ALL' &&
+        item.reminderDate &&
+        item.reminderTime
+      ) {
+        const status = reminderStatus(
+          item.reminderDate,
+          item.reminderTime,
+          item.completedAt ?? null,
+          statusNow,
+        );
+        if (reminderFilter !== status.toUpperCase()) return false;
       }
       if (selectedCategoryId !== 'ALL') {
         const selectedCat = categories.find((c) => c.id === selectedCategoryId);
@@ -221,7 +318,16 @@ export default function VaultHomeScreen({
       }
       return true;
     });
-  }, [items, selectedType, selectedCategoryId, searchQuery, categoryMap, categories]);
+  }, [
+    items,
+    selectedType,
+    selectedCategoryId,
+    reminderFilter,
+    searchQuery,
+    categoryMap,
+    categories,
+    statusNow,
+  ]);
 
   const getItemIcon = (type: VaultItemType): keyof typeof MaterialCommunityIcons.glyphMap => {
     switch (type) {
@@ -231,6 +337,8 @@ export default function VaultHomeScreen({
         return 'key-outline';
       case 'BIRTHDAY':
         return 'cake-variant-outline';
+      case 'REMINDER':
+        return 'bell-outline';
       default:
         return 'shield-outline';
     }
@@ -254,6 +362,8 @@ export default function VaultHomeScreen({
           onDeleteItem(selectedItem);
           setSelectedItemId(null);
         }}
+        onCompleteReminder={() => onCompleteReminder?.(selectedItem)}
+        onRescheduleReminder={() => onRescheduleReminder?.(selectedItem)}
       />
     );
   }
@@ -424,7 +534,26 @@ export default function VaultHomeScreen({
                 onPress={() => setSelectedType('BIRTHDAY')}
                 styles={styles}
               />
+              <Chip
+                label="Reminders"
+                selected={selectedType === 'REMINDER'}
+                onPress={() => setSelectedType('REMINDER')}
+                styles={styles}
+              />
             </View>
+            {selectedType === 'REMINDER' ? (
+              <View style={{ flexDirection: 'row', gap: 6, marginBottom: 8 }}>
+                {(['ALL', 'UPCOMING', 'OVERDUE', 'COMPLETED'] as const).map((filter) => (
+                  <Chip
+                    key={filter}
+                    label={filter[0] + filter.slice(1).toLowerCase()}
+                    selected={reminderFilter === filter}
+                    onPress={() => setReminderFilter(filter)}
+                    styles={styles}
+                  />
+                ))}
+              </View>
+            ) : null}
 
             {/* Category filter chips */}
             <ScrollView
@@ -510,6 +639,19 @@ export default function VaultHomeScreen({
                       dateDisplay = item.birthDate;
                     }
                     detail = `${detail} · ${dateDisplay} · ${reminderText}`;
+                  } else if (
+                    !item.decryptError &&
+                    item.type === 'REMINDER' &&
+                    item.reminderDate &&
+                    item.reminderTime
+                  ) {
+                    const status = reminderStatus(
+                      item.reminderDate,
+                      item.reminderTime,
+                      item.completedAt ?? null,
+                      statusNow,
+                    );
+                    detail = `${detail} · ${status[0]!.toUpperCase()}${status.slice(1)} · ${formatDisplayDate(item.reminderDate)} ${item.reminderTime}`;
                   } else if (!item.decryptError && item.type === 'PASSWORD' && item.username) {
                     detail = `${detail} · ${item.username}`;
                   }
@@ -696,6 +838,26 @@ export default function VaultHomeScreen({
                 <View style={featureStyles.depositName}>
                   <Text style={styles.rowTitle}>Birthday</Text>
                   <Text style={styles.smallMuted}>Birthday reminders and dates</Text>
+                </View>
+              </View>
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Reminder"
+              style={featureStyles.depositCard}
+              onPress={() => {
+                setTypeModal(false);
+                onAddItem('REMINDER');
+              }}
+            >
+              <View style={featureStyles.depositHeader}>
+                <View style={featureStyles.bankIcon}>
+                  <MaterialCommunityIcons name="bell-outline" size={24} color={colors.accent} />
+                </View>
+                <View style={featureStyles.depositName}>
+                  <Text style={styles.rowTitle}>Reminder</Text>
+                  <Text style={styles.smallMuted}>Private tasks and one-time alerts</Text>
                 </View>
               </View>
             </Pressable>

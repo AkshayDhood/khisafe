@@ -62,6 +62,36 @@ export type BirthdayReminderInput = {
   birthdayDayEnabled?: boolean;
 };
 
+export type VaultReminderInput = {
+  reminderId: string;
+  title: string;
+  reminderDate: string;
+  reminderTime: string;
+  notificationEnabled: boolean;
+  advanceNotificationEnabled: boolean;
+  advanceDays: number;
+  completedAt: string | null;
+};
+
+export type VaultReminderReconciliation =
+  | { status: 'unavailable' }
+  | { status: 'complete'; reminders: VaultReminderInput[] }
+  | {
+      status: 'partial';
+      reminders: VaultReminderInput[];
+      unreadableReminderIds: string[];
+    };
+
+export type VaultReminderSchedule = {
+  key: string;
+  reminderId: string;
+  title: string;
+  date: string;
+  time: string;
+  kind: 'main' | 'advance';
+  triggerDate: Date;
+};
+
 type BirthdayReminderSchedule = {
   key: string;
   birthdayId: string;
@@ -75,6 +105,56 @@ type BirthdayReminderSchedule = {
 
 function isLeapYear(year: number): boolean {
   return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+}
+
+export function buildVaultReminderSchedules(input: {
+  reminders: VaultReminderInput[];
+  now: Date;
+}): VaultReminderSchedule[] {
+  const plans: VaultReminderSchedule[] = [];
+  for (const reminder of input.reminders) {
+    if (!reminder.notificationEnabled || reminder.completedAt) continue;
+    const mainDate = parseLocalDate(reminder.reminderDate);
+    const parsedTime = parseReminderTime(reminder.reminderTime);
+    if (!parsedTime) continue;
+    mainDate.setHours(parsedTime.hour, parsedTime.minute, 0, 0);
+    if (mainDate.getTime() > input.now.getTime()) {
+      plans.push({
+        key: `vault_reminder:${reminder.reminderId}:main`,
+        reminderId: reminder.reminderId,
+        title: reminder.title,
+        date: reminder.reminderDate,
+        time: reminder.reminderTime,
+        kind: 'main',
+        triggerDate: mainDate,
+      });
+      if (reminder.advanceNotificationEnabled) {
+        const advanceDate = addDays(
+          reminder.reminderDate,
+          -validateReminderAdvance(reminder.advanceDays),
+        );
+        const advanceTrigger = parseLocalDate(advanceDate);
+        advanceTrigger.setHours(parsedTime.hour, parsedTime.minute, 0, 0);
+        if (advanceTrigger.getTime() > input.now.getTime()) {
+          plans.push({
+            key: `vault_reminder:${reminder.reminderId}:advance`,
+            reminderId: reminder.reminderId,
+            title: reminder.title,
+            date: advanceDate,
+            time: reminder.reminderTime,
+            kind: 'advance',
+            triggerDate: advanceTrigger,
+          });
+        }
+      }
+    }
+  }
+  return plans;
+}
+
+function validateReminderAdvance(days: number): number {
+  if (!Number.isInteger(days) || days < 1 || days > 30) return 1;
+  return days;
 }
 
 export function buildBirthdayReminderSchedules(input: {

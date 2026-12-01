@@ -1,4 +1,5 @@
 import type { EncryptedPayload, VaultItemInput, VaultItemType } from '../types';
+import { isLocalDateString } from '../../../shared/utils/dates';
 
 export class VaultValidationError extends Error {
   constructor(message: string) {
@@ -7,13 +8,18 @@ export class VaultValidationError extends Error {
   }
 }
 
-const ALLOWED_ITEM_TYPES: Set<VaultItemType> = new Set(['NOTE', 'PASSWORD', 'BIRTHDAY']);
+const ALLOWED_ITEM_TYPES: Set<VaultItemType> = new Set([
+  'NOTE',
+  'PASSWORD',
+  'BIRTHDAY',
+  'REMINDER',
+]);
 
 function validateVaultItemType(type: string): VaultItemType {
   const normalized = type?.toUpperCase() as VaultItemType;
   if (!ALLOWED_ITEM_TYPES.has(normalized)) {
     throw new VaultValidationError(
-      `Invalid Vault item type "${type}". Allowed types are: NOTE, PASSWORD, BIRTHDAY`,
+      `Invalid Vault item type "${type}". Allowed types are: NOTE, PASSWORD, BIRTHDAY, REMINDER`,
     );
   }
   return normalized;
@@ -41,6 +47,49 @@ export function validateBirthdayReminderDays(days: number): number {
     );
   }
   return days;
+}
+
+export function validateVaultReminderFields(fields: Record<string, string>): void {
+  if (!fields.reminder_title?.trim()) {
+    throw new VaultValidationError('Reminder title is required');
+  }
+  if (!isLocalDateString(fields.reminder_date ?? '')) {
+    throw new VaultValidationError('Reminder date is invalid');
+  }
+  if (!/^([01]\d|2[0-3]):([0-5]\d)$/.test(fields.reminder_time ?? '')) {
+    throw new VaultValidationError('Reminder time is invalid');
+  }
+
+  for (const key of ['notification_enabled', 'advance_notification_enabled']) {
+    const value = fields[key];
+    if (value !== undefined && value !== '0' && value !== '1') {
+      throw new VaultValidationError(`Reminder setting "${key}" is invalid`);
+    }
+  }
+
+  const advanceDays = fields.advance_days;
+  if (
+    (advanceDays !== undefined &&
+      (!/^\d+$/.test(advanceDays) ||
+        Number(advanceDays) < 1 ||
+        Number(advanceDays) > 30)) ||
+    (fields.advance_notification_enabled === '1' && advanceDays === undefined)
+  ) {
+    throw new VaultValidationError('Advance reminder days must be between 1 and 30');
+  }
+
+  const completedAt = fields.completed_at;
+  if (completedAt && !isValidCompletionTimestamp(completedAt)) {
+    throw new VaultValidationError('Reminder completion timestamp is invalid');
+  }
+}
+
+function isValidCompletionTimestamp(value: string): boolean {
+  const match =
+    /^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):([0-5]\d):([0-5]\d)(?:\.\d{1,3})?(?:Z|[+-](?:0\d|1\d|2[0-3]):[0-5]\d)$/.exec(
+      value,
+    );
+  return Boolean(match && isLocalDateString(match[1]!) && Number.isFinite(Date.parse(value)));
 }
 
 export function validateVaultCategoryName(name: string): string {
