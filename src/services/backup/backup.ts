@@ -5,6 +5,9 @@ import type {
   BudgetRow,
   CategoryRow,
   FixedDepositRow,
+  LoanActivityRow,
+  LoanEmiEntryRow,
+  LoanEmiScheduleRow,
   LoanRepaymentRow,
   LoanRow,
   RecurringRow,
@@ -80,6 +83,9 @@ export type BackupPayload = {
     loans: LoanRow[];
     transactions: TransactionRow[];
     loan_repayments: LoanRepaymentRow[];
+    loan_activities?: LoanActivityRow[];
+    loan_emi_schedules?: LoanEmiScheduleRow[];
+    loan_emi_entries?: LoanEmiEntryRow[];
     monthly_budgets: BudgetRow[];
     recurring_transactions: RecurringRow[];
     fixed_deposits?: FixedDepositRow[];
@@ -388,6 +394,9 @@ export async function createBackup(db: DbClient): Promise<BackupPayload> {
       loans: await db.all<LoanRow>('SELECT * FROM loans'),
       transactions: await db.all<TransactionRow>('SELECT * FROM transactions'),
       loan_repayments: await db.all<LoanRepaymentRow>('SELECT * FROM loan_repayments'),
+      loan_activities: await db.all<LoanActivityRow>('SELECT * FROM loan_activities'),
+      loan_emi_schedules: await db.all<LoanEmiScheduleRow>('SELECT * FROM loan_emi_schedules'),
+      loan_emi_entries: await db.all<LoanEmiEntryRow>('SELECT * FROM loan_emi_entries'),
       monthly_budgets: await db.all<BudgetRow>('SELECT * FROM monthly_budgets'),
       recurring_transactions: await db.all<RecurringRow>('SELECT * FROM recurring_transactions'),
       fixed_deposits: await db.all<FixedDepositRow>('SELECT * FROM fixed_deposits'),
@@ -636,6 +645,12 @@ function validateBackupPayload(backup: BackupPayload): BackupPayload {
     throw new ValidationError('Backup contains invalid fixed deposits');
   }
   backup.data.fixed_deposits ??= [];
+  for (const key of ['loan_activities', 'loan_emi_schedules', 'loan_emi_entries'] as const) {
+    if (backup.data[key] !== undefined && !Array.isArray(backup.data[key])) {
+      throw new ValidationError(`Backup contains invalid ${key}`);
+    }
+    backup.data[key] ??= [];
+  }
   for (const key of INVESTMENT_TABLES) {
     if (backup.data[key] !== undefined && !Array.isArray(backup.data[key])) {
       throw new ValidationError(`Backup contains invalid ${key}`);
@@ -818,14 +833,66 @@ function validateBackupPayload(backup: BackupPayload): BackupPayload {
         `Backup loan repayment references missing loan "${repayment.loan_id}"`,
       );
     }
-    if (!accountIds.has(repayment.account_id)) {
+    if (repayment.account_id && !accountIds.has(repayment.account_id)) {
       throw new ValidationError(
         `Backup loan repayment references missing account "${repayment.account_id}"`,
       );
     }
-    if (!transactionIds.has(repayment.transaction_id)) {
+    if (repayment.transaction_id && !transactionIds.has(repayment.transaction_id)) {
       throw new ValidationError(
         `Backup loan repayment references missing transaction "${repayment.transaction_id}"`,
+      );
+    }
+  }
+
+  const scheduleIds = collectUniqueRecordIds(
+    backup.data.loan_emi_schedules ?? [],
+    'loan EMI schedule',
+  );
+  for (const schedule of backup.data.loan_emi_schedules ?? []) {
+    if (
+      !loanIds.has(schedule.loan_id) ||
+      schedule.frequency !== 'monthly' ||
+      !Number.isInteger(schedule.amount_paise) ||
+      schedule.amount_paise <= 0 ||
+      !schedule.start_date?.trim() ||
+      !schedule.next_due_date?.trim() ||
+      !Number.isInteger(schedule.advance_days) ||
+      schedule.advance_days < 1 ||
+      schedule.advance_days > 28
+    ) {
+      throw new ValidationError('Backup contains an invalid loan EMI schedule');
+    }
+  }
+  collectUniqueRecordIds(backup.data.loan_activities ?? [], 'loan activity');
+  for (const activity of backup.data.loan_activities ?? []) {
+    if (
+      activity.kind !== 'additional_amount' ||
+      !loanIds.has(activity.loan_id) ||
+      !Number.isInteger(activity.amount_paise) ||
+      activity.amount_paise <= 0
+    ) {
+      throw new ValidationError('Backup contains an invalid loan activity');
+    }
+  }
+  const emiEntryIds = collectUniqueRecordIds(backup.data.loan_emi_entries ?? [], 'loan EMI entry');
+  for (const entry of backup.data.loan_emi_entries ?? []) {
+    if (
+      !loanIds.has(entry.loan_id) ||
+      !scheduleIds.has(entry.schedule_id) ||
+      !entry.stable_key?.trim() ||
+      !Number.isInteger(entry.amount_paise) ||
+      entry.amount_paise <= 0 ||
+      !Number.isInteger(entry.instalment_count) ||
+      entry.instalment_count <= 0
+    ) {
+      throw new ValidationError('Backup contains an invalid loan EMI entry');
+    }
+  }
+  for (const repayment of backup.data.loan_repayments) {
+    if (repayment.emi_entry_id && !emiEntryIds.has(repayment.emi_entry_id)) {
+      throw new ValidationError(
+        `Backup loan repayment references missing EMI entry "${repayment.emi_entry_id}"`,
       );
     }
   }
@@ -1470,6 +1537,106 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
         );
       }
 
+      for (const row of backup.data.loan_emi_schedules ?? []) {
+        await transactionDb.run(
+          `INSERT INTO loan_emi_schedules (
+            id, loan_id, amount_paise, frequency, start_date, next_due_date,
+            on_day_notification, advance_notification, advance_days, is_active,
+            generated_through, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET
+            loan_id = excluded.loan_id,
+            amount_paise = excluded.amount_paise,
+            frequency = excluded.frequency,
+            start_date = excluded.start_date,
+            next_due_date = excluded.next_due_date,
+            on_day_notification = excluded.on_day_notification,
+            advance_notification = excluded.advance_notification,
+            advance_days = excluded.advance_days,
+            is_active = excluded.is_active,
+            generated_through = excluded.generated_through,
+            created_at = excluded.created_at,
+            updated_at = excluded.updated_at`,
+          [
+            row.id,
+            row.loan_id,
+            row.amount_paise,
+            row.frequency,
+            row.start_date,
+            row.next_due_date,
+            row.on_day_notification,
+            row.advance_notification,
+            row.advance_days,
+            row.is_active,
+            row.generated_through ?? null,
+            row.created_at,
+            row.updated_at,
+          ],
+        );
+      }
+
+      for (const row of backup.data.loan_emi_entries ?? []) {
+        await transactionDb.run(
+          `INSERT INTO loan_emi_entries (
+            id, loan_id, schedule_id, stable_key, scheduled_date, amount_paise,
+            instalment_count, period_start_date, period_end_date, is_consolidated, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET
+            loan_id = excluded.loan_id,
+            schedule_id = excluded.schedule_id,
+            stable_key = excluded.stable_key,
+            scheduled_date = excluded.scheduled_date,
+            amount_paise = excluded.amount_paise,
+            instalment_count = excluded.instalment_count,
+            period_start_date = excluded.period_start_date,
+            period_end_date = excluded.period_end_date,
+            is_consolidated = excluded.is_consolidated,
+            created_at = excluded.created_at`,
+          [
+            row.id,
+            row.loan_id,
+            row.schedule_id,
+            row.stable_key,
+            row.scheduled_date,
+            row.amount_paise,
+            row.instalment_count,
+            row.period_start_date,
+            row.period_end_date,
+            row.is_consolidated,
+            row.created_at,
+          ],
+        );
+      }
+
+      for (const row of backup.data.loan_activities ?? []) {
+        await transactionDb.run(
+          `INSERT INTO loan_activities (
+            id, loan_id, kind, amount_paise, local_date, note, account_id,
+            legacy_transaction_id, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET
+            loan_id = excluded.loan_id,
+            kind = excluded.kind,
+            amount_paise = excluded.amount_paise,
+            local_date = excluded.local_date,
+            note = excluded.note,
+            account_id = excluded.account_id,
+            legacy_transaction_id = excluded.legacy_transaction_id,
+            created_at = excluded.created_at`,
+          [
+            row.id,
+            row.loan_id,
+            row.kind,
+            row.amount_paise,
+            row.local_date,
+            row.note ?? null,
+            row.account_id,
+            row.legacy_transaction_id,
+            row.created_at,
+          ],
+        );
+      }
+
       // Pass 1 for fixed_deposits: upsert with null reinvestment links.
       for (const row of backup.data.fixed_deposits ?? []) {
         await transactionDb.run(
@@ -1608,8 +1775,9 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
 
       for (const row of backup.data.loan_repayments) {
         await transactionDb.run(
-          `INSERT INTO loan_repayments (id, loan_id, amount_paise, local_date, account_id, note, transaction_id, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          `INSERT INTO loan_repayments (
+            id, loan_id, amount_paise, local_date, account_id, note, transaction_id, emi_entry_id, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET
              loan_id = excluded.loan_id,
              amount_paise = excluded.amount_paise,
@@ -1617,6 +1785,7 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
              account_id = excluded.account_id,
              note = excluded.note,
              transaction_id = excluded.transaction_id,
+             emi_entry_id = excluded.emi_entry_id,
              created_at = excluded.created_at`,
           [
             row.id,
@@ -1626,6 +1795,7 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
             row.account_id,
             row.note ?? null,
             row.transaction_id,
+            row.emi_entry_id ?? null,
             row.created_at,
           ],
         );

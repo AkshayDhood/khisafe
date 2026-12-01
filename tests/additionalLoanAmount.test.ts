@@ -9,6 +9,7 @@ import {
   createLoan,
   listAccounts,
   listLoans,
+  listLoanActivities,
   listRepayments,
   listTransactions,
 } from '../src/core/database/repositories';
@@ -59,13 +60,13 @@ describe('adding amounts to existing loans', () => {
     const before = await listTransactions(db);
     const csv = await exportTransactionsCsv(db);
     expect(csv).toContain('Date,Type,AmountINR,Category,Account');
-    expect(csv).toContain('"Additional amount: Extra, ""quoted"""');
+    expect(csv).not.toContain('"Additional amount: Extra, ""quoted"""');
     const backup = parseAndValidateBackup(JSON.stringify(await createBackup(db)));
     expect(backup.data.transactions).toHaveLength(before.length);
     expect(await listTransactions(db)).toEqual(before);
   });
 
-  it('adds more money to an existing lent loan, records a related transaction, and preserves history', async () => {
+  it('adds more money to an existing lent loan as independent history without changing the ledger', async () => {
     const loan = await makeLoan('lent');
     const originalTransactions = await listTransactions(db);
     const balanceBefore = computeAccountBalance(
@@ -89,22 +90,23 @@ describe('adding amounts to existing loans', () => {
     );
     expect(updatedLoan.principalPaise).toBe(parseRupeeInput('135.50'));
     expect(updatedLoan.isSettled).toBe(false);
-    expect(transactions).toHaveLength(originalTransactions.length + 1);
-    expect(additional).toHaveLength(1);
-    expect(additional[0]).toMatchObject({
-      type: 'loan_given',
-      amountPaise: parseRupeeInput('35.50'),
-      accountId,
-      loanId: loan.id,
-      note: 'Additional amount: Second advance',
-    });
+    expect(transactions).toEqual(originalTransactions);
+    expect(additional).toHaveLength(0);
+    expect(await listLoanActivities(db, loan.id)).toMatchObject([
+      {
+        amountPaise: parseRupeeInput('35.50'),
+        accountId,
+        note: 'Additional amount: Second advance',
+        kind: 'additional_amount',
+      },
+    ]);
     expect(
       computeAccountBalance(
         (await listAccounts(db)).find((account) => account.id === accountId)!,
         transactions,
         [updatedLoan],
       ),
-    ).toBe(balanceBefore - parseRupeeInput('35.50'));
+    ).toBe(balanceBefore);
   });
 
   it('increases outstanding and total borrowed balance without creating another loan', async () => {
@@ -126,10 +128,8 @@ describe('adding amounts to existing loans', () => {
     expect(loanTotals(loans, []).borrowedPaise).toBe(
       initialTotals.borrowedPaise + parseRupeeInput('25.00'),
     );
-    expect(transactions.filter((item) => item.loanId === loan.id)).toHaveLength(2);
-    expect(
-      transactions.filter((item) => item.loanId === loan.id && item.type === 'loan_received'),
-    ).toHaveLength(2);
+    expect(transactions.filter((item) => item.loanId === loan.id)).toHaveLength(0);
+    expect(await listLoanActivities(db, loan.id)).toHaveLength(1);
   });
 
   it('retains existing repayment history and recalculates outstanding after an added amount', async () => {
@@ -158,7 +158,8 @@ describe('adding amounts to existing loans', () => {
       note: 'First repayment',
     });
     expect(loanOutstanding(updatedLoan, repayments)).toBe(parseRupeeInput('90.00'));
-    expect((await listTransactions(db)).filter((item) => item.loanId === loan.id)).toHaveLength(3);
+    expect((await listTransactions(db)).filter((item) => item.loanId === loan.id)).toHaveLength(0);
+    expect(await listLoanActivities(db, loan.id)).toHaveLength(1);
 
     const secondRepayment = await addRepayment(db, {
       loanId: loan.id,

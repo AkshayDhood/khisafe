@@ -81,6 +81,8 @@ function buildTransactionWhere(
   } else if (filters.types?.length) {
     clauses.push(`type IN (${filters.types.map(() => '?').join(', ')})`);
     params.push(...filters.types);
+  } else {
+    clauses.push("type NOT IN ('loan_given', 'loan_received', 'loan_repayment')");
   }
 
   if (filters.categoryId) {
@@ -403,10 +405,8 @@ export async function getAccountBalancesAndDues(
          t.account_id AS account_id,
          COALESCE(SUM(
            CASE
-             WHEN t.type IN ('income', 'refund', 'loan_received') THEN t.amount_paise
-             WHEN t.type IN ('expense', 'transfer', 'loan_given', 'credit_card_payment') THEN -t.amount_paise
-             WHEN t.type = 'loan_repayment' AND l.direction = 'lent' THEN t.amount_paise
-             WHEN t.type = 'loan_repayment' AND l.direction = 'borrowed' THEN -t.amount_paise
+             WHEN t.type IN ('income', 'refund') THEN t.amount_paise
+             WHEN t.type IN ('expense', 'transfer', 'credit_card_payment') THEN -t.amount_paise
              ELSE 0
            END
          ), 0) AS asset_delta,
@@ -418,8 +418,8 @@ export async function getAccountBalancesAndDues(
            END
          ), 0) AS card_delta
        FROM transactions t
-       LEFT JOIN loans l ON t.loan_id = l.id
        WHERE t.account_id IS NOT NULL
+         AND t.type NOT IN ('loan_given', 'loan_received', 'loan_repayment')
        GROUP BY t.account_id`,
     ),
     db.all<{ account_id: string; asset_delta: number; card_delta: number }>(

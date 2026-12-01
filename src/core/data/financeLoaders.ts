@@ -4,6 +4,7 @@ import { getOverallMonthlyBudget, listBudgets } from '../database/repositories/b
 import {
   generateDueMutualFundPending,
   generateDueRecurringDepositPending,
+  generateDueLoanEmiEntries,
   listFixedDeposits,
   listInvestmentActivities,
   listInvestmentModules,
@@ -20,7 +21,8 @@ import {
   isInvestmentPendingSyncNeeded,
   markInvestmentPendingSynced,
 } from '../database/repositories/investments';
-import { listLoans, listRepayments } from '../database/repositories/loans';
+import { listLoanActivities, listLoans, listRepayments } from '../database/repositories/loans';
+import { listLoanEmiEntries, listLoanEmiSchedules } from '../database/repositories/loanEmi';
 import { listRecurring } from '../database/repositories/recurring';
 import { countPendingSmsTransactions } from '../database/repositories/smsReview';
 import {
@@ -53,6 +55,9 @@ import type {
   InvestmentModuleType,
   LedgerTransaction,
   Loan,
+  LoanActivity,
+  LoanEmiEntry,
+  LoanEmiSchedule,
   LoanRepayment,
   MonthlyBudget,
   MutualFund,
@@ -95,7 +100,9 @@ export type ReportsData = {
 export type LoansData = {
   loans: Loan[];
   repayments: LoanRepayment[];
-  loanTransactions: LedgerTransaction[];
+  loanActivities: LoanActivity[];
+  emiSchedules: LoanEmiSchedule[];
+  emiEntries: LoanEmiEntry[];
   lentAndBorrowed: { lentPaise: number; borrowedPaise: number };
   loanDirectionMap: ReadonlyMap<string, 'lent' | 'borrowed' | 'settled'>;
 };
@@ -243,22 +250,24 @@ export async function loadReportsDataFromDb(
 
 export async function loadLoansDataFromDb(): Promise<LoansData> {
   const db = await getDatabase();
-  const [loans, repayments, allLoanTxs] = await Promise.all([
+  await generateDueLoanEmiEntries(db);
+  const [loans, repayments, activities, emiSchedules, emiEntries] = await Promise.all([
     listLoans(db),
     listRepayments(db),
-    listTransactions(db, {
-      types: ['loan_given', 'loan_received'],
-    }),
+    listLoanActivities(db),
+    listLoanEmiSchedules(db),
+    listLoanEmiEntries(db),
   ]);
 
-  const loanTransactions = allLoanTxs.filter((tx) => tx.loanId);
   const lentAndBorrowed = loanTotals(loans, repayments);
   const loanDirectionMap = new Map(loans.map((loan) => [loan.id, loan.direction]));
 
   return {
     loans,
     repayments,
-    loanTransactions,
+    loanActivities: activities,
+    emiSchedules,
+    emiEntries,
     lentAndBorrowed,
     loanDirectionMap,
   };

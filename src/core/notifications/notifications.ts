@@ -10,6 +10,7 @@ import {
 } from './notificationReminders';
 import type { RecurringDepositReminder } from '../../features/investments/services/recurringDeposits';
 import type {
+  LoanEmiReminder,
   MutualFundReminder,
   Loan,
   LoanRepayment,
@@ -26,7 +27,13 @@ const BIRTHDAY_SETTING_PREFIX = 'birthday_notified_';
 let syncQueue: Promise<void> = Promise.resolve();
 
 function planReminderIds(plan: ReminderWindowSchedule): string {
-  const base = `${plan.loanIds.join(',')}|${plan.recurringIds.join(',')}`;
+  const emiDetails = plan.loanEmiIds
+    .map(
+      (id, index) =>
+        `${id}:${plan.loanEmiKinds[index] ?? ''}:${plan.loanEmiNames[index] ?? ''}:${plan.loanEmiDueDates[index] ?? ''}:${plan.loanEmiReminderDays[index] ?? 0}`,
+    )
+    .join(',');
+  const base = `${plan.loanIds.join(',')}|${emiDetails}|${plan.recurringIds.join(',')}`;
   const withRd = plan.rdIds.length ? `${base}|${plan.rdIds.join(',')}` : base;
   return plan.mfIds.length ? `${withRd}|${plan.mfIds.join(',')}` : withRd;
 }
@@ -62,6 +69,7 @@ export function syncNotifications(
   mfReminders: MutualFundReminder[] = [],
   birthdayReminders: BirthdayReminderInput[] | null = null,
   birthdayNotificationsEnabled = true,
+  emiReminders: LoanEmiReminder[] = [],
 ): Promise<void> {
   const operation = syncQueue.then(() =>
     syncNotificationsNow(
@@ -76,6 +84,7 @@ export function syncNotifications(
       mfReminders,
       birthdayReminders,
       birthdayNotificationsEnabled,
+      emiReminders,
     ),
   );
   syncQueue = operation.catch(() => undefined);
@@ -94,6 +103,7 @@ async function syncNotificationsNow(
   mfReminders: MutualFundReminder[],
   birthdayReminders: BirthdayReminderInput[] | null = null,
   birthdayNotificationsEnabled = true,
+  emiReminders: LoanEmiReminder[] = [],
 ): Promise<void> {
   const scheduled = await Notifications.getAllScheduledNotificationsAsync();
   const existing = scheduled.filter(
@@ -144,6 +154,7 @@ async function syncNotificationsNow(
     categoryNames,
     rdReminders,
     mfReminders,
+    emiReminders,
     time,
     today: toLocalDateString(),
     now: new Date(),
@@ -197,32 +208,41 @@ async function syncNotificationsNow(
                 ? `A ${loans.find((loan) => loan.id === plan.loanIds[0])?.direction === 'lent' ? 'given' : 'taken'} loan is due.`
                 : `${plan.loanIds.length} loans are due.`,
           }
-        : plan.type === 'rd_instalment'
+        : plan.type === 'loan_emi'
           ? {
-              title: 'RD instalment due',
+              title:
+                plan.loanEmiKinds[0] === 'advance' ? 'Upcoming EMI reminder' : 'EMI due reminder',
               body:
-                plan.rdIds.length === 1
-                  ? `Instalment for ${plan.rdBankNames[0] ?? 'your RD'} is due.`
-                  : `Instalments for ${plan.rdIds.length} recurring deposits are due.`,
+                plan.loanEmiKinds[0] === 'advance'
+                  ? `${plan.loanEmiNames[0] ?? 'Loan'} EMI is due in ${plan.loanEmiReminderDays[0] ?? 1} day${plan.loanEmiReminderDays[0] === 1 ? '' : 's'}.`
+                  : `${plan.loanEmiNames[0] ?? 'Loan'} EMI is due today.`,
             }
-          : plan.type === 'mf_sip'
+          : plan.type === 'rd_instalment'
             ? {
-                title: 'SIP instalment due',
+                title: 'RD instalment due',
                 body:
-                  plan.mfIds.length === 1
-                    ? `Instalment for ${plan.mfFundNames[0] ?? 'your mutual fund'} is due.`
-                    : `Instalments for ${plan.mfIds.length} mutual funds are due.`,
+                  plan.rdIds.length === 1
+                    ? `Instalment for ${plan.rdBankNames[0] ?? 'your RD'} is due.`
+                    : `Instalments for ${plan.rdIds.length} recurring deposits are due.`,
               }
-            : {
-                title: singleRecurring
-                  ? recurring.find((item) => item.id === plan.recurringIds[0])?.type === 'expense'
-                    ? 'Recurring expense reminder'
-                    : 'Recurring income reminder'
-                  : 'Recurring reminders',
-                body: singleRecurring
-                  ? `${plan.recurringCategoryNames[0]} · Review and confirm to record it.`
-                  : `${plan.recurringIds.length} recurring reminders are due.`,
-              };
+            : plan.type === 'mf_sip'
+              ? {
+                  title: 'SIP instalment due',
+                  body:
+                    plan.mfIds.length === 1
+                      ? `Instalment for ${plan.mfFundNames[0] ?? 'your mutual fund'} is due.`
+                      : `Instalments for ${plan.mfIds.length} mutual funds are due.`,
+                }
+              : {
+                  title: singleRecurring
+                    ? recurring.find((item) => item.id === plan.recurringIds[0])?.type === 'expense'
+                      ? 'Recurring expense reminder'
+                      : 'Recurring income reminder'
+                    : 'Recurring reminders',
+                  body: singleRecurring
+                    ? `${plan.recurringCategoryNames[0]} · Review and confirm to record it.`
+                    : `${plan.recurringIds.length} recurring reminders are due.`,
+                };
 
     await Notifications.scheduleNotificationAsync({
       content: {
@@ -231,6 +251,9 @@ async function syncNotificationsNow(
           reminderType: plan.type,
           reminderWindowKey: plan.key,
           reminderIds: planReminderIds(plan),
+          ...(plan.type === 'loan_emi' && plan.loanEmiIds.length === 1
+            ? { loanId: plan.loanEmiIds[0], emiKind: plan.loanEmiKinds[0] }
+            : {}),
           ...(plan.type === 'rd_instalment' && plan.rdIds.length === 1
             ? { rdId: plan.rdIds[0] }
             : {}),

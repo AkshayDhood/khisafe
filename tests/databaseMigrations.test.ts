@@ -125,6 +125,46 @@ const EXPECTED_COLUMNS: Record<string, string[]> = {
     'account_id',
     'note',
     'transaction_id',
+    'emi_entry_id',
+    'created_at',
+  ],
+  loan_activities: [
+    'id',
+    'loan_id',
+    'kind',
+    'amount_paise',
+    'local_date',
+    'note',
+    'account_id',
+    'legacy_transaction_id',
+    'created_at',
+  ],
+  loan_emi_schedules: [
+    'id',
+    'loan_id',
+    'amount_paise',
+    'frequency',
+    'start_date',
+    'next_due_date',
+    'on_day_notification',
+    'advance_notification',
+    'advance_days',
+    'is_active',
+    'generated_through',
+    'created_at',
+    'updated_at',
+  ],
+  loan_emi_entries: [
+    'id',
+    'loan_id',
+    'schedule_id',
+    'stable_key',
+    'scheduled_date',
+    'amount_paise',
+    'instalment_count',
+    'period_start_date',
+    'period_end_date',
+    'is_consolidated',
     'created_at',
   ],
   monthly_budgets: ['id', 'category_id', 'year_month', 'amount_paise', 'created_at', 'updated_at'],
@@ -330,6 +370,10 @@ const EXPECTED_INDEX_COLUMNS: Record<string, string[]> = {
   idx_custom_sms_rules_enabled_priority: ['is_enabled', 'priority'],
   idx_loan_repayments_loan: ['loan_id'],
   idx_repayments_date: ['local_date'],
+  idx_loan_repayments_emi: ['emi_entry_id'],
+  idx_loan_activities_loan: ['loan_id', 'local_date', 'created_at'],
+  idx_loan_emi_schedules_due: ['is_active', 'next_due_date'],
+  idx_loan_emi_entries_loan: ['loan_id', 'scheduled_date', 'created_at'],
   idx_budgets_month: ['year_month'],
   idx_recurring_due: ['is_active', 'next_due_date'],
   idx_fixed_deposits_maturity: ['maturity_date', 'created_at'],
@@ -359,21 +403,21 @@ async function tableExists(db: DbClient, table: string): Promise<boolean> {
 }
 
 describe('canonical modular migration database initialization', () => {
-  it('enforces maximum 6 migration files in strictly ascending version order', () => {
-    expect(MIGRATIONS.length).toBeLessThanOrEqual(6);
-    expect(MIGRATIONS).toHaveLength(6);
-    expect(CURRENT_SCHEMA_VERSION).toBe(6);
-    expect(schemaConfig.version).toBe(6);
-    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6]);
+  it('enforces canonical migrations in strictly ascending version order', () => {
+    expect(MIGRATIONS.length).toBeLessThanOrEqual(7);
+    expect(MIGRATIONS).toHaveLength(7);
+    expect(CURRENT_SCHEMA_VERSION).toBe(7);
+    expect(schemaConfig.version).toBe(7);
+    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7]);
   });
 
   it('creates every table and all current schema columns on a fresh database', async () => {
     const db = await createSqlJsClient();
     await migrate(db);
 
-    expect(CURRENT_SCHEMA_VERSION).toBe(6);
+    expect(CURRENT_SCHEMA_VERSION).toBe(7);
     const userVersionRow = await db.get<{ user_version: number }>('PRAGMA user_version');
-    expect(userVersionRow?.user_version).toBe(6);
+    expect(userVersionRow?.user_version).toBe(7);
 
     const tables = await db.all<{ name: string }>(
       "SELECT name FROM sqlite_master WHERE type = 'table'",
@@ -448,7 +492,7 @@ describe('canonical modular migration database initialization', () => {
     await migrate(db);
 
     const userVersion = await db.get<{ user_version: number }>('PRAGMA user_version');
-    expect(userVersion?.user_version).toBe(6);
+    expect(userVersion?.user_version).toBe(7);
 
     expect(
       await db.all<{ name: string }>(
@@ -462,13 +506,58 @@ describe('canonical modular migration database initialization', () => {
     ).toEqual(firstIndexes);
   });
 
+  it('upgrades version 6 loan history without deleting legacy rows', async () => {
+    const db = await createSqlJsClient();
+    for (const migration of MIGRATIONS.filter((item) => item.version <= 6)) {
+      await db.exec(migration.sql, `legacy_${migration.version}`);
+    }
+    await db.exec('PRAGMA user_version = 6', 'legacy_version');
+    const timestamp = '2026-01-01T00:00:00.000Z';
+    await db.run(
+      `INSERT INTO accounts (id, name, type, opening_balance_paise, is_archived, created_at, updated_at)
+       VALUES ('legacy-account', 'Cash', 'cash', 0, 0, ?, ?)`,
+      [timestamp, timestamp],
+    );
+    await db.run(
+      `INSERT INTO loans (
+        id, direction, person_name, principal_paise, local_date, account_id, created_at, updated_at
+      ) VALUES ('legacy-loan', 'lent', 'Legacy person', 100000, '2026-01-01', 'legacy-account', ?, ?)`,
+      [timestamp, timestamp],
+    );
+    await db.run(
+      `INSERT INTO transactions (
+        id, type, amount_paise, account_id, local_date, note, loan_id, created_at, updated_at
+      ) VALUES ('legacy-loan-tx', 'loan_given', 100000, 'legacy-account', '2026-01-01',
+        'Legacy loan', 'legacy-loan', ?, ?)`,
+      [timestamp, timestamp],
+    );
+    await db.run(
+      `INSERT INTO loan_repayments (
+        id, loan_id, amount_paise, local_date, account_id, transaction_id, created_at
+      ) VALUES ('legacy-repayment', 'legacy-loan', 10000, '2026-01-02', 'legacy-account',
+        'legacy-loan-tx', ?)`,
+      [timestamp],
+    );
+
+    await migrate(db);
+
+    expect(
+      await db.get('SELECT transaction_id FROM loan_repayments WHERE id = ?', ['legacy-repayment']),
+    ).toEqual({ transaction_id: 'legacy-loan-tx' });
+    expect(
+      await db.get('SELECT loan_id, amount_paise FROM transactions WHERE id = ?', [
+        'legacy-loan-tx',
+      ]),
+    ).toEqual({ loan_id: 'legacy-loan', amount_paise: 100000 });
+  });
+
   it('serializes concurrent initialization attempts', async () => {
     const db = await createSqlJsClient();
 
     await Promise.all([migrate(db), migrate(db)]);
 
     const userVersion = await db.get<{ user_version: number }>('PRAGMA user_version');
-    expect(userVersion?.user_version).toBe(6);
+    expect(userVersion?.user_version).toBe(7);
     expect(await tableExists(db, 'fixed_deposits')).toBe(true);
     expect(await tableExists(db, 'vault_items')).toBe(true);
   });
@@ -487,9 +576,9 @@ describe('canonical modular migration database initialization', () => {
     );
     const backup = await createBackup(db);
 
-    expect(CURRENT_SCHEMA_VERSION).toBe(6);
-    expect(readyVersions).toEqual([6]);
-    expect(backup.schemaVersion).toBe(6);
+    expect(CURRENT_SCHEMA_VERSION).toBe(7);
+    expect(readyVersions).toEqual([7]);
+    expect(backup.schemaVersion).toBe(7);
   });
 
   it('restores legacy finance backup while preserving Vault tables and Vault key metadata', async () => {
@@ -594,8 +683,8 @@ describe('canonical modular migration database initialization', () => {
     );
     expect(vaultKey?.wrapped_dek).toBe('wrapped-dek-data');
 
-    // Verify PRAGMA user_version is preserved at 6
+    // Verify PRAGMA user_version is preserved at 7
     const finalVersion = await db.get<{ user_version: number }>('PRAGMA user_version');
-    expect(finalVersion?.user_version).toBe(6);
+    expect(finalVersion?.user_version).toBe(7);
   });
 });

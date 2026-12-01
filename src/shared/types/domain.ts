@@ -85,10 +85,68 @@ export type LoanRepayment = {
   loanId: string;
   amountPaise: number;
   localDate: string;
-  accountId: string;
+  accountId: string | null;
   note: string | null;
-  transactionId: string;
+  transactionId: string | null;
+  emiEntryId?: string | null;
   createdAt: string;
+};
+
+export type LoanActivity = {
+  id: string;
+  loanId: string;
+  kind: 'additional_amount';
+  amountPaise: number;
+  localDate: string;
+  accountId: string | null;
+  note: string | null;
+  legacyTransactionId: string | null;
+  createdAt: string;
+};
+
+export type LoanEmiInput = {
+  amountPaise: number;
+  frequency: 'monthly';
+  startDate: string;
+  onDayNotification: boolean;
+  advanceNotification: boolean;
+  advanceDays: number;
+};
+
+export type LoanEmiSchedule = LoanEmiInput & {
+  id: string;
+  loanId: string;
+  nextDueDate: string;
+  isActive: boolean;
+  generatedThrough: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type LoanEmiEntry = {
+  id: string;
+  loanId: string;
+  scheduleId: string;
+  stableKey: string;
+  scheduledDate: string;
+  amountPaise: number;
+  instalmentCount: number;
+  periodStartDate: string;
+  periodEndDate: string;
+  isConsolidated: boolean;
+  createdAt: string;
+};
+
+export type LoanEmiReminder = {
+  loanId: string;
+  scheduleId: string;
+  personName: string;
+  direction: 'lent' | 'borrowed';
+  dueDate: string;
+  notificationDate: string;
+  kind: 'on_day' | 'advance';
+  amountPaise: number;
+  reminderDays: number;
 };
 
 export type FixedDepositPayoutType = 'cumulative' | 'monthly' | 'quarterly' | 'half_yearly';

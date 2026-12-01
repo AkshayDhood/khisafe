@@ -1,0 +1,191 @@
+import { beforeEach, describe, expect, it } from '@jest/globals';
+import type { DbClient } from '../src/core/database/connection/adapter';
+import { migrate } from '../src/core/database/initialization/migrate';
+import { seedIfEmpty } from '../src/core/database/initialization/seed';
+import { createSqlJsClient } from '../src/core/database/transactions/sqljs';
+import {
+  addRepayment,
+  buildLoanEmiReminders,
+  createLoan,
+  disableLoanEmiSchedule,
+  generateDueLoanEmiEntries,
+  getAccountBalancesAndDues,
+  listAccounts,
+  listLoanEmiEntries,
+  listLoanEmiSchedules,
+  listRepayments,
+  listTransactions,
+  saveLoanEmiSchedule,
+} from '../src/core/database/repositories';
+import { createBackup, parseAndValidateBackup, restoreBackup } from '../src/services/backup/backup';
+import type { LoanEmiInput } from '../src/shared/types/domain';
+import {
+  computeAccountBalance,
+  incomeExpenseTotals,
+} from '../src/features/home/services/accounting';
+
+describe('independent loan EMI schedules', () => {
+  let db: DbClient;
+  let accountId: string;
+
+  beforeEach(async () => {
+    db = await createSqlJsClient();
+    await migrate(db);
+    await seedIfEmpty(db);
+    accountId = (await listAccounts(db)).find((account) => account.type === 'cash')!.id;
+  });
+
+  const emi = (startDate: string, overrides: Partial<LoanEmiInput> = {}): LoanEmiInput => ({
+    amountPaise: 500_000,
+    frequency: 'monthly',
+    startDate,
+    onDayNotification: true,
+    advanceNotification: false,
+    advanceDays: 1,
+    ...overrides,
+  });
+
+  async function makeLoan(direction: 'lent' | 'borrowed', schedule?: LoanEmiInput) {
+    return createLoan(db, {
+      direction,
+      personName: direction === 'lent' ? 'Asha' : 'Ravi',
+      principalPaise: 5_000_000,
+      localDate: '2026-01-01',
+      accountId,
+      notes: null,
+      emi: schedule,
+    });
+  }
+
+  it('does not generate entries before a future EMI start date', async () => {
+    const loan = await makeLoan('lent', emi('2027-02-15'));
+    const schedule = (await listLoanEmiSchedules(db))[0];
+    expect(schedule).toMatchObject({
+      loanId: loan.id,
+      nextDueDate: '2027-02-15',
+      amountPaise: 500_000,
+    });
+    expect(await listLoanEmiEntries(db)).toEqual([]);
+  });
+
+  it('consolidates missed installments into one entry and advances to the next due date', async () => {
+    await makeLoan('lent');
+    const loan = await makeLoan('borrowed');
+    await saveLoanEmiSchedule(db, loan.id, emi('2026-09-01'), '2026-12-01');
+
+    expect(await listLoanEmiEntries(db, loan.id)).toMatchObject([
+      {
+        amountPaise: 1_500_000,
+        instalmentCount: 3,
+        periodStartDate: '2026-09-01',
+        periodEndDate: '2026-11-01',
+        isConsolidated: true,
+      },
+    ]);
+    expect((await listLoanEmiSchedules(db)).find((item) => item.loanId === loan.id)).toMatchObject({
+      nextDueDate: '2027-01-01',
+    });
+  });
+
+  it('uses month-end recurrence without drift and generates each due date idempotently', async () => {
+    const loan = await makeLoan('lent');
+    await saveLoanEmiSchedule(db, loan.id, emi('2024-01-31'), '2024-01-01');
+    expect(await generateDueLoanEmiEntries(db, '2024-04-30')).toBe(4);
+    expect(
+      (await listLoanEmiEntries(db, loan.id)).map((entry) => entry.scheduledDate).sort(),
+    ).toEqual(['2024-01-31', '2024-02-29', '2024-03-31', '2024-04-30']);
+    expect(await generateDueLoanEmiEntries(db, '2024-04-30')).toBe(0);
+    expect(await listLoanEmiEntries(db, loan.id)).toHaveLength(4);
+  });
+
+  it('preserves generated history when EMI settings change or the schedule is disabled', async () => {
+    const loan = await makeLoan('borrowed');
+    await saveLoanEmiSchedule(db, loan.id, emi('2026-01-31'), '2026-01-01');
+    await generateDueLoanEmiEntries(db, '2026-02-28');
+    const original = await listLoanEmiEntries(db, loan.id);
+    await saveLoanEmiSchedule(
+      db,
+      loan.id,
+      emi('2026-01-31', { amountPaise: 700_000 }),
+      '2026-02-28',
+    );
+
+    expect(await listLoanEmiEntries(db, loan.id)).toEqual(original);
+    await disableLoanEmiSchedule(db, loan.id);
+    await generateDueLoanEmiEntries(db, '2026-05-31');
+    expect(await listLoanEmiEntries(db, loan.id)).toEqual(original);
+  });
+
+  it('records EMI payments independently from main transactions and account balances', async () => {
+    const account = (await listAccounts(db)).find((item) => item.id === accountId)!;
+    const transactionCount = (await listTransactions(db)).length;
+    const loan = await makeLoan('lent');
+    await saveLoanEmiSchedule(db, loan.id, emi('2026-01-31'), '2026-01-01');
+    await generateDueLoanEmiEntries(db, '2026-01-31');
+    const entry = (await listLoanEmiEntries(db, loan.id))[0];
+    await addRepayment(db, {
+      loanId: loan.id,
+      emiEntryId: entry.id,
+      amountPaise: entry.amountPaise,
+      localDate: '2026-01-31',
+      accountId,
+      note: 'EMI paid',
+    });
+
+    expect(await listTransactions(db)).toHaveLength(transactionCount);
+    expect(computeAccountBalance(account, await listTransactions(db), [loan])).toBe(0);
+    expect(incomeExpenseTotals(await listTransactions(db))).toEqual({
+      incomePaise: 0,
+      expensePaise: 0,
+      netPaise: 0,
+    });
+    const balances = await getAccountBalancesAndDues(db, [account]);
+    expect(balances.accountBalances[0].balance).toBe(0);
+    expect((await listRepayments(db, loan.id))[0]).toMatchObject({ emiEntryId: entry.id });
+  });
+
+  it.each([
+    [{ onDayNotification: true, advanceNotification: false }, ['on_day']],
+    [{ onDayNotification: false, advanceNotification: true, advanceDays: 1 }, ['advance']],
+    [
+      { onDayNotification: true, advanceNotification: true, advanceDays: 28 },
+      ['on_day', 'advance'],
+    ],
+    [{ onDayNotification: false, advanceNotification: false }, []],
+  ])('builds independent notification plans for %o', async (settings, expectedKinds) => {
+    const loan = await makeLoan('borrowed');
+    await saveLoanEmiSchedule(db, loan.id, emi('2026-03-15', settings), '2026-02-15');
+    const reminders = buildLoanEmiReminders({
+      loans: [loan],
+      schedules: await listLoanEmiSchedules(db),
+      today: '2026-02-15',
+      globalEnabled: true,
+    });
+    expect(reminders.map((item) => item.kind)).toEqual(expectedKinds);
+    if (settings.advanceNotification) {
+      expect(reminders.find((item) => item.kind === 'advance')?.reminderDays).toBe(
+        'advanceDays' in settings ? settings.advanceDays : 1,
+      );
+    }
+  });
+
+  it('round-trips EMI schedules, history, and nullable repayment links through backup', async () => {
+    const loan = await makeLoan('lent');
+    await saveLoanEmiSchedule(db, loan.id, emi('2026-01-01'), '2026-01-01');
+    await generateDueLoanEmiEntries(db, '2026-01-01');
+    await addRepayment(db, {
+      loanId: loan.id,
+      amountPaise: 100_000,
+      localDate: '2026-01-01',
+      accountId,
+      note: 'Partial',
+    });
+
+    const restored = await createSqlJsClient();
+    await migrate(restored);
+    await restoreBackup(restored, parseAndValidateBackup(JSON.stringify(await createBackup(db))));
+    expect(await listLoanEmiSchedules(restored)).toHaveLength(1);
+    expect(await listLoanEmiEntries(restored)).toHaveLength(1);
+    expect(await listRepayments(restored)).toMatchObject([{ transactionId: null }]);
+  });
+});

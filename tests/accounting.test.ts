@@ -153,7 +153,7 @@ describe('financial accounting', () => {
     expect(cardExpense.paymentMethod).toBe('credit_card');
   });
 
-  it('records loans and partial repayments as balance movements, not income or expenses', async () => {
+  it('keeps loans and partial repayments outside main account balances and totals', async () => {
     const cash = (await listAccounts(db)).find((item) => item.type === 'cash')!;
     const lent = await createLoan(db, {
       direction: 'lent',
@@ -199,7 +199,7 @@ describe('financial accounting', () => {
       expensePaise: 0,
       netPaise: 0,
     });
-    expect(computeAccountBalance(cash, transactions, loans)).toBe(-parseRupeeInput('350'));
+    expect(computeAccountBalance(cash, transactions, loans)).toBe(0);
     await expect(
       addRepayment(db, {
         loanId: lent.id,
@@ -278,7 +278,7 @@ describe('financial accounting', () => {
     expect(await listRepayments(db, loan.id)).toHaveLength(2);
     expect(
       (await listTransactions(db)).filter((item) => item.type === 'loan_repayment'),
-    ).toHaveLength(2);
+    ).toHaveLength(0);
     await deleteRepayment(db, finalRepayment!.id);
     expect((await listLoans(db)).find((item) => item.id === loan.id)?.isSettled).toBe(false);
     expect(loanOutstanding(loan, await listRepayments(db, loan.id))).toBe(parseRupeeInput('150'));

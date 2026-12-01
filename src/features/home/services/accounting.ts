@@ -198,27 +198,20 @@ function monthBounds(yearMonth: string): DateRange {
 export function computeAccountBalance(
   account: Account,
   transactions: LedgerTransaction[],
-  loans: Loan[],
+  _loans: Loan[],
 ): number {
   let balance = assertPaise(account.openingBalancePaise);
-  const loanById = new Map(loans.map((loan) => [loan.id, loan]));
-
   for (const tx of transactions) {
     if (account.type === 'credit_card') {
       balance = applyCreditCardMovement(account.id, balance, tx);
       continue;
     }
-    balance = applyAssetMovement(account.id, balance, tx, loanById);
+    balance = applyAssetMovement(account.id, balance, tx);
   }
   return balance;
 }
 
-function applyAssetMovement(
-  accountId: string,
-  balance: number,
-  tx: LedgerTransaction,
-  loanById: Map<string, Loan>,
-): number {
+function applyAssetMovement(accountId: string, balance: number, tx: LedgerTransaction): number {
   switch (tx.type) {
     case 'income':
       return tx.accountId === accountId ? addPaise(balance, tx.amountPaise) : balance;
@@ -235,21 +228,11 @@ function applyAssetMovement(
       }
       return balance;
     case 'loan_given':
-      return tx.accountId === accountId ? subtractPaise(balance, tx.amountPaise) : balance;
+      return balance;
     case 'loan_received':
-      return tx.accountId === accountId ? addPaise(balance, tx.amountPaise) : balance;
-    case 'loan_repayment': {
-      if (tx.accountId !== accountId || !tx.loanId) {
-        return balance;
-      }
-      const loan = loanById.get(tx.loanId);
-      if (!loan) {
-        return balance;
-      }
-      return loan.direction === 'lent'
-        ? addPaise(balance, tx.amountPaise)
-        : subtractPaise(balance, tx.amountPaise);
-    }
+      return balance;
+    case 'loan_repayment':
+      return balance;
     case 'credit_card_payment':
       return tx.accountId === accountId ? subtractPaise(balance, tx.amountPaise) : balance;
     default:

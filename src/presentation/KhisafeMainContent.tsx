@@ -60,6 +60,7 @@ import {
   updateCategory,
   updateTransaction,
   updateFixedDeposit,
+  updateLoan,
   reinvestFixedDeposit,
   addInvestmentModule,
   createRecurringDeposit,
@@ -1555,6 +1556,55 @@ export default function KhisafeMainContent({
         },
         { key: 'dueDate', label: 'Due date (optional, DD MMM YYYY)', placeholder: 'DD MMM YYYY' },
         {
+          key: 'emiEnabled',
+          label: 'EMI-based loan',
+          placeholder: 'Create recurring monthly EMI entries for this loan',
+          isToggle: true,
+        },
+        {
+          key: 'emiAmount',
+          label: 'EMI amount (₹)',
+          placeholder: '0.00',
+          keyboardType: 'decimal-pad',
+          isVisible: (values) => values.emiEnabled === '1',
+        },
+        {
+          key: 'emiStartDate',
+          label: 'EMI start date',
+          placeholder: 'EMI start date',
+          allowFuture: true,
+          isVisible: (values) => values.emiEnabled === '1',
+        },
+        {
+          key: 'emiFrequency',
+          label: 'EMI frequency',
+          options: [{ label: 'Monthly', value: 'monthly' }],
+          isVisible: (values) => values.emiEnabled === '1',
+        },
+        {
+          key: 'emiOnDay',
+          label: 'Notify on EMI due date',
+          placeholder: 'Send a reminder on the actual due date',
+          isToggle: true,
+          isVisible: (values) => values.emiEnabled === '1',
+        },
+        {
+          key: 'emiAdvance',
+          label: 'Advance EMI reminder',
+          placeholder: 'Send a reminder before the EMI due date',
+          isToggle: true,
+          isVisible: (values) => values.emiEnabled === '1',
+        },
+        {
+          key: 'emiAdvanceDays',
+          label: 'Advance reminder days',
+          options: Array.from({ length: 28 }, (_, index) => ({
+            label: `${index + 1} day${index === 0 ? '' : 's'} before`,
+            value: String(index + 1),
+          })),
+          isVisible: (values) => values.emiEnabled === '1' && values.emiAdvance === '1',
+        },
+        {
           key: 'notes',
           label: 'Comment (optional)',
           placeholder: 'Add a comment',
@@ -1571,6 +1621,17 @@ export default function KhisafeMainContent({
           dueDate: values.dueDate?.trim() ? parseDateInput(values.dueDate) : null,
           accountId: values.accountId,
           notes: values.notes?.trim() || null,
+          emi:
+            values.emiEnabled === '1'
+              ? {
+                  amountPaise: parseRupeeInput(values.emiAmount),
+                  frequency: 'monthly',
+                  startDate: parseDateInput(values.emiStartDate),
+                  onDayNotification: values.emiOnDay === '1',
+                  advanceNotification: values.emiAdvance === '1',
+                  advanceDays: Number(values.emiAdvanceDays || '1'),
+                }
+              : null,
         });
       },
       {
@@ -1579,6 +1640,125 @@ export default function KhisafeMainContent({
           direction: 'lent',
           localDate: formatDisplayDate(currentDate),
           accountId: accounts[0]?.id ?? '',
+          emiEnabled: '0',
+          emiStartDate: formatDisplayDate(currentDate),
+          emiFrequency: 'monthly',
+          emiOnDay: '1',
+          emiAdvance: '0',
+          emiAdvanceDays: '1',
+        },
+      },
+    );
+  };
+
+  const editLoanForm = (loan: Loan) => {
+    const schedule = loansData.data?.emiSchedules.find((item) => item.loanId === loan.id);
+    openForm(
+      'Edit loan',
+      [
+        {
+          key: 'direction',
+          label: 'Loan type',
+          options: [
+            { label: 'Money lent', value: 'lent' },
+            { label: 'Money borrowed', value: 'borrowed' },
+          ],
+        },
+        { key: 'personName', label: "Person's name", placeholder: 'Name' },
+        { key: 'amount', label: 'Principal (₹)', placeholder: '0.00', keyboardType: 'decimal-pad' },
+        { key: 'localDate', label: 'Date (DD MMM YYYY)', placeholder: 'DD MMM YYYY' },
+        { key: 'dueDate', label: 'Due date (optional, DD MMM YYYY)', placeholder: 'DD MMM YYYY' },
+        {
+          key: 'emiEnabled',
+          label: 'EMI-based loan',
+          placeholder: 'Enable or disable future EMI generation',
+          isToggle: true,
+        },
+        {
+          key: 'emiAmount',
+          label: 'EMI amount (₹)',
+          placeholder: '0.00',
+          keyboardType: 'decimal-pad',
+          isVisible: (values) => values.emiEnabled === '1',
+        },
+        {
+          key: 'emiStartDate',
+          label: 'EMI start date',
+          placeholder: 'EMI start date',
+          allowFuture: true,
+          isVisible: (values) => values.emiEnabled === '1',
+        },
+        {
+          key: 'emiFrequency',
+          label: 'EMI frequency',
+          options: [{ label: 'Monthly', value: 'monthly' }],
+          isVisible: (values) => values.emiEnabled === '1',
+        },
+        {
+          key: 'emiOnDay',
+          label: 'Notify on EMI due date',
+          isToggle: true,
+          isVisible: (values) => values.emiEnabled === '1',
+        },
+        {
+          key: 'emiAdvance',
+          label: 'Advance EMI reminder',
+          isToggle: true,
+          isVisible: (values) => values.emiEnabled === '1',
+        },
+        {
+          key: 'emiAdvanceDays',
+          label: 'Advance reminder days',
+          options: Array.from({ length: 28 }, (_, index) => ({
+            label: `${index + 1} day${index === 0 ? '' : 's'} before`,
+            value: String(index + 1),
+          })),
+          isVisible: (values) => values.emiEnabled === '1' && values.emiAdvance === '1',
+        },
+        {
+          key: 'notes',
+          label: 'Comment (optional)',
+          placeholder: 'Add a comment',
+          multiline: true,
+        },
+      ],
+      async (values) => {
+        await updateLoan(await openDatabase(), loan.id, {
+          direction: values.direction as 'lent' | 'borrowed',
+          personName: values.personName,
+          principalPaise: parseRupeeInput(values.amount),
+          localDate: parseDateInput(values.localDate),
+          dueDate: values.dueDate?.trim() ? parseDateInput(values.dueDate) : null,
+          notes: values.notes?.trim() || null,
+          emi:
+            values.emiEnabled === '1'
+              ? {
+                  amountPaise: parseRupeeInput(values.emiAmount),
+                  frequency: 'monthly',
+                  startDate: parseDateInput(values.emiStartDate),
+                  onDayNotification: values.emiOnDay === '1',
+                  advanceNotification: values.emiAdvance === '1',
+                  advanceDays: Number(values.emiAdvanceDays || '1'),
+                }
+              : null,
+        });
+      },
+      {
+        submitLabel: 'Save changes',
+        initialValues: {
+          direction: loan.direction,
+          personName: loan.personName,
+          amount: paiseToRupeeInput(loan.principalPaise),
+          localDate: formatDisplayDate(loan.localDate),
+          dueDate: loan.dueDate ? formatDisplayDate(loan.dueDate) : '',
+          notes: loan.notes ?? '',
+          emiEnabled: schedule?.isActive ? '1' : '0',
+          emiAmount: schedule ? paiseToRupeeInput(schedule.amountPaise) : '',
+          emiStartDate: formatDisplayDate(schedule?.startDate ?? currentDate),
+          emiFrequency: 'monthly',
+          emiOnDay: schedule?.onDayNotification === false ? '0' : '1',
+          emiAdvance: schedule?.advanceNotification ? '1' : '0',
+          emiAdvanceDays: String(schedule?.advanceDays ?? 1),
         },
       },
     );
@@ -1591,6 +1771,7 @@ export default function KhisafeMainContent({
     );
     const accountIds = accounts.map((item) => item.id);
     const activeRepayments = loansData.data?.repayments ?? snapshot.repayments;
+    const emiEntries = loansData.data?.emiEntries ?? [];
     const outstandingPaise = loanOutstanding(
       loan,
       activeRepayments.filter((repayment) => repayment.loanId === loan.id),
@@ -1602,6 +1783,28 @@ export default function KhisafeMainContent({
     openForm(
       'Record repayment',
       [
+        {
+          key: 'emiEntryId',
+          label: 'Apply to EMI (optional)',
+          options: [
+            { label: 'General repayment', value: '' },
+            ...emiEntries
+              .filter((entry) => {
+                if (entry.loanId !== loan.id) return false;
+                const paid = activeRepayments
+                  .filter((repayment) => repayment.emiEntryId === entry.id)
+                  .reduce((sum, repayment) => sum + repayment.amountPaise, 0);
+                return paid < entry.amountPaise;
+              })
+              .map((entry) => ({
+                label: `${formatDisplayDate(entry.scheduledDate)} · ${formatPaise(
+                  entry.amountPaise,
+                  snapshot.hideAmounts,
+                )}`,
+                value: entry.id,
+              })),
+          ],
+        },
         { key: 'amount', label: 'Amount (₹)', placeholder: '0.00', keyboardType: 'decimal-pad' },
         {
           key: 'accountId',
@@ -1625,6 +1828,7 @@ export default function KhisafeMainContent({
           accountId: values.accountId,
           localDate: parseDateInput(values.localDate),
           note: values.note?.trim() || null,
+          emiEntryId: values.emiEntryId || null,
         });
       },
       {
@@ -1643,6 +1847,7 @@ export default function KhisafeMainContent({
           });
         },
         initialValues: {
+          emiEntryId: '',
           localDate: formatDisplayDate(currentDate),
           accountId: accounts[0]?.id ?? '',
         },
@@ -3223,7 +3428,9 @@ export default function KhisafeMainContent({
   const renderLoans = () => {
     const activeLoans = loansData.data?.loans ?? snapshot.loans;
     const activeRepayments = loansData.data?.repayments ?? snapshot.repayments;
-    const activeLoanTransactions = loansData.data?.loanTransactions ?? snapshot.transactions;
+    const activeLoanActivities = loansData.data?.loanActivities ?? [];
+    const activeEmiSchedules = loansData.data?.emiSchedules ?? [];
+    const activeEmiEntries = loansData.data?.emiEntries ?? [];
     const renderLoanGroup = (direction: Loan['direction'] | 'settled', title: string) => {
       const loans = activeLoans.filter((item) => {
         return direction === 'settled'
@@ -3267,12 +3474,14 @@ export default function KhisafeMainContent({
               const repayments = activeRepayments.filter((item) => item.loanId === loan.id);
               const repaymentsWithBalance = repaymentsWithRemainingBalance(loan, repayments);
               const outstanding = loanOutstanding(loan, repayments);
-              const addedAmountTransactions = activeLoanTransactions.filter(
-                (transaction) =>
-                  transaction.loanId === loan.id &&
-                  transaction.note?.startsWith('Additional amount') &&
-                  transaction.type === (loan.direction === 'lent' ? 'loan_given' : 'loan_received'),
+              const addedAmountTransactions = activeLoanActivities.filter(
+                (activity) => activity.loanId === loan.id,
               );
+              const emiSchedule = activeEmiSchedules.find(
+                (schedule) => schedule.loanId === loan.id && schedule.isActive,
+              );
+              const emiEntries = activeEmiEntries.filter((entry) => entry.loanId === loan.id);
+              const missedEntries = emiEntries.filter((entry) => entry.isConsolidated);
               const overdue = loan.dueDate && loan.dueDate < currentDate && outstanding > 0;
               const settled = loan.isSettled;
               const historyExpanded = expandedRepaymentLoans.has(loan.id);
@@ -3300,6 +3509,12 @@ export default function KhisafeMainContent({
                         Started {formatDisplayDate(loan.localDate)}
                         {loan.dueDate ? ` · Due ${formatDisplayDate(loan.dueDate)}` : ''}
                       </Text>
+                      {emiSchedule ? (
+                        <Text style={styles.smallMuted}>
+                          EMI {formatPaise(emiSchedule.amountPaise, snapshot.hideAmounts)} · Monthly
+                          · Next {formatDisplayDate(emiSchedule.nextDueDate)}
+                        </Text>
+                      ) : null}
                     </View>
                     <Text
                       style={[
@@ -3334,6 +3549,14 @@ export default function KhisafeMainContent({
                         styles={styles}
                         colors={colors}
                       />
+                      <Button
+                        compact
+                        secondary
+                        label="Edit"
+                        onPress={() => editLoanForm(loan)}
+                        styles={styles}
+                        colors={colors}
+                      />
                       {outstanding > 0 && !loan.isSettled && (
                         <Button
                           small
@@ -3361,6 +3584,27 @@ export default function KhisafeMainContent({
                     </Text>
                   ) : null}
                   {loan.notes ? <Text style={styles.smallMuted}>{loan.notes}</Text> : null}
+                  {emiSchedule ? (
+                    <Text style={styles.smallMuted}>
+                      Due-date notification: {emiSchedule.onDayNotification ? 'On' : 'Off'} ·
+                      Advance reminder:{' '}
+                      {emiSchedule.advanceNotification
+                        ? `${emiSchedule.advanceDays} day${emiSchedule.advanceDays === 1 ? '' : 's'} before`
+                        : 'Off'}
+                    </Text>
+                  ) : null}
+                  {missedEntries.length > 0 ? (
+                    <Text style={styles.smallMuted}>
+                      Consolidated missed EMI:{' '}
+                      {formatPaise(
+                        missedEntries.reduce((total, entry) => total + entry.amountPaise, 0),
+                        snapshot.hideAmounts,
+                      )}{' '}
+                      across{' '}
+                      {missedEntries.reduce((total, entry) => total + entry.instalmentCount, 0)}{' '}
+                      instalments
+                    </Text>
+                  ) : null}
                   {!showLoansDetails &&
                   (repayments.length > 0 || addedAmountTransactions.length > 0) ? (
                     <Pressable
@@ -3428,7 +3672,9 @@ export default function KhisafeMainContent({
                             </Text>
                             <Text style={styles.smallMuted}>
                               {repayment.note ||
-                                accountMap.get(repayment.accountId)?.name ||
+                                (repayment.accountId
+                                  ? accountMap.get(repayment.accountId)?.name
+                                  : undefined) ||
                                 'Repayment account'}
                             </Text>
                             <Text style={styles.smallMuted}>
@@ -3493,7 +3739,7 @@ export default function KhisafeMainContent({
                     onPress={() =>
                       Alert.alert(
                         'Delete loan?',
-                        'Loans with repayment history cannot be deleted.',
+                        'Loans with repayment or EMI history cannot be deleted.',
                         [
                           { text: 'Cancel', style: 'cancel' },
                           {

@@ -25,6 +25,7 @@ export function getNotificationRoute(
     case 'rd_instalment':
       return '/rd-pending';
     case 'loan_due':
+    case 'loan_emi':
       return '/loans';
     case 'mf_sip': {
       const mfId = typeof data?.mfId === 'string' ? data.mfId : null;

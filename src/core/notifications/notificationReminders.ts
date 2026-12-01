@@ -4,6 +4,7 @@ import { validateBirthdayReminderDays } from '../vault/validation/vaultValidatio
 import type { RecurringDepositReminder } from '../../features/investments/services/recurringDeposits';
 import type {
   Loan,
+  LoanEmiReminder,
   LoanRepayment,
   MutualFundReminder,
   RecurringTransaction,
@@ -38,6 +39,18 @@ type MFSipSchedule = {
   date: string;
   triggerDate: Date;
   fundName: string;
+};
+
+type LoanEmiSchedule = {
+  key: string;
+  loanId: string;
+  scheduleId: string;
+  date: string;
+  dueDate: string;
+  triggerDate: Date;
+  personName: string;
+  kind: 'on_day' | 'advance';
+  reminderDays: number;
 };
 
 export type BirthdayReminderInput = {
@@ -144,7 +157,7 @@ export function buildBirthdayReminderSchedules(input: {
 
 export type ReminderWindowSchedule = {
   key: string;
-  type: 'loan_due' | 'recurring_reminder' | 'rd_instalment' | 'mf_sip';
+  type: 'loan_due' | 'loan_emi' | 'recurring_reminder' | 'rd_instalment' | 'mf_sip';
   triggerDate: Date;
   loanIds: string[];
   recurringIds: string[];
@@ -153,6 +166,11 @@ export type ReminderWindowSchedule = {
   rdBankNames: string[];
   mfIds: string[];
   mfFundNames: string[];
+  loanEmiIds: string[];
+  loanEmiKinds: ('on_day' | 'advance')[];
+  loanEmiNames: string[];
+  loanEmiDueDates: string[];
+  loanEmiReminderDays: number[];
 };
 
 export function parseReminderTime(value: string): { hour: number; minute: number } | null {
@@ -302,6 +320,37 @@ function buildMFSipSchedules(input: {
   });
 }
 
+function buildLoanEmiSchedules(input: {
+  reminders?: LoanEmiReminder[];
+  time: string;
+  today: string;
+  now: Date;
+}): LoanEmiSchedule[] {
+  const parsedTime = parseReminderTime(input.time);
+  if (!parsedTime) return [];
+  return (input.reminders ?? []).flatMap((reminder) => {
+    if (reminder.notificationDate < input.today) return [];
+    const triggerDate = parseLocalDate(reminder.notificationDate);
+    triggerDate.setHours(parsedTime.hour, parsedTime.minute, 0, 0);
+    if (reminder.notificationDate === input.today && triggerDate.getTime() <= input.now.getTime()) {
+      triggerDate.setTime(input.now.getTime() + 60_000);
+    }
+    return [
+      {
+        key: `${reminder.scheduleId}:${reminder.kind}:${reminder.notificationDate}`,
+        loanId: reminder.loanId,
+        scheduleId: reminder.scheduleId,
+        date: reminder.notificationDate,
+        dueDate: reminder.dueDate,
+        triggerDate,
+        personName: reminder.personName,
+        kind: reminder.kind,
+        reminderDays: reminder.reminderDays,
+      },
+    ];
+  });
+}
+
 export function buildReminderWindowSchedules(input: {
   loans: Loan[];
   repayments: LoanRepayment[];
@@ -309,6 +358,7 @@ export function buildReminderWindowSchedules(input: {
   categoryNames: Map<string, string>;
   rdReminders?: RecurringDepositReminder[];
   mfReminders?: MutualFundReminder[];
+  emiReminders?: LoanEmiReminder[];
   time: string;
   today: string;
   now: Date;
@@ -320,6 +370,20 @@ export function buildReminderWindowSchedules(input: {
 
   for (const plan of buildLoanDueSchedules(input)) {
     addToWindow(windows, plan.dueDate, plan.triggerDate, 'loan_due', plan.loanId);
+  }
+
+  for (const reminder of buildLoanEmiSchedules(input)) {
+    addToWindow(
+      windows,
+      reminder.date,
+      reminder.triggerDate,
+      'loan_emi',
+      reminder.loanId,
+      reminder.personName,
+      reminder.kind,
+      reminder.dueDate,
+      reminder.reminderDays,
+    );
   }
 
   for (const item of buildRecurringTransactionSchedules(input)) {
@@ -367,11 +431,15 @@ function addToWindow(
   kind: ReminderWindowSchedule['type'],
   id: string,
   categoryName?: string,
+  emiKind?: 'on_day' | 'advance',
+  emiDueDate?: string,
+  emiReminderDays?: number,
 ) {
-  const windowKey = `${kind}:${date}`;
+  const reminderKey = kind === 'loan_emi' ? `${emiKind ?? 'on_day'}:${date}` : date;
+  const windowKey = `${kind}:${reminderKey}`;
 
   const window = windows.get(windowKey) ?? {
-    key: date,
+    key: reminderKey,
     type: kind,
     triggerDate,
     loanIds: [],
@@ -381,10 +449,21 @@ function addToWindow(
     rdBankNames: [],
     mfIds: [],
     mfFundNames: [],
+    loanEmiIds: [],
+    loanEmiKinds: [],
+    loanEmiNames: [],
+    loanEmiDueDates: [],
+    loanEmiReminderDays: [],
   };
 
   if (kind === 'loan_due') {
     window.loanIds.push(id);
+  } else if (kind === 'loan_emi') {
+    window.loanEmiIds.push(id);
+    if (categoryName) window.loanEmiNames.push(categoryName);
+    if (emiKind) window.loanEmiKinds.push(emiKind);
+    if (emiDueDate) window.loanEmiDueDates.push(emiDueDate);
+    if (emiReminderDays != null) window.loanEmiReminderDays.push(emiReminderDays);
   } else if (kind === 'rd_instalment') {
     window.rdIds.push(id);
     if (categoryName) window.rdBankNames.push(categoryName);

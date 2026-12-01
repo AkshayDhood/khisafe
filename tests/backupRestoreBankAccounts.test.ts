@@ -624,11 +624,11 @@ describe('Phase 8: Backup, Restore & Data Integrity Verification', () => {
     expect(loans.some((l) => l.id === 'v1-loan-1')).toBe(true);
     expect(reps.some((r) => r.id === 'v1-rep-1' && r.loanId === 'v1-loan-1')).toBe(true);
 
-    // Balance: 100,000 opening - 12,500 expense - 20,000 lent + 5,000 repayment = 72,500
+    // Legacy loan rows remain restorable but no longer affect the main finance balance.
     const destAccounts = await listAccounts(destDb);
     const balances = await getAccountBalancesAndDues(destDb, destAccounts);
     expect(balances.accountBalances.find((b) => b.account.id === 'v1-acc-bank')?.balance).toBe(
-      72_500,
+      87_500,
     );
   });
 

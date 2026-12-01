@@ -4,8 +4,10 @@ import { onDataChanged } from '../core/database/initialization/notify';
 import { syncNotifications } from '../core/notifications/notifications';
 import {
   getAppSettings,
+  generateDueLoanEmiEntries,
   listCategories,
   listLoans,
+  listLoanEmiSchedules,
   listMutualFundPendingEntries,
   listMutualFunds,
   listMutualFundSchedules,
@@ -16,6 +18,7 @@ import {
 } from '../core/database/repositories';
 import { buildRecurringDepositReminders } from '../features/investments/services/recurringDeposits';
 import { buildMutualFundReminders } from '../features/investments/services/mutualFunds';
+import { buildLoanEmiReminders } from '../core/database/repositories/loanEmi';
 import { toLocalDateString } from '../shared/utils/dates';
 import {
   getAllVaultSettings,
@@ -41,7 +44,11 @@ export function useApplicationNotifications(
       try {
         const db = await openDatabase();
         const settings = await getAppSettings(db);
-        if (!settings.notificationsEnabled) return;
+        if (!settings.notificationsEnabled) {
+          await syncNotifications(db, [], [], [], new Map(), false, settings.notificationTime);
+          return;
+        }
+        await generateDueLoanEmiEntries(db);
 
         const [
           categories,
@@ -55,6 +62,7 @@ export function useApplicationNotifications(
           mfPending,
           vaultSettings,
           birthdayItems,
+          emiSchedules,
         ] = await Promise.all([
           listCategories(db),
           listLoans(db),
@@ -67,6 +75,7 @@ export function useApplicationNotifications(
           listMutualFundPendingEntries(db),
           getAllVaultSettings(db),
           listVaultItems(db, { type: 'BIRTHDAY', includeArchived: false, includeDeleted: false }),
+          listLoanEmiSchedules(db),
         ]);
 
         const categoryNames = new Map(categories.map((c) => [c.id, c.name]));
@@ -128,6 +137,12 @@ export function useApplicationNotifications(
           }),
           birthdayReminders,
           birthdayNotificationsEnabled,
+          buildLoanEmiReminders({
+            loans,
+            schedules: emiSchedules,
+            today,
+            globalEnabled: settings.notificationsEnabled,
+          }),
         );
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : 'Could not schedule reminders');

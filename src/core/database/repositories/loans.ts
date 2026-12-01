@@ -2,7 +2,13 @@ import { canRepay, loanOutstanding } from '../../../features/home/services/accou
 import { nowIso } from '../../../shared/utils/dates';
 import { createId } from '../../../shared/utils/ids';
 import { addPaise } from '../../../shared/utils/money';
-import type { Loan, LoanDirection, LoanRepayment } from '../../../shared/types/domain';
+import type {
+  Loan,
+  LoanActivity,
+  LoanDirection,
+  LoanEmiInput,
+  LoanRepayment,
+} from '../../../shared/types/domain';
 import {
   ValidationError,
   requireLocalDate,
@@ -10,11 +16,11 @@ import {
   requirePositivePaise,
 } from '../../../shared/utils/validation';
 import type { DbClient } from '../connection/adapter';
-import type { LoanRepaymentRow } from '../mappers';
+import { mapLoanActivity, type LoanActivityRow, type LoanRepaymentRow } from '../mappers';
 import { notifyDataChanged } from '../initialization/notify';
-import { getAccount } from './accounts';
 import { getLoan, listRepayments } from './loansRead';
-import { insertTransaction, refreshWidgetAfterCommit } from './transactions';
+import { refreshWidgetAfterCommit } from './transactions';
+import { disableLoanEmiSchedule, saveLoanEmiSchedule, validateLoanEmiInput } from './loanEmi';
 
 export { getLoan, listLoans, listRepayments } from './loansRead';
 
@@ -36,6 +42,7 @@ export async function createLoan(
     dueDate?: string | null;
     accountId: string;
     notes?: string | null;
+    emi?: LoanEmiInput | null;
   },
 ): Promise<Loan> {
   const principalPaise = input.principalPaise ?? input.amountPaise ?? 0;
@@ -47,12 +54,11 @@ export async function createLoan(
   const dueDate = input.dueDate ?? null;
   const notes = input.notes ?? null;
   if (dueDate) requireLocalDate(dueDate);
-  const account = await getAccount(db, input.accountId);
-  if (!account || account.isArchived || account.type === 'credit_card') {
-    throw new ValidationError('Loans must use an active cash or bank account');
+  if (input.emi) {
+    const emiError = validateLoanEmiInput(input.emi);
+    if (emiError) throw new ValidationError(emiError);
   }
   const loanId = createId();
-  const txId = createId();
   const timestamp = nowIso();
   const loan: Loan = {
     id: loanId,
@@ -86,26 +92,21 @@ export async function createLoan(
         timestamp,
       ],
     );
-    await insertTransaction(
-      transactionDb,
-      {
-        type: input.direction === 'lent' ? 'loan_given' : 'loan_received',
-        amountPaise: principalPaise,
-        categoryId: null,
-        accountId: input.accountId,
-        counterpartyAccountId: null,
-        paymentMethod: account.type === 'cash' ? 'cash' : 'bank_transfer',
-        localDate: input.localDate,
-        note: input.notes,
-        merchant: input.personName.trim(),
-        loanId,
-      },
-      txId,
-    );
   });
+  if (input.emi) {
+    try {
+      await saveLoanEmiSchedule(db, loan.id, input.emi);
+    } catch (cause) {
+      await db.withExclusiveTransaction(async (tx) => {
+        await tx.run('DELETE FROM loan_emi_entries WHERE loan_id = ?', [loan.id]);
+        await tx.run('DELETE FROM loan_emi_schedules WHERE loan_id = ?', [loan.id]);
+        await tx.run('DELETE FROM loans WHERE id = ?', [loan.id]);
+      });
+      throw cause;
+    }
+  }
   refreshWidgetAfterCommit();
   await notifyDataChanged('loans');
-  await notifyDataChanged('transactions');
   return loan;
 }
 
@@ -117,6 +118,7 @@ export async function addRepayment(
     localDate: string;
     accountId: string;
     note: string | null;
+    emiEntryId?: string | null;
   },
 ): Promise<LoanRepayment> {
   requirePositivePaise(input.amountPaise);
@@ -127,7 +129,6 @@ export async function addRepayment(
   );
   refreshWidgetAfterCommit();
   await notifyDataChanged('loans');
-  await notifyDataChanged('transactions');
   return repayment;
 }
 
@@ -146,12 +147,10 @@ export async function addLoanAmount(
   await db.withExclusiveTransaction(async (transactionDb) => {
     const loan = await getLoan(transactionDb, input.loanId);
     if (!loan) throw new ValidationError('Loan not found');
-    const transactionType = loan.direction === 'lent' ? 'loan_given' : 'loan_received';
-    requireNotFutureTransactionDate(transactionType, input.localDate);
-    const account = await getAccount(transactionDb, input.accountId);
-    if (!account || account.isArchived || account.type === 'credit_card') {
-      throw new ValidationError('Additional loan amounts must use an active cash or bank account');
-    }
+    requireNotFutureTransactionDate(
+      loan.direction === 'lent' ? 'loan_given' : 'loan_received',
+      input.localDate,
+    );
 
     const timestamp = nowIso();
     const newPrincipal = addPaise(loan.principalPaise, input.amountPaise);
@@ -159,26 +158,23 @@ export async function addLoanAmount(
       'UPDATE loans SET principal_paise = ?, is_settled = 0, updated_at = ? WHERE id = ?',
       [newPrincipal, timestamp, loan.id],
     );
-    await insertTransaction(
-      transactionDb,
-      {
-        type: transactionType,
-        amountPaise: input.amountPaise,
-        categoryId: null,
-        accountId: input.accountId,
-        counterpartyAccountId: null,
-        paymentMethod: account.type === 'cash' ? 'cash' : 'bank_transfer',
-        localDate: input.localDate,
-        note: input.note?.trim() ? `Additional amount: ${input.note.trim()}` : 'Additional amount',
-        merchant: loan.personName,
-        loanId: loan.id,
-      },
-      createId(),
+    await transactionDb.run(
+      `INSERT INTO loan_activities (
+        id, loan_id, kind, amount_paise, local_date, note, account_id, legacy_transaction_id, created_at
+      ) VALUES (?, ?, 'additional_amount', ?, ?, ?, ?, NULL, ?)`,
+      [
+        createId(),
+        loan.id,
+        input.amountPaise,
+        input.localDate,
+        input.note?.trim() ? `Additional amount: ${input.note.trim()}` : 'Additional amount',
+        input.accountId || null,
+        timestamp,
+      ],
     );
   });
   refreshWidgetAfterCommit();
   await notifyDataChanged('loans');
-  await notifyDataChanged('transactions');
 }
 
 export async function settleLoan(
@@ -196,6 +192,10 @@ export async function settleLoan(
         nowIso(),
         loan.id,
       ]);
+      await transactionDb.run(
+        'UPDATE loan_emi_schedules SET is_active = 0, updated_at = ? WHERE loan_id = ?',
+        [nowIso(), loan.id],
+      );
       return null;
     }
     return createRepaymentInTransaction(transactionDb, {
@@ -210,7 +210,6 @@ export async function settleLoan(
     refreshWidgetAfterCommit();
   }
   await notifyDataChanged('loans');
-  await notifyDataChanged('transactions');
   return repayment;
 }
 
@@ -222,6 +221,7 @@ async function createRepaymentInTransaction(
     localDate: string;
     accountId: string;
     note: string | null;
+    emiEntryId?: string | null;
   },
 ): Promise<LoanRepayment> {
   const loan = await getLoan(db, input.loanId);
@@ -230,33 +230,28 @@ async function createRepaymentInTransaction(
   if (!canRepay(loan, repayments, input.amountPaise)) {
     throw new ValidationError('Repayment cannot exceed outstanding principal');
   }
-  const account = await getAccount(db, input.accountId);
-  if (!account || account.isArchived || account.type === 'credit_card') {
-    throw new ValidationError('Repayments must use an active cash or bank account');
-  }
-  const txId = createId();
   const repaymentId = createId();
   const timestamp = nowIso();
-  await insertTransaction(
-    db,
-    {
-      type: 'loan_repayment',
-      amountPaise: input.amountPaise,
-      categoryId: null,
-      accountId: input.accountId,
-      counterpartyAccountId: null,
-      paymentMethod: account.type === 'cash' ? 'cash' : 'bank_transfer',
-      localDate: input.localDate,
-      note: input.note,
-      merchant: loan.personName,
-      loanId: loan.id,
-    },
-    txId,
-  );
+  if (input.emiEntryId) {
+    const entry = await db.get<{ amount_paise: number; loan_id: string }>(
+      'SELECT amount_paise, loan_id FROM loan_emi_entries WHERE id = ?',
+      [input.emiEntryId],
+    );
+    if (!entry || entry.loan_id !== loan.id) {
+      throw new ValidationError('EMI entry does not belong to this loan');
+    }
+    const paid = await db.get<{ amount_paise: number }>(
+      'SELECT COALESCE(SUM(amount_paise), 0) AS amount_paise FROM loan_repayments WHERE emi_entry_id = ?',
+      [input.emiEntryId],
+    );
+    if (input.amountPaise > entry.amount_paise - (paid?.amount_paise ?? 0)) {
+      throw new ValidationError('EMI payment cannot exceed the remaining EMI amount');
+    }
+  }
   await db.run(
     `INSERT INTO loan_repayments (
-      id, loan_id, amount_paise, local_date, account_id, note, transaction_id, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      id, loan_id, amount_paise, local_date, account_id, note, transaction_id, emi_entry_id, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
     [
       repaymentId,
       loan.id,
@@ -264,7 +259,7 @@ async function createRepaymentInTransaction(
       input.localDate,
       input.accountId,
       input.note,
-      txId,
+      input.emiEntryId ?? null,
       timestamp,
     ],
   );
@@ -278,12 +273,17 @@ async function createRepaymentInTransaction(
         localDate: input.localDate,
         accountId: input.accountId,
         note: input.note,
-        transactionId: txId,
+        transactionId: null,
+        emiEntryId: input.emiEntryId ?? null,
         createdAt: timestamp,
       },
     ]) === 0
   ) {
     await db.run('UPDATE loans SET is_settled = 1, updated_at = ? WHERE id = ?', [
+      nowIso(),
+      loan.id,
+    ]);
+    await db.run('UPDATE loan_emi_schedules SET is_active = 0, updated_at = ? WHERE loan_id = ?', [
       nowIso(),
       loan.id,
     ]);
@@ -295,7 +295,8 @@ async function createRepaymentInTransaction(
     localDate: input.localDate,
     accountId: input.accountId,
     note: input.note,
-    transactionId: txId,
+    transactionId: null,
+    emiEntryId: input.emiEntryId ?? null,
     createdAt: timestamp,
   };
 }
@@ -310,7 +311,11 @@ export async function deleteRepayment(db: DbClient, id: string): Promise<void> {
       return;
     }
     await transactionDb.run('DELETE FROM loan_repayments WHERE id = ?', [id]);
-    await transactionDb.run('DELETE FROM transactions WHERE id = ?', [row.transaction_id]);
+    if (row.transaction_id) {
+      await transactionDb.run('UPDATE transactions SET loan_id = NULL WHERE id = ?', [
+        row.transaction_id,
+      ]);
+    }
     const loan = await getLoan(transactionDb, row.loan_id);
     if (loan) {
       const settled = loanOutstanding(loan, await listRepayments(transactionDb, loan.id)) <= 0;
@@ -322,7 +327,6 @@ export async function deleteRepayment(db: DbClient, id: string): Promise<void> {
     }
   });
   await notifyDataChanged('loans');
-  await notifyDataChanged('transactions');
 }
 
 export async function deleteLoan(db: DbClient, id: string): Promise<void> {
@@ -331,11 +335,19 @@ export async function deleteLoan(db: DbClient, id: string): Promise<void> {
     if (repayments.length > 0) {
       throw new LoanDeletionValidationError();
     }
-    await transactionDb.run('DELETE FROM transactions WHERE loan_id = ?', [id]);
+    const emiHistory = await transactionDb.get<{ count: number }>(
+      'SELECT COUNT(*) AS count FROM loan_emi_entries WHERE loan_id = ?',
+      [id],
+    );
+    if ((emiHistory?.count ?? 0) > 0) {
+      throw new ValidationError('Delete is unavailable because this loan has EMI history');
+    }
+    await transactionDb.run('DELETE FROM loan_emi_schedules WHERE loan_id = ?', [id]);
+    await transactionDb.run('DELETE FROM loan_activities WHERE loan_id = ?', [id]);
+    await transactionDb.run('UPDATE transactions SET loan_id = NULL WHERE loan_id = ?', [id]);
     await transactionDb.run('DELETE FROM loans WHERE id = ?', [id]);
   });
   await notifyDataChanged('loans');
-  await notifyDataChanged('transactions');
 }
 
 export async function setLoanSettled(db: DbClient, id: string, settled: boolean): Promise<void> {
@@ -350,6 +362,76 @@ export async function setLoanSettled(db: DbClient, id: string, settled: boolean)
       nowIso(),
       id,
     ]);
+    if (settled) {
+      await transactionDb.run(
+        'UPDATE loan_emi_schedules SET is_active = 0, updated_at = ? WHERE loan_id = ?',
+        [nowIso(), id],
+      );
+    }
   });
   await notifyDataChanged('loans');
+}
+
+export async function updateLoan(
+  db: DbClient,
+  id: string,
+  input: {
+    personName: string;
+    direction: LoanDirection;
+    localDate: string;
+    dueDate?: string | null;
+    notes?: string | null;
+    principalPaise?: number;
+    emi?: LoanEmiInput | null;
+  },
+): Promise<Loan> {
+  if (!input.personName.trim()) throw new ValidationError("Person's name is required");
+  requireLocalDate(input.localDate);
+  if (input.dueDate) requireLocalDate(input.dueDate);
+  if (input.principalPaise != null) requirePositivePaise(input.principalPaise);
+  if (input.emi) {
+    const error = validateLoanEmiInput(input.emi);
+    if (error) throw new ValidationError(error);
+  }
+  await db.withExclusiveTransaction(async (tx) => {
+    const loan = await getLoan(tx, id);
+    if (!loan) throw new ValidationError('Loan not found');
+    const principalPaise = input.principalPaise ?? loan.principalPaise;
+    const repaid = await listRepayments(tx, id);
+    if (loanOutstanding({ ...loan, principalPaise }, repaid) < 0) {
+      throw new ValidationError('Principal cannot be less than repayments already recorded');
+    }
+    await tx.run(
+      `UPDATE loans SET direction = ?, person_name = ?, principal_paise = ?, local_date = ?,
+       due_date = ?, notes = ?, updated_at = ? WHERE id = ?`,
+      [
+        input.direction,
+        input.personName.trim(),
+        principalPaise,
+        input.localDate,
+        input.dueDate ?? null,
+        input.notes ?? null,
+        nowIso(),
+        id,
+      ],
+    );
+  });
+  if (input.emi) await saveLoanEmiSchedule(db, id, input.emi);
+  else await disableLoanEmiSchedule(db, id);
+  const loan = await getLoan(db, id);
+  if (!loan) throw new ValidationError('Loan not found');
+  await notifyDataChanged('loans');
+  return loan;
+}
+
+export async function listLoanActivities(db: DbClient, loanId?: string): Promise<LoanActivity[]> {
+  const rows = loanId
+    ? await db.all<LoanActivityRow>(
+        'SELECT * FROM loan_activities WHERE loan_id = ? ORDER BY local_date DESC, created_at DESC',
+        [loanId],
+      )
+    : await db.all<LoanActivityRow>(
+        'SELECT * FROM loan_activities ORDER BY local_date DESC, created_at DESC',
+      );
+  return rows.map(mapLoanActivity);
 }

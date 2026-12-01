@@ -7,7 +7,10 @@ import type {
   InvestmentActivity,
   LedgerTransaction,
   Loan,
+  LoanActivity,
   LoanDirection,
+  LoanEmiEntry,
+  LoanEmiSchedule,
   LoanRepayment,
   MonthlyBudget,
   MutualFund,
@@ -92,9 +95,52 @@ export type LoanRepaymentRow = {
   loan_id: string;
   amount_paise: number;
   local_date: string;
-  account_id: string;
+  account_id: string | null;
   note: string | null;
-  transaction_id: string;
+  transaction_id: string | null;
+  emi_entry_id?: string | null;
+  created_at: string;
+};
+
+export type LoanActivityRow = {
+  id: string;
+  loan_id: string;
+  kind: 'additional_amount';
+  amount_paise: number;
+  local_date: string;
+  account_id: string | null;
+  note: string | null;
+  legacy_transaction_id: string | null;
+  created_at: string;
+};
+
+export type LoanEmiScheduleRow = {
+  id: string;
+  loan_id: string;
+  amount_paise: number;
+  frequency: 'monthly';
+  start_date: string;
+  next_due_date: string;
+  on_day_notification: number;
+  advance_notification: number;
+  advance_days: number;
+  is_active: number;
+  generated_through: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type LoanEmiEntryRow = {
+  id: string;
+  loan_id: string;
+  schedule_id: string;
+  stable_key: string;
+  scheduled_date: string;
+  amount_paise: number;
+  instalment_count: number;
+  period_start_date: string;
+  period_end_date: string;
+  is_consolidated: number;
   created_at: string;
 };
 
@@ -278,6 +324,55 @@ export function mapRepayment(row: LoanRepaymentRow): LoanRepayment {
     accountId: row.account_id,
     note: row.note,
     transactionId: row.transaction_id,
+    emiEntryId: row.emi_entry_id ?? null,
+    createdAt: row.created_at,
+  };
+}
+
+export function mapLoanActivity(row: LoanActivityRow): LoanActivity {
+  return {
+    id: row.id,
+    loanId: row.loan_id,
+    kind: row.kind,
+    amountPaise: row.amount_paise,
+    localDate: row.local_date,
+    accountId: row.account_id,
+    note: row.note,
+    legacyTransactionId: row.legacy_transaction_id,
+    createdAt: row.created_at,
+  };
+}
+
+export function mapLoanEmiSchedule(row: LoanEmiScheduleRow): LoanEmiSchedule {
+  return {
+    id: row.id,
+    loanId: row.loan_id,
+    amountPaise: row.amount_paise,
+    frequency: row.frequency,
+    startDate: row.start_date,
+    nextDueDate: row.next_due_date,
+    onDayNotification: Boolean(row.on_day_notification),
+    advanceNotification: Boolean(row.advance_notification),
+    advanceDays: row.advance_days,
+    isActive: Boolean(row.is_active),
+    generatedThrough: row.generated_through,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function mapLoanEmiEntry(row: LoanEmiEntryRow): LoanEmiEntry {
+  return {
+    id: row.id,
+    loanId: row.loan_id,
+    scheduleId: row.schedule_id,
+    stableKey: row.stable_key,
+    scheduledDate: row.scheduled_date,
+    amountPaise: row.amount_paise,
+    instalmentCount: row.instalment_count,
+    periodStartDate: row.period_start_date,
+    periodEndDate: row.period_end_date,
+    isConsolidated: Boolean(row.is_consolidated),
     createdAt: row.created_at,
   };
 }
