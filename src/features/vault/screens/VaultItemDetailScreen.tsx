@@ -26,24 +26,33 @@ export function getBirthdayReminderStatus(input: {
   globalNotificationsEnabled: boolean;
   birthdayNotificationsEnabled?: boolean;
   itemReminderEnabled?: boolean;
+  itemBirthdayDayEnabled?: boolean;
   reminderDaysBefore?: number;
   notificationTime?: string;
 }): { enabled: boolean; label: string } {
   const globalEnabled =
     input.globalNotificationsEnabled && (input.birthdayNotificationsEnabled ?? true);
-  if (!globalEnabled || input.itemReminderEnabled === false) {
+  const rawDays = input.reminderDaysBefore ?? 0;
+  const dayEnabled =
+    input.itemBirthdayDayEnabled === true ||
+    (input.itemBirthdayDayEnabled === undefined &&
+      input.itemReminderEnabled !== false &&
+      rawDays === 0);
+  const advanceEnabled = input.itemReminderEnabled !== false && rawDays > 0;
+  if (!globalEnabled || (!dayEnabled && !advanceEnabled)) {
     return { enabled: false, label: 'Reminders disabled' };
   }
 
   const formattedTime = formatLocalTime12(input.notificationTime);
   const timeSuffix = formattedTime ? ` at ${formattedTime}` : '';
-  const daysBefore = input.reminderDaysBefore ?? 0;
-  const scheduleLabel =
-    daysBefore === 0 ? 'On birthday' : `${daysBefore} day${daysBefore > 1 ? 's' : ''} before`;
+  const daysBefore = rawDays > 0 ? rawDays : 1;
+  const scheduleLabels = [];
+  if (dayEnabled) scheduleLabels.push('On birthday');
+  if (advanceEnabled) scheduleLabels.push(`${daysBefore} day${daysBefore > 1 ? 's' : ''} before`);
 
   return {
     enabled: true,
-    label: `Reminders on · ${scheduleLabel}${timeSuffix}`,
+    label: `Reminders on · ${scheduleLabels.join(' + ')}${timeSuffix}`,
   };
 }
 
@@ -373,6 +382,7 @@ export default function VaultItemDetailScreen({
                     globalNotificationsEnabled: notificationsEnabled,
                     birthdayNotificationsEnabled,
                     itemReminderEnabled: item.reminderEnabled,
+                    itemBirthdayDayEnabled: item.birthdayDayEnabled,
                     reminderDaysBefore: item.reminderDaysBefore,
                     notificationTime,
                   });

@@ -29,6 +29,7 @@ export type VaultItemWithDetails = {
   birthDate?: string;
   reminderDaysBefore?: number;
   reminderEnabled?: boolean;
+  birthdayDayEnabled?: boolean;
   decryptError?: string;
 };
 
@@ -494,13 +495,14 @@ export default function VaultHomeScreen({
                     ? 'Unable to decrypt stored fields'
                     : catName || 'Uncategorized';
                   if (!item.decryptError && item.type === 'BIRTHDAY' && item.birthDate) {
-                    const days = item.reminderDaysBefore ?? 0;
+                    const days = item.reminderDaysBefore ?? 1;
+                    const reminderParts = [];
+                    if (item.birthdayDayEnabled) reminderParts.push('On birthday');
+                    if (item.reminderEnabled !== false) {
+                      reminderParts.push(`${days} day${days > 1 ? 's' : ''} before`);
+                    }
                     const reminderText =
-                      item.reminderEnabled === false
-                        ? 'Reminders off'
-                        : days === 0
-                          ? 'On birthday'
-                          : `${days} day${days > 1 ? 's' : ''} before`;
+                      reminderParts.length > 0 ? reminderParts.join(' + ') : 'Reminders off';
                     let dateDisplay = item.birthDate;
                     try {
                       dateDisplay = formatDisplayDate(parseDateInput(item.birthDate));

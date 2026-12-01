@@ -35,9 +35,9 @@ export function validateVaultItemInput(input: Partial<VaultItemInput>): void {
 }
 
 export function validateBirthdayReminderDays(days: number): number {
-  if (!Number.isInteger(days) || days < 0 || days > 30) {
+  if (!Number.isInteger(days) || days < 1 || days > 30) {
     throw new VaultValidationError(
-      'Birthday reminder days before must be an integer between 0 and 30 days',
+      'Birthday reminder days before must be an integer between 1 and 30 days',
     );
   }
   return days;

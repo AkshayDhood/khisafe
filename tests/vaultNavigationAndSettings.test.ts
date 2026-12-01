@@ -515,23 +515,23 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     expect(itemAfter?.categoryId).toBe(defaultCat?.id);
   });
 
-  // 8. Birthday reminder validation (0–30 days)
-  it('8. validates birthday reminder days in the allowed 0-30 days range', () => {
-    expect(validateBirthdayReminderDays(0)).toBe(0);
+  // 8. Birthday reminder validation (1–30 days)
+  it('8. validates birthday reminder days in the allowed 1-30 days range', () => {
+    expect(() => validateBirthdayReminderDays(0)).toThrow('between 1 and 30 days');
     expect(validateBirthdayReminderDays(1)).toBe(1);
     expect(validateBirthdayReminderDays(15)).toBe(15);
     expect(validateBirthdayReminderDays(30)).toBe(30);
 
     // Negative values
-    expect(() => validateBirthdayReminderDays(-1)).toThrow('between 0 and 30 days');
+    expect(() => validateBirthdayReminderDays(-1)).toThrow('between 1 and 30 days');
 
     // Greater than 30 days
-    expect(() => validateBirthdayReminderDays(31)).toThrow('between 0 and 30 days');
-    expect(() => validateBirthdayReminderDays(365)).toThrow('between 0 and 30 days');
+    expect(() => validateBirthdayReminderDays(31)).toThrow('between 1 and 30 days');
+    expect(() => validateBirthdayReminderDays(365)).toThrow('between 1 and 30 days');
 
     // Non-integers
-    expect(() => validateBirthdayReminderDays(2.5)).toThrow('between 0 and 30 days');
-    expect(() => validateBirthdayReminderDays(NaN)).toThrow('between 0 and 30 days');
+    expect(() => validateBirthdayReminderDays(2.5)).toThrow('between 1 and 30 days');
+    expect(() => validateBirthdayReminderDays(NaN)).toThrow('between 1 and 30 days');
   });
 
   // 9. Exactly one reminder per birthday & leap year handling
@@ -746,6 +746,218 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     expect(
       mockScheduledNotifications.some((n) => n.identifier.startsWith('birthday:b-active')),
     ).toBe(false);
+  });
+
+  it('13. schedules birthday-day and advance reminders independently', () => {
+    const base = {
+      birthdayId: 'b-independent',
+      name: 'Independent',
+      birthDate: '1990-12-20',
+      reminderDaysBefore: 7,
+    } satisfies Partial<BirthdayReminderInput>;
+    const build = (birthdayDayEnabled: boolean, reminderEnabled: boolean) =>
+      buildBirthdayReminderSchedules({
+        birthdays: [
+          {
+            ...base,
+            birthdayDayEnabled,
+            reminderEnabled,
+          } as BirthdayReminderInput,
+        ],
+        time: '07:45',
+        today: '2026-11-01',
+        now: new Date('2026-11-01T05:00:00Z'),
+        globalEnabled: true,
+        birthdayNotificationsEnabled: true,
+      });
+
+    const both = build(true, true);
+    expect(both.map((plan) => plan.kind)).toEqual([
+      'birthday_day',
+      'advance',
+      'birthday_day',
+      'advance',
+    ]);
+    expect(build(true, false)).toHaveLength(2);
+    expect(build(false, true)).toHaveLength(2);
+    expect(build(false, false)).toHaveLength(0);
+    expect(both[0]).toMatchObject({
+      kind: 'birthday_day',
+      birthdayDate: '2026-12-20',
+      reminderDate: '2026-12-20',
+      daysBefore: 0,
+    });
+    expect(both[1]).toMatchObject({
+      kind: 'advance',
+      birthdayDate: '2026-12-20',
+      reminderDate: '2026-12-13',
+      daysBefore: 7,
+    });
+    expect(both.every((plan) => plan.triggerDate.getHours() === 7)).toBe(true);
+    expect(both.every((plan) => plan.triggerDate.getMinutes() === 45)).toBe(true);
+  });
+
+  it('13b. keeps independent birthday identifiers stable while dates or days change', async () => {
+    const birthday: BirthdayReminderInput = {
+      birthdayId: 'b-stable',
+      name: 'Stable',
+      birthDate: '1990-12-20',
+      reminderDaysBefore: 7,
+      reminderEnabled: true,
+      birthdayDayEnabled: true,
+    };
+    await syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], [birthday], true);
+    const firstIds = mockScheduledNotifications.map((item) => item.identifier).sort();
+    expect(firstIds).toHaveLength(4);
+
+    await syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], [birthday], true);
+    expect(mockScheduledNotifications.map((item) => item.identifier).sort()).toEqual(firstIds);
+
+    await syncNotifications(
+      db,
+      [],
+      [],
+      [],
+      new Map(),
+      true,
+      '09:00',
+      [],
+      [],
+      [{ ...birthday, reminderDaysBefore: 10 }],
+      true,
+    );
+    const afterDaysChange = mockScheduledNotifications.map((item) => item.identifier);
+    expect(afterDaysChange.filter((id) => id.includes(':birthday_day:'))).toEqual(
+      firstIds.filter((id) => id.includes(':birthday_day:')),
+    );
+    expect(afterDaysChange.filter((id) => id.includes(':advance:'))).not.toEqual(
+      firstIds.filter((id) => id.includes(':advance:')),
+    );
+
+    await syncNotifications(
+      db,
+      [],
+      [],
+      [],
+      new Map(),
+      true,
+      '09:00',
+      [],
+      [],
+      [{ ...birthday, birthDate: '1990-12-22' }],
+      true,
+    );
+    expect(mockScheduledNotifications.map((item) => item.identifier)).not.toEqual(firstIds);
+    expect(
+      mockScheduledNotifications.filter((item) =>
+        String(item.content.data?.birthdayKind).includes('advance'),
+      ),
+    ).toHaveLength(2);
+  });
+
+  it('13c. maps legacy birthday settings to preserve prior behavior without enabling extras', () => {
+    const legacyAdvance = {
+      birthdayId: 'legacy-advance',
+      name: 'Advance',
+      birthDate: '1990-12-20',
+      reminderDaysBefore: 7,
+      reminderEnabled: true,
+    };
+    const legacyDay = {
+      ...legacyAdvance,
+      birthdayId: 'legacy-day',
+      reminderDaysBefore: 0,
+    };
+    const schedules = buildBirthdayReminderSchedules({
+      birthdays: [legacyAdvance, legacyDay],
+      time: '09:00',
+      today: '2026-11-01',
+      now: new Date('2026-11-01T05:00:00Z'),
+      globalEnabled: true,
+      birthdayNotificationsEnabled: true,
+    });
+    expect(
+      schedules
+        .filter((schedule) => schedule.birthdayId === 'legacy-advance')
+        .every((schedule) => schedule.kind === 'advance'),
+    ).toBe(true);
+    expect(
+      schedules
+        .filter((schedule) => schedule.birthdayId === 'legacy-day')
+        .every((schedule) => schedule.kind === 'birthday_day'),
+    ).toBe(true);
+  });
+
+  it('13d. toggles birthday-day independently and re-enables only selected birthday types', async () => {
+    const base: BirthdayReminderInput = {
+      birthdayId: 'b-toggle',
+      name: 'Toggle',
+      birthDate: '1990-12-20',
+      reminderDaysBefore: 7,
+      reminderEnabled: true,
+      birthdayDayEnabled: true,
+    };
+    await syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], [base], true);
+    const advanceIds = mockScheduledNotifications
+      .map((item) => item.identifier)
+      .filter((id) => id.includes(':advance:'))
+      .sort();
+
+    await syncNotifications(
+      db,
+      [],
+      [],
+      [],
+      new Map(),
+      true,
+      '09:00',
+      [],
+      [],
+      [{ ...base, birthdayDayEnabled: false }],
+      true,
+    );
+    expect(
+      mockScheduledNotifications.some((item) => item.identifier.includes(':birthday_day:')),
+    ).toBe(false);
+    expect(
+      mockScheduledNotifications
+        .map((item) => item.identifier)
+        .filter((id) => id.includes(':advance:'))
+        .sort(),
+    ).toEqual(advanceIds);
+
+    await syncNotifications(
+      db,
+      [],
+      [],
+      [],
+      new Map(),
+      false,
+      '09:00',
+      [],
+      [],
+      [{ ...base, birthdayDayEnabled: false }],
+      true,
+    );
+    expect(mockScheduledNotifications).toHaveLength(0);
+
+    await syncNotifications(
+      db,
+      [],
+      [],
+      [],
+      new Map(),
+      true,
+      '09:00',
+      [],
+      [],
+      [{ ...base, reminderEnabled: false, birthdayDayEnabled: true }],
+      true,
+    );
+    expect(
+      mockScheduledNotifications.every((item) => item.identifier.includes(':birthday_day:')),
+    ).toBe(true);
+    expect(mockScheduledNotifications).toHaveLength(2);
   });
 
   // 13. Finance data isolation from Vault operations
@@ -1669,11 +1881,11 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     // Occurrence 1: Year 2027 (non-leap: Feb 29 -> Feb 28; 1 day before -> Feb 27)
     expect(schedules[0]?.birthdayDate).toBe('2027-02-28');
     expect(schedules[0]?.reminderDate).toBe('2027-02-27');
-    expect(schedules[0]?.key).toBe('b-leap-rolling:2027-02-27');
+    expect(schedules[0]?.key).toBe('b-leap-rolling:advance:2027-02-27');
 
     // Occurrence 2: Year 2028 (leap year: Feb 29 preserved; 1 day before -> Feb 28)
     expect(schedules[1]?.birthdayDate).toBe('2028-02-29');
     expect(schedules[1]?.reminderDate).toBe('2028-02-28');
-    expect(schedules[1]?.key).toBe('b-leap-rolling:2028-02-28');
+    expect(schedules[1]?.key).toBe('b-leap-rolling:advance:2028-02-28');
   });
 });

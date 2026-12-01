@@ -91,8 +91,20 @@ export function useApplicationNotifications(
               const data = await getVaultItemWithDecryptedFields(db, item.id);
               if (data) {
                 const birthDate = data.fields.birth_date ?? data.fields.date_of_birth ?? '';
-                const reminderDaysBefore = parseInt(data.fields.reminder_days_before ?? '0', 10);
-                const reminderEnabled = data.fields.reminder_enabled !== '0';
+                const legacyReminderDays = parseInt(data.fields.reminder_days_before ?? '0', 10);
+                const legacyReminderEnabled = data.fields.reminder_enabled !== '0';
+                const reminderDaysBefore =
+                  Number.isFinite(legacyReminderDays) && legacyReminderDays >= 1
+                    ? legacyReminderDays
+                    : 1;
+                const reminderEnabled =
+                  data.fields.reminder_enabled !== undefined
+                    ? legacyReminderEnabled && legacyReminderDays !== 0
+                    : true;
+                const birthdayDayEnabled =
+                  data.fields.birthday_day_enabled !== undefined
+                    ? data.fields.birthday_day_enabled !== '0'
+                    : legacyReminderEnabled && legacyReminderDays === 0;
                 if (birthDate) {
                   reminders.push({
                     birthdayId: item.id,
@@ -100,6 +112,7 @@ export function useApplicationNotifications(
                     birthDate,
                     reminderDaysBefore: isNaN(reminderDaysBefore) ? 0 : reminderDaysBefore,
                     reminderEnabled,
+                    birthdayDayEnabled,
                   });
                 }
               }

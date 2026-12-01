@@ -59,6 +59,7 @@ export type BirthdayReminderInput = {
   birthDate: string;
   reminderDaysBefore: number;
   reminderEnabled: boolean;
+  birthdayDayEnabled?: boolean;
 };
 
 type BirthdayReminderSchedule = {
@@ -68,6 +69,7 @@ type BirthdayReminderSchedule = {
   reminderDate: string;
   birthdayDate: string;
   daysBefore: number;
+  kind: 'birthday_day' | 'advance';
   triggerDate: Date;
 };
 
@@ -93,9 +95,14 @@ export function buildBirthdayReminderSchedules(input: {
   const schedules: BirthdayReminderSchedule[] = [];
 
   for (const item of input.birthdays) {
-    if (!item.reminderEnabled) continue;
-
-    const daysBefore = validateBirthdayReminderDays(item.reminderDaysBefore);
+    const legacyBirthdayDay =
+      item.birthdayDayEnabled === undefined &&
+      item.reminderEnabled &&
+      item.reminderDaysBefore === 0;
+    const birthdayDayEnabled = item.birthdayDayEnabled === true || legacyBirthdayDay;
+    const advanceEnabled = item.reminderEnabled && item.reminderDaysBefore > 0;
+    if (!advanceEnabled && !birthdayDayEnabled) continue;
+    const daysBefore = advanceEnabled ? validateBirthdayReminderDays(item.reminderDaysBefore) : 1;
     const parts = item.birthDate.split('-');
     const month = Number(parts[parts.length - 2]);
     const day = Number(parts[parts.length - 1]);
@@ -112,42 +119,40 @@ export function buildBirthdayReminderSchedules(input: {
       const paddedMonth = String(month).padStart(2, '0');
       const paddedDay = String(actualDay).padStart(2, '0');
       const birthdayDate = `${year}-${paddedMonth}-${paddedDay}`;
-      const reminderDate = addDays(birthdayDate, -daysBefore);
+      const reminderDate = advanceEnabled ? addDays(birthdayDate, -daysBefore) : '';
 
-      const triggerDate = parseLocalDate(reminderDate);
-      triggerDate.setHours(parsedTime.hour, parsedTime.minute, 0, 0);
-
-      if (reminderDate > input.today) {
-        schedules.push({
-          key: `${item.birthdayId}:${reminderDate}`,
-          birthdayId: item.birthdayId,
-          name: item.name,
-          reminderDate,
-          birthdayDate,
-          daysBefore,
-          triggerDate,
-        });
-        occurrencesForThisBirthday++;
-        if (occurrencesForThisBirthday >= 2) {
-          break;
-        }
-      } else if (reminderDate === input.today) {
-        if (triggerDate.getTime() <= input.now.getTime()) {
+      const addPlan = (
+        kind: BirthdayReminderSchedule['kind'],
+        notificationDate: string,
+      ): boolean => {
+        const triggerDate = parseLocalDate(notificationDate);
+        triggerDate.setHours(parsedTime.hour, parsedTime.minute, 0, 0);
+        if (notificationDate < input.today) return false;
+        if (notificationDate === input.today && triggerDate.getTime() <= input.now.getTime()) {
           triggerDate.setTime(input.now.getTime() + 60_000);
         }
         schedules.push({
-          key: `${item.birthdayId}:${reminderDate}`,
+          key: `${item.birthdayId}:${kind}:${notificationDate}`,
           birthdayId: item.birthdayId,
           name: item.name,
-          reminderDate,
+          reminderDate: notificationDate,
           birthdayDate,
-          daysBefore,
+          daysBefore: kind === 'birthday_day' ? 0 : daysBefore,
+          kind,
           triggerDate,
         });
+        return true;
+      };
+
+      if (birthdayDayEnabled) addPlan('birthday_day', birthdayDate);
+      if (advanceEnabled && reminderDate) addPlan('advance', reminderDate);
+      if (birthdayDate > input.today) {
         occurrencesForThisBirthday++;
-        if (occurrencesForThisBirthday >= 2) {
-          break;
-        }
+      } else if (birthdayDate === input.today) {
+        occurrencesForThisBirthday++;
+      }
+      if (occurrencesForThisBirthday >= 2) {
+        break;
       }
     }
   }

@@ -94,7 +94,12 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
         isDeleted: true,
         deletedAt: '2026-10-01T00:00:00.000Z',
       },
-      { birth_date: '1994-05-14', reminder_enabled: '1', reminder_days_before: '3' },
+      {
+        birth_date: '1994-05-14',
+        reminder_enabled: '1',
+        reminder_days_before: '3',
+        birthday_day_enabled: '1',
+      },
     );
     await setVaultSetting(db, 'birthday_notifications_enabled', '0');
 
@@ -134,6 +139,7 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
         birth_date: '1994-05-14',
         reminder_enabled: '1',
         reminder_days_before: '3',
+        birthday_day_enabled: '1',
       },
     });
     expect(backup.data.vault_settings).toEqual(
@@ -212,6 +218,16 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
       { type: 'PASSWORD', title: 'Cloud Console' },
       { username: 'admin', password: 'device-a-password' },
     );
+    const birthday = await saveVaultItemWithFields(
+      db,
+      { type: 'BIRTHDAY', title: 'Birthday' },
+      {
+        birth_date: '1994-12-20',
+        reminder_enabled: '1',
+        reminder_days_before: '7',
+        birthday_day_enabled: '1',
+      },
+    );
     const sourceCipher = await getVaultItemData(db, item.id, 'password');
     const rawBackup = JSON.stringify(await createBackup(db));
 
@@ -241,6 +257,12 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
     expect(decrypted?.fields).toEqual({
       username: 'admin',
       password: 'device-a-password',
+    });
+    expect((await getVaultItemWithDecryptedFields(destDb, birthday.id))?.fields).toEqual({
+      birth_date: '1994-12-20',
+      reminder_enabled: '1',
+      reminder_days_before: '7',
+      birthday_day_enabled: '1',
     });
   });
 

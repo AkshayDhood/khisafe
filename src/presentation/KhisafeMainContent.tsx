@@ -463,7 +463,14 @@ export default function KhisafeMainContent({
                 data?.fields.reminder_days_before !== undefined
                   ? parseInt(data.fields.reminder_days_before, 10)
                   : 0,
-              reminderEnabled: data?.fields.reminder_enabled !== '0',
+              reminderEnabled:
+                data?.fields.reminder_enabled !== '0' &&
+                parseInt(data?.fields.reminder_days_before ?? '0', 10) !== 0,
+              birthdayDayEnabled:
+                data?.fields.birthday_day_enabled !== undefined
+                  ? data.fields.birthday_day_enabled !== '0'
+                  : data?.fields.reminder_enabled !== '0' &&
+                    parseInt(data?.fields.reminder_days_before ?? '0', 10) === 0,
             });
           } catch (itemError) {
             decryptFailureCount += 1;
@@ -2807,22 +2814,29 @@ export default function KhisafeMainContent({
               allowFuture: true,
             },
             {
+              key: 'birthdayDayEnabled',
+              label: 'Notify on birthday',
+              isToggle: true,
+            },
+            {
               key: 'reminderEnabled',
-              label: 'Enable Birthday Reminder',
+              label: 'Advance birthday reminder',
               isToggle: true,
             },
             {
               key: 'reminderDaysBefore',
-              label: 'Reminder days before (0–30)',
-              placeholder: '0 (on birthday) to 30 days',
-              keyboardType: 'numeric',
+              label: 'Reminder days before',
+              options: Array.from({ length: 30 }, (_, index) => ({
+                label: `${index + 1}`,
+                value: String(index + 1),
+              })),
             },
           ],
           async (values) => {
             const db = await openDatabase();
             const isReminderOn =
               values.reminderEnabled !== '0' && values.reminderEnabled !== 'false';
-            const daysBefore = isReminderOn ? parseInt(values.reminderDaysBefore ?? '0', 10) : 0;
+            const daysBefore = isReminderOn ? parseInt(values.reminderDaysBefore ?? '1', 10) : 1;
             if (isReminderOn) {
               validateBirthdayReminderDays(daysBefore);
             }
@@ -2843,6 +2857,10 @@ export default function KhisafeMainContent({
                 birth_date: birthDateValue,
                 reminder_enabled: isReminderOn ? '1' : '0',
                 reminder_days_before: String(daysBefore),
+                birthday_day_enabled:
+                  values.birthdayDayEnabled !== '0' && values.birthdayDayEnabled !== 'false'
+                    ? '1'
+                    : '0',
               },
             );
             await refreshVaultData();
@@ -2852,8 +2870,9 @@ export default function KhisafeMainContent({
             submitLabel: 'Save Birthday',
             initialValues: {
               categoryId: defaultCatId,
+              birthdayDayEnabled: '1',
               reminderEnabled: '1',
-              reminderDaysBefore: '0',
+              reminderDaysBefore: '1',
             },
             validate: (values) => {
               if (!values.title?.trim()) return 'Name is required';
@@ -2862,8 +2881,8 @@ export default function KhisafeMainContent({
                 values.reminderEnabled !== '0' && values.reminderEnabled !== 'false';
               if (isReminderOn) {
                 const days = parseInt(values.reminderDaysBefore ?? '0', 10);
-                if (isNaN(days) || days < 0 || days > 30) {
-                  return 'Reminder days before must be between 0 and 30';
+                if (isNaN(days) || days < 1 || days > 30) {
+                  return 'Reminder days before must be between 1 and 30';
                 }
               }
               return null;
@@ -2988,22 +3007,29 @@ export default function KhisafeMainContent({
               allowFuture: true,
             },
             {
+              key: 'birthdayDayEnabled',
+              label: 'Notify on birthday',
+              isToggle: true,
+            },
+            {
               key: 'reminderEnabled',
-              label: 'Enable Birthday Reminder',
+              label: 'Advance birthday reminder',
               isToggle: true,
             },
             {
               key: 'reminderDaysBefore',
-              label: 'Reminder days before (0–30)',
-              placeholder: '0 (on birthday) to 30 days',
-              keyboardType: 'numeric',
+              label: 'Reminder days before',
+              options: Array.from({ length: 30 }, (_, index) => ({
+                label: `${index + 1}`,
+                value: String(index + 1),
+              })),
             },
           ],
           async (values) => {
             const db = await openDatabase();
             const isReminderOn =
               values.reminderEnabled !== '0' && values.reminderEnabled !== 'false';
-            const daysBefore = isReminderOn ? parseInt(values.reminderDaysBefore ?? '0', 10) : 0;
+            const daysBefore = isReminderOn ? parseInt(values.reminderDaysBefore ?? '1', 10) : 1;
             if (isReminderOn) {
               validateBirthdayReminderDays(daysBefore);
             }
@@ -3025,6 +3051,10 @@ export default function KhisafeMainContent({
                 birth_date: birthDateValue,
                 reminder_enabled: isReminderOn ? '1' : '0',
                 reminder_days_before: String(daysBefore),
+                birthday_day_enabled:
+                  values.birthdayDayEnabled !== '0' && values.birthdayDayEnabled !== 'false'
+                    ? '1'
+                    : '0',
               },
             );
             await refreshVaultData();
@@ -3045,7 +3075,12 @@ export default function KhisafeMainContent({
                   })()
                 : '',
               reminderEnabled: item.reminderEnabled === false ? '0' : '1',
-              reminderDaysBefore: String(item.reminderDaysBefore ?? 0),
+              birthdayDayEnabled: item.birthdayDayEnabled ? '1' : '0',
+              reminderDaysBefore: String(
+                item.reminderDaysBefore && item.reminderDaysBefore >= 1
+                  ? item.reminderDaysBefore
+                  : 1,
+              ),
             },
             validate: (values) => {
               if (!values.title?.trim()) return 'Name is required';
@@ -3054,8 +3089,8 @@ export default function KhisafeMainContent({
                 values.reminderEnabled !== '0' && values.reminderEnabled !== 'false';
               if (isReminderOn) {
                 const days = parseInt(values.reminderDaysBefore ?? '0', 10);
-                if (isNaN(days) || days < 0 || days > 30) {
-                  return 'Reminder days before must be between 0 and 30';
+                if (isNaN(days) || days < 1 || days > 30) {
+                  return 'Reminder days before must be between 1 and 30';
                 }
               }
               return null;

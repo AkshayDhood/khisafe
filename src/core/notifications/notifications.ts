@@ -357,9 +357,9 @@ async function syncNotificationsNow(
     await Notifications.scheduleNotificationAsync({
       identifier: `birthday:${plan.key}`,
       content: {
-        title: 'Birthday reminder',
+        title: plan.kind === 'birthday_day' ? 'Birthday today' : 'Birthday reminder',
         body:
-          plan.daysBefore === 0
+          plan.kind === 'birthday_day'
             ? `Today is ${plan.name}'s birthday!`
             : plan.daysBefore === 1
               ? `Tomorrow is ${plan.name}'s birthday!`
@@ -367,6 +367,7 @@ async function syncNotificationsNow(
         data: {
           reminderType: 'birthday',
           birthdayId: plan.birthdayId,
+          birthdayKind: plan.kind,
           reminderWindowKey: plan.key,
           time,
         },
