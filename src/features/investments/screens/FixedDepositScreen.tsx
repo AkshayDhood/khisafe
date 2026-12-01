@@ -24,6 +24,7 @@ import FixedDepositForm from '../components/FixedDepositForm';
 import InvestmentStatusTag from '../components/InvestmentStatusTag';
 import { makeInvestmentStyles } from '../utils/investmentStyles';
 import { useLocalBackHandler } from '../../../navigation/AppBackHandler';
+import HeaderActions from '../../../shared/components/HeaderActions/HeaderActions';
 
 type Props = {
   deposits: FixedDeposit[];
@@ -37,6 +38,8 @@ type Props = {
   onReinvest: (id: string, input: FixedDepositInput) => Promise<void>;
   onBack: () => void;
   initialSelectedId?: string | null;
+  onOpenVault?: () => void;
+  onOpenSettings?: () => void;
 };
 
 export default function FixedDepositScreen({
@@ -51,6 +54,8 @@ export default function FixedDepositScreen({
   onDelete,
   onCloseEarly,
   onReinvest,
+  onOpenVault,
+  onOpenSettings,
 }: Props) {
   const featureStyles = useMemo(() => makeInvestmentStyles(colors), [colors]);
   const today = toLocalDateString();
@@ -202,7 +207,14 @@ export default function FixedDepositScreen({
             <MaterialCommunityIcons name="arrow-left" size={22} color={colors.text} />
           </Pressable>
           <Text style={styles.pageTitle}>Fixed Deposits</Text>
-          <Button label="＋ Add FD" small onPress={openNewForm} styles={styles} colors={colors} />
+          {onOpenVault && onOpenSettings ? (
+            <HeaderActions
+              styles={styles}
+              colors={colors}
+              onOpenVault={onOpenVault}
+              onOpenSettings={onOpenSettings}
+            />
+          ) : null}
         </View>
 
         <View style={featureStyles.summaryCard}>
@@ -227,7 +239,12 @@ export default function FixedDepositScreen({
         </View>
 
         <Card styles={styles}>
-          <SectionHeading title={`Fixed Deposits (${summary.activeCount})`} styles={styles} />
+          <SectionHeading
+            title={`Fixed Deposits (${summary.activeCount})`}
+            actionLabel={deposits.length > 0 ? '＋ Add FD' : undefined}
+            onAction={deposits.length > 0 ? openNewForm : undefined}
+            styles={styles}
+          />
           {deposits.length === 0 ? (
             <View style={featureStyles.emptyState}>
               <View style={featureStyles.emptyIcon}>

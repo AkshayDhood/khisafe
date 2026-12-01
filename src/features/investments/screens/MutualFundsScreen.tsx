@@ -29,6 +29,7 @@ import {
   summarizeMutualFunds,
 } from '../services/mutualFunds';
 import { makeInvestmentStyles } from '../utils/investmentStyles';
+import HeaderActions from '../../../shared/components/HeaderActions/HeaderActions';
 
 type Props = {
   funds: MutualFund[];
@@ -70,6 +71,8 @@ type Props = {
   ) => Promise<void>;
   onDeletePending?: (id: string) => Promise<void>;
   onSkipPending: (id: string) => Promise<void>;
+  onOpenVault?: () => void;
+  onOpenSettings?: () => void;
 };
 
 const showError = (title: string) => (cause: unknown) =>
@@ -328,9 +331,14 @@ export default function MutualFundsScreen(props: Props) {
             <MaterialCommunityIcons name="arrow-left" size={22} color={colors.text} />
           </Pressable>
           <Text style={styles.pageTitle}>Mutual Funds</Text>
-          <View style={featureStyles.headerActions}>
-            <Button label="＋ Add MF" small onPress={openNewForm} styles={styles} colors={colors} />
-          </View>
+          {props.onOpenVault && props.onOpenSettings ? (
+            <HeaderActions
+              styles={styles}
+              colors={colors}
+              onOpenVault={props.onOpenVault}
+              onOpenSettings={props.onOpenSettings}
+            />
+          ) : null}
         </View>
 
         <View style={featureStyles.summaryCard}>
@@ -403,6 +411,7 @@ export default function MutualFundsScreen(props: Props) {
 
         {funds.length === 0 ? (
           <Card styles={styles}>
+            <SectionHeading title="Mutual Funds" styles={styles} />
             <View style={featureStyles.emptyState}>
               <View style={featureStyles.emptyIcon}>
                 <MaterialCommunityIcons name="chart-pie" size={27} color={colors.accent} />
@@ -423,7 +432,12 @@ export default function MutualFundsScreen(props: Props) {
           <>
             {sipFunds.length > 0 ? (
               <Card styles={styles}>
-                <SectionHeading title={`SIP Investments (${sipFunds.length})`} styles={styles} />
+                <SectionHeading
+                  title={`SIP Investments (${sipFunds.length})`}
+                  actionLabel="＋ Add MF"
+                  onAction={openNewForm}
+                  styles={styles}
+                />
                 {sipFunds.map(renderFundCard)}
               </Card>
             ) : null}
@@ -432,6 +446,8 @@ export default function MutualFundsScreen(props: Props) {
               <Card styles={styles}>
                 <SectionHeading
                   title={`Lumpsum Investments (${lumpsumFunds.length})`}
+                  actionLabel={sipFunds.length === 0 ? '＋ Add MF' : undefined}
+                  onAction={sipFunds.length === 0 ? openNewForm : undefined}
                   styles={styles}
                 />
                 {lumpsumFunds.map(renderFundCard)}
@@ -442,6 +458,12 @@ export default function MutualFundsScreen(props: Props) {
               <Card styles={styles}>
                 <SectionHeading
                   title={`Closed Mutual Funds (${closedFunds.length})`}
+                  actionLabel={
+                    sipFunds.length === 0 && lumpsumFunds.length === 0 ? '＋ Add MF' : undefined
+                  }
+                  onAction={
+                    sipFunds.length === 0 && lumpsumFunds.length === 0 ? openNewForm : undefined
+                  }
                   styles={styles}
                 />
                 {closedFunds.map(renderFundCard)}

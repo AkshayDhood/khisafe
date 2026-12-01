@@ -16,6 +16,7 @@ import {
 } from '../../sms-import/utils/smsReviewNavigation';
 import { formatDisplayDate } from '../../../shared/utils/dates';
 import { formatAccountSubtitle, groupActiveAccountsForHome } from '../services/accountOverview';
+import HeaderActions from '../../../shared/components/HeaderActions/HeaderActions';
 import Card from '../../../shared/components/Card/Card';
 import EmptyState from '../../../shared/components/EmptyState/EmptyState';
 import MetricCard from '../../../shared/components/MetricCard/MetricCard';
@@ -87,38 +88,13 @@ const HomeHeader = memo(function HomeHeader({
         <Text style={styles.eyebrow}>YOUR MONEY, IN ONE PLACE</Text>
         <Text style={styles.pageTitle}>Overview</Text>
       </View>
-      <View style={{ flexDirection: 'row', gap: 8 }}>
-        <Pressable
-          style={styles.headerIcon}
-          onPress={onOpenTransactions}
-          disabled={!onOpenTransactions}
-          accessibilityRole="button"
-          accessibilityLabel="All transactions"
-          hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-        >
-          <MaterialCommunityIcons name="magnify" size={23} color={colors.text} />
-        </Pressable>
-        <Pressable
-          style={styles.headerIcon}
-          onPress={onOpenVault}
-          disabled={!onOpenVault}
-          accessibilityRole="button"
-          accessibilityLabel="Vault"
-          hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-        >
-          <MaterialCommunityIcons name="shield-lock-outline" size={22} color={colors.text} />
-        </Pressable>
-        <Pressable
-          style={styles.headerIcon}
-          onPress={onOpenSettings}
-          disabled={!onOpenSettings}
-          accessibilityRole="button"
-          accessibilityLabel="Settings"
-          hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-        >
-          <MaterialCommunityIcons name="cog-outline" size={22} color={colors.text} />
-        </Pressable>
-      </View>
+      <HeaderActions
+        styles={styles}
+        colors={colors}
+        onSearch={onOpenTransactions ?? (() => undefined)}
+        onOpenVault={onOpenVault ?? (() => undefined)}
+        onOpenSettings={onOpenSettings ?? (() => undefined)}
+      />
     </View>
   );
 });

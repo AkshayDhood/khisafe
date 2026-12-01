@@ -26,6 +26,7 @@ import ReportRow from '../../../app/components/ReportRow/ReportRow';
 import ReportStat from '../../../app/components/ReportStat/ReportStat';
 import SectionHeading from '../../../shared/components/SectionHeading/SectionHeading';
 import { AccountsCard } from '../../home/screens/HomeScreen';
+import HeaderActions from '../../../shared/components/HeaderActions/HeaderActions';
 
 type ReportPeriod = 'day' | 'week' | 'month' | 'year' | 'custom';
 type Styles = ReturnType<typeof makeStyles>;
@@ -50,6 +51,8 @@ type Props = {
   dues?: number;
   accountBalances?: { account: Account; balance: number }[];
   onOpenAccount?: (accountId: string) => void;
+  onOpenVault?: () => void;
+  onOpenSettings?: () => void;
 };
 
 export default function ReportsScreen({
@@ -72,6 +75,8 @@ export default function ReportsScreen({
   dues = 0,
   accountBalances = [],
   onOpenAccount,
+  onOpenVault,
+  onOpenSettings,
 }: Props) {
   const reportTotals = useMemo(
     () => (reportData ? reportData.reportTotals : incomeExpenseTotals(transactions, range)),
@@ -142,6 +147,14 @@ export default function ReportsScreen({
           <Text style={styles.eyebrow}>INSIGHTS</Text>
           <Text style={styles.pageTitle}>Reports</Text>
         </View>
+        {onOpenVault && onOpenSettings ? (
+          <HeaderActions
+            styles={styles}
+            colors={colors}
+            onOpenVault={onOpenVault}
+            onOpenSettings={onOpenSettings}
+          />
+        ) : null}
       </View>
       <ChoiceRow
         choices={['day', 'week', 'month', 'year', 'custom'].map((value) => ({

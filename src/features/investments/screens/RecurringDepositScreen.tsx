@@ -27,6 +27,7 @@ import {
 } from '../services/recurringDeposits';
 import { makeInvestmentStyles } from '../utils/investmentStyles';
 import { useLocalBackHandler } from '../../../navigation/AppBackHandler';
+import HeaderActions from '../../../shared/components/HeaderActions/HeaderActions';
 
 type Props = {
   deposits: RecurringDeposit[];
@@ -50,6 +51,8 @@ type Props = {
   onAcceptPending: (id: string) => Promise<void>;
   onEditPending: (id: string, input: RecurringDepositInstalmentInput) => Promise<void>;
   onSkipPending: (id: string) => Promise<void>;
+  onOpenVault?: () => void;
+  onOpenSettings?: () => void;
 };
 
 const showError = (title: string) => (cause: unknown) =>
@@ -260,13 +263,14 @@ export default function RecurringDepositScreen(props: Props) {
             <MaterialCommunityIcons name="arrow-left" size={22} color={colors.text} />
           </Pressable>
           <Text style={styles.pageTitle}>Recurring Deposits</Text>
-          <Button
-            label="＋ Add RD"
-            small
-            onPress={() => openForm(null)}
-            styles={styles}
-            colors={colors}
-          />
+          {props.onOpenVault && props.onOpenSettings ? (
+            <HeaderActions
+              styles={styles}
+              colors={colors}
+              onOpenVault={props.onOpenVault}
+              onOpenSettings={props.onOpenSettings}
+            />
+          ) : null}
         </View>
         <View style={featureStyles.summaryCard}>
           <Text style={featureStyles.summaryLabel}>Portfolio value</Text>
@@ -302,7 +306,12 @@ export default function RecurringDepositScreen(props: Props) {
           onSkip={props.onSkipPending}
         />
         <Card styles={styles}>
-          <SectionHeading title={`Recurring Deposits (${summary.activeCount})`} styles={styles} />
+          <SectionHeading
+            title={`Recurring Deposits (${summary.activeCount})`}
+            actionLabel={deposits.length > 0 ? '＋ Add RD' : undefined}
+            onAction={deposits.length > 0 ? () => openForm(null) : undefined}
+            styles={styles}
+          />
           {deposits.length === 0 ? (
             <View style={featureStyles.emptyState}>
               <View style={featureStyles.emptyIcon}>

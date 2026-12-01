@@ -32,6 +32,7 @@ import { useLocalBackHandler } from '../../../navigation/AppBackHandler';
 import FixedDepositScreen from './FixedDepositScreen';
 import MutualFundsScreen from './MutualFundsScreen';
 import RecurringDepositScreen from './RecurringDepositScreen';
+import HeaderActions from '../../../shared/components/HeaderActions/HeaderActions';
 
 type FdProps = Omit<ComponentProps<typeof FixedDepositScreen>, 'onBack' | 'initialSelectedId'>;
 type RdProps = Omit<
@@ -97,6 +98,8 @@ type Props = FdProps &
     onDeleteMfPending?: (id: string) => Promise<void>;
     onSkipMfPending?: (id: string) => Promise<void>;
     onUpdateMf?: (id: string, input: MutualFundInput) => Promise<void>;
+    onOpenVault?: () => void;
+    onOpenSettings?: () => void;
   };
 
 const MODULES: {
@@ -223,13 +226,12 @@ export default function InvestmentsScreen(props: Props) {
             <Text style={styles.eyebrow}>WEALTH & GROWTH</Text>
             <Text style={styles.pageTitle}>Investments</Text>
           </View>
-          {available.length > 0 && added.length > 0 ? (
-            <Button
-              label="＋ Add"
-              small
-              onPress={() => setTypeModal(true)}
+          {props.onOpenVault && props.onOpenSettings ? (
+            <HeaderActions
               styles={styles}
               colors={colors}
+              onOpenVault={props.onOpenVault}
+              onOpenSettings={props.onOpenSettings}
             />
           ) : null}
         </View>
@@ -275,7 +277,12 @@ export default function InvestmentsScreen(props: Props) {
           </Card>
         ) : (
           <Card styles={styles}>
-            <SectionHeading title="Investment Breakdown" styles={styles} />
+            <SectionHeading
+              title="Investment Breakdown"
+              actionLabel={available.length > 0 ? 'Add module' : undefined}
+              onAction={available.length > 0 ? () => setTypeModal(true) : undefined}
+              styles={styles}
+            />
             {added.map((item) => (
               <Pressable
                 key={item.type}

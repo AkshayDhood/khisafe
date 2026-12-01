@@ -188,6 +188,7 @@ import {
 } from '../core/security/hooks/useBiometricLock';
 import { iconForCategory, labelForType } from '../shared/presentation';
 import { useWidgetAddNavigation, type useAppNavigation } from '../navigation/useAppNavigation';
+import HeaderActions from '../shared/components/HeaderActions/HeaderActions';
 import { visibleLoanHistory } from '../features/loans/services/loanHistory';
 import { useHomeData } from '../features/home/hooks/useHomeData';
 import { usePaginatedTransactions } from '../features/transactions/hooks/usePaginatedTransactions';
@@ -3795,9 +3796,12 @@ export default function KhisafeMainContent({
               <MaterialCommunityIcons name="arrow-left" size={22} color={colors.text} />
             </Pressable>
             <Text style={styles.pageTitle}>{loansDetailsTitle}</Text>
-            <Pressable style={styles.headerIcon} onPress={addLoan} accessibilityLabel="Add loan">
-              <MaterialCommunityIcons name="plus" size={24} color={colors.accent} />
-            </Pressable>
+            <HeaderActions
+              styles={styles}
+              colors={colors}
+              onOpenVault={navigation.openVault}
+              onOpenSettings={() => navigation.openSettings('finance')}
+            />
           </View>
         ) : null}
         <ScrollView contentContainerStyle={styles.content}>
@@ -3808,7 +3812,12 @@ export default function KhisafeMainContent({
                   <Text style={styles.eyebrow}>LENDING & BORROWING</Text>
                   <Text style={styles.pageTitle}>Loans</Text>
                 </View>
-                <Button label="＋ Add loan" onPress={addLoan} styles={styles} colors={colors} />
+                <HeaderActions
+                  styles={styles}
+                  colors={colors}
+                  onOpenVault={navigation.openVault}
+                  onOpenSettings={() => navigation.openSettings('finance')}
+                />
               </View>
               <View style={styles.metricGrid}>
                 <MetricCard
@@ -3828,6 +3837,9 @@ export default function KhisafeMainContent({
               </View>
             </>
           ) : null}
+          <View style={{ alignItems: 'flex-start' }}>
+            <Button label="＋ Add loan" onPress={addLoan} styles={styles} colors={colors} />
+          </View>
           {loansData.loading && !loansData.data ? (
             [0, 1].map((item) => (
               <Card key={item} styles={styles}>
@@ -3992,6 +4004,8 @@ export default function KhisafeMainContent({
         mfPending={investments.mfPending}
         mfValuations={investments.mfValuations}
         globalNotificationsEnabled={snapshot.notificationsEnabled}
+        onOpenVault={navigation.openVault}
+        onOpenSettings={() => navigation.openSettings('finance')}
         onAddModule={async (module) => {
           await addInvestmentModule(await openDatabase(), module);
           await refreshInvestments();
@@ -4651,6 +4665,8 @@ export default function KhisafeMainContent({
                 dues={reportsData.data?.dues ?? dues}
                 accountBalances={accountBalances}
                 onOpenAccount={navigation.openAccountDetails}
+                onOpenVault={navigation.openVault}
+                onOpenSettings={() => navigation.openSettings('finance')}
               />
             ) : tab === 'loans' ? (
               renderLoans()
