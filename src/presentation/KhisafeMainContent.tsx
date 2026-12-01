@@ -4619,7 +4619,6 @@ export default function KhisafeMainContent({
                   confirmRecurring={confirmRecurring}
                   addBudget={addBudget}
                   onOpenTransactions={navigation.openTransactions}
-                  onOpenAccount={navigation.openAccountDetails}
                   onOpenVault={navigation.openVault}
                   onOpenSettings={() => navigation.openSettings('finance')}
                   onOpenSmsReview={navigation.openSmsReview}
@@ -4650,6 +4649,8 @@ export default function KhisafeMainContent({
                 categoryMap={categoryMap}
                 lentAndBorrowed={reportsData.data?.lentAndBorrowed ?? lentAndBorrowed}
                 dues={reportsData.data?.dues ?? dues}
+                accountBalances={accountBalances}
+                onOpenAccount={navigation.openAccountDetails}
               />
             ) : tab === 'loans' ? (
               renderLoans()

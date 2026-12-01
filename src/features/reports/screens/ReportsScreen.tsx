@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { ScrollView, Text, View } from 'react-native';
-import type { Category, DateRange, LedgerTransaction } from '../../../shared/types/domain';
+import type { Account, Category, DateRange, LedgerTransaction } from '../../../shared/types/domain';
 import type { Palette, makeStyles } from '../../../shared/theme/makeStyles';
 import {
   categoryExpenseTotals,
@@ -25,6 +25,7 @@ import MoneyAmount from '../../../shared/components/MoneyAmount/MoneyAmount';
 import ReportRow from '../../../app/components/ReportRow/ReportRow';
 import ReportStat from '../../../app/components/ReportStat/ReportStat';
 import SectionHeading from '../../../shared/components/SectionHeading/SectionHeading';
+import { AccountsCard } from '../../home/screens/HomeScreen';
 
 type ReportPeriod = 'day' | 'week' | 'month' | 'year' | 'custom';
 type Styles = ReturnType<typeof makeStyles>;
@@ -47,6 +48,8 @@ type Props = {
   categoryMap: ReadonlyMap<string, Category>;
   lentAndBorrowed?: { lentPaise: number; borrowedPaise: number };
   dues?: number;
+  accountBalances?: { account: Account; balance: number }[];
+  onOpenAccount?: (accountId: string) => void;
 };
 
 export default function ReportsScreen({
@@ -67,6 +70,8 @@ export default function ReportsScreen({
   categoryMap,
   lentAndBorrowed = { lentPaise: 0, borrowedPaise: 0 },
   dues = 0,
+  accountBalances = [],
+  onOpenAccount,
 }: Props) {
   const reportTotals = useMemo(
     () => (reportData ? reportData.reportTotals : incomeExpenseTotals(transactions, range)),
@@ -291,6 +296,13 @@ export default function ReportsScreen({
               ))
             )}
           </Card>
+          <AccountsCard
+            accountBalances={accountBalances}
+            hideAmounts={hideAmounts}
+            styles={styles}
+            colors={colors}
+            onOpenAccount={onOpenAccount}
+          />
           <Card styles={styles}>
             <SectionHeading title="Loans and cards" styles={styles} />
             <ReportRow
