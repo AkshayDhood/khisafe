@@ -1,4 +1,6 @@
 import { useEffect, useRef } from 'react';
+import { AppState } from 'react-native';
+import * as Notifications from 'expo-notifications';
 import { getDatabase as openDatabase } from '../core/database/connection/expoClient';
 import { onDataChanged } from '../core/database/initialization/notify';
 import { syncNotifications } from '../core/notifications/notifications';
@@ -6,15 +8,16 @@ import {
   getAppSettings,
   generateDueLoanEmiEntries,
   listCategories,
-  listLoans,
-  listLoanEmiSchedules,
-  listMutualFundPendingEntries,
-  listMutualFunds,
-  listMutualFundSchedules,
-  listRecurring,
-  listRecurringDepositPending,
-  listRecurringDeposits,
-  listRepayments,
+  listNotificationLoans,
+  listNotificationLoanEmiSchedules,
+  listLoanEmiEntries,
+  listNotificationMutualFundPendingEntries,
+  listNotificationMutualFunds,
+  listNotificationMutualFundSchedules,
+  listNotificationRecurring,
+  listNotificationRecurringDepositPending,
+  listNotificationRecurringDeposits,
+  listNotificationRepayments,
 } from '../core/database/repositories';
 import { buildRecurringDepositReminders } from '../features/investments/services/recurringDeposits';
 import { buildMutualFundReminders } from '../features/investments/services/mutualFunds';
@@ -34,13 +37,20 @@ export function useApplicationNotifications(
   setError: (message: string | null) => void,
 ) {
   const syncingRef = useRef(false);
+  const dirtyRef = useRef(false);
+  const activeRef = useRef(false);
 
   useEffect(() => {
+    activeRef.current = active;
     if (!active) return;
 
-    const performSync = async () => {
-      if (syncingRef.current) return;
+    const performSync = async (): Promise<void> => {
+      if (syncingRef.current) {
+        dirtyRef.current = true;
+        return;
+      }
       syncingRef.current = true;
+      dirtyRef.current = false;
       try {
         const db = await openDatabase();
         const settings = await getAppSettings(db);
@@ -48,8 +58,6 @@ export function useApplicationNotifications(
           await syncNotifications(db, [], [], [], new Map(), false, settings.notificationTime);
           return;
         }
-        await generateDueLoanEmiEntries(db);
-
         const [
           categories,
           loans,
@@ -63,23 +71,33 @@ export function useApplicationNotifications(
           vaultSettings,
           birthdayItems,
           emiSchedules,
+          emiEntries,
         ] = await Promise.all([
           listCategories(db),
-          listLoans(db),
-          listRepayments(db),
-          listRecurring(db),
-          listRecurringDeposits(db),
-          listRecurringDepositPending(db),
-          listMutualFunds(db),
-          listMutualFundSchedules(db),
-          listMutualFundPendingEntries(db),
+          listNotificationLoans(db, toLocalDateString()),
+          listNotificationRepayments(db, toLocalDateString()),
+          listNotificationRecurring(db),
+          listNotificationRecurringDeposits(db),
+          listNotificationRecurringDepositPending(db),
+          listNotificationMutualFunds(db),
+          listNotificationMutualFundSchedules(db),
+          listNotificationMutualFundPendingEntries(db),
           getAllVaultSettings(db),
           listVaultItems(db, { type: 'BIRTHDAY', includeArchived: false, includeDeleted: false }),
-          listLoanEmiSchedules(db),
+          listNotificationLoanEmiSchedules(db),
+          listLoanEmiEntries(db),
         ]);
 
         const categoryNames = new Map(categories.map((c) => [c.id, c.name]));
         const today = toLocalDateString();
+        const emiReminders = buildLoanEmiReminders({
+          loans,
+          schedules: emiSchedules,
+          entries: emiEntries,
+          repayments,
+          today,
+          globalEnabled: settings.notificationsEnabled,
+        });
 
         let birthdayReminders: BirthdayReminderInput[] | null = null;
         const isExplicitlyLocked = isVaultExplicitlyLocked();
@@ -150,17 +168,17 @@ export function useApplicationNotifications(
           }),
           birthdayReminders,
           birthdayNotificationsEnabled,
-          buildLoanEmiReminders({
-            loans,
-            schedules: emiSchedules,
-            today,
-            globalEnabled: settings.notificationsEnabled,
-          }),
+          emiReminders,
         );
+        await generateDueLoanEmiEntries(db);
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : 'Could not schedule reminders');
       } finally {
         syncingRef.current = false;
+        if (dirtyRef.current && activeRef.current) {
+          dirtyRef.current = false;
+          void Promise.resolve().then(performSync);
+        }
       }
     };
 
@@ -173,9 +191,18 @@ export function useApplicationNotifications(
         void performSync();
       }, 300);
     }, ['loans', 'recurring', 'investments', 'settings', 'all', 'vault']);
+    const appStateSubscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void performSync();
+    });
+    const receivedSubscription = Notifications.addNotificationReceivedListener?.(() => {
+      void performSync();
+    });
 
     return () => {
+      activeRef.current = false;
       if (debounceTimer) clearTimeout(debounceTimer);
+      appStateSubscription.remove();
+      receivedSubscription?.remove();
       unsubscribe();
     };
   }, [active, setError]);

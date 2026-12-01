@@ -36,6 +36,14 @@ export async function listRecurringDeposits(db: DbClient): Promise<RecurringDepo
   return rows.map(mapRecurringDeposit);
 }
 
+export async function listNotificationRecurringDeposits(db: DbClient): Promise<RecurringDeposit[]> {
+  const rows = await db.all<RecurringDepositRow>(
+    `SELECT * FROM recurring_deposits
+     WHERE closure_date IS NULL AND is_paused = 0 AND notifications_enabled = 1`,
+  );
+  return rows.map(mapRecurringDeposit);
+}
+
 export async function listRecurringDepositTransactions(
   db: DbClient,
 ): Promise<RecurringDepositTransaction[]> {
@@ -50,6 +58,21 @@ export async function listRecurringDepositPending(
 ): Promise<RecurringDepositPending[]> {
   const rows = await db.all<RecurringDepositPendingRow>(
     'SELECT * FROM recurring_deposit_pending ORDER BY scheduled_date ASC, created_at ASC, id ASC',
+  );
+  return rows.map(mapRecurringDepositPending);
+}
+
+export async function listNotificationRecurringDepositPending(
+  db: DbClient,
+): Promise<RecurringDepositPending[]> {
+  const rows = await db.all<RecurringDepositPendingRow>(
+    `SELECT p.*
+     FROM recurring_deposit_pending p
+     JOIN recurring_deposits rd ON rd.id = p.rd_id
+     WHERE rd.closure_date IS NULL
+       AND rd.is_paused = 0
+       AND rd.notifications_enabled = 1
+     ORDER BY p.scheduled_date ASC, p.created_at ASC, p.id ASC`,
   );
   return rows.map(mapRecurringDepositPending);
 }

@@ -24,6 +24,13 @@ export async function listRecurring(db: DbClient): Promise<RecurringTransaction[
   return rows.map(mapRecurring);
 }
 
+export async function listNotificationRecurring(db: DbClient): Promise<RecurringTransaction[]> {
+  const rows = await db.all<RecurringRow>(
+    'SELECT * FROM recurring_transactions WHERE is_active = 1 ORDER BY next_due_date ASC',
+  );
+  return rows.map(mapRecurring);
+}
+
 async function getRecurring(db: DbClient, id: string): Promise<RecurringTransaction | undefined> {
   const row = await db.get<RecurringRow>('SELECT * FROM recurring_transactions WHERE id = ?', [id]);
   return row ? mapRecurring(row) : undefined;

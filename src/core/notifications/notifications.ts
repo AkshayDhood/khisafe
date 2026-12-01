@@ -1,10 +1,11 @@
 import * as Notifications from 'expo-notifications';
 import { AndroidImportance } from 'expo-notifications';
-import { Platform } from 'react-native';
+import { NativeModules, Platform } from 'react-native';
 import { toLocalDateString } from '../../shared/utils/dates';
 import {
   buildBirthdayReminderSchedules,
   buildReminderWindowSchedules,
+  parseReminderTime,
   type BirthdayReminderInput,
   type ReminderWindowSchedule,
 } from './notificationReminders';
@@ -20,11 +21,85 @@ import type { DbClient } from '../database/connection/adapter';
 
 const CHANNEL_ID = 'loan-due-reminders';
 const BIRTHDAY_CHANNEL_ID = 'birthday-reminders';
-const SETTING_PREFIX = 'loan_due_notified_';
-const WINDOW_SETTING_PREFIX = 'reminder_window_notified_';
-const TYPE_SETTING_PREFIX = 'reminder_notification_notified_';
-const BIRTHDAY_SETTING_PREFIX = 'birthday_notified_';
+const LEGACY_RUNTIME_PREFIXES = [
+  'loan_due_notified_',
+  'reminder_window_notified_',
+  'reminder_notification_notified_',
+  'birthday_notified_',
+];
 let syncQueue: Promise<void> = Promise.resolve();
+
+type NativeBirthdayAlarmRecord = {
+  id: string;
+  birthdayId: string;
+  kind: 'birthday_day' | 'advance';
+  name: string;
+  birthMonth: number;
+  birthDay: number;
+  advanceDays: number;
+  hour: number;
+  minute: number;
+};
+
+type NativeBirthdayNotificationModule = {
+  syncBirthdaySchedules: (records: NativeBirthdayAlarmRecord[]) => Promise<void>;
+};
+
+function getNativeBirthdayModule(): NativeBirthdayNotificationModule | null {
+  if (Platform.OS !== 'android') return null;
+  return (
+    (NativeModules.KhisafeBirthdayNotifications as NativeBirthdayNotificationModule | undefined) ??
+    null
+  );
+}
+
+export function nativeBirthdayRecords(
+  birthdays: BirthdayReminderInput[],
+  time: string,
+): NativeBirthdayAlarmRecord[] {
+  const parsedTime = parseReminderTime(time);
+  if (!parsedTime) return [];
+  const records: NativeBirthdayAlarmRecord[] = [];
+  for (const birthday of birthdays) {
+    const parts = birthday.birthDate.split('-');
+    const month = Number(parts[parts.length - 2]);
+    const day = Number(parts[parts.length - 1]);
+    if (!month || !day || month < 1 || month > 12 || day < 1 || day > 31) continue;
+    const birthdayDayEnabled =
+      birthday.birthdayDayEnabled === true ||
+      (birthday.birthdayDayEnabled === undefined &&
+        birthday.reminderEnabled &&
+        birthday.reminderDaysBefore === 0);
+    const advanceEnabled = birthday.reminderEnabled && birthday.reminderDaysBefore > 0;
+    if (birthdayDayEnabled) {
+      records.push({
+        id: `birthday:${birthday.birthdayId}:birthday_day`,
+        birthdayId: birthday.birthdayId,
+        kind: 'birthday_day',
+        name: birthday.name,
+        birthMonth: month,
+        birthDay: day,
+        advanceDays: 0,
+        hour: parsedTime.hour,
+        minute: parsedTime.minute,
+      });
+    }
+    if (advanceEnabled) {
+      records.push({
+        id: `birthday:${birthday.birthdayId}:advance`,
+        birthdayId: birthday.birthdayId,
+        kind: 'advance',
+        name: birthday.name,
+        birthMonth: month,
+        birthDay: day,
+        advanceDays: birthday.reminderDaysBefore,
+        hour: parsedTime.hour,
+        minute: parsedTime.minute,
+      });
+    }
+  }
+  return records;
+}
 
 function planReminderIds(plan: ReminderWindowSchedule): string {
   const emiDetails = plan.loanEmiIds
@@ -32,10 +107,109 @@ function planReminderIds(plan: ReminderWindowSchedule): string {
       (id, index) =>
         `${id}:${plan.loanEmiKinds[index] ?? ''}:${plan.loanEmiNames[index] ?? ''}:${plan.loanEmiDueDates[index] ?? ''}:${plan.loanEmiReminderDays[index] ?? 0}`,
     )
+    .sort()
     .join(',');
-  const base = `${plan.loanIds.join(',')}|${emiDetails}|${plan.recurringIds.join(',')}`;
-  const withRd = plan.rdIds.length ? `${base}|${plan.rdIds.join(',')}` : base;
-  return plan.mfIds.length ? `${withRd}|${plan.mfIds.join(',')}` : withRd;
+  const base = `${[...plan.loanIds].sort().join(',')}|${emiDetails}|${[...plan.recurringIds].sort().join(',')}`;
+  const withRd = plan.rdIds.length ? `${base}|${[...plan.rdIds].sort().join(',')}` : base;
+  return plan.mfIds.length ? `${withRd}|${[...plan.mfIds].sort().join(',')}` : withRd;
+}
+
+function notificationKey(type: string, key: string): string {
+  return `${type}:${key}`;
+}
+
+function financeNotificationContent(
+  plan: ReminderWindowSchedule,
+  loans: Loan[],
+  recurring: RecurringTransaction[],
+): { title: string; body: string } {
+  const singleRecurring = plan.type === 'recurring_reminder' && plan.recurringIds.length === 1;
+  return plan.type === 'loan_due'
+    ? {
+        title: 'Loan due reminder',
+        body:
+          plan.loanIds.length === 1
+            ? `A ${loans.find((loan) => loan.id === plan.loanIds[0])?.direction === 'lent' ? 'given' : 'taken'} loan is due.`
+            : `${plan.loanIds.length} loans are due.`,
+      }
+    : plan.type === 'loan_emi'
+      ? {
+          title: plan.loanEmiKinds[0] === 'advance' ? 'Upcoming EMI reminder' : 'EMI due reminder',
+          body:
+            plan.loanEmiKinds[0] === 'advance'
+              ? `${plan.loanEmiNames[0] ?? 'Loan'} EMI is due in ${plan.loanEmiReminderDays[0] ?? 1} day${plan.loanEmiReminderDays[0] === 1 ? '' : 's'}.`
+              : `${plan.loanEmiNames[0] ?? 'Loan'} EMI is due today.`,
+        }
+      : plan.type === 'rd_instalment'
+        ? {
+            title: 'RD instalment due',
+            body:
+              plan.rdIds.length === 1
+                ? `Instalment for ${plan.rdBankNames[0] ?? 'your RD'} is due.`
+                : `Instalments for ${plan.rdIds.length} recurring deposits are due.`,
+          }
+        : plan.type === 'mf_sip'
+          ? {
+              title: 'SIP instalment due',
+              body:
+                plan.mfIds.length === 1
+                  ? `Instalment for ${plan.mfFundNames[0] ?? 'your mutual fund'} is due.`
+                  : `Instalments for ${plan.mfIds.length} mutual funds are due.`,
+            }
+          : {
+              title: singleRecurring
+                ? recurring.find((item) => item.id === plan.recurringIds[0])?.type === 'expense'
+                  ? 'Recurring expense reminder'
+                  : 'Recurring income reminder'
+                : 'Recurring reminders',
+              body: singleRecurring
+                ? `${plan.recurringCategoryNames[0]} · Review and confirm to record it.`
+                : `${plan.recurringIds.length} recurring reminders are due.`,
+            };
+}
+
+function financePlanSignature(
+  plan: ReminderWindowSchedule,
+  loans: Loan[],
+  recurring: RecurringTransaction[],
+  time: string,
+): string {
+  const content = financeNotificationContent(plan, loans, recurring);
+  return JSON.stringify({
+    planKey: notificationKey(plan.type, plan.key),
+    reminderIds: planReminderIds(plan),
+    loanIds: [...plan.loanIds].sort(),
+    emi: plan.loanEmiIds
+      .map((id, index) => ({
+        id,
+        kind: plan.loanEmiKinds[index],
+        name: plan.loanEmiNames[index],
+        dueDate: plan.loanEmiDueDates[index],
+        days: plan.loanEmiReminderDays[index],
+      }))
+      .sort((left, right) => left.id.localeCompare(right.id)),
+    recurring: plan.recurringIds
+      .map((id, index) => ({ id, name: plan.recurringCategoryNames[index] }))
+      .sort((left, right) => left.id.localeCompare(right.id)),
+    rd: plan.rdIds
+      .map((id, index) => ({ id, name: plan.rdBankNames[index] }))
+      .sort((left, right) => left.id.localeCompare(right.id)),
+    mf: plan.mfIds
+      .map((id, index) => ({ id, name: plan.mfFundNames[index] }))
+      .sort((left, right) => left.id.localeCompare(right.id)),
+    time,
+    triggerAt: plan.triggerDate.toISOString(),
+    ...content,
+  });
+}
+
+async function clearLegacyRuntimeMarkers(db: DbClient): Promise<void> {
+  await db.run(
+    `DELETE FROM app_settings WHERE ${LEGACY_RUNTIME_PREFIXES.map(() => 'key LIKE ?').join(
+      ' OR ',
+    )}`,
+    LEGACY_RUNTIME_PREFIXES.map((prefix) => `${prefix}%`),
+  );
 }
 
 export async function requestNotificationPermission(): Promise<boolean> {
@@ -115,23 +289,27 @@ async function syncNotificationsNow(
       notification.identifier.startsWith('birthday:'),
   );
   if (!enabled) {
+    const nativeBirthday = getNativeBirthdayModule();
+    if (nativeBirthday) {
+      await nativeBirthday.syncBirthdaySchedules([]);
+    }
     for (const notification of existing) {
       await Notifications.cancelScheduledNotificationAsync(notification.identifier);
     }
-    await db.run(
-      'DELETE FROM app_settings WHERE key LIKE ? OR key LIKE ? OR key LIKE ? OR key LIKE ?',
-      [
-        `${SETTING_PREFIX}%`,
-        `${WINDOW_SETTING_PREFIX}%`,
-        `${TYPE_SETTING_PREFIX}%`,
-        `${BIRTHDAY_SETTING_PREFIX}%`,
-      ],
-    );
+    await clearLegacyRuntimeMarkers(db);
     return;
+  }
+
+  const nativeBirthday = getNativeBirthdayModule();
+  if (nativeBirthday && birthdayReminders !== null) {
+    await nativeBirthday.syncBirthdaySchedules(
+      birthdayNotificationsEnabled ? nativeBirthdayRecords(birthdayReminders, time) : [],
+    );
   }
 
   const permission = await Notifications.getPermissionsAsync();
   if (permission.status !== 'granted') {
+    await clearLegacyRuntimeMarkers(db);
     throw new Error('Allow notifications in device settings to receive reminders');
   }
 
@@ -159,10 +337,8 @@ async function syncNotificationsNow(
     today: toLocalDateString(),
     now: new Date(),
   });
-  const planKey = (type: string, date: string) => `${type}:${date}`;
-  const planned = new Map(plans.map((plan) => [planKey(plan.type, plan.key), plan]));
+  const planned = new Map(plans.map((plan) => [notificationKey(plan.type, plan.key), plan]));
   const scheduledByPlan = new Map<string, Notifications.NotificationRequest>();
-  const reschedulePlans = new Set<string>();
   const existingFinance = existing.filter(
     (n) => n.content.data?.reminderType !== 'birthday' && !n.identifier.startsWith('birthday:'),
   );
@@ -170,85 +346,39 @@ async function syncNotificationsNow(
     const data = notification.content.data;
     const type = typeof data?.reminderType === 'string' ? data.reminderType : null;
     const date = typeof data?.reminderWindowKey === 'string' ? data.reminderWindowKey : null;
-    const key = type && date ? planKey(type, date) : null;
+    const key = type && date ? notificationKey(type, date) : null;
     const plan = key ? planned.get(key) : undefined;
     if (!plan || !key || scheduledByPlan.has(key)) {
       await Notifications.cancelScheduledNotificationAsync(notification.identifier);
       continue;
     }
     const reminderIds = planReminderIds(plan);
-    if (data?.time !== time || data?.reminderIds !== reminderIds) {
+    const signature = financePlanSignature(plan, loans, recurring, time);
+    if (
+      data?.time !== time ||
+      data?.reminderIds !== reminderIds ||
+      data?.planKey !== key ||
+      data?.planSignature !== signature
+    ) {
       await Notifications.cancelScheduledNotificationAsync(notification.identifier);
-      reschedulePlans.add(key);
       continue;
     }
     scheduledByPlan.set(key, notification);
   }
 
   for (const plan of plans) {
-    const key = planKey(plan.type, plan.key);
+    const key = notificationKey(plan.type, plan.key);
     if (scheduledByPlan.has(key)) continue;
-    let alreadyNotified = false;
-    if (!reschedulePlans.has(key)) {
-      const marker = await db.get<{ value: string }>(
-        'SELECT value FROM app_settings WHERE key = ?',
-        [`${TYPE_SETTING_PREFIX}${key}`],
-      );
-      alreadyNotified = marker?.value === time;
-    }
-    if (alreadyNotified) continue;
-
-    const singleRecurring = plan.type === 'recurring_reminder' && plan.recurringIds.length === 1;
-    const content =
-      plan.type === 'loan_due'
-        ? {
-            title: 'Loan due reminder',
-            body:
-              plan.loanIds.length === 1
-                ? `A ${loans.find((loan) => loan.id === plan.loanIds[0])?.direction === 'lent' ? 'given' : 'taken'} loan is due.`
-                : `${plan.loanIds.length} loans are due.`,
-          }
-        : plan.type === 'loan_emi'
-          ? {
-              title:
-                plan.loanEmiKinds[0] === 'advance' ? 'Upcoming EMI reminder' : 'EMI due reminder',
-              body:
-                plan.loanEmiKinds[0] === 'advance'
-                  ? `${plan.loanEmiNames[0] ?? 'Loan'} EMI is due in ${plan.loanEmiReminderDays[0] ?? 1} day${plan.loanEmiReminderDays[0] === 1 ? '' : 's'}.`
-                  : `${plan.loanEmiNames[0] ?? 'Loan'} EMI is due today.`,
-            }
-          : plan.type === 'rd_instalment'
-            ? {
-                title: 'RD instalment due',
-                body:
-                  plan.rdIds.length === 1
-                    ? `Instalment for ${plan.rdBankNames[0] ?? 'your RD'} is due.`
-                    : `Instalments for ${plan.rdIds.length} recurring deposits are due.`,
-              }
-            : plan.type === 'mf_sip'
-              ? {
-                  title: 'SIP instalment due',
-                  body:
-                    plan.mfIds.length === 1
-                      ? `Instalment for ${plan.mfFundNames[0] ?? 'your mutual fund'} is due.`
-                      : `Instalments for ${plan.mfIds.length} mutual funds are due.`,
-                }
-              : {
-                  title: singleRecurring
-                    ? recurring.find((item) => item.id === plan.recurringIds[0])?.type === 'expense'
-                      ? 'Recurring expense reminder'
-                      : 'Recurring income reminder'
-                    : 'Recurring reminders',
-                  body: singleRecurring
-                    ? `${plan.recurringCategoryNames[0]} · Review and confirm to record it.`
-                    : `${plan.recurringIds.length} recurring reminders are due.`,
-                };
+    const content = financeNotificationContent(plan, loans, recurring);
+    const signature = financePlanSignature(plan, loans, recurring, time);
 
     await Notifications.scheduleNotificationAsync({
       content: {
         ...content,
         data: {
           reminderType: plan.type,
+          planKey: key,
+          planSignature: signature,
           reminderWindowKey: plan.key,
           reminderIds: planReminderIds(plan),
           ...(plan.type === 'loan_emi' && plan.loanEmiIds.length === 1
@@ -267,11 +397,6 @@ async function syncNotificationsNow(
         date: plan.triggerDate,
       },
     });
-    await db.run(
-      `INSERT INTO app_settings (key, value) VALUES (?, ?)
-       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-      [`${TYPE_SETTING_PREFIX}${key}`, time],
-    );
   }
 
   const existingBirthdayNotifications = existing.filter(
@@ -280,10 +405,7 @@ async function syncNotificationsNow(
 
   // If Vault is unavailable (locked, initializing, or read error), preserve all existing birthday notifications!
   if (birthdayReminders === null) {
-    await db.run('DELETE FROM app_settings WHERE key LIKE ? OR key LIKE ?', [
-      `${WINDOW_SETTING_PREFIX}%`,
-      `${SETTING_PREFIX}%`,
-    ]);
+    await clearLegacyRuntimeMarkers(db);
     return;
   }
 
@@ -291,11 +413,15 @@ async function syncNotificationsNow(
     for (const notification of existingBirthdayNotifications) {
       await Notifications.cancelScheduledNotificationAsync(notification.identifier);
     }
-    await db.run('DELETE FROM app_settings WHERE key LIKE ?', [`${BIRTHDAY_SETTING_PREFIX}%`]);
-    await db.run('DELETE FROM app_settings WHERE key LIKE ? OR key LIKE ?', [
-      `${WINDOW_SETTING_PREFIX}%`,
-      `${SETTING_PREFIX}%`,
-    ]);
+    await clearLegacyRuntimeMarkers(db);
+    return;
+  }
+
+  if (nativeBirthday) {
+    for (const notification of existingBirthdayNotifications) {
+      await Notifications.cancelScheduledNotificationAsync(notification.identifier);
+    }
+    await clearLegacyRuntimeMarkers(db);
     return;
   }
 
@@ -310,7 +436,6 @@ async function syncNotificationsNow(
 
   const plannedBirthdays = new Map(birthdayPlans.map((plan) => [plan.key, plan]));
   const scheduledBirthdayByKey = new Map<string, Notifications.NotificationRequest>();
-  const rescheduleBirthdayKeys = new Set<string>();
 
   for (const notification of existingBirthdayNotifications) {
     const data = notification.content.data;
@@ -324,17 +449,21 @@ async function syncNotificationsNow(
     const plan = key ? plannedBirthdays.get(key) : undefined;
     if (!plan || !key || scheduledBirthdayByKey.has(key)) {
       await Notifications.cancelScheduledNotificationAsync(notification.identifier);
-      if (key) {
-        await db.run('DELETE FROM app_settings WHERE key = ?', [
-          `${BIRTHDAY_SETTING_PREFIX}${key}`,
-        ]);
-      }
       continue;
     }
 
-    if (data?.time !== time) {
+    const signature = JSON.stringify({
+      planKey: plan.key,
+      kind: plan.kind,
+      birthdayId: plan.birthdayId,
+      name: plan.name,
+      birthdayDate: plan.birthdayDate,
+      reminderDate: plan.reminderDate,
+      time,
+      triggerAt: plan.triggerDate.toISOString(),
+    });
+    if (data?.time !== time || data?.planSignature !== signature) {
       await Notifications.cancelScheduledNotificationAsync(notification.identifier);
-      rescheduleBirthdayKeys.add(key);
       continue;
     }
 
@@ -344,18 +473,18 @@ async function syncNotificationsNow(
   for (const plan of birthdayPlans) {
     if (scheduledBirthdayByKey.has(plan.key)) continue;
 
-    let alreadyNotified = false;
-    if (!rescheduleBirthdayKeys.has(plan.key)) {
-      const marker = await db.get<{ value: string }>(
-        'SELECT value FROM app_settings WHERE key = ?',
-        [`${BIRTHDAY_SETTING_PREFIX}${plan.key}`],
-      );
-      alreadyNotified = marker?.value === time;
-    }
-    if (alreadyNotified) continue;
+    const signature = JSON.stringify({
+      planKey: plan.key,
+      kind: plan.kind,
+      birthdayId: plan.birthdayId,
+      name: plan.name,
+      birthdayDate: plan.birthdayDate,
+      reminderDate: plan.reminderDate,
+      time,
+      triggerAt: plan.triggerDate.toISOString(),
+    });
 
     await Notifications.scheduleNotificationAsync({
-      identifier: `birthday:${plan.key}`,
       content: {
         title: plan.kind === 'birthday_day' ? 'Birthday today' : 'Birthday reminder',
         body:
@@ -368,6 +497,8 @@ async function syncNotificationsNow(
           reminderType: 'birthday',
           birthdayId: plan.birthdayId,
           birthdayKind: plan.kind,
+          planKey: plan.key,
+          planSignature: signature,
           reminderWindowKey: plan.key,
           time,
         },
@@ -378,15 +509,7 @@ async function syncNotificationsNow(
         date: plan.triggerDate,
       },
     });
-    await db.run(
-      `INSERT INTO app_settings (key, value) VALUES (?, ?)
-       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-      [`${BIRTHDAY_SETTING_PREFIX}${plan.key}`, time],
-    );
   }
 
-  await db.run('DELETE FROM app_settings WHERE key LIKE ? OR key LIKE ?', [
-    `${WINDOW_SETTING_PREFIX}%`,
-    `${SETTING_PREFIX}%`,
-  ]);
+  await clearLegacyRuntimeMarkers(db);
 }

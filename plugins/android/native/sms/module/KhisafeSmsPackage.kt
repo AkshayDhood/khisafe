@@ -6,10 +6,16 @@ import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.uimanager.ReactShadowNode
 import com.facebook.react.uimanager.ViewManager
 import __PACKAGE__.widget.module.WidgetModule
+import __PACKAGE__.birthday.BirthdayNotificationModule
 
 class KhisafeSmsPackage : ReactPackage {
   override fun createNativeModules(reactContext: ReactApplicationContext): List<NativeModule> =
-          listOf(KhisafeSmsModule(reactContext), WidgetModule(reactContext), KhisafeExportModule(reactContext))
+          listOf(
+                  KhisafeSmsModule(reactContext),
+                  WidgetModule(reactContext),
+                  KhisafeExportModule(reactContext),
+                  BirthdayNotificationModule(reactContext),
+          )
 
   override fun createViewManagers(
           reactContext: ReactApplicationContext

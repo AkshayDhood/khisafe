@@ -16,6 +16,7 @@ const PROHIBITED_PERMISSIONS = [
 const REQUIRED_PERMISSIONS = [
   'android.permission.RECEIVE_SMS',
   'android.permission.POST_NOTIFICATIONS',
+  'android.permission.RECEIVE_BOOT_COMPLETED',
 ];
 
 const DEFAULT_RELEASE_APK_RELATIVE_PATH = path.join(

@@ -23,6 +23,7 @@ const ALWAYS_REMOVED_PERMISSIONS = [
 const REQUIRED_PERMISSIONS = [
     "android.permission.RECEIVE_SMS",
     "android.permission.POST_NOTIFICATIONS",
+    "android.permission.RECEIVE_BOOT_COMPLETED",
 ];
 
 const KNOWN_PACKAGES = [
@@ -204,6 +205,27 @@ function configureManifest(manifest, packageName, isDevelopment) {
             ],
         });
     }
+
+    const birthdayReceiverName = `${packageName}.birthday.BirthdayAlarmReceiver`;
+    if (!updateComponentName(application.receiver, birthdayReceiverName, ".birthday.BirthdayAlarmReceiver")) {
+        application.receiver.push({
+            $: {
+                "android:name": birthdayReceiverName,
+                "android:enabled": "true",
+                "android:exported": "false",
+            },
+            "intent-filter": [
+                {
+                    action: [
+                        { $: { "android:name": "android.intent.action.BOOT_COMPLETED" } },
+                        { $: { "android:name": "android.intent.action.MY_PACKAGE_REPLACED" } },
+                        { $: { "android:name": "android.intent.action.TIME_SET" } },
+                        { $: { "android:name": "android.intent.action.TIMEZONE_CHANGED" } },
+                    ],
+                },
+            ],
+        });
+    }
 }
 
 function syncDebugManifestPermissions(androidProjectRoot, isDevelopment) {
@@ -247,7 +269,7 @@ function cleanStaleGeneratedSources(androidProjectRoot, mainRoot) {
     for (const knownPackage of KNOWN_PACKAGES) {
         const knownPackagePath = knownPackage.split(".").join(path.sep);
 
-        for (const folder of ["sms", "security"]) {
+        for (const folder of ["sms", "security", "birthday"]) {
             fs.rmSync(path.join(mainRoot, "java", knownPackagePath, folder), {
                 recursive: true,
                 force: true,
@@ -256,6 +278,10 @@ function cleanStaleGeneratedSources(androidProjectRoot, mainRoot) {
 
         fs.rmSync(
             path.join(androidProjectRoot, "app", "src", "test", "java", knownPackagePath, "sms"),
+            { recursive: true, force: true },
+        );
+        fs.rmSync(
+            path.join(androidProjectRoot, "app", "src", "test", "java", knownPackagePath, "birthday"),
             { recursive: true, force: true },
         );
     }
@@ -394,6 +420,16 @@ function withKhisafeNative(config) {
                 "sms",
             );
             const securityRoot = path.join(mainRoot, "java", packagePath, "security");
+            const birthdayRoot = path.join(mainRoot, "java", packagePath, "birthday");
+            const birthdayTestRoot = path.join(
+                androidProjectRoot,
+                "app",
+                "src",
+                "test",
+                "java",
+                packagePath,
+                "birthday",
+            );
 
             const baseReplacements = { __PACKAGE__: packageName };
 
@@ -426,6 +462,23 @@ function withKhisafeNative(config) {
                 copyTemplateFile(
                     path.join(sourceRoot, "security", filename),
                     path.join(securityRoot, filename),
+                    baseReplacements,
+                );
+            }
+
+            for (const filename of fs.readdirSync(path.join(sourceRoot, "birthday"))) {
+                if (!filename.endsWith(".kt")) continue;
+                copyTemplateFile(
+                    path.join(sourceRoot, "birthday", filename),
+                    path.join(birthdayRoot, filename),
+                    baseReplacements,
+                );
+            }
+            for (const filename of fs.readdirSync(path.join(sourceRoot, "birthday-tests"))) {
+                if (!filename.endsWith(".kt")) continue;
+                copyTemplateFile(
+                    path.join(sourceRoot, "birthday-tests", filename),
+                    path.join(birthdayTestRoot, filename),
                     baseReplacements,
                 );
             }

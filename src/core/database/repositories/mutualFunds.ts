@@ -81,6 +81,48 @@ export async function listMutualFundPendingEntries(
   return rows.map(mapMutualFundPending);
 }
 
+export async function listNotificationMutualFunds(db: DbClient): Promise<MutualFund[]> {
+  const rows = await db.all<MutualFundRow>(
+    `SELECT f.*
+     FROM mutual_funds f
+     WHERE f.status = 'active'
+       AND EXISTS (
+         SELECT 1 FROM mf_recurring_schedules s
+         WHERE s.mf_id = f.id AND s.status = 'active' AND s.reminder_enabled = 1
+       )`,
+  );
+  return rows.map(mapMutualFund);
+}
+
+export async function listNotificationMutualFundSchedules(
+  db: DbClient,
+): Promise<MutualFundRecurringSchedule[]> {
+  const rows = await db.all<MutualFundScheduleRow>(
+    `SELECT s.*
+     FROM mf_recurring_schedules s
+     JOIN mutual_funds f ON f.id = s.mf_id
+     WHERE s.status = 'active' AND s.reminder_enabled = 1 AND f.status = 'active'`,
+  );
+  return rows.map(mapMutualFundSchedule);
+}
+
+export async function listNotificationMutualFundPendingEntries(
+  db: DbClient,
+): Promise<MutualFundPendingEntry[]> {
+  const rows = await db.all<MutualFundPendingRow>(
+    `SELECT p.*
+     FROM mf_pending_entries p
+     JOIN mf_recurring_schedules s ON s.id = p.recurring_schedule_id
+     JOIN mutual_funds f ON f.id = p.mf_id
+     WHERE p.status = 'pending'
+       AND s.status = 'active'
+       AND s.reminder_enabled = 1
+       AND f.status = 'active'
+     ORDER BY p.scheduled_date ASC, p.created_at ASC`,
+  );
+  return rows.map(mapMutualFundPending);
+}
+
 export async function listMutualFundValuations(
   db: DbClient,
   mfId?: string,

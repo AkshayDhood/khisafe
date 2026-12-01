@@ -144,6 +144,47 @@ describe('independent loan EMI schedules', () => {
     expect((await listRepayments(db, loan.id))[0]).toMatchObject({ emiEntryId: entry.id });
   });
 
+  it('retains the on-day reminder after due-date generation and removes it once paid', async () => {
+    const loan = await makeLoan('lent');
+    await saveLoanEmiSchedule(db, loan.id, emi('2026-01-31'), '2026-01-30');
+    await generateDueLoanEmiEntries(db, '2026-01-31');
+    const schedule = (await listLoanEmiSchedules(db))[0]!;
+    const entries = await listLoanEmiEntries(db, loan.id);
+    const reminders = buildLoanEmiReminders({
+      loans: [loan],
+      schedules: [schedule],
+      entries,
+      repayments: [],
+      today: '2026-01-31',
+      globalEnabled: true,
+    });
+    expect(reminders).toEqual([
+      expect.objectContaining({
+        kind: 'on_day',
+        notificationDate: '2026-01-31',
+      }),
+    ]);
+
+    const repayment = await addRepayment(db, {
+      loanId: loan.id,
+      emiEntryId: entries[0]!.id,
+      amountPaise: entries[0]!.amountPaise,
+      localDate: '2026-01-31',
+      accountId,
+      note: 'Paid',
+    });
+    expect(
+      buildLoanEmiReminders({
+        loans: [loan],
+        schedules: [schedule],
+        entries,
+        repayments: [repayment],
+        today: '2026-01-31',
+        globalEnabled: true,
+      }).filter((reminder) => reminder.notificationDate === '2026-01-31'),
+    ).toEqual([]);
+  });
+
   it.each([
     [{ onDayNotification: true, advanceNotification: false }, ['on_day']],
     [{ onDayNotification: false, advanceNotification: true, advanceDays: 1 }, ['advance']],

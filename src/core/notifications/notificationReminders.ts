@@ -128,9 +128,8 @@ export function buildBirthdayReminderSchedules(input: {
         const triggerDate = parseLocalDate(notificationDate);
         triggerDate.setHours(parsedTime.hour, parsedTime.minute, 0, 0);
         if (notificationDate < input.today) return false;
-        if (notificationDate === input.today && triggerDate.getTime() <= input.now.getTime()) {
-          triggerDate.setTime(input.now.getTime() + 60_000);
-        }
+        if (notificationDate === input.today && triggerDate.getTime() <= input.now.getTime())
+          return false;
         schedules.push({
           key: `${item.birthdayId}:${kind}:${notificationDate}`,
           birthdayId: item.birthdayId,
@@ -214,9 +213,7 @@ export function buildLoanDueSchedules(input: {
 
     due.setHours(parsedTime.hour, parsedTime.minute, 0, 0);
 
-    if (loan.dueDate === input.today && due.getTime() <= input.now.getTime()) {
-      due.setTime(input.now.getTime() + 60_000);
-    }
+    if (loan.dueDate === input.today && due.getTime() <= input.now.getTime()) return [];
 
     return [
       {
@@ -247,9 +244,7 @@ function buildRecurringTransactionSchedules(input: {
 
     triggerDate.setHours(parsedTime.hour, parsedTime.minute, 0, 0);
 
-    if (date === input.today && triggerDate.getTime() <= input.now.getTime()) {
-      triggerDate.setTime(input.now.getTime() + 60_000);
-    }
+    if (date === input.today && triggerDate.getTime() <= input.now.getTime()) return [];
 
     return [
       {
@@ -278,9 +273,7 @@ function buildRDInstallmentSchedules(input: {
     const triggerDate = parseLocalDate(reminder.date);
     triggerDate.setHours(parsedTime.hour, parsedTime.minute, 0, 0);
 
-    if (reminder.date === input.today && triggerDate.getTime() <= input.now.getTime()) {
-      triggerDate.setTime(input.now.getTime() + 60_000);
-    }
+    if (reminder.date === input.today && triggerDate.getTime() <= input.now.getTime()) return [];
 
     return [
       {
@@ -309,9 +302,7 @@ function buildMFSipSchedules(input: {
     const triggerDate = parseLocalDate(reminder.date);
     triggerDate.setHours(parsedTime.hour, parsedTime.minute, 0, 0);
 
-    if (reminder.date === input.today && triggerDate.getTime() <= input.now.getTime()) {
-      triggerDate.setTime(input.now.getTime() + 60_000);
-    }
+    if (reminder.date === input.today && triggerDate.getTime() <= input.now.getTime()) return [];
 
     return [
       {
@@ -337,9 +328,8 @@ function buildLoanEmiSchedules(input: {
     if (reminder.notificationDate < input.today) return [];
     const triggerDate = parseLocalDate(reminder.notificationDate);
     triggerDate.setHours(parsedTime.hour, parsedTime.minute, 0, 0);
-    if (reminder.notificationDate === input.today && triggerDate.getTime() <= input.now.getTime()) {
-      triggerDate.setTime(input.now.getTime() + 60_000);
-    }
+    if (reminder.notificationDate === input.today && triggerDate.getTime() <= input.now.getTime())
+      return [];
     return [
       {
         key: `${reminder.scheduleId}:${reminder.kind}:${reminder.notificationDate}`,

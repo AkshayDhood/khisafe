@@ -189,6 +189,22 @@ describe('Production APK Permission Security Verification', () => {
     expect(logs[0]).toContain('[FAIL] android.permission.POST_NOTIFICATIONS missing (required)');
   });
 
+  it('6b. fails when android.permission.RECEIVE_BOOT_COMPLETED is missing', () => {
+    expect(() =>
+      runProductionPermissionAudit({
+        env: { APP_ENV: 'production' },
+        existsSync: mockFileExists,
+        statSync: mockStatFile,
+        toolInfo: { tool: 'apkanalyzer', command: 'apkanalyzer' },
+        inspectApk: () => ({
+          packageName: PRODUCTION_PACKAGE,
+          permissions: ['android.permission.RECEIVE_SMS', 'android.permission.POST_NOTIFICATIONS'],
+        }),
+        logger: () => undefined,
+      }),
+    ).toThrow(/android\.permission\.RECEIVE_BOOT_COMPLETED/);
+  });
+
   it('7. fails when the APK package name does not match com.khisafe.app', () => {
     expect(() =>
       runProductionPermissionAudit({
@@ -305,6 +321,6 @@ describe('Production APK Permission Security Verification', () => {
       permissions: ['android.permission.RECEIVE_SMS', 'android.permission.POST_NOTIFICATIONS'],
     });
     expect(PROHIBITED_PERMISSIONS).toHaveLength(5);
-    expect(REQUIRED_PERMISSIONS).toHaveLength(2);
+    expect(REQUIRED_PERMISSIONS).toHaveLength(3);
   });
 });

@@ -22,7 +22,13 @@ import { getLoan, listRepayments } from './loansRead';
 import { refreshWidgetAfterCommit } from './transactions';
 import { disableLoanEmiSchedule, saveLoanEmiSchedule, validateLoanEmiInput } from './loanEmi';
 
-export { getLoan, listLoans, listRepayments } from './loansRead';
+export {
+  getLoan,
+  listLoans,
+  listNotificationLoans,
+  listNotificationRepayments,
+  listRepayments,
+} from './loansRead';
 
 export class LoanDeletionValidationError extends ValidationError {
   constructor() {

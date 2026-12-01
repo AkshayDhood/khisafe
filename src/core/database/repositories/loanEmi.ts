@@ -11,6 +11,7 @@ import type {
   LoanEmiInput,
   LoanEmiReminder,
   LoanEmiSchedule,
+  LoanRepayment,
 } from '../../../shared/types/domain';
 import { ValidationError } from '../../../shared/utils/validation';
 import type { DbClient } from '../connection/adapter';
@@ -67,6 +68,16 @@ export function nextLoanEmiDate(
 export async function listLoanEmiSchedules(db: DbClient): Promise<LoanEmiSchedule[]> {
   const rows = await db.all<LoanEmiScheduleRow>(
     'SELECT * FROM loan_emi_schedules ORDER BY start_date, created_at',
+  );
+  return rows.map(mapLoanEmiSchedule);
+}
+
+export async function listNotificationLoanEmiSchedules(db: DbClient): Promise<LoanEmiSchedule[]> {
+  const rows = await db.all<LoanEmiScheduleRow>(
+    `SELECT s.*
+     FROM loan_emi_schedules s
+     JOIN loans l ON l.id = s.loan_id
+     WHERE s.is_active = 1 AND l.is_settled = 0`,
   );
   return rows.map(mapLoanEmiSchedule);
 }
@@ -252,7 +263,9 @@ export async function generateDueLoanEmiEntries(
     for (const row of rows) {
       const schedule = mapLoanEmiSchedule(row);
       let dueDate = schedule.nextDueDate;
+      let lastGeneratedDate = schedule.generatedThrough;
       while (dueDate <= today) {
+        lastGeneratedDate = dueDate;
         const before = await tx.get<{ count: number }>(
           'SELECT COUNT(*) AS count FROM loan_emi_entries WHERE schedule_id = ? AND scheduled_date = ?',
           [schedule.id, dueDate],
@@ -280,7 +293,7 @@ export async function generateDueLoanEmiEntries(
       }
       await tx.run(
         'UPDATE loan_emi_schedules SET next_due_date = ?, generated_through = ?, updated_at = ? WHERE id = ?',
-        [dueDate, addMonths(dueDate, -1), nowIso(), schedule.id],
+        [dueDate, lastGeneratedDate, nowIso(), schedule.id],
       );
     }
   });
@@ -296,6 +309,8 @@ export function buildLoanEmiReminders(input: {
     isSettled: boolean;
   }[];
   schedules: LoanEmiSchedule[];
+  entries?: LoanEmiEntry[];
+  repayments?: LoanRepayment[];
   today: string;
   globalEnabled: boolean;
 }): LoanEmiReminder[] {
@@ -314,8 +329,24 @@ export function buildLoanEmiReminders(input: {
       amountPaise: schedule.amountPaise,
     };
     const onDayDueDate =
-      schedule.nextDueDate >= input.today ? schedule.nextDueDate : schedule.generatedThrough;
-    if (schedule.onDayNotification && onDayDueDate && onDayDueDate === input.today) {
+      schedule.generatedThrough === input.today ? input.today : schedule.nextDueDate;
+    const todayEntry = input.entries?.find(
+      (entry) => entry.scheduleId === schedule.id && entry.scheduledDate === onDayDueDate,
+    );
+    const paidAmount =
+      todayEntry && input.repayments
+        ? input.repayments
+            .filter((repayment) => repayment.emiEntryId === todayEntry.id)
+            .reduce((sum, repayment) => sum + repayment.amountPaise, 0)
+        : 0;
+    const onDayOutstanding =
+      !todayEntry || !Number.isFinite(paidAmount) || paidAmount < todayEntry.amountPaise;
+    if (
+      schedule.onDayNotification &&
+      onDayOutstanding &&
+      onDayDueDate &&
+      onDayDueDate === input.today
+    ) {
       reminders.push({
         ...base,
         dueDate: onDayDueDate,

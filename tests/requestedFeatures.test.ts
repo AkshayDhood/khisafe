@@ -395,13 +395,9 @@ describe('requested app improvements', () => {
       today,
       now: new Date(2026, 4, 1, 10, 0),
     });
-    expect(plans.map((plan) => plan.key)).toEqual([
-      'lent-today:2026-05-01',
-      'borrowed-future:2026-05-03',
-    ]);
-    expect(plans[0].triggerDate.getTime()).toBe(new Date(2026, 4, 1, 10, 1).getTime());
-    expect(plans[1].triggerDate.getHours()).toBe(9);
-    expect(plans[1].triggerDate.getMinutes()).toBe(30);
+    expect(plans.map((plan) => plan.key)).toEqual(['borrowed-future:2026-05-03']);
+    expect(plans[0].triggerDate.getHours()).toBe(9);
+    expect(plans[0].triggerDate.getMinutes()).toBe(30);
     expect(parseReminderTime('23:59')).toEqual({ hour: 23, minute: 59 });
     expect(parseReminderTime('24:00')).toBeNull();
     expect(shouldScheduleReminder('09:30', '09:30', '09:30')).toBe(false);
