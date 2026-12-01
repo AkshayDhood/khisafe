@@ -4,13 +4,14 @@ import {
   startOfMonth,
   yearMonthOf,
 } from '../../../shared/utils/dates';
-import type { DateRange, LedgerTransaction } from '../../../shared/types/domain';
+import type { Account, DateRange, LedgerTransaction } from '../../../shared/types/domain';
 
 export type TransactionKindFilter = 'all' | 'expense' | 'income' | 'loans' | 'credit_card_dues';
 type HomeTransactionPreset = 'today-spending' | 'credit-card-dues';
 
 type TransactionFilterOptions = {
   categoryId: string | null;
+  accountId?: string | null;
   kind: TransactionKindFilter;
   dateRange: DateRange;
   search: string;
@@ -71,6 +72,12 @@ export function filterTransactions(
   return transactions.filter((transaction) => {
     if (options.categoryId && transaction.categoryId !== options.categoryId) return false;
     if (
+      options.accountId &&
+      transaction.accountId !== options.accountId &&
+      transaction.counterpartyAccountId !== options.accountId
+    )
+      return false;
+    if (
       options.kind === 'expense' &&
       transaction.type !== 'expense' &&
       transaction.type !== 'refund'
@@ -110,6 +117,66 @@ export function filterTransactions(
     if (!search) return true;
     return `${transaction.note ?? ''} ${transaction.merchant ?? ''}`.toLowerCase().includes(search);
   });
+}
+
+export function accountsForTransactionKind(
+  accounts: readonly Account[],
+  kind: TransactionKindFilter,
+): Account[] {
+  if (kind === 'income') {
+    return accounts.filter((account) => account.type !== 'credit_card');
+  }
+  if (kind === 'credit_card_dues') {
+    return accounts.filter((account) => account.type === 'credit_card');
+  }
+  return accounts.filter((account) => kind !== 'loans' || account.type !== 'credit_card');
+}
+
+export function normalizeTransactionAccountFilter(
+  accountId: string,
+  accounts: readonly Account[],
+  kind: TransactionKindFilter,
+): string {
+  if (accountId === 'all') return accountId;
+  return accountsForTransactionKind(accounts, kind).some((account) => account.id === accountId)
+    ? accountId
+    : 'all';
+}
+
+export function transactionAccountDisplay(
+  transaction: LedgerTransaction,
+  accounts: ReadonlyMap<string, Account>,
+): string {
+  const primaryName = transaction.accountId
+    ? (accounts.get(transaction.accountId)?.name ?? 'Account unavailable')
+    : 'Account unavailable';
+  const counterpartyName = transaction.counterpartyAccountId
+    ? (accounts.get(transaction.counterpartyAccountId)?.name ?? 'Account unavailable')
+    : 'Account unavailable';
+
+  if (transaction.type === 'income') return `Received In · ${primaryName}`;
+  if (transaction.type === 'expense' || transaction.type === 'refund') {
+    return `Paid From · ${primaryName}`;
+  }
+  if (transaction.type === 'transfer') {
+    return `From Account · ${primaryName} → To Account · ${counterpartyName}`;
+  }
+  if (transaction.type === 'credit_card_payment') {
+    return `Paid From · ${primaryName} · Credit Card · ${counterpartyName}`;
+  }
+  return primaryName;
+}
+
+export function transactionAccountFieldLabel(type: string, field: string): string {
+  if (field === 'counterpartyAccountId') {
+    return type === 'transfer' ? 'To Account' : 'Credit Card';
+  }
+  if (type === 'income') return 'Received In';
+  if (type === 'transfer') return 'From Account';
+  if (type === 'expense' || type === 'refund' || type === 'credit_card_payment') {
+    return 'Paid From';
+  }
+  return 'Account';
 }
 
 export function transactionDisplaySign(

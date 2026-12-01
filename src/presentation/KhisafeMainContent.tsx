@@ -114,7 +114,10 @@ import {
 } from '../shared/utils/dates';
 import { formatPaise } from '../shared/utils/format';
 import {
+  accountsForTransactionKind,
   getInitialTransactionFilters,
+  normalizeTransactionAccountFilter,
+  transactionAccountDisplay,
   transactionDisplaySign,
   type TransactionKindFilter,
 } from '../features/transactions/utils/transactionFilters';
@@ -303,6 +306,7 @@ export default function KhisafeMainContent({
   const [transactionCategoryFilter, setTransactionCategoryFilter] = useState(
     () => initialTransactionFilters.categoryId,
   );
+  const [transactionAccountFilter, setTransactionAccountFilter] = useState('all');
   const [transactionStart, setTransactionStart] = useState(() =>
     formatDisplayDate(initialTransactionFilters.start),
   );
@@ -915,6 +919,16 @@ export default function KhisafeMainContent({
       : showAccountDetails && Array.isArray(navigation.params.id)
         ? navigation.params.id[0]
         : undefined;
+  const accountFilterOptions = useMemo(
+    () => accountsForTransactionKind(snapshot?.accounts ?? [], transactionTypeFilter),
+    [snapshot?.accounts, transactionTypeFilter],
+  );
+
+  useEffect(() => {
+    setTransactionAccountFilter((current) =>
+      normalizeTransactionAccountFilter(current, snapshot?.accounts ?? [], transactionTypeFilter),
+    );
+  }, [snapshot?.accounts, transactionTypeFilter]);
 
   const homeData = useHomeData(!locked && isFocused && pathname === '/');
   const paginatedTransactions = usePaginatedTransactions(
@@ -939,6 +953,7 @@ export default function KhisafeMainContent({
           search,
           kind: transactionTypeFilter,
           categoryId: transactionCategoryFilter,
+          accountId: transactionAccountFilter === 'all' ? undefined : transactionAccountFilter,
           start: transactionStart,
           end: transactionEnd,
           minimumAmount,
@@ -3331,7 +3346,6 @@ export default function KhisafeMainContent({
       ) : (
         items.map((item) => {
           const category = item.categoryId ? categoryMap.get(item.categoryId) : undefined;
-          const account = item.accountId ? accountMap.get(item.accountId) : undefined;
           const loanDirection = item.loanId ? loanDirectionMap.get(item.loanId) : undefined;
           const scopedDirection = scopedAccountId
             ? formatAccountTransactionDirection(item, scopedAccountId, accountMap)
@@ -3376,7 +3390,8 @@ export default function KhisafeMainContent({
                     labelForType(item.type)}
                 </Text>
                 <Text numberOfLines={1} style={styles.smallMuted}>
-                  {formatDisplayDate(item.localDate)} · {account?.name ?? labelForType(item.type)}
+                  {formatDisplayDate(item.localDate)} ·{' '}
+                  {transactionAccountDisplay(item, accountMap)}
                   {item.localTime ? ` · ${item.localTime}` : ''}
                   {item.merchant && item.merchant !== category?.name ? ` · ${item.merchant}` : ''}
                   {item.note ? ` · ${item.note}` : ''}
@@ -4367,33 +4382,83 @@ export default function KhisafeMainContent({
                 <Chip
                   label="All"
                   selected={transactionTypeFilter === 'all'}
-                  onPress={() => setTransactionTypeFilter('all')}
+                  onPress={() => {
+                    setTransactionTypeFilter('all');
+                    setTransactionAccountFilter((current) =>
+                      normalizeTransactionAccountFilter(current, snapshot.accounts, 'all'),
+                    );
+                  }}
                   styles={styles}
                 />
                 <Chip
                   label="Expense"
                   selected={transactionTypeFilter === 'expense'}
-                  onPress={() => setTransactionTypeFilter('expense')}
+                  onPress={() => {
+                    setTransactionTypeFilter('expense');
+                    setTransactionAccountFilter((current) =>
+                      normalizeTransactionAccountFilter(current, snapshot.accounts, 'expense'),
+                    );
+                  }}
                   styles={styles}
                 />
                 <Chip
                   label="Income"
                   selected={transactionTypeFilter === 'income'}
-                  onPress={() => setTransactionTypeFilter('income')}
+                  onPress={() => {
+                    setTransactionTypeFilter('income');
+                    setTransactionAccountFilter((current) =>
+                      normalizeTransactionAccountFilter(current, snapshot.accounts, 'income'),
+                    );
+                  }}
                   styles={styles}
                 />
                 <Chip
                   label="Loans"
                   selected={transactionTypeFilter === 'loans'}
-                  onPress={() => setTransactionTypeFilter('loans')}
+                  onPress={() => {
+                    setTransactionTypeFilter('loans');
+                    setTransactionAccountFilter((current) =>
+                      normalizeTransactionAccountFilter(current, snapshot.accounts, 'loans'),
+                    );
+                  }}
                   styles={styles}
                 />
                 <Chip
                   label="Credit card dues"
                   selected={transactionTypeFilter === 'credit_card_dues'}
-                  onPress={() => setTransactionTypeFilter('credit_card_dues')}
+                  onPress={() => {
+                    setTransactionTypeFilter('credit_card_dues');
+                    setTransactionAccountFilter((current) =>
+                      normalizeTransactionAccountFilter(
+                        current,
+                        snapshot.accounts,
+                        'credit_card_dues',
+                      ),
+                    );
+                  }}
                   styles={styles}
                 />
+              </ScrollView>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.filterRow}
+              >
+                <Chip
+                  label="All accounts"
+                  selected={transactionAccountFilter === 'all'}
+                  onPress={() => setTransactionAccountFilter('all')}
+                  styles={styles}
+                />
+                {accountFilterOptions.map((account) => (
+                  <Chip
+                    key={account.id}
+                    label={account.name}
+                    selected={transactionAccountFilter === account.id}
+                    onPress={() => setTransactionAccountFilter(account.id)}
+                    styles={styles}
+                  />
+                ))}
               </ScrollView>
               <ScrollView
                 horizontal

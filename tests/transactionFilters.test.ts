@@ -1,11 +1,15 @@
 import { describe, expect, it } from '@jest/globals';
-import type { LedgerTransaction } from '../src/shared/types/domain';
+import type { Account, LedgerTransaction } from '../src/shared/types/domain';
 import {
+  accountsForTransactionKind,
   currentMonthRange,
   filterTransactions,
   getInitialTransactionFilters,
   homeTransactionRouteParams,
+  normalizeTransactionAccountFilter,
   resolveTransactionRouteFilter,
+  transactionAccountDisplay,
+  transactionAccountFieldLabel,
   transactionDisplaySign,
 } from '../src/features/transactions/utils/transactionFilters';
 
@@ -84,6 +88,48 @@ const defaultOptions = {
   minimumPaise: null,
   maximumPaise: null,
 };
+
+const accounts: Account[] = [
+  {
+    id: 'cash',
+    name: 'Cash',
+    type: 'cash',
+    openingBalancePaise: 0,
+    creditLimitPaise: null,
+    isArchived: false,
+    institutionCode: null,
+    institutionName: null,
+    lastFourDigits: null,
+    createdAt: '',
+    updatedAt: '',
+  },
+  {
+    id: 'bank',
+    name: 'Bank',
+    type: 'bank',
+    openingBalancePaise: 0,
+    creditLimitPaise: null,
+    isArchived: false,
+    institutionCode: null,
+    institutionName: null,
+    lastFourDigits: null,
+    createdAt: '',
+    updatedAt: '',
+  },
+  {
+    id: 'card',
+    name: 'Card',
+    type: 'credit_card',
+    openingBalancePaise: 0,
+    creditLimitPaise: 100_000,
+    isArchived: false,
+    institutionCode: null,
+    institutionName: null,
+    lastFourDigits: null,
+    createdAt: '',
+    updatedAt: '',
+  },
+];
 
 describe('transaction list filtering', () => {
   it('builds and resolves Home transaction filter navigation parameters', () => {
@@ -192,6 +238,83 @@ describe('transaction list filtering', () => {
     ).toHaveLength(0);
   });
 
+  it('filters all, expense, and income transaction types by their associated accounts', () => {
+    const transfer: LedgerTransaction = {
+      ...transactions[0],
+      id: 'transfer',
+      type: 'transfer',
+      categoryId: null,
+      accountId: 'cash',
+      counterpartyAccountId: 'bank',
+    };
+    const cardExpense: LedgerTransaction = {
+      ...transactions[0],
+      id: 'card-expense',
+      accountId: 'card',
+    };
+    const rows = [...transactions, transfer, cardExpense];
+
+    expect(
+      filterTransactions(rows, { ...defaultOptions, accountId: 'bank' }).map((item) => item.id),
+    ).toEqual(['expense-feb', 'income-feb', 'loan-feb', 'transfer']);
+    expect(
+      filterTransactions(rows, {
+        ...defaultOptions,
+        kind: 'expense',
+        accountId: 'card',
+      }).map((item) => item.id),
+    ).toEqual(['card-expense']);
+    expect(
+      filterTransactions(rows, {
+        ...defaultOptions,
+        kind: 'income',
+        accountId: 'bank',
+      }).map((item) => item.id),
+    ).toEqual(['income-feb']);
+  });
+
+  it('combines account with category, date, and search filters', () => {
+    expect(
+      filterTransactions(transactions, {
+        ...defaultOptions,
+        accountId: 'bank',
+        categoryId: 'food',
+        dateRange: { start: '2026-02-05', end: '2026-02-05' },
+        search: 'cafe',
+      }).map((item) => item.id),
+    ).toEqual(['expense-feb']);
+  });
+
+  it('updates available account options and resets an invalid account on type change', () => {
+    expect(accountsForTransactionKind(accounts, 'all').map((item) => item.id)).toEqual([
+      'cash',
+      'bank',
+      'card',
+    ]);
+    expect(accountsForTransactionKind(accounts, 'expense').map((item) => item.id)).toEqual([
+      'cash',
+      'bank',
+      'card',
+    ]);
+    expect(accountsForTransactionKind(accounts, 'income').map((item) => item.id)).toEqual([
+      'cash',
+      'bank',
+    ]);
+    expect(normalizeTransactionAccountFilter('card', accounts, 'income')).toBe('all');
+    expect(normalizeTransactionAccountFilter('bank', accounts, 'income')).toBe('bank');
+  });
+
+  it('safely excludes transactions with no associated account when account filtering is active', () => {
+    const accountless = {
+      ...transactions[0],
+      id: 'accountless',
+      accountId: null,
+      counterpartyAccountId: null,
+    };
+    expect(filterTransactions([accountless], { ...defaultOptions, accountId: 'bank' })).toEqual([]);
+    expect(filterTransactions([accountless], defaultOptions)).toEqual([accountless]);
+  });
+
   it('filters credit card due activity through the shared transaction filter', () => {
     const cardTransactions: LedgerTransaction[] = [
       {
@@ -238,6 +361,43 @@ describe('transaction list filtering', () => {
         creditCardAccountIds: ['card'],
       }),
     ).toHaveLength(cardTransactions.length);
+  });
+});
+
+describe('transaction account details', () => {
+  const accountMap = new Map(accounts.map((account) => [account.id, account]));
+
+  it('labels expense and income accounts according to their direction', () => {
+    expect(transactionAccountDisplay(transactions[0], accountMap)).toBe('Paid From · Bank');
+    expect(transactionAccountDisplay(transactions[1], accountMap)).toBe('Received In · Bank');
+    expect(transactionAccountFieldLabel('expense', 'accountId')).toBe('Paid From');
+    expect(transactionAccountFieldLabel('income', 'accountId')).toBe('Received In');
+  });
+
+  it('preserves both transfer accounts and handles missing account records', () => {
+    expect(
+      transactionAccountDisplay(
+        {
+          ...transactions[0],
+          type: 'transfer',
+          accountId: 'cash',
+          counterpartyAccountId: 'bank',
+          categoryId: null,
+        },
+        accountMap,
+      ),
+    ).toBe('From Account · Cash → To Account · Bank');
+    expect(transactionAccountFieldLabel('transfer', 'accountId')).toBe('From Account');
+    expect(transactionAccountFieldLabel('transfer', 'counterpartyAccountId')).toBe('To Account');
+    expect(
+      transactionAccountDisplay(
+        {
+          ...transactions[0],
+          accountId: null,
+        },
+        accountMap,
+      ),
+    ).toBe('Paid From · Account unavailable');
   });
 });
 

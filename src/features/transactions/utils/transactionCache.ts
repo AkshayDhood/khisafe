@@ -58,6 +58,7 @@ export function deriveTransactionsFromRecentCache(
 
   const filtered = filterTransactions(cache.items, {
     categoryId: state.categoryId === 'all' ? null : state.categoryId,
+    accountId: state.accountId && state.accountId !== 'all' ? state.accountId : null,
     kind: state.kind,
     dateRange: { start: startDate, end: endDate },
     search: state.search,
@@ -84,6 +85,7 @@ export function deriveTransactionsFromRecentCache(
   const isUnfilteredCurrentTail =
     state.kind === 'all' &&
     state.categoryId === 'all' &&
+    (!state.accountId || state.accountId === 'all') &&
     !state.search.trim() &&
     minPaise === null &&
     maxPaise === null &&

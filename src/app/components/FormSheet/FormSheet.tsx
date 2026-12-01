@@ -30,6 +30,7 @@ import TransactionDateTimeField from '../TransactionDateTimeField/TransactionDat
 import { useSheetSwipe } from '../../../shared/theme/useSheetSwipe';
 import type { RefundableExpenseItem } from '../../../core/database/repositories/transactions';
 import { iconForCategory } from '../../../shared/presentation';
+import { transactionAccountFieldLabel } from '../../../features/transactions/utils/transactionFilters';
 
 export default function FormSheet({
   request,
@@ -292,15 +293,9 @@ export default function FormSheet({
                 ) : (
                   <>
                     <Text style={styles.formLabel}>
-                      {field.key === 'accountId' && selectedType === 'credit_card_payment'
-                        ? 'Pay from account'
-                        : field.key === 'accountId' && selectedType === 'transfer'
-                          ? 'From account'
-                          : field.key === 'counterpartyAccountId' && selectedType === 'transfer'
-                            ? 'To account'
-                            : field.key === 'counterpartyAccountId'
-                              ? 'Credit card'
-                              : field.label}
+                      {field.key === 'accountId' || field.key === 'counterpartyAccountId'
+                        ? transactionAccountFieldLabel(selectedType, field.key)
+                        : field.label}
                     </Text>
                     {field.key === 'linkedTransactionId' && request.refundPicker ? (
                       <RefundExpensePicker
