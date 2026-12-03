@@ -1,4 +1,3 @@
-import { NativeModules } from 'react-native';
 import {
   refundsAgainstOriginal,
   remainingRefundable,
@@ -27,6 +26,9 @@ import { mapTransaction, type TransactionRow } from '../mappers';
 import { notifyDataChanged } from '../initialization/notify';
 import { withSqliteBusyRetry } from '../connection/sqliteBusy';
 import { listAccounts } from './accounts';
+import { refreshWidgetAfterCommit } from './widgetRefresh';
+
+export { refreshWidgetAfterCommit };
 
 type TransactionFilters = {
   search?: string;
@@ -258,24 +260,6 @@ type UpsertTransactionInput = {
   loanId?: string | null;
   linkedTransactionId?: string | null;
 };
-
-export function refreshWidgetAfterCommit(): void {
-  const widgetModule = NativeModules?.WidgetModule as { refreshWidget?: () => unknown } | undefined;
-  const refreshWidget = widgetModule?.refreshWidget;
-  if (typeof refreshWidget !== 'function') {
-    return;
-  }
-
-  try {
-    const maybePromise = refreshWidget.call(widgetModule) as
-      { catch?: (onRejected: () => void) => unknown } | undefined;
-    if (typeof maybePromise?.catch === 'function') {
-      maybePromise.catch(() => undefined);
-    }
-  } catch {
-    // Widget refresh is best-effort after commit and must never fail callers.
-  }
-}
 
 export type RefundableExpenseItem = LedgerTransaction & {
   refundedPaise: number;

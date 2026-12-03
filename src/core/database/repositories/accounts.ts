@@ -10,7 +10,7 @@ import { assertPaise } from '../../../shared/utils/money';
 import type { DbClient } from '../connection/adapter';
 import { mapAccount, type AccountRow } from '../mappers';
 import { notifyDataChanged } from '../initialization/notify';
-import { refreshWidgetAfterCommit } from './transactions';
+import { refreshWidgetAfterCommit } from './widgetRefresh';
 
 export function normalizeInstitutionCode(value?: string | null): string | null {
   const trimmed = value?.trim();
