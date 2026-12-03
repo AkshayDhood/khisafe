@@ -55,8 +55,6 @@ type Props = {
   addVaultCategory?: () => void;
   editVaultCategory?: (category: VaultCategory) => void;
   deleteVaultCategory?: (category: VaultCategory) => void;
-  birthdayNotificationsEnabled?: boolean;
-  toggleBirthdayNotifications?: (enabled: boolean) => void;
 };
 
 export default function SettingsScreen({
@@ -92,8 +90,6 @@ export default function SettingsScreen({
   addVaultCategory,
   editVaultCategory,
   deleteVaultCategory,
-  birthdayNotificationsEnabled,
-  toggleBirthdayNotifications,
 }: Props) {
   if (module === 'vault') {
     return (
@@ -141,18 +137,6 @@ export default function SettingsScreen({
             <Switch
               value={snapshot.notificationsEnabled}
               onValueChange={toggleNotifications}
-              trackColor={{ true: colors.accent }}
-            />
-          </SettingRow>
-          <SettingRow
-            label="Birthday notifications"
-            detail="Reminders for upcoming birthdays"
-            styles={styles}
-          >
-            <Switch
-              value={birthdayNotificationsEnabled ?? true}
-              disabled={!snapshot.notificationsEnabled}
-              onValueChange={toggleBirthdayNotifications ?? (() => {})}
               trackColor={{ true: colors.accent }}
             />
           </SettingRow>

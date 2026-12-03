@@ -24,9 +24,11 @@ import { categoryColorSwatchStyle } from '../../../features/transactions/utils/c
 import Button from '../../../shared/components/Button/Button';
 import CalendarDateField from '../CalendarDateField/CalendarDateField';
 import Chip from '../../../shared/components/Chip/Chip';
+import NumericSelector from '../NumericSelector/NumericSelector';
 import RefundExpensePicker, {
   type RefundExpenseCache,
 } from '../RefundExpensePicker/RefundExpensePicker';
+import TimePickerField from '../TimePickerField/TimePickerField';
 import TransactionDateTimeField from '../TransactionDateTimeField/TransactionDateTimeField';
 import { useSheetSwipe } from '../../../shared/theme/useSheetSwipe';
 import type { RefundableExpenseItem } from '../../../core/database/repositories/transactions';
@@ -401,10 +403,29 @@ export default function FormSheet({
                               field.key === 'nextDueDate' ||
                               field.key === 'birthDate')
                           }
+                          minDate={field.minDate?.(values)}
                           colors={colors}
                           styles={styles}
                         />
                       )
+                    ) : field.isTime ? (
+                      <TimePickerField
+                        value={values[field.key] ?? '09:00'}
+                        onChange={(value) => updateValue(field.key, value)}
+                        colors={colors}
+                        styles={styles}
+                      />
+                    ) : field.numericRange ? (
+                      <NumericSelector
+                        value={values[field.key] ?? ''}
+                        onChange={(value) => updateValue(field.key, value)}
+                        min={field.numericRange.min}
+                        max={field.numericRange.max}
+                        label={field.label}
+                        unitLabel={field.numericRange.unitLabel}
+                        colors={colors}
+                        styles={styles}
+                      />
                     ) : (
                       <TextInput
                         style={[styles.textInput, field.multiline && styles.multilineInput]}

@@ -50,7 +50,6 @@ type Props = {
   recoveryBusy?: boolean;
   decryptFailureCount?: number;
   notificationsEnabled?: boolean;
-  birthdayNotificationsEnabled?: boolean;
   notificationTime?: string;
   styles: ReturnType<typeof makeStyles>;
   colors: Palette;
@@ -214,7 +213,6 @@ export default function VaultHomeScreen({
   recoveryBusy = false,
   decryptFailureCount = 0,
   notificationsEnabled = true,
-  birthdayNotificationsEnabled = true,
   notificationTime,
   styles,
   colors,
@@ -339,7 +337,6 @@ export default function VaultHomeScreen({
         item={selectedItem}
         categoryName={catName}
         notificationsEnabled={notificationsEnabled}
-        birthdayNotificationsEnabled={birthdayNotificationsEnabled}
         notificationTime={notificationTime}
         colors={colors}
         styles={styles}

@@ -87,8 +87,10 @@ export type VaultReminderSchedule = {
   reminderId: string;
   title: string;
   date: string;
+  dueDate: string;
   time: string;
   kind: 'main' | 'advance';
+  daysUntilDue: number;
   triggerDate: Date;
 };
 
@@ -105,6 +107,25 @@ type BirthdayReminderSchedule = {
 
 function isLeapYear(year: number): boolean {
   return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+}
+
+export function calendarDaysBetween(fromDate: string, toDate: string): number {
+  const from = parseLocalDate(fromDate);
+  const to = parseLocalDate(toDate);
+  const utcFrom = Date.UTC(from.getFullYear(), from.getMonth(), from.getDate());
+  const utcTo = Date.UTC(to.getFullYear(), to.getMonth(), to.getDate());
+  return Math.round((utcTo - utcFrom) / 86_400_000);
+}
+
+export function formatVaultReminderMessage(
+  title: string,
+  kind: 'main' | 'advance',
+  daysUntilDue: number,
+): string {
+  if (kind === 'advance' && daysUntilDue > 0) {
+    return `${title} – Due in ${daysUntilDue} day${daysUntilDue === 1 ? '' : 's'}`;
+  }
+  return `${title} – Due today`;
 }
 
 export function buildVaultReminderSchedules(input: {
@@ -124,8 +145,10 @@ export function buildVaultReminderSchedules(input: {
         reminderId: reminder.reminderId,
         title: reminder.title,
         date: reminder.reminderDate,
+        dueDate: reminder.reminderDate,
         time: reminder.reminderTime,
         kind: 'main',
+        daysUntilDue: 0,
         triggerDate: mainDate,
       });
       if (reminder.advanceNotificationEnabled) {
@@ -141,8 +164,10 @@ export function buildVaultReminderSchedules(input: {
             reminderId: reminder.reminderId,
             title: reminder.title,
             date: advanceDate,
+            dueDate: reminder.reminderDate,
             time: reminder.reminderTime,
             kind: 'advance',
+            daysUntilDue: calendarDaysBetween(advanceDate, reminder.reminderDate),
             triggerDate: advanceTrigger,
           });
         }

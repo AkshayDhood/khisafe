@@ -20,7 +20,6 @@ import { endOfMonth, startOfMonth, toLocalDateString } from '../shared/utils/dat
 type VaultCacheData = {
   categories: VaultCategory[];
   items: VaultItemWithDetails[];
-  birthdayNotificationsEnabled: boolean;
   unlocked: boolean;
   recoveryInfo?: VaultRecoveryInfo | null;
   decryptionFailureCount?: number;

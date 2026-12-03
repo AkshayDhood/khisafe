@@ -61,7 +61,10 @@ export async function createLoan(
   const notes = input.notes ?? null;
   if (dueDate) requireLocalDate(dueDate);
   if (input.emi) {
-    const emiError = validateLoanEmiInput(input.emi);
+    const emiError = validateLoanEmiInput(input.emi, {
+      loanLocalDate: input.localDate,
+      principalPaise,
+    });
     if (emiError) throw new ValidationError(emiError);
   }
   const loanId = createId();
@@ -396,13 +399,23 @@ export async function updateLoan(
   if (input.dueDate) requireLocalDate(input.dueDate);
   if (input.principalPaise != null) requirePositivePaise(input.principalPaise);
   if (input.emi) {
-    const error = validateLoanEmiInput(input.emi);
+    const error = validateLoanEmiInput(input.emi, {
+      loanLocalDate: input.localDate,
+      principalPaise: input.principalPaise,
+    });
     if (error) throw new ValidationError(error);
   }
   await db.withExclusiveTransaction(async (tx) => {
     const loan = await getLoan(tx, id);
     if (!loan) throw new ValidationError('Loan not found');
     const principalPaise = input.principalPaise ?? loan.principalPaise;
+    if (input.emi) {
+      const emiError = validateLoanEmiInput(input.emi, {
+        loanLocalDate: input.localDate,
+        principalPaise,
+      });
+      if (emiError) throw new ValidationError(emiError);
+    }
     const repaid = await listRepayments(tx, id);
     if (loanOutstanding({ ...loan, principalPaise }, repaid) < 0) {
       throw new ValidationError('Principal cannot be less than repayments already recorded');

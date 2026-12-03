@@ -6,6 +6,7 @@ import {
   buildBirthdayReminderSchedules,
   buildVaultReminderSchedules,
   buildReminderWindowSchedules,
+  formatVaultReminderMessage,
   parseReminderTime,
   type BirthdayReminderInput,
   type ReminderWindowSchedule,
@@ -258,6 +259,8 @@ function vaultReminderPlanSignature(
     reminderId: plan.reminderId,
     kind: plan.kind,
     title: plan.title,
+    dueDate: plan.dueDate,
+    daysUntilDue: plan.daysUntilDue,
     triggerAt: plan.triggerDate.toISOString(),
   });
 }
@@ -308,7 +311,7 @@ async function reconcileVaultReminderNotifications(
     await Notifications.scheduleNotificationAsync({
       content: {
         title: 'Khisafe — Reminder',
-        body: plan.title,
+        body: formatVaultReminderMessage(plan.title, plan.kind, plan.daysUntilDue),
         data: {
           reminderType: 'vault_reminder',
           reminderId: plan.reminderId,
@@ -395,9 +398,11 @@ async function syncNotificationsNow(
   }
 
   const nativeBirthday = getNativeBirthdayModule();
-  if (nativeBirthday && birthdayReminders !== null) {
+  if (nativeBirthday && (birthdayReminders !== null || !birthdayNotificationsEnabled)) {
     await nativeBirthday.syncBirthdaySchedules(
-      birthdayNotificationsEnabled ? nativeBirthdayRecords(birthdayReminders, time) : [],
+      birthdayNotificationsEnabled && birthdayReminders !== null
+        ? nativeBirthdayRecords(birthdayReminders, time)
+        : [],
     );
   }
 
@@ -506,7 +511,7 @@ async function syncNotificationsNow(
     (n) => n.content.data?.reminderType === 'birthday' || n.identifier.startsWith('birthday:'),
   );
 
-  if (birthdayReminders !== null && !birthdayNotificationsEnabled) {
+  if (!birthdayNotificationsEnabled) {
     for (const notification of existingBirthdayNotifications) {
       await Notifications.cancelScheduledNotificationAsync(notification.identifier);
     }

@@ -73,7 +73,10 @@ export type FormField = {
   options?: Choice[];
   multiline?: boolean;
   isToggle?: boolean;
+  isTime?: boolean;
+  numericRange?: { min: number; max: number; unitLabel?: string };
   allowFuture?: boolean;
+  minDate?: (values: Record<string, string>) => string | undefined;
   isVisible?: (values: Record<string, string>) => boolean;
 };
 

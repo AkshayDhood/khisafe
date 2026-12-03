@@ -413,8 +413,6 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
       ...baseProps,
       module: 'vault',
       vaultCategories: [{ id: '1', name: 'Personal', createdAt: '', updatedAt: '' }],
-      birthdayNotificationsEnabled: true,
-      toggleBirthdayNotifications: jest.fn(),
     });
 
     const vaultTreeStrings = collectTreeProps(vaultElement);
@@ -423,7 +421,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     expect(vaultTreeStrings).toContain('VaultCategoriesSettingsCard');
     expect(vaultTreeStrings).toContain('Theme');
     expect(vaultTreeStrings).toContain('Notifications');
-    expect(vaultTreeStrings).toContain('Birthday notifications');
+    expect(vaultTreeStrings).not.toContain('Birthday notifications');
     expect(vaultTreeStrings).toContain('Create full backup');
     expect(vaultTreeStrings).toContain('Restore from backup');
     expect(vaultTreeStrings).toContain('Clear all data');
@@ -1212,9 +1210,10 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
       (notification) => notification.content.data?.reminderType === 'vault_reminder',
     );
     expect(scheduled).toHaveLength(2);
-    expect(scheduled.every((notification) => notification.content.body === 'Renew insurance')).toBe(
-      true,
-    );
+    expect(scheduled.map((notification) => notification.content.body).sort()).toEqual([
+      'Renew insurance – Due in 7 days',
+      'Renew insurance – Due today',
+    ]);
     expect(
       scheduled.every((notification) => notification.content.title === 'Khisafe — Reminder'),
     ).toBe(true);
@@ -1307,7 +1306,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
       mockScheduledNotifications.filter(
         (notification) => notification.content.data?.reminderType === 'vault_reminder',
       )[0]?.content.body,
-    ).toBe('New title');
+    ).toBe('New title – Due today');
 
     await syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], null, true, [], null);
     expect(
@@ -1456,7 +1455,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
       mockScheduledNotifications.find(
         (notification) => notification.content.data?.reminderId === readable.reminderId,
       )?.content.body,
-    ).toBe('Updated title');
+    ).toBe('Updated title – Due today');
 
     await syncNotifications(
       db,

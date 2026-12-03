@@ -25,16 +25,42 @@ import { notifyDataChanged } from '../initialization/notify';
 
 const MAX_SCHEDULE_ENTRIES = 20_000;
 
-export function validateLoanEmiInput(input: LoanEmiInput): string | null {
+export function validateLoanEmiInput(
+  input: LoanEmiInput,
+  context?: { loanLocalDate?: string; principalPaise?: number },
+): string | null {
   if (!Number.isSafeInteger(input.amountPaise) || input.amountPaise <= 0) {
     return 'EMI amount must be greater than zero.';
   }
+  if (context?.principalPaise != null && input.amountPaise > context.principalPaise) {
+    return 'EMI amount cannot exceed the original loan amount.';
+  }
   if (input.frequency !== 'monthly') return 'EMI frequency must be monthly.';
   if (!isLocalDateString(input.startDate)) return 'Enter a valid EMI start date.';
+  if (context?.loanLocalDate && isLocalDateString(context.loanLocalDate)) {
+    const minStartDate = addMonths(context.loanLocalDate, 1);
+    if (input.startDate < minStartDate) {
+      return 'First EMI due date must be at least one month after the loan date.';
+    }
+  }
   if (!Number.isInteger(input.advanceDays) || input.advanceDays < 1 || input.advanceDays > 28) {
     return 'Advance reminder must be between 1 and 28 days.';
   }
   return null;
+}
+
+export type LoanEmiInstallmentStatus = 'paid' | 'overdue' | 'pending';
+
+export function getLoanEmiInstallmentStatus(
+  entry: LoanEmiEntry,
+  repayments: LoanRepayment[],
+  today = toLocalDateString(),
+): LoanEmiInstallmentStatus {
+  const paid = repayments
+    .filter((repayment) => repayment.emiEntryId === entry.id)
+    .reduce((sum, repayment) => sum + repayment.amountPaise, 0);
+  if (paid >= entry.amountPaise) return 'paid';
+  return entry.scheduledDate < today ? 'overdue' : 'pending';
 }
 
 export function listLoanEmiDates(
@@ -116,8 +142,25 @@ export async function saveLoanEmiSchedule(
 
   let changed = false;
   await db.withExclusiveTransaction(async (tx) => {
-    const loan = await tx.get<{ id: string }>('SELECT id FROM loans WHERE id = ?', [loanId]);
+    const loan = await tx.get<{
+      id: string;
+      local_date: string;
+      principal_paise: number;
+      is_settled: number;
+    }>('SELECT id, local_date, principal_paise, is_settled FROM loans WHERE id = ?', [loanId]);
     if (!loan) throw new ValidationError('Loan not found');
+    const contextError = validateLoanEmiInput(input, {
+      loanLocalDate: loan.local_date,
+      principalPaise: loan.principal_paise,
+    });
+    if (contextError) throw new ValidationError(contextError);
+
+    const repaidRow = await tx.get<{ total: number }>(
+      'SELECT COALESCE(SUM(amount_paise), 0) AS total FROM loan_repayments WHERE loan_id = ?',
+      [loanId],
+    );
+    const outstanding = Math.max(0, loan.principal_paise - (repaidRow?.total ?? 0));
+    const isLoanActive = loan.is_settled === 0 && outstanding > 0;
 
     const existingRow = await tx.get<LoanEmiScheduleRow>(
       'SELECT * FROM loan_emi_schedules WHERE loan_id = ?',
@@ -127,11 +170,14 @@ export async function saveLoanEmiSchedule(
     if (!existingRow) {
       const id = `loan:${loanId}`;
       const missedDates =
-        input.startDate < today ? listLoanEmiDates(input.startDate, addDays(today, -1)) : [];
-      const consolidatedAmount = input.amountPaise * missedDates.length;
-      if (missedDates.length > 0 && !Number.isSafeInteger(consolidatedAmount)) {
+        isLoanActive && input.startDate < today
+          ? listLoanEmiDates(input.startDate, addDays(today, -1))
+          : [];
+      const rawConsolidated = input.amountPaise * missedDates.length;
+      if (missedDates.length > 0 && !Number.isSafeInteger(rawConsolidated)) {
         throw new ValidationError('Consolidated missed EMI amount is too large.');
       }
+      const consolidatedAmount = Math.min(rawConsolidated, outstanding);
       const nextDueDate =
         input.startDate < today
           ? nextLoanEmiDate(input.startDate, addDays(today, 1))
@@ -141,7 +187,7 @@ export async function saveLoanEmiSchedule(
           id, loan_id, amount_paise, frequency, start_date, next_due_date,
           on_day_notification, advance_notification, advance_days, is_active,
           generated_through, created_at, updated_at
-        ) VALUES (?, ?, ?, 'monthly', ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, 'monthly', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           loanId,
@@ -151,12 +197,13 @@ export async function saveLoanEmiSchedule(
           input.onDayNotification ? 1 : 0,
           input.advanceNotification ? 1 : 0,
           input.advanceDays,
+          isLoanActive ? 1 : 0,
           missedDates.length ? missedDates[missedDates.length - 1] : null,
           timestamp,
           timestamp,
         ],
       );
-      if (missedDates.length > 0) {
+      if (missedDates.length > 0 && consolidatedAmount > 0) {
         const periodStart = missedDates[0];
         const periodEnd = missedDates[missedDates.length - 1];
         await insertEmiEntry(tx, {
@@ -190,7 +237,7 @@ export async function saveLoanEmiSchedule(
         `UPDATE loan_emi_schedules SET
           amount_paise = ?, frequency = 'monthly', start_date = ?, next_due_date = ?,
           on_day_notification = ?, advance_notification = ?, advance_days = ?,
-          is_active = 1, updated_at = ?
+          is_active = ?, updated_at = ?
          WHERE id = ?`,
         [
           input.amountPaise,
@@ -199,6 +246,7 @@ export async function saveLoanEmiSchedule(
           input.onDayNotification ? 1 : 0,
           input.advanceNotification ? 1 : 0,
           input.advanceDays,
+          isLoanActive ? 1 : 0,
           timestamp,
           existing.id,
         ],
@@ -262,9 +310,45 @@ export async function generateDueLoanEmiEntries(
     );
     for (const row of rows) {
       const schedule = mapLoanEmiSchedule(row);
+      const loanRow = await tx.get<{ principal_paise: number }>(
+        'SELECT principal_paise FROM loans WHERE id = ?',
+        [schedule.loanId],
+      );
+      const repaidRow = await tx.get<{ total: number }>(
+        'SELECT COALESCE(SUM(amount_paise), 0) AS total FROM loan_repayments WHERE loan_id = ?',
+        [schedule.loanId],
+      );
+      const outstanding = Math.max(0, (loanRow?.principal_paise ?? 0) - (repaidRow?.total ?? 0));
+      if (outstanding <= 0) {
+        await tx.run('UPDATE loan_emi_schedules SET is_active = 0, updated_at = ? WHERE id = ?', [
+          nowIso(),
+          schedule.id,
+        ]);
+        continue;
+      }
+      const existingEntries = await tx.all<{ id: string; amount_paise: number }>(
+        'SELECT id, amount_paise FROM loan_emi_entries WHERE loan_id = ?',
+        [schedule.loanId],
+      );
+      let unpaidGenerated = 0;
+      for (const existingEntry of existingEntries) {
+        const paidRow = await tx.get<{ total: number }>(
+          'SELECT COALESCE(SUM(amount_paise), 0) AS total FROM loan_repayments WHERE emi_entry_id = ?',
+          [existingEntry.id],
+        );
+        unpaidGenerated += Math.max(0, existingEntry.amount_paise - (paidRow?.total ?? 0));
+      }
+      let remainingToSchedule = Math.max(0, outstanding - unpaidGenerated);
+
       let dueDate = schedule.nextDueDate;
       let lastGeneratedDate = schedule.generatedThrough;
       while (dueDate <= today) {
+        if (remainingToSchedule <= 0) {
+          lastGeneratedDate = dueDate;
+          dueDate = nextLoanEmiDate(schedule.startDate, addDays(dueDate, 1));
+          continue;
+        }
+        const entryAmount = Math.min(schedule.amountPaise, remainingToSchedule);
         lastGeneratedDate = dueDate;
         const before = await tx.get<{ count: number }>(
           'SELECT COUNT(*) AS count FROM loan_emi_entries WHERE schedule_id = ? AND scheduled_date = ?',
@@ -276,7 +360,7 @@ export async function generateDueLoanEmiEntries(
           scheduleId: schedule.id,
           stableKey: `${schedule.id}:${dueDate}`,
           scheduledDate: dueDate,
-          amountPaise: schedule.amountPaise,
+          amountPaise: entryAmount,
           instalmentCount: 1,
           periodStartDate: dueDate,
           periodEndDate: dueDate,
@@ -287,7 +371,10 @@ export async function generateDueLoanEmiEntries(
           'SELECT COUNT(*) AS count FROM loan_emi_entries WHERE schedule_id = ? AND scheduled_date = ?',
           [schedule.id, dueDate],
         );
-        if ((after?.count ?? 0) > (before?.count ?? 0)) generated += 1;
+        if ((after?.count ?? 0) > (before?.count ?? 0)) {
+          generated += 1;
+          remainingToSchedule = Math.max(0, remainingToSchedule - entryAmount);
+        }
         const nextDate = nextLoanEmiDate(schedule.startDate, addDays(dueDate, 1));
         dueDate = nextDate;
       }
@@ -307,6 +394,7 @@ export function buildLoanEmiReminders(input: {
     personName: string;
     direction: 'lent' | 'borrowed' | 'settled';
     isSettled: boolean;
+    principalPaise?: number;
   }[];
   schedules: LoanEmiSchedule[];
   entries?: LoanEmiEntry[];
@@ -320,13 +408,24 @@ export function buildLoanEmiReminders(input: {
   for (const schedule of input.schedules) {
     const loan = loans.get(schedule.loanId);
     if (!loan || loan.direction === 'settled' || loan.isSettled || !schedule.isActive) continue;
+    const totalLoanPaid =
+      loan.principalPaise != null && input.repayments
+        ? input.repayments
+            .filter((repayment) => repayment.loanId === loan.id)
+            .reduce((sum, repayment) => sum + repayment.amountPaise, 0)
+        : 0;
+    const loanRemaining =
+      loan.principalPaise != null ? Math.max(0, loan.principalPaise - totalLoanPaid) : null;
+    if (loanRemaining !== null && loanRemaining <= 0) continue;
+    const effectiveAmount =
+      loanRemaining !== null ? Math.min(schedule.amountPaise, loanRemaining) : schedule.amountPaise;
     const base = {
       loanId: loan.id,
       scheduleId: schedule.id,
       personName: loan.personName,
       direction: loan.direction,
       dueDate: schedule.nextDueDate,
-      amountPaise: schedule.amountPaise,
+      amountPaise: effectiveAmount,
     };
     const onDayDueDate =
       schedule.generatedThrough === input.today ? input.today : schedule.nextDueDate;

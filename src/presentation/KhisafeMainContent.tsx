@@ -61,6 +61,7 @@ import {
   updateTransaction,
   updateFixedDeposit,
   updateLoan,
+  validateLoanEmiInput,
   reinvestFixedDeposit,
   addInvestmentModule,
   createRecurringDeposit,
@@ -101,6 +102,7 @@ import {
 } from '../features/home/services/accounting';
 import {
   addDays,
+  addMonths,
   endOfIsoWeek,
   endOfMonth,
   endOfYear,
@@ -235,8 +237,6 @@ import {
   isVaultExplicitlyLocked,
   resetVaultExplicitly,
   unlockVault,
-  getVaultSetting,
-  setVaultSetting,
   validateBirthdayReminderDays,
   seedVaultCategoriesIfEmpty,
   isDefaultVaultCategory,
@@ -359,9 +359,6 @@ export default function KhisafeMainContent({
   const [vaultItems, setVaultItems] = useState<VaultItemWithDetails[]>(
     () => store?.vaultData?.items ?? [],
   );
-  const [vaultBirthdayNotificationsEnabled, setVaultBirthdayNotificationsEnabled] = useState(
-    () => store?.vaultData?.birthdayNotificationsEnabled ?? true,
-  );
   const [vaultLoaded, setVaultLoaded] = useState(() => Boolean(store?.vaultData));
   const [vaultUnlocked, setVaultUnlocked] = useState<boolean>(
     () => store?.vaultData?.unlocked ?? false,
@@ -383,7 +380,6 @@ export default function KhisafeMainContent({
       if (!store.vaultData) {
         setVaultCategories([]);
         setVaultItems([]);
-        setVaultBirthdayNotificationsEnabled(true);
         setVaultLoaded(false);
         setVaultUnlocked(false);
         setVaultRecoveryInfo(getVaultRecoveryInfo());
@@ -391,7 +387,6 @@ export default function KhisafeMainContent({
       } else {
         setVaultCategories(store.vaultData.categories);
         setVaultItems(store.vaultData.items);
-        setVaultBirthdayNotificationsEnabled(store.vaultData.birthdayNotificationsEnabled);
         setVaultLoaded(true);
         setVaultUnlocked(store.vaultData.unlocked);
         setVaultRecoveryInfo(store.vaultData.recoveryInfo ?? null);
@@ -404,14 +399,11 @@ export default function KhisafeMainContent({
     try {
       const db = await openDatabase();
       await seedVaultCategoriesIfEmpty(db);
-      const [cats, items, bdaySetting] = await Promise.all([
+      const [cats, items] = await Promise.all([
         listVaultCategories(db),
         listVaultItems(db, { includeArchived: false, includeDeleted: false }),
-        getVaultSetting(db, 'birthday_notifications_enabled'),
       ]);
-      const bdayEnabled = bdaySetting === '1';
       setVaultCategories(cats);
-      setVaultBirthdayNotificationsEnabled(bdayEnabled);
 
       let unlockFailure: VaultRecoveryInfo | null = null;
       if (!locked && !isVaultExplicitlyLocked()) {
@@ -505,7 +497,6 @@ export default function KhisafeMainContent({
       store?.setVaultResult({
         categories: cats,
         items: resolvedItems,
-        birthdayNotificationsEnabled: bdayEnabled,
         unlocked,
         recoveryInfo: effectiveRecoveryInfo,
         decryptionFailureCount: decryptFailureCount,
@@ -637,12 +628,7 @@ export default function KhisafeMainContent({
 
   const toggleNotifications = async (enabled: boolean) => {
     if (!enabled) {
-      await dbAction(async (db) => {
-        await setNotificationsEnabled(db, false);
-        await setVaultSetting(db, 'birthday_notifications_enabled', '0');
-      });
-      setVaultBirthdayNotificationsEnabled(false);
-      await notifyDataChanged('vault');
+      await dbAction((db) => setNotificationsEnabled(db, false));
       return;
     }
     try {
@@ -666,7 +652,7 @@ export default function KhisafeMainContent({
     if (!snapshot) return;
     openForm(
       'Notification time',
-      [{ key: 'time', label: 'Daily time (24-hour HH:mm)', placeholder: '09:00' }],
+      [{ key: 'time', label: 'Daily reminder time', isTime: true }],
       async (values) => {
         await setNotificationTime(await openDatabase(), values.time?.trim() ?? '');
       },
@@ -1562,22 +1548,66 @@ export default function KhisafeMainContent({
     );
   };
 
-  const addLoan = () => {
+  const validateLoanFormWithEmi = (values: Record<string, string>): string | null => {
+    if (!values.personName?.trim()) return "Person's name is required";
+    let principalPaise = 0;
+    try {
+      principalPaise = parseRupeeInput(values.amount ?? '');
+    } catch {
+      return 'Enter a valid principal amount';
+    }
+    if (principalPaise <= 0) return 'Principal must be greater than zero';
+    let loanLocalDate = currentDate;
+    try {
+      loanLocalDate = values.localDate?.trim() ? parseDateInput(values.localDate) : currentDate;
+    } catch {
+      return 'Enter a valid loan date';
+    }
+    if (values.emiEnabled === '1') {
+      let emiAmountPaise = 0;
+      try {
+        emiAmountPaise = parseRupeeInput(values.emiAmount ?? '');
+      } catch {
+        return 'Enter a valid EMI amount';
+      }
+      let emiStartDate = '';
+      try {
+        emiStartDate = parseDateInput(values.emiStartDate ?? '');
+      } catch {
+        return 'Enter a valid EMI start date';
+      }
+      const advanceEnabled = values.emiAdvance === '1';
+      let advanceDays = 1;
+      if (advanceEnabled) {
+        const rawDays = values.emiAdvanceDays?.trim() ?? '';
+        if (!/^\d+$/.test(rawDays)) {
+          return 'Enter advance reminder days between 1 and 28.';
+        }
+        advanceDays = Number(rawDays);
+      }
+      return validateLoanEmiInput(
+        {
+          amountPaise: emiAmountPaise,
+          frequency: 'monthly',
+          startDate: emiStartDate,
+          onDayNotification: values.emiOnDay === '1',
+          advanceNotification: advanceEnabled,
+          advanceDays,
+        },
+        { loanLocalDate, principalPaise },
+      );
+    }
+    return null;
+  };
+
+  const addLoan = (direction: 'lent' | 'borrowed') => {
     if (!snapshot) return;
     const accounts = snapshot.accounts.filter(
       (item) => !item.isArchived && item.type !== 'credit_card',
     );
     openForm(
-      'Add loan',
+      direction === 'lent' ? 'Add Money Lent' : 'Add Money Borrowed',
       [
-        {
-          key: 'direction',
-          label: 'Loan type',
-          options: [
-            { label: 'Money lent', value: 'lent' },
-            { label: 'Money borrowed', value: 'borrowed' },
-          ],
-        },
         { key: 'personName', label: "Person's name", placeholder: 'Name' },
         { key: 'amount', label: 'Principal (₹)', placeholder: '0.00', keyboardType: 'decimal-pad' },
         {
@@ -1609,6 +1639,13 @@ export default function KhisafeMainContent({
           label: 'EMI start date',
           placeholder: 'EMI start date',
           allowFuture: true,
+          minDate: (values) => {
+            try {
+              return addMonths(parseDateInput(values.localDate || currentDate), 1);
+            } catch {
+              return addMonths(currentDate, 1);
+            }
+          },
           isVisible: (values) => values.emiEnabled === '1',
         },
         {
@@ -1634,10 +1671,7 @@ export default function KhisafeMainContent({
         {
           key: 'emiAdvanceDays',
           label: 'Advance reminder days',
-          options: Array.from({ length: 28 }, (_, index) => ({
-            label: `${index + 1} day${index === 0 ? '' : 's'} before`,
-            value: String(index + 1),
-          })),
+          numericRange: { min: 1, max: 28, unitLabel: 'days before' },
           isVisible: (values) => values.emiEnabled === '1' && values.emiAdvance === '1',
         },
         {
@@ -1650,7 +1684,7 @@ export default function KhisafeMainContent({
       async (values) => {
         const db = await openDatabase();
         await createLoan(db, {
-          direction: values.direction as 'lent' | 'borrowed',
+          direction,
           personName: values.personName,
           principalPaise: parseRupeeInput(values.amount),
           localDate: values.localDate ? parseDateInput(values.localDate) : currentDate,
@@ -1665,23 +1699,25 @@ export default function KhisafeMainContent({
                   startDate: parseDateInput(values.emiStartDate),
                   onDayNotification: values.emiOnDay === '1',
                   advanceNotification: values.emiAdvance === '1',
-                  advanceDays: Number(values.emiAdvanceDays || '1'),
+                  advanceDays:
+                    values.emiAdvance === '1' ? Number(values.emiAdvanceDays) : 1,
                 }
               : null,
         });
       },
       {
         submitLabel: 'Save loan',
+        validate: validateLoanFormWithEmi,
         initialValues: {
-          direction: 'lent',
+          direction,
           localDate: formatDisplayDate(currentDate),
           accountId: accounts[0]?.id ?? '',
           emiEnabled: '0',
-          emiStartDate: formatDisplayDate(currentDate),
+          emiStartDate: formatDisplayDate(addMonths(currentDate, 1)),
           emiFrequency: 'monthly',
           emiOnDay: '1',
           emiAdvance: '0',
-          emiAdvanceDays: '1',
+          emiAdvanceDays: '',
         },
       },
     );
@@ -1722,6 +1758,13 @@ export default function KhisafeMainContent({
           label: 'EMI start date',
           placeholder: 'EMI start date',
           allowFuture: true,
+          minDate: (values) => {
+            try {
+              return addMonths(parseDateInput(values.localDate || loan.localDate), 1);
+            } catch {
+              return addMonths(loan.localDate, 1);
+            }
+          },
           isVisible: (values) => values.emiEnabled === '1',
         },
         {
@@ -1745,10 +1788,7 @@ export default function KhisafeMainContent({
         {
           key: 'emiAdvanceDays',
           label: 'Advance reminder days',
-          options: Array.from({ length: 28 }, (_, index) => ({
-            label: `${index + 1} day${index === 0 ? '' : 's'} before`,
-            value: String(index + 1),
-          })),
+          numericRange: { min: 1, max: 28, unitLabel: 'days before' },
           isVisible: (values) => values.emiEnabled === '1' && values.emiAdvance === '1',
         },
         {
@@ -1774,13 +1814,15 @@ export default function KhisafeMainContent({
                   startDate: parseDateInput(values.emiStartDate),
                   onDayNotification: values.emiOnDay === '1',
                   advanceNotification: values.emiAdvance === '1',
-                  advanceDays: Number(values.emiAdvanceDays || '1'),
+                  advanceDays:
+                    values.emiAdvance === '1' ? Number(values.emiAdvanceDays) : 1,
                 }
               : null,
         });
       },
       {
         submitLabel: 'Save changes',
+        validate: validateLoanFormWithEmi,
         initialValues: {
           direction: loan.direction,
           personName: loan.personName,
@@ -1790,11 +1832,11 @@ export default function KhisafeMainContent({
           notes: loan.notes ?? '',
           emiEnabled: schedule?.isActive ? '1' : '0',
           emiAmount: schedule ? paiseToRupeeInput(schedule.amountPaise) : '',
-          emiStartDate: formatDisplayDate(schedule?.startDate ?? currentDate),
+          emiStartDate: formatDisplayDate(schedule?.startDate ?? addMonths(loan.localDate, 1)),
           emiFrequency: 'monthly',
           emiOnDay: schedule?.onDayNotification === false ? '0' : '1',
           emiAdvance: schedule?.advanceNotification ? '1' : '0',
-          emiAdvanceDays: String(schedule?.advanceDays ?? 1),
+          emiAdvanceDays: schedule?.advanceNotification ? String(schedule.advanceDays) : '',
         },
       },
     );
@@ -1832,13 +1874,19 @@ export default function KhisafeMainContent({
                   .reduce((sum, repayment) => sum + repayment.amountPaise, 0);
                 return paid < entry.amountPaise;
               })
-              .map((entry) => ({
-                label: `${formatDisplayDate(entry.scheduledDate)} · ${formatPaise(
-                  entry.amountPaise,
-                  snapshot.hideAmounts,
-                )}`,
-                value: entry.id,
-              })),
+              .map((entry) => {
+                const paid = activeRepayments
+                  .filter((repayment) => repayment.emiEntryId === entry.id)
+                  .reduce((sum, repayment) => sum + repayment.amountPaise, 0);
+                const remainingForEntry = Math.min(entry.amountPaise - paid, outstandingPaise);
+                return {
+                  label: `${formatDisplayDate(entry.scheduledDate)} · ${formatPaise(
+                    remainingForEntry,
+                    snapshot.hideAmounts,
+                  )}`,
+                  value: entry.id,
+                };
+              }),
           ],
         },
         { key: 'amount', label: 'Amount (₹)', placeholder: '0.00', keyboardType: 'decimal-pad' },
@@ -2703,17 +2751,6 @@ export default function KhisafeMainContent({
     [dbAction, refreshVaultData],
   );
 
-  const toggleVaultBirthdayNotifications = useCallback(
-    (enabled: boolean) => {
-      void dbAction(async (db) => {
-        await setVaultSetting(db, 'birthday_notifications_enabled', enabled ? '1' : '0');
-        setVaultBirthdayNotificationsEnabled(enabled);
-        await notifyDataChanged('vault');
-      });
-    },
-    [dbAction],
-  );
-
   const addVaultItem = (type?: VaultItemType) => {
     const itemType = type ?? 'NOTE';
     const defaultCat = vaultCategories.find((c) => isDefaultVaultCategory(c.name));
@@ -2836,16 +2873,13 @@ export default function KhisafeMainContent({
           {
             key: 'reminderDaysBefore',
             label: 'Reminder days before',
-            options: Array.from({ length: 30 }, (_, index) => ({
-              label: `${index + 1}`,
-              value: String(index + 1),
-            })),
+            numericRange: { min: 1, max: 30, unitLabel: 'days before' },
           },
         ],
         async (values) => {
           const db = await openDatabase();
           const isReminderOn = values.reminderEnabled !== '0' && values.reminderEnabled !== 'false';
-          const daysBefore = isReminderOn ? parseInt(values.reminderDaysBefore ?? '1', 10) : 1;
+          const daysBefore = isReminderOn ? parseInt(values.reminderDaysBefore ?? '0', 10) : 1;
           if (isReminderOn) {
             validateBirthdayReminderDays(daysBefore);
           }
@@ -2880,8 +2914,8 @@ export default function KhisafeMainContent({
           initialValues: {
             categoryId: defaultCatId,
             birthdayDayEnabled: '1',
-            reminderEnabled: '1',
-            reminderDaysBefore: '1',
+            reminderEnabled: '0',
+            reminderDaysBefore: '',
           },
           validate: (values) => {
             if (!values.title?.trim()) return 'Name is required';
@@ -2889,7 +2923,8 @@ export default function KhisafeMainContent({
             const isReminderOn =
               values.reminderEnabled !== '0' && values.reminderEnabled !== 'false';
             if (isReminderOn) {
-              const days = parseInt(values.reminderDaysBefore ?? '0', 10);
+              const rawDays = values.reminderDaysBefore?.trim() ?? '';
+              const days = /^\d+$/.test(rawDays) ? Number(rawDays) : NaN;
               if (isNaN(days) || days < 1 || days > 30) {
                 return 'Reminder days before must be between 1 and 30';
               }
@@ -2917,7 +2952,7 @@ export default function KhisafeMainContent({
           {
             key: 'reminderTime',
             label: 'Reminder time',
-            placeholder: 'HH:mm',
+            isTime: true,
           },
           { key: 'notes', label: 'Notes (optional)', multiline: true },
           {
@@ -2929,15 +2964,14 @@ export default function KhisafeMainContent({
             key: 'advanceNotificationEnabled',
             label: 'Advance notification',
             isToggle: true,
+            isVisible: (values) => values.notificationEnabled === '1',
           },
           {
             key: 'advanceDays',
             label: 'Days before',
-            options: Array.from({ length: 30 }, (_, index) => ({
-              label: String(index + 1),
-              value: String(index + 1),
-            })),
-            isVisible: (values) => values.advanceNotificationEnabled === '1',
+            numericRange: { min: 1, max: 30, unitLabel: 'days before' },
+            isVisible: (values) =>
+              values.notificationEnabled === '1' && values.advanceNotificationEnabled === '1',
           },
         ],
         async (values) => {
@@ -2958,8 +2992,14 @@ export default function KhisafeMainContent({
               reminder_date: reminderDate,
               reminder_time: values.reminderTime.trim(),
               notification_enabled: values.notificationEnabled === '1' ? '1' : '0',
-              advance_notification_enabled: values.advanceNotificationEnabled === '1' ? '1' : '0',
-              advance_days: values.advanceDays || '1',
+              advance_notification_enabled:
+                values.notificationEnabled === '1' && values.advanceNotificationEnabled === '1'
+                  ? '1'
+                  : '0',
+              advance_days:
+                values.notificationEnabled === '1' && values.advanceNotificationEnabled === '1'
+                  ? values.advanceDays.trim()
+                  : '1',
               completed_at: '',
             },
           );
@@ -2973,8 +3013,8 @@ export default function KhisafeMainContent({
             reminderDate: formatDisplayDate(currentDate),
             reminderTime: '09:00',
             notificationEnabled: '1',
-            advanceNotificationEnabled: '1',
-            advanceDays: '1',
+            advanceNotificationEnabled: '0',
+            advanceDays: '',
           },
           validate: (values) => {
             if (!values.title?.trim()) return 'Title is required';
@@ -2983,8 +3023,9 @@ export default function KhisafeMainContent({
               return 'Enter reminder time as HH:mm';
             }
             if (
+              values.notificationEnabled === '1' &&
               values.advanceNotificationEnabled === '1' &&
-              (!Number.isInteger(Number(values.advanceDays)) ||
+              (!/^\d+$/.test(values.advanceDays?.trim() ?? '') ||
                 Number(values.advanceDays) < 1 ||
                 Number(values.advanceDays) > 30)
             ) {
@@ -3122,17 +3163,18 @@ export default function KhisafeMainContent({
             {
               key: 'reminderDaysBefore',
               label: 'Reminder days before',
-              options: Array.from({ length: 30 }, (_, index) => ({
-                label: `${index + 1}`,
-                value: String(index + 1),
-              })),
+              numericRange: { min: 1, max: 30, unitLabel: 'days before' },
             },
           ],
           async (values) => {
             const db = await openDatabase();
             const isReminderOn =
               values.reminderEnabled !== '0' && values.reminderEnabled !== 'false';
-            const daysBefore = isReminderOn ? parseInt(values.reminderDaysBefore ?? '1', 10) : 1;
+            const daysBefore = isReminderOn
+              ? parseInt(values.reminderDaysBefore ?? '0', 10)
+              : item.reminderDaysBefore && item.reminderDaysBefore >= 1
+                ? item.reminderDaysBefore
+                : 1;
             if (isReminderOn) {
               validateBirthdayReminderDays(daysBefore);
             }
@@ -3179,11 +3221,10 @@ export default function KhisafeMainContent({
                 : '',
               reminderEnabled: item.reminderEnabled === false ? '0' : '1',
               birthdayDayEnabled: item.birthdayDayEnabled ? '1' : '0',
-              reminderDaysBefore: String(
+              reminderDaysBefore:
                 item.reminderDaysBefore && item.reminderDaysBefore >= 1
-                  ? item.reminderDaysBefore
-                  : 1,
-              ),
+                  ? String(item.reminderDaysBefore)
+                  : '',
             },
             validate: (values) => {
               if (!values.title?.trim()) return 'Name is required';
@@ -3191,7 +3232,8 @@ export default function KhisafeMainContent({
               const isReminderOn =
                 values.reminderEnabled !== '0' && values.reminderEnabled !== 'false';
               if (isReminderOn) {
-                const days = parseInt(values.reminderDaysBefore ?? '0', 10);
+                const rawDays = values.reminderDaysBefore?.trim() ?? '';
+                const days = /^\d+$/.test(rawDays) ? Number(rawDays) : NaN;
                 if (isNaN(days) || days < 1 || days > 30) {
                   return 'Reminder days before must be between 1 and 30';
                 }
@@ -3215,7 +3257,7 @@ export default function KhisafeMainContent({
               label: 'Reminder date',
               allowFuture: true,
             },
-            { key: 'reminderTime', label: 'Reminder time', placeholder: 'HH:mm' },
+            { key: 'reminderTime', label: 'Reminder time', isTime: true },
             { key: 'notes', label: 'Notes (optional)', multiline: true },
             {
               key: 'notificationEnabled',
@@ -3226,15 +3268,14 @@ export default function KhisafeMainContent({
               key: 'advanceNotificationEnabled',
               label: 'Advance notification',
               isToggle: true,
+              isVisible: (values) => values.notificationEnabled === '1',
             },
             {
               key: 'advanceDays',
               label: 'Days before',
-              options: Array.from({ length: 30 }, (_, index) => ({
-                label: String(index + 1),
-                value: String(index + 1),
-              })),
-              isVisible: (values) => values.advanceNotificationEnabled === '1',
+              numericRange: { min: 1, max: 30, unitLabel: 'days before' },
+              isVisible: (values) =>
+                values.notificationEnabled === '1' && values.advanceNotificationEnabled === '1',
             },
           ],
           async (values) => {
@@ -3255,8 +3296,14 @@ export default function KhisafeMainContent({
                 reminder_date: parseDateInput(values.reminderDate),
                 reminder_time: values.reminderTime.trim(),
                 notification_enabled: values.notificationEnabled === '1' ? '1' : '0',
-                advance_notification_enabled: values.advanceNotificationEnabled === '1' ? '1' : '0',
-                advance_days: values.advanceDays || '1',
+                advance_notification_enabled:
+                  values.notificationEnabled === '1' && values.advanceNotificationEnabled === '1'
+                    ? '1'
+                    : '0',
+                advance_days:
+                  values.notificationEnabled === '1' && values.advanceNotificationEnabled === '1'
+                    ? values.advanceDays.trim()
+                    : String(item.advanceDays ?? 1),
                 completed_at: item.completedAt ?? '',
               },
             );
@@ -3273,13 +3320,22 @@ export default function KhisafeMainContent({
               notes: item.notes ?? '',
               notificationEnabled: item.notificationEnabled === false ? '0' : '1',
               advanceNotificationEnabled: item.advanceNotificationEnabled ? '1' : '0',
-              advanceDays: String(item.advanceDays ?? 1),
+              advanceDays: item.advanceDays ? String(item.advanceDays) : '',
             },
             validate: (values) => {
               if (!values.title?.trim()) return 'Title is required';
               if (!values.reminderDate?.trim()) return 'Reminder date is required';
               if (!/^([01]\d|2[0-3]):([0-5]\d)$/.test(values.reminderTime?.trim() ?? '')) {
                 return 'Enter reminder time as HH:mm';
+              }
+              if (
+                values.notificationEnabled === '1' &&
+                values.advanceNotificationEnabled === '1' &&
+                (!/^\d+$/.test(values.advanceDays?.trim() ?? '') ||
+                  Number(values.advanceDays) < 1 ||
+                  Number(values.advanceDays) > 30)
+              ) {
+                return 'Advance reminder days must be between 1 and 30';
               }
               return null;
             },
@@ -3353,7 +3409,7 @@ export default function KhisafeMainContent({
           allowFuture: true,
           isVisible: (values) => values.preset === 'custom',
         },
-        { key: 'reminderTime', label: 'Reminder time', placeholder: 'HH:mm' },
+        { key: 'reminderTime', label: 'Reminder time', isTime: true },
       ],
       async (values) => {
         const selected = values.preset;
@@ -3829,6 +3885,14 @@ export default function KhisafeMainContent({
                 : undefined
             }
             onAction={() => navigateToLoansDetails(direction)}
+            onAdd={direction === 'lent' || direction === 'borrowed' ? () => addLoan(direction) : undefined}
+            addAccessibilityLabel={
+              direction === 'lent'
+                ? 'Add Money Lent'
+                : direction === 'borrowed'
+                  ? 'Add Money Borrowed'
+                  : undefined
+            }
             styles={styles}
           />
           {loans.length === 0 ? (
@@ -3875,8 +3939,12 @@ export default function KhisafeMainContent({
                       </Text>
                       {emiSchedule ? (
                         <Text style={styles.smallMuted}>
-                          EMI {formatPaise(emiSchedule.amountPaise, snapshot.hideAmounts)} · Monthly
-                          · Next {formatDisplayDate(emiSchedule.nextDueDate)}
+                          EMI{' '}
+                          {formatPaise(
+                            Math.min(emiSchedule.amountPaise, outstanding),
+                            snapshot.hideAmounts,
+                          )}{' '}
+                          · Monthly · Next {formatDisplayDate(emiSchedule.nextDueDate)}
                         </Text>
                       ) : null}
                     </View>
@@ -4185,9 +4253,6 @@ export default function KhisafeMainContent({
               </View>
             </>
           ) : null}
-          <View style={{ alignItems: 'flex-start' }}>
-            <Button label="＋ Add loan" onPress={addLoan} styles={styles} colors={colors} />
-          </View>
           {loansData.loading && !loansData.data ? (
             [0, 1].map((item) => (
               <Card key={item} styles={styles}>
@@ -4944,7 +5009,6 @@ export default function KhisafeMainContent({
                 recoveryBusy={vaultRecoveryBusy}
                 decryptFailureCount={vaultDecryptErrorCount}
                 notificationsEnabled={snapshot.notificationsEnabled}
-                birthdayNotificationsEnabled={vaultBirthdayNotificationsEnabled}
                 notificationTime={snapshot.notificationTime}
                 styles={styles}
                 colors={colors}
@@ -5034,8 +5098,6 @@ export default function KhisafeMainContent({
                 addVaultCategory={addVaultCategory}
                 editVaultCategory={editVaultCategory}
                 deleteVaultCategory={deleteVaultCategoryAction}
-                birthdayNotificationsEnabled={vaultBirthdayNotificationsEnabled}
-                toggleBirthdayNotifications={toggleVaultBirthdayNotifications}
                 onThemeChange={(mode: ThemeMode) => {
                   void (async () => {
                     try {

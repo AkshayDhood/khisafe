@@ -24,7 +24,6 @@ import { buildMutualFundReminders } from '../features/investments/services/mutua
 import { buildLoanEmiReminders } from '../core/database/repositories/loanEmi';
 import { toLocalDateString } from '../shared/utils/dates';
 import {
-  getAllVaultSettings,
   getVaultItemWithDecryptedFields,
   isVaultExplicitlyLocked,
   isVaultUnlocked,
@@ -73,7 +72,6 @@ export function useApplicationNotifications(
           mutualFunds,
           mfSchedules,
           mfPending,
-          vaultSettings,
           birthdayItems,
           reminderItems,
           emiSchedules,
@@ -88,7 +86,6 @@ export function useApplicationNotifications(
           listNotificationMutualFunds(db),
           listNotificationMutualFundSchedules(db),
           listNotificationMutualFundPendingEntries(db),
-          getAllVaultSettings(db),
           listVaultItems(db, { type: 'BIRTHDAY', includeArchived: false, includeDeleted: false }),
           listVaultItems(db, { type: 'REMINDER', includeArchived: false, includeDeleted: false }),
           listNotificationLoanEmiSchedules(db),
@@ -184,8 +181,6 @@ export function useApplicationNotifications(
               : { status: 'complete', reminders: notificationReminders };
         }
 
-        const birthdayNotificationsEnabled = vaultSettings.birthday_notifications_enabled === '1';
-
         await syncNotifications(
           db,
           loans,
@@ -208,7 +203,7 @@ export function useApplicationNotifications(
             globalEnabled: settings.notificationsEnabled,
           }),
           birthdayReminders,
-          birthdayNotificationsEnabled,
+          settings.notificationsEnabled,
           emiReminders,
           vaultReminders,
         );

@@ -45,6 +45,7 @@ export default function CalendarDateField({
   label,
   allowClear = true,
   allowFuture = false,
+  minDate,
   disabled = false,
   colors,
   styles,
@@ -54,6 +55,7 @@ export default function CalendarDateField({
   label: string;
   allowClear?: boolean;
   allowFuture?: boolean;
+  minDate?: string;
   disabled?: boolean;
   colors: Palette;
   styles: ReturnType<typeof makeStyles>;
@@ -63,9 +65,10 @@ export default function CalendarDateField({
   const today = toLocalDateString();
   const selectedDate = (() => {
     try {
-      return safeLocalDate(parseDateInput(value), today);
+      const parsed = safeLocalDate(parseDateInput(value), minDate && minDate > today ? minDate : today);
+      return minDate && parsed < minDate ? minDate : parsed;
     } catch {
-      return today;
+      return minDate && minDate > today ? minDate : today;
     }
   })();
   const [month, setMonth] = useState(selectedDate.slice(0, 7));
@@ -345,7 +348,8 @@ export default function CalendarDateField({
                   const date = `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
                   const selected = date === selectedDate;
                   const future = date > today;
-                  const isDisabled = !allowFuture && future;
+                  const beforeMin = minDate ? date < minDate : false;
+                  const isDisabled = (!allowFuture && future) || beforeMin;
                   return (
                     <Pressable
                       key={date}

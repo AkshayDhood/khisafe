@@ -45,12 +45,16 @@ describe('independent loan EMI schedules', () => {
     ...overrides,
   });
 
-  async function makeLoan(direction: 'lent' | 'borrowed', schedule?: LoanEmiInput) {
+  async function makeLoan(
+    direction: 'lent' | 'borrowed',
+    schedule?: LoanEmiInput,
+    localDate = '2026-01-01',
+  ) {
     return createLoan(db, {
       direction,
       personName: direction === 'lent' ? 'Asha' : 'Ravi',
       principalPaise: 5_000_000,
-      localDate: '2026-01-01',
+      localDate,
       accountId,
       notes: null,
       emi: schedule,
@@ -88,7 +92,7 @@ describe('independent loan EMI schedules', () => {
   });
 
   it('uses month-end recurrence without drift and generates each due date idempotently', async () => {
-    const loan = await makeLoan('lent');
+    const loan = await makeLoan('lent', undefined, '2023-12-31');
     await saveLoanEmiSchedule(db, loan.id, emi('2024-01-31'), '2024-01-01');
     expect(await generateDueLoanEmiEntries(db, '2024-04-30')).toBe(4);
     expect(
@@ -99,7 +103,7 @@ describe('independent loan EMI schedules', () => {
   });
 
   it('preserves generated history when EMI settings change or the schedule is disabled', async () => {
-    const loan = await makeLoan('borrowed');
+    const loan = await makeLoan('borrowed', undefined, '2025-12-31');
     await saveLoanEmiSchedule(db, loan.id, emi('2026-01-31'), '2026-01-01');
     await generateDueLoanEmiEntries(db, '2026-02-28');
     const original = await listLoanEmiEntries(db, loan.id);
@@ -119,7 +123,7 @@ describe('independent loan EMI schedules', () => {
   it('records EMI payments independently from main transactions and account balances', async () => {
     const account = (await listAccounts(db)).find((item) => item.id === accountId)!;
     const transactionCount = (await listTransactions(db)).length;
-    const loan = await makeLoan('lent');
+    const loan = await makeLoan('lent', undefined, '2025-12-31');
     await saveLoanEmiSchedule(db, loan.id, emi('2026-01-31'), '2026-01-01');
     await generateDueLoanEmiEntries(db, '2026-01-31');
     const entry = (await listLoanEmiEntries(db, loan.id))[0];
@@ -145,7 +149,7 @@ describe('independent loan EMI schedules', () => {
   });
 
   it('retains the on-day reminder after due-date generation and removes it once paid', async () => {
-    const loan = await makeLoan('lent');
+    const loan = await makeLoan('lent', undefined, '2025-12-31');
     await saveLoanEmiSchedule(db, loan.id, emi('2026-01-31'), '2026-01-30');
     await generateDueLoanEmiEntries(db, '2026-01-31');
     const schedule = (await listLoanEmiSchedules(db))[0]!;
@@ -211,7 +215,7 @@ describe('independent loan EMI schedules', () => {
   });
 
   it('round-trips EMI schedules, history, and nullable repayment links through backup', async () => {
-    const loan = await makeLoan('lent');
+    const loan = await makeLoan('lent', undefined, '2025-12-01');
     await saveLoanEmiSchedule(db, loan.id, emi('2026-01-01'), '2026-01-01');
     await generateDueLoanEmiEntries(db, '2026-01-01');
     await addRepayment(db, {

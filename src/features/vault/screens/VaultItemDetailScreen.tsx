@@ -14,7 +14,6 @@ type Props = {
   item: VaultItemWithDetails;
   categoryName?: string;
   notificationsEnabled?: boolean;
-  birthdayNotificationsEnabled?: boolean;
   notificationTime?: string;
   colors: Palette;
   styles: ReturnType<typeof makeStyles>;
@@ -105,7 +104,6 @@ export default function VaultItemDetailScreen({
   item,
   categoryName,
   notificationsEnabled = true,
-  birthdayNotificationsEnabled = true,
   notificationTime,
   colors,
   styles,
@@ -392,7 +390,6 @@ export default function VaultItemDetailScreen({
                 {(() => {
                   const reminderStatus = getBirthdayReminderStatus({
                     globalNotificationsEnabled: notificationsEnabled,
-                    birthdayNotificationsEnabled,
                     itemReminderEnabled: item.reminderEnabled,
                     itemBirthdayDayEnabled: item.birthdayDayEnabled,
                     reminderDaysBefore: item.reminderDaysBefore,
