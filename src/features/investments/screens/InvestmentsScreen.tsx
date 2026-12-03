@@ -1,6 +1,7 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useCallback, useLayoutEffect, useMemo, useState, type ComponentProps } from 'react';
 import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Button from '../../../shared/components/Button/Button';
 import Card from '../../../shared/components/Card/Card';
 import SectionHeading from '../../../shared/components/SectionHeading/SectionHeading';
@@ -113,6 +114,7 @@ const MODULES: {
 ];
 
 export default function InvestmentsScreen(props: Props) {
+  const insets = useSafeAreaInsets();
   const {
     deposits = [],
     recurringDeposits = [],
@@ -335,7 +337,7 @@ export default function InvestmentsScreen(props: Props) {
         onRequestClose={() => setTypeModal(false)}
       >
         <Pressable style={styles.modalBackdrop} onPress={() => setTypeModal(false)}>
-          <View style={styles.formSheet}>
+          <View style={[styles.formSheet, { paddingBottom: insets.bottom }]}>
             <Text style={{ ...styles.modalTitle, textAlign: 'center' }}>Add investment</Text>
             {available.map((item) => (
               <Pressable

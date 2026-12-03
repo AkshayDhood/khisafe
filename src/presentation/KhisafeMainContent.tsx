@@ -3425,6 +3425,7 @@ export default function KhisafeMainContent({
           styles.centered,
           !inTabNavigator && {
             paddingTop: insets.top + 28,
+            paddingBottom: insets.bottom + 28,
             paddingLeft: insets.left + 28,
             paddingRight: insets.right + 28,
           },
@@ -3449,6 +3450,7 @@ export default function KhisafeMainContent({
           styles.centered,
           !inTabNavigator && {
             paddingTop: insets.top + 28,
+            paddingBottom: insets.bottom + 28,
             paddingLeft: insets.left + 28,
             paddingRight: insets.right + 28,
           },
@@ -3471,6 +3473,7 @@ export default function KhisafeMainContent({
   const safeAreaInsetsStyle = !inTabNavigator
     ? {
         paddingTop: insets.top,
+        paddingBottom: insets.bottom,
         paddingLeft: insets.left,
         paddingRight: insets.right,
       }
@@ -3483,6 +3486,7 @@ export default function KhisafeMainContent({
           styles.centered,
           !inTabNavigator && {
             paddingTop: insets.top + 28,
+            paddingBottom: insets.bottom + 28,
             paddingLeft: insets.left + 28,
             paddingRight: insets.right + 28,
           },
@@ -3622,6 +3626,7 @@ export default function KhisafeMainContent({
           styles.centered,
           !inTabNavigator && {
             paddingTop: insets.top + 28,
+            paddingBottom: insets.bottom + 28,
             paddingLeft: insets.left + 28,
             paddingRight: insets.right + 28,
           },

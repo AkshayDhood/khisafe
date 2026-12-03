@@ -81,6 +81,7 @@ export default function CreditCardOnboardingScreen({
   const safeAreaInsetsStyle = !inTabNavigator
     ? {
         paddingTop: insets.top + 12,
+        paddingBottom: insets.bottom,
         paddingLeft: insets.left + 24,
         paddingRight: insets.right + 24,
       }
@@ -91,7 +92,7 @@ export default function CreditCardOnboardingScreen({
       <ScrollView
         contentContainerStyle={[
           styles.content,
-          { paddingBottom: Math.max(insets.bottom + 24, 32), gap: 14 },
+          { paddingBottom: 24, gap: 14 },
         ]}
         keyboardShouldPersistTaps="handled"
       >

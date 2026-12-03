@@ -92,6 +92,7 @@ export default function TabsLayout() {
         styles.appRoot,
         {
           paddingTop: insets.top,
+          paddingBottom: insets.bottom,
           paddingLeft: insets.left,
           paddingRight: insets.right,
         },

@@ -55,6 +55,7 @@ export default function BankOnboardingScreen({
   const safeAreaInsetsStyle = !inTabNavigator
     ? {
         paddingTop: insets.top,
+        paddingBottom: insets.bottom,
         paddingLeft: insets.left,
         paddingRight: insets.right,
       }
@@ -134,7 +135,7 @@ export default function BankOnboardingScreen({
       <ScrollView
         contentContainerStyle={[
           styles.content,
-          { paddingBottom: Math.max(insets.bottom + 24, 32), gap: 14 },
+          { paddingBottom: 24, gap: 14 },
         ]}
         keyboardShouldPersistTaps="handled"
       >

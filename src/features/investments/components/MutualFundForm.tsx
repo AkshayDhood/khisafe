@@ -18,6 +18,7 @@ import Button from '../../../shared/components/Button/Button';
 import type { Palette } from '../../../shared/theme/makeStyles';
 import { makeStyles } from '../../../shared/theme/makeStyles';
 import { useSheetSwipe } from '../../../shared/theme/useSheetSwipe';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type {
   MutualFund,
   MutualFundCategory,
@@ -81,6 +82,7 @@ export default function MutualFundForm({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const inProgress = useRef(false);
+  const insets = useSafeAreaInsets();
   const swipe = useSheetSwipe(onClose, true);
 
   if (fund && fund.status === 'closed') {
@@ -136,7 +138,7 @@ export default function MutualFundForm({
         style={styles.modalBackdrop}
         behavior={Platform.OS === 'android' ? 'height' : 'padding'}
       >
-        <Animated.View style={[styles.formSheet, swipe.sheetStyle]}>
+        <Animated.View style={[styles.formSheet, swipe.sheetStyle, { paddingBottom: insets.bottom }]}>
           <View {...swipe.panHandlers}>
             <View style={styles.modalHandle} />
             <View style={styles.modalHeader}>

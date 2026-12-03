@@ -13,6 +13,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Choice, FormField, FormRequest } from '../../../shared/types/appTypes';
 import type { AccountType, PaymentMethod, TransactionType } from '../../../shared/types/domain';
 import type { Palette } from '../../../shared/theme/makeStyles';
@@ -43,6 +44,7 @@ export default function FormSheet({
   styles: ReturnType<typeof makeStyles>;
   onClose: () => void;
 }) {
+  const insets = useSafeAreaInsets();
   const [values, setValues] = useState<Record<string, string>>(request.initialValues ?? {});
   const [saving, setSaving] = useState(false);
   const [hasEdited, setHasEdited] = useState(false);
@@ -237,7 +239,7 @@ export default function FormSheet({
         style={styles.modalBackdrop}
         behavior={Platform.OS === 'android' ? 'height' : 'padding'}
       >
-        <Animated.View style={[styles.formSheet, swipe.sheetStyle]}>
+        <Animated.View style={[styles.formSheet, swipe.sheetStyle, { paddingBottom: insets.bottom }]}>
           <View {...swipe.panHandlers}>
             <View style={styles.modalHandle} />
             <View style={styles.modalHeader}>

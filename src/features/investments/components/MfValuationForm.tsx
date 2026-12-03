@@ -16,6 +16,7 @@ import Button from '../../../shared/components/Button/Button';
 import type { Palette } from '../../../shared/theme/makeStyles';
 import { makeStyles } from '../../../shared/theme/makeStyles';
 import { useSheetSwipe } from '../../../shared/theme/useSheetSwipe';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { MutualFund } from '../../../shared/types/domain';
 import { formatDisplayDate, parseDateInput, toLocalDateString } from '../../../shared/utils/dates';
 import { formatPaise } from '../../../shared/utils/format';
@@ -50,6 +51,7 @@ export default function MfValuationForm({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const inProgress = useRef(false);
+  const insets = useSafeAreaInsets();
   const swipe = useSheetSwipe(onClose, true);
 
   const fundChoices = funds.map((f) => ({
@@ -99,7 +101,7 @@ export default function MfValuationForm({
         style={styles.modalBackdrop}
         behavior={Platform.OS === 'android' ? 'height' : 'padding'}
       >
-        <Animated.View style={[styles.formSheet, swipe.sheetStyle]}>
+        <Animated.View style={[styles.formSheet, swipe.sheetStyle, { paddingBottom: insets.bottom }]}>
           <View {...swipe.panHandlers}>
             <View style={styles.modalHandle} />
             <View style={styles.modalHeader}>

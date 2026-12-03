@@ -14,6 +14,7 @@ import {
 import CalendarDateField from '../../../app/components/CalendarDateField/CalendarDateField';
 import ChoiceRow from '../../../app/components/ChoiceRow/ChoiceRow';
 import { useSheetSwipe } from '../../../shared/theme/useSheetSwipe';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import SettingRow from '../../../app/components/SettingRow/SettingRow';
 import Button from '../../../shared/components/Button/Button';
 import type { Palette } from '../../../shared/theme/makeStyles';
@@ -85,6 +86,7 @@ export default function RecurringDepositForm({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const inProgress = useRef(false);
+  const insets = useSafeAreaInsets();
   const swipe = useSheetSwipe(onClose, true);
 
   const tenure = { years: Number(years), months: Number(months), days: Number(days) };
@@ -151,7 +153,7 @@ export default function RecurringDepositForm({
         style={styles.modalBackdrop}
         behavior={Platform.OS === 'android' ? 'height' : 'padding'}
       >
-        <Animated.View style={[styles.formSheet, swipe.sheetStyle]}>
+        <Animated.View style={[styles.formSheet, swipe.sheetStyle, { paddingBottom: insets.bottom }]}>
           <View {...swipe.panHandlers}>
             <View style={styles.modalHandle} />
             <View style={styles.modalHeader}>

@@ -2,7 +2,7 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useCallback, useState } from 'react';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ActivityIndicator,
   Alert,
@@ -169,7 +169,7 @@ export default function CustomSmsRuleEditScreen({ styles, colors, dbAction, open
   };
 
   return (
-    <SafeAreaView style={styles.appRoot} edges={['top', 'left', 'right']}>
+    <SafeAreaView style={styles.appRoot} edges={['top', 'right', 'bottom', 'left']}>
       <StatusBar style={colors === DARK ? 'light' : 'dark'} />
       <SmsPageHeader title={ruleId ? 'Edit Rule' : 'Create Rule'} styles={styles} colors={colors} />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
@@ -299,11 +299,12 @@ export function CustomSmsCategoryPicker({
   onClose: () => void;
   onSelect: (id: string) => void;
 }) {
+  const insets = useSafeAreaInsets();
   const swipe = useSheetSwipe(onClose, visible);
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.modalBackdrop}>
-        <Animated.View style={[styles.formSheet, swipe.sheetStyle]}>
+        <Animated.View style={[styles.formSheet, swipe.sheetStyle, { paddingBottom: insets.bottom }]}>
           <View {...swipe.panHandlers}>
             <View style={styles.modalHandle} />
             <View style={styles.modalHeader}>

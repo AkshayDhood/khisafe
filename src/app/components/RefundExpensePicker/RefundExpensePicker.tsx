@@ -1,6 +1,7 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Modal, Pressable, Text, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { RefundableExpenseItem } from '../../../core/database/repositories/transactions';
 import type { Palette } from '../../../shared/theme/makeStyles';
 import { makeStyles } from '../../../shared/theme/makeStyles';
@@ -40,6 +41,7 @@ export default function RefundExpensePicker({
   colors,
   styles,
 }: Props) {
+  const insets = useSafeAreaInsets();
   const [modalOpen, setModalOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [items, setItems] = useState<RefundableExpenseItem[]>([]);
@@ -202,7 +204,7 @@ export default function RefundExpensePicker({
 
       <Modal visible={modalOpen} animationType="slide" transparent onRequestClose={closePicker}>
         <View style={styles.modalBackdrop}>
-          <View style={[styles.formSheet, { maxHeight: '85%' }]}>
+          <View style={[styles.formSheet, { maxHeight: '85%', paddingBottom: insets.bottom }]}>
             <View style={styles.modalHandle} />
             <View style={styles.modalHeader}>
               <View style={styles.flex}>
