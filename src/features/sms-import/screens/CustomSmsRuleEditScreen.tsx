@@ -304,7 +304,9 @@ export function CustomSmsCategoryPicker({
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.modalBackdrop}>
-        <Animated.View style={[styles.formSheet, swipe.sheetStyle, { paddingBottom: insets.bottom }]}>
+        <Animated.View
+          style={[styles.formSheet, swipe.sheetStyle, { paddingBottom: insets.bottom }]}
+        >
           <View {...swipe.panHandlers}>
             <View style={styles.modalHandle} />
             <View style={styles.modalHeader}>

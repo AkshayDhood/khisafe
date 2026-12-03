@@ -70,9 +70,7 @@ export function validateVaultReminderFields(fields: Record<string, string>): voi
   const advanceDays = fields.advance_days;
   if (
     (advanceDays !== undefined &&
-      (!/^\d+$/.test(advanceDays) ||
-        Number(advanceDays) < 1 ||
-        Number(advanceDays) > 30)) ||
+      (!/^\d+$/.test(advanceDays) || Number(advanceDays) < 1 || Number(advanceDays) > 30)) ||
     (fields.advance_notification_enabled === '1' && advanceDays === undefined)
   ) {
     throw new VaultValidationError('Advance reminder days must be between 1 and 30');

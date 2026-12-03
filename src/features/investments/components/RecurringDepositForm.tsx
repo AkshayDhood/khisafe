@@ -153,7 +153,9 @@ export default function RecurringDepositForm({
         style={styles.modalBackdrop}
         behavior={Platform.OS === 'android' ? 'height' : 'padding'}
       >
-        <Animated.View style={[styles.formSheet, swipe.sheetStyle, { paddingBottom: insets.bottom }]}>
+        <Animated.View
+          style={[styles.formSheet, swipe.sheetStyle, { paddingBottom: insets.bottom }]}
+        >
           <View {...swipe.panHandlers}>
             <View style={styles.modalHandle} />
             <View style={styles.modalHeader}>

@@ -1331,10 +1331,21 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     const first = makeReminder('permission-first');
     const obsolete = makeReminder('permission-obsolete');
 
-    await syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], null, true, [], [
-      first,
-      obsolete,
-    ]);
+    await syncNotifications(
+      db,
+      [],
+      [],
+      [],
+      new Map(),
+      true,
+      '09:00',
+      [],
+      [],
+      null,
+      true,
+      [],
+      [first, obsolete],
+    );
     const firstRequest = mockScheduledNotifications.find(
       (notification) => notification.content.data?.reminderId === first.reminderId,
     )!;
@@ -1354,10 +1365,21 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
 
     mockNotificationPermissionStatus = 'denied';
     await expect(
-      syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], null, true, [], [
-        first,
-        makeReminder('permission-new'),
-      ]),
+      syncNotifications(
+        db,
+        [],
+        [],
+        [],
+        new Map(),
+        true,
+        '09:00',
+        [],
+        [],
+        null,
+        true,
+        [],
+        [first, makeReminder('permission-new')],
+      ),
     ).rejects.toThrow('Allow notifications in device settings');
 
     expect(
@@ -1395,15 +1417,6 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     const readable = makeReminder('partial-readable', 'Old title');
     const deleted = makeReminder('partial-deleted');
 
-    await syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], null, true, [], [
-      unreadable,
-      readable,
-      deleted,
-    ]);
-    const unreadableRequest = mockScheduledNotifications.find(
-      (notification) => notification.content.data?.reminderId === unreadable.reminderId,
-    )!;
-
     await syncNotifications(
       db,
       [],
@@ -1417,12 +1430,17 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
       null,
       true,
       [],
-      {
-        status: 'partial',
-        reminders: [makeReminder(readable.reminderId, 'Updated title')],
-        unreadableReminderIds: [unreadable.reminderId],
-      },
+      [unreadable, readable, deleted],
     );
+    const unreadableRequest = mockScheduledNotifications.find(
+      (notification) => notification.content.data?.reminderId === unreadable.reminderId,
+    )!;
+
+    await syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], null, true, [], {
+      status: 'partial',
+      reminders: [makeReminder(readable.reminderId, 'Updated title')],
+      unreadableReminderIds: [unreadable.reminderId],
+    });
 
     expect(
       mockScheduledNotifications.find(
@@ -1440,9 +1458,21 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
       )?.content.body,
     ).toBe('Updated title');
 
-    await syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], null, true, [], [
-      makeReminder(readable.reminderId, 'Updated title'),
-    ]);
+    await syncNotifications(
+      db,
+      [],
+      [],
+      [],
+      new Map(),
+      true,
+      '09:00',
+      [],
+      [],
+      null,
+      true,
+      [],
+      [makeReminder(readable.reminderId, 'Updated title')],
+    );
     expect(
       mockScheduledNotifications.some(
         (notification) => notification.content.data?.reminderId === unreadable.reminderId,

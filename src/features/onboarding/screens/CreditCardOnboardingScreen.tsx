@@ -90,10 +90,7 @@ export default function CreditCardOnboardingScreen({
   return (
     <View style={[styles.appRoot, safeAreaInsetsStyle]}>
       <ScrollView
-        contentContainerStyle={[
-          styles.content,
-          { paddingBottom: 24, gap: 14 },
-        ]}
+        contentContainerStyle={[styles.content, { paddingBottom: 24, gap: 14 }]}
         keyboardShouldPersistTaps="handled"
       >
         <View style={{ gap: 6 }}>

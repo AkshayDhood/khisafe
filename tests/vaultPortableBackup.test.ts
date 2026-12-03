@@ -234,9 +234,9 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
         completed_at: '2026-12-01T12:30:00.000Z',
       },
     });
-    expect(parseAndValidateBackup(JSON.stringify(validBackup)).data.vault_items_portable).toHaveLength(
-      1,
-    );
+    expect(
+      parseAndValidateBackup(JSON.stringify(validBackup)).data.vault_items_portable,
+    ).toHaveLength(1);
   });
 
   it('2. export fails if Vault unlock fails or Vault is explicitly locked', async () => {

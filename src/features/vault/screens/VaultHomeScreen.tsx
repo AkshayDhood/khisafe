@@ -1,15 +1,6 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { memo, useEffect, useMemo, useState } from 'react';
-import {
-  Alert,
-  AppState,
-  Modal,
-  Pressable,
-  ScrollView,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { Alert, AppState, Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import Button from '../../../shared/components/Button/Button';
 import Card from '../../../shared/components/Card/Card';
 import Chip from '../../../shared/components/Chip/Chip';
@@ -103,10 +94,7 @@ export function useReminderStatusClock(items: VaultItemWithDetails[]): Date {
         }
       }
       if (Number.isFinite(nextTransitionAt)) {
-        const delay = Math.min(
-          Math.max(1, nextTransitionAt - now.getTime() + 1),
-          2_147_483_647,
-        );
+        const delay = Math.min(Math.max(1, nextTransitionAt - now.getTime() + 1), 2_147_483_647);
         timer = setTimeout(() => {
           setStatusNow(new Date());
           scheduleNextTransition();
