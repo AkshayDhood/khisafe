@@ -471,7 +471,7 @@ describe('Android widget registration and refresh reliability (H1)', () => {
     await confirmPendingSmsTransaction(db, 'pending-widget-1', smsInput);
     expect(refreshWidgetMock).toHaveBeenCalledTimes(1);
 
-    // Re-confirming an already confirmed row fails and must not refresh
+    // Re-confirming a consumed review item fails and must not refresh.
     await expect(confirmPendingSmsTransaction(db, 'pending-widget-1', smsInput)).rejects.toThrow();
     expect(refreshWidgetMock).toHaveBeenCalledTimes(1);
 

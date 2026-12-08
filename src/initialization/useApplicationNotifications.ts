@@ -1,9 +1,13 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { AppState } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import { getDatabase as openDatabase } from '../core/database/connection/expoClient';
 import { onDataChanged } from '../core/database/initialization/notify';
-import { syncNotifications } from '../core/notifications/notifications';
+import {
+  removeLegacyGenericNotifications,
+  syncNotifications,
+  LegacyNotificationCleanupError,
+} from '../core/notifications/notifications';
 import {
   getAppSettings,
   generateDueLoanEmiEntries,
@@ -35,6 +39,10 @@ import type {
   VaultReminderInput,
   VaultReminderReconciliation,
 } from '../core/notifications/notificationReminders';
+import {
+  getVaultCacheGeneration,
+  subscribeToVaultCacheInvalidation,
+} from '../core/vault/services/vaultCacheService';
 
 export function useApplicationNotifications(
   active: boolean,
@@ -43,18 +51,66 @@ export function useApplicationNotifications(
   const syncingRef = useRef(false);
   const dirtyRef = useRef(false);
   const activeRef = useRef(false);
+  const lifecycleRef = useRef(0);
+  const performSyncRef = useRef<(() => Promise<void>) | null>(null);
+  const invalidateVaultWorkRef = useRef<(() => void) | null>(null);
+
+  useLayoutEffect(() => {
+    activeRef.current = active;
+    lifecycleRef.current += 1;
+    return () => {
+      activeRef.current = false;
+      lifecycleRef.current += 1;
+      invalidateVaultWorkRef.current?.();
+    };
+  }, [active]);
 
   useEffect(() => {
-    activeRef.current = active;
+    let mounted = true;
+    const cleanup = async () => {
+      try {
+        await removeLegacyGenericNotifications();
+      } catch {
+        if (mounted) setError('Could not remove generic reminder schedules');
+      }
+    };
+    void cleanup();
+    return () => {
+      mounted = false;
+    };
+  }, [setError]);
+
+  useEffect(() => {
     if (!active) return;
+    const lifecycle = lifecycleRef.current;
 
     const performSync = async (): Promise<void> => {
+      if (!activeRef.current || lifecycleRef.current !== lifecycle) return;
       if (syncingRef.current) {
         dirtyRef.current = true;
         return;
       }
       syncingRef.current = true;
       dirtyRef.current = false;
+      const cacheGeneration = getVaultCacheGeneration();
+      const isCurrentRun = () =>
+        activeRef.current &&
+        lifecycleRef.current === lifecycle &&
+        getVaultCacheGeneration() === cacheGeneration;
+      const isVaultContentCurrent = () => isCurrentRun() && !isVaultExplicitlyLocked();
+      let invalidateVaultWork!: () => void;
+      const vaultInvalidated = new Promise<void>((resolve) => {
+        invalidateVaultWork = resolve;
+      });
+      invalidateVaultWorkRef.current = invalidateVaultWork;
+      const unsubscribeInvalidation = subscribeToVaultCacheInvalidation(invalidateVaultWork);
+      const waitForVault = async <T>(work: Promise<T>): Promise<{ value: T } | null> => {
+        const result = await Promise.race([
+          work.then((value) => ({ value })),
+          vaultInvalidated.then(() => null),
+        ]);
+        return isVaultContentCurrent() ? result : null;
+      };
       try {
         const db = await openDatabase();
         const settings = await getAppSettings(db);
@@ -62,6 +118,23 @@ export function useApplicationNotifications(
           await syncNotifications(db, [], [], [], new Map(), false, settings.notificationTime);
           return;
         }
+        const vaultItemsPromise = isVaultContentCurrent()
+          ? Promise.all([
+              listVaultItems(db, {
+                type: 'BIRTHDAY',
+                includeArchived: false,
+                includeDeleted: false,
+              }),
+              listVaultItems(db, {
+                type: 'REMINDER',
+                includeArchived: false,
+                includeDeleted: false,
+              }),
+            ]).catch(() => {
+              console.warn('[notifications] vault_items_read_failed');
+              return null;
+            })
+          : Promise.resolve(null);
         const [
           categories,
           loans,
@@ -72,8 +145,6 @@ export function useApplicationNotifications(
           mutualFunds,
           mfSchedules,
           mfPending,
-          birthdayItems,
-          reminderItems,
           emiSchedules,
           emiEntries,
         ] = await Promise.all([
@@ -86,8 +157,6 @@ export function useApplicationNotifications(
           listNotificationMutualFunds(db),
           listNotificationMutualFundSchedules(db),
           listNotificationMutualFundPendingEntries(db),
-          listVaultItems(db, { type: 'BIRTHDAY', includeArchived: false, includeDeleted: false }),
-          listVaultItems(db, { type: 'REMINDER', includeArchived: false, includeDeleted: false }),
           listNotificationLoanEmiSchedules(db),
           listLoanEmiEntries(db),
         ]);
@@ -105,15 +174,25 @@ export function useApplicationNotifications(
 
         let birthdayReminders: BirthdayReminderInput[] | null = null;
         let vaultReminders: VaultReminderReconciliation = { status: 'unavailable' };
+        const vaultItems = isVaultContentCurrent()
+          ? (await waitForVault(vaultItemsPromise))?.value
+          : null;
         const isExplicitlyLocked = isVaultExplicitlyLocked();
-        const vaultUnlocked = !isExplicitlyLocked && (await isVaultUnlocked());
-        if (vaultUnlocked) {
+        const vaultUnlocked =
+          vaultItems &&
+          isVaultContentCurrent() &&
+          !isExplicitlyLocked &&
+          (await waitForVault(isVaultUnlocked()))?.value;
+        if (vaultItems && vaultUnlocked && isVaultContentCurrent()) {
+          const [birthdayItems, reminderItems] = vaultItems;
           const reminders: BirthdayReminderInput[] = [];
           const notificationReminders: VaultReminderInput[] = [];
           const unreadableReminderIds: string[] = [];
           for (const item of birthdayItems) {
             try {
-              const data = await getVaultItemWithDecryptedFields(db, item.id);
+              const result = await waitForVault(getVaultItemWithDecryptedFields(db, item.id));
+              if (!result) break;
+              const data = result.value;
               if (data) {
                 const birthDate = data.fields.birth_date ?? data.fields.date_of_birth ?? '';
                 const legacyReminderDays = parseInt(data.fields.reminder_days_before ?? '0', 10);
@@ -142,12 +221,16 @@ export function useApplicationNotifications(
                 }
               }
             } catch {
+              if (!isVaultContentCurrent()) break;
               // Gracefully handle item read failure
             }
           }
           for (const item of reminderItems) {
+            if (!isVaultContentCurrent()) break;
             try {
-              const data = await getVaultItemWithDecryptedFields(db, item.id);
+              const result = await waitForVault(getVaultItemWithDecryptedFields(db, item.id));
+              if (!result) break;
+              const data = result.value;
               const fields = data?.fields;
               if (!fields) throw new Error('Vault Reminder data was unavailable');
               validateVaultReminderFields(fields);
@@ -161,64 +244,76 @@ export function useApplicationNotifications(
                 advanceDays: parseInt(fields.advance_days ?? '1', 10),
                 completedAt: fields.completed_at || null,
               });
-            } catch (cause) {
+            } catch {
+              if (!isVaultContentCurrent()) break;
               unreadableReminderIds.push(item.id);
-              console.warn(
-                '[notifications] vault_reminder_read_failed',
-                item.id,
-                cause instanceof Error ? cause.message : 'unknown error',
-              );
+              console.warn('[notifications] vault_reminder_read_failed', item.id);
             }
           }
-          birthdayReminders = reminders;
-          vaultReminders =
-            unreadableReminderIds.length > 0
-              ? {
-                  status: 'partial',
-                  reminders: notificationReminders,
-                  unreadableReminderIds,
-                }
-              : { status: 'complete', reminders: notificationReminders };
+          if (isVaultContentCurrent()) {
+            birthdayReminders = reminders;
+            vaultReminders =
+              unreadableReminderIds.length > 0
+                ? {
+                    status: 'partial',
+                    reminders: notificationReminders,
+                    unreadableReminderIds,
+                  }
+                : { status: 'complete', reminders: notificationReminders };
+          }
         }
 
-        await syncNotifications(
-          db,
-          loans,
-          repayments,
-          recurring,
-          categoryNames,
-          settings.notificationsEnabled,
-          settings.notificationTime,
-          buildRecurringDepositReminders({
-            deposits: recurringDeposits,
-            pending: rdPending,
-            today,
-            globalEnabled: settings.notificationsEnabled,
-          }),
-          buildMutualFundReminders({
-            funds: mutualFunds,
-            schedules: mfSchedules,
-            pending: mfPending,
-            today,
-            globalEnabled: settings.notificationsEnabled,
-          }),
-          birthdayReminders,
-          settings.notificationsEnabled,
-          emiReminders,
-          vaultReminders,
-        );
+        let notificationError: unknown = null;
+        try {
+          await syncNotifications(
+            db,
+            loans,
+            repayments,
+            recurring,
+            categoryNames,
+            settings.notificationsEnabled,
+            settings.notificationTime,
+            buildRecurringDepositReminders({
+              deposits: recurringDeposits,
+              pending: rdPending,
+              today,
+              globalEnabled: settings.notificationsEnabled,
+            }),
+            buildMutualFundReminders({
+              funds: mutualFunds,
+              schedules: mfSchedules,
+              pending: mfPending,
+              today,
+              globalEnabled: settings.notificationsEnabled,
+            }),
+            birthdayReminders,
+            settings.notificationsEnabled,
+            emiReminders,
+            vaultReminders,
+            isVaultContentCurrent,
+          );
+        } catch (cause) {
+          if (!(cause instanceof LegacyNotificationCleanupError)) throw cause;
+          notificationError = cause;
+        }
         await generateDueLoanEmiEntries(db);
+        if (notificationError) throw notificationError;
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : 'Could not schedule reminders');
       } finally {
+        unsubscribeInvalidation();
+        if (invalidateVaultWorkRef.current === invalidateVaultWork) {
+          invalidateVaultWorkRef.current = null;
+        }
         syncingRef.current = false;
         if (dirtyRef.current && activeRef.current) {
           dirtyRef.current = false;
-          void Promise.resolve().then(performSync);
+          void Promise.resolve().then(() => performSyncRef.current?.());
         }
       }
     };
 
+    performSyncRef.current = performSync;
     void performSync();
 
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -236,7 +331,7 @@ export function useApplicationNotifications(
     });
 
     return () => {
-      activeRef.current = false;
+      if (performSyncRef.current === performSync) performSyncRef.current = null;
       if (debounceTimer) clearTimeout(debounceTimer);
       appStateSubscription.remove();
       receivedSubscription?.remove();

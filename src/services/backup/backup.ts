@@ -403,7 +403,12 @@ export async function createBackup(db: DbClient): Promise<BackupPayload> {
       accounts: await db.all<AccountRow>('SELECT * FROM accounts'),
       categories: await db.all<CategoryRow>('SELECT * FROM categories'),
       loans: await db.all<LoanRow>('SELECT * FROM loans'),
-      transactions: await db.all<TransactionRow>('SELECT * FROM transactions'),
+      transactions: await db.all<TransactionRow>(
+        `SELECT id, type, amount_paise, category_id, account_id, counterparty_account_id,
+                payment_method, local_date, note, merchant, loan_id, linked_transaction_id,
+                created_at, updated_at, local_time, transaction_datetime
+         FROM transactions`,
+      ),
       loan_repayments: await db.all<LoanRepaymentRow>('SELECT * FROM loan_repayments'),
       loan_activities: await db.all<LoanActivityRow>('SELECT * FROM loan_activities'),
       loan_emi_schedules: await db.all<LoanEmiScheduleRow>('SELECT * FROM loan_emi_schedules'),

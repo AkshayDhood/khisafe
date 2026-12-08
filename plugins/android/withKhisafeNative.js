@@ -37,6 +37,7 @@ const SMS_SOURCE_FILES = [
     ["parser", "BankSmsParser.kt"],
     ["parser", "BankSenderRegistry.kt"],
     ["receiver", "BankSmsReceiver.kt"],
+    ["receiver", "SmsRefundMatcher.kt"],
     ["processing", "DeferredSmsQueue.kt"],
     ["processing", "CustomSmsRuleMatcher.kt"],
     ["module", "KhisafeSmsModule.kt"],
@@ -49,6 +50,7 @@ const SMS_TEST_FILES = [
     ["receiver", "BankSmsDatabasePathTest.kt"],
     ["receiver", "BankSmsNotificationTest.kt"],
     ["receiver", "IncomingSmsDecisionTest.kt"],
+    ["receiver", "SmsRefundMatcherTest.kt"],
     ["processing", "DeferredSmsQueueTest.kt"],
     ["processing", "CustomSmsRuleMatcherTest.kt"],
 ];
@@ -311,13 +313,14 @@ function registerNativePackages(mainApplicationPath, packageName) {
     const imports = [
         `import ${packageName}.sms.module.KhisafeSmsPackage`,
         `import ${packageName}.security.KhisafeAuthPackage`,
+        `import ${packageName}.notification.PrivateNotificationMigration`,
     ];
 
     for (const importLine of imports) {
         if (!contents.includes(importLine)) {
             contents = contents.replace(
-                "import expo.modules.ExpoReactHostFactory\n",
-                `import expo.modules.ExpoReactHostFactory\n${importLine}\n`,
+                /(^import expo\.modules\.ExpoReactHostFactory\r?\n)/m,
+                `$1${importLine}\n`,
             );
         }
     }
@@ -331,6 +334,17 @@ function registerNativePackages(mainApplicationPath, packageName) {
         }
     }
 
+    if (!contents.includes("PrivateNotificationMigration.migrate(this)")) {
+        contents = contents.replace(
+            /(^[ \t]*super\.onCreate\(\)\r?\n)/m,
+            "$1    PrivateNotificationMigration.migrate(this)\n",
+        );
+    }
+    if (!contents.includes("PrivateNotificationMigration.migrate(this)") ||
+        !contents.includes(`import ${packageName}.notification.PrivateNotificationMigration`)) {
+        throw new Error("Could not register the startup private notification migration.");
+    }
+
     fs.writeFileSync(mainApplicationPath, contents, "utf8");
 }
 
@@ -342,6 +356,20 @@ function updateAppBuildGradle(appBuildGradlePath, appEnv) {
         contents = contents.replace(
             'implementation("com.facebook.react:react-android")\n',
             'implementation("com.facebook.react:react-android")\n    testImplementation("junit:junit:4.13.2")\n',
+        );
+    }
+
+    if (!contents.includes('testImplementation("org.robolectric:robolectric:4.16.1")')) {
+        contents = contents.replace(
+            'testImplementation("junit:junit:4.13.2")',
+            'testImplementation("junit:junit:4.13.2")\n    testImplementation("org.robolectric:robolectric:4.16.1")',
+        );
+    }
+
+    if (!contents.includes("unitTests.includeAndroidResources = true")) {
+        contents = contents.replace(
+            /android\s*\{/,
+            "android {\n    testOptions { unitTests.includeAndroidResources = true }",
         );
     }
 
@@ -421,6 +449,10 @@ function withKhisafeNative(config) {
             );
             const securityRoot = path.join(mainRoot, "java", packagePath, "security");
             const birthdayRoot = path.join(mainRoot, "java", packagePath, "birthday");
+            const notificationRoot = path.join(mainRoot, "java", packagePath, "notification");
+            const notificationTestRoot = path.join(
+                androidProjectRoot, "app", "src", "test", "java", packagePath, "notification",
+            );
             const birthdayTestRoot = path.join(
                 androidProjectRoot,
                 "app",
@@ -432,6 +464,17 @@ function withKhisafeNative(config) {
             );
 
             const baseReplacements = { __PACKAGE__: packageName };
+
+            copyTemplateFile(
+                path.join(sourceRoot, "notification", "PrivateNotificationMigration.kt"),
+                path.join(notificationRoot, "PrivateNotificationMigration.kt"),
+                baseReplacements,
+            );
+            copyTemplateFile(
+                path.join(sourceRoot, "notification-tests", "PrivateNotificationMigrationTest.kt"),
+                path.join(notificationTestRoot, "PrivateNotificationMigrationTest.kt"),
+                baseReplacements,
+            );
 
             for (const [folder, filename] of SMS_SOURCE_FILES) {
                 copyTemplateFile(

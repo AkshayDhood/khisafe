@@ -35,4 +35,5 @@ class BirthdayNotificationModule(private val context: ReactApplicationContext) :
       promise.reject("BIRTHDAY_ALARM_SYNC_FAILED", cause)
     }
   }
+
 }

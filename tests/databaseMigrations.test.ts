@@ -53,6 +53,8 @@ const EXPECTED_COLUMNS: Record<string, string[]> = {
     'updated_at',
     'local_time',
     'transaction_datetime',
+    'sms_fingerprint',
+    'sms_reference_hash',
   ],
   pending_sms_transactions: [
     'id',
@@ -75,22 +77,8 @@ const EXPECTED_COLUMNS: Record<string, string[]> = {
     'transaction_id',
     'created_at',
     'updated_at',
-    'received_at_ms',
-    'reference_hash',
     'institution_code',
-  ],
-  sms_transfer_candidates: [
-    'id',
-    'debit_pending_sms_id',
-    'credit_pending_sms_id',
-    'source_account_id',
-    'destination_account_id',
-    'amount_paise',
-    'utr_status',
-    'status',
-    'transfer_transaction_id',
-    'created_at',
-    'updated_at',
+    'sms_reference_hash',
   ],
   custom_sms_rules: [
     'id',
@@ -351,6 +339,7 @@ const EXPECTED_COLUMNS: Record<string, string[]> = {
 
 const EXPECTED_INDEX_COLUMNS: Record<string, string[]> = {
   idx_accounts_institution_code: ['institution_code'],
+  idx_transactions_sms_fingerprint: ['sms_fingerprint'],
   idx_transactions_date: ['local_date'],
   idx_transactions_type: ['type'],
   idx_transactions_account: ['account_id'],
@@ -363,10 +352,6 @@ const EXPECTED_INDEX_COLUMNS: Record<string, string[]> = {
   idx_pending_sms_status_date: ['status', 'local_date'],
   idx_pending_sms_review_order: ['status', 'local_date', 'created_at'],
   idx_pending_sms_datetime: ['status', 'transaction_datetime', 'created_at'],
-  idx_pending_sms_transfer_match: ['status', 'suggested_type', 'amount_paise', 'received_at_ms'],
-  idx_sms_transfer_candidates_status: ['status', 'created_at'],
-  idx_sms_transfer_active_debit: ['debit_pending_sms_id'],
-  idx_sms_transfer_active_credit: ['credit_pending_sms_id'],
   idx_custom_sms_rules_enabled_priority: ['is_enabled', 'priority'],
   idx_loan_repayments_loan: ['loan_id'],
   idx_repayments_date: ['local_date'],
@@ -404,20 +389,85 @@ async function tableExists(db: DbClient, table: string): Promise<boolean> {
 
 describe('canonical modular migration database initialization', () => {
   it('enforces canonical migrations in strictly ascending version order', () => {
-    expect(MIGRATIONS.length).toBeLessThanOrEqual(8);
-    expect(MIGRATIONS).toHaveLength(8);
-    expect(CURRENT_SCHEMA_VERSION).toBe(8);
-    expect(schemaConfig.version).toBe(8);
-    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(MIGRATIONS.length).toBeLessThanOrEqual(10);
+    expect(MIGRATIONS).toHaveLength(10);
+    expect(CURRENT_SCHEMA_VERSION).toBe(10);
+    expect(schemaConfig.version).toBe(10);
+    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  });
+
+  it('backfills finalized SMS fingerprints and enforces transaction-level uniqueness', async () => {
+    const db = await createSqlJsClient();
+    for (const migration of MIGRATIONS.filter((item) => item.version <= 9)) {
+      await db.exec(migration.sql, `legacy_${migration.version}`);
+    }
+    await db.exec('PRAGMA user_version = 9', 'legacy_version');
+
+    const timestamp = '2026-01-01T00:00:00.000Z';
+    await db.run(
+      `INSERT INTO transactions (id, type, amount_paise, local_date, created_at, updated_at)
+       VALUES ('confirmed-tx', 'expense', 100, '2026-01-01', ?, ?),
+              ('auto-added-tx', 'expense', 100, '2026-01-01', ?, ?)`,
+      [timestamp, timestamp, timestamp, timestamp],
+    );
+    await db.run(
+      `INSERT INTO pending_sms_transactions (
+         id, fingerprint, suggested_type, amount_paise, local_date, confidence,
+         status, transaction_id, created_at, updated_at
+       ) VALUES ('legacy-pending', 'legacy-confirmed-fingerprint', 'expense', 100,
+                 '2026-01-01', 90, 'confirmed', 'confirmed-tx', ?, ?)`,
+      [timestamp, timestamp],
+    );
+    await db.run(
+      `INSERT INTO app_settings (key, value)
+       VALUES ('sms_auto_added_fingerprint:legacy-auto-fingerprint', 'auto-added-tx')`,
+    );
+
+    await migrate(db);
+
+    expect(
+      await db.all<{ id: string; sms_fingerprint: string | null }>(
+        `SELECT id, sms_fingerprint FROM transactions ORDER BY id`,
+      ),
+    ).toEqual([
+      { id: 'auto-added-tx', sms_fingerprint: 'legacy-auto-fingerprint' },
+      { id: 'confirmed-tx', sms_fingerprint: 'legacy-confirmed-fingerprint' },
+    ]);
+    await expect(
+      db.run(
+        `INSERT INTO transactions (
+           id, type, amount_paise, local_date, created_at, updated_at, sms_fingerprint
+         ) VALUES ('duplicate-tx', 'expense', 100, '2026-01-01', ?, ?, ?)`,
+        [timestamp, timestamp, 'legacy-confirmed-fingerprint'],
+      ),
+    ).rejects.toThrow();
+  });
+
+  it('does not export SMS fingerprints or reference hashes in transaction backups', async () => {
+    const db = await createSqlJsClient();
+    await migrate(db);
+    await db.run(
+      `INSERT INTO transactions (
+         id, type, amount_paise, local_date, created_at, updated_at,
+         sms_fingerprint, sms_reference_hash
+       ) VALUES ('sms-tx', 'expense', 100, '2026-01-01', ?, ?, 'sms-fingerprint', 'ref-hash')`,
+      ['2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'],
+    );
+
+    const backup = await createBackup(db);
+
+    expect(backup.data.transactions).toHaveLength(1);
+    expect(backup.data.transactions[0]).not.toHaveProperty('sms_fingerprint');
+    expect(backup.data.transactions[0]).not.toHaveProperty('sms_reference_hash');
   });
 
   it('creates every table and all current schema columns on a fresh database', async () => {
     const db = await createSqlJsClient();
     await migrate(db);
 
-    expect(CURRENT_SCHEMA_VERSION).toBe(8);
+    expect(CURRENT_SCHEMA_VERSION).toBe(10);
     const userVersionRow = await db.get<{ user_version: number }>('PRAGMA user_version');
-    expect(userVersionRow?.user_version).toBe(8);
+    expect(userVersionRow?.user_version).toBe(10);
 
     const tables = await db.all<{ name: string }>(
       "SELECT name FROM sqlite_master WHERE type = 'table'",
@@ -492,7 +542,7 @@ describe('canonical modular migration database initialization', () => {
     await migrate(db);
 
     const userVersion = await db.get<{ user_version: number }>('PRAGMA user_version');
-    expect(userVersion?.user_version).toBe(8);
+    expect(userVersion?.user_version).toBe(10);
 
     expect(
       await db.all<{ name: string }>(
@@ -588,13 +638,85 @@ describe('canonical modular migration database initialization', () => {
     });
   });
 
+  it('removes transfer-candidate schema while preserving pending SMS on an existing install', async () => {
+    const db = await createSqlJsClient();
+    for (const migration of MIGRATIONS.filter((item) => item.version <= 8)) {
+      await db.exec(migration.sql, `legacy_${migration.version}`);
+    }
+    await db.exec('PRAGMA user_version = 8', 'legacy_version');
+
+    const timestamp = '2026-01-01T00:00:00.000Z';
+    await db.run(
+      `INSERT INTO accounts (id, name, type, opening_balance_paise, is_archived, created_at, updated_at)
+         VALUES ('sms-account', 'Bank', 'bank', 0, 0, ?, ?),
+                ('other-account', 'Other Bank', 'bank', 0, 0, ?, ?)`,
+      [timestamp, timestamp, timestamp, timestamp],
+    );
+    await db.run(
+      `INSERT INTO pending_sms_transactions (
+          id, fingerprint, suggested_type, amount_paise, local_date, confidence, account_id,
+          status, created_at, updated_at, received_at_ms, reference_hash, institution_code
+        ) VALUES (
+          'sms-pending', 'sms-fingerprint', 'refund', 2500, '2026-01-01', 90, 'sms-account',
+          'pending', ?, ?, 1767225600000, 'utr-hash', 'HDFC'
+        )`,
+      [timestamp, timestamp],
+    );
+    await db.run(
+      `INSERT INTO sms_transfer_candidates (
+          id, debit_pending_sms_id, credit_pending_sms_id, source_account_id,
+          destination_account_id, amount_paise, utr_status, status, created_at, updated_at
+        ) VALUES (
+          'candidate', 'sms-pending', 'sms-pending', 'sms-account', 'other-account',
+          2500, 'unverified', 'pending', ?, ?
+        )`,
+      [timestamp, timestamp],
+    );
+
+    await migrate(db);
+
+    expect(await tableExists(db, 'sms_transfer_candidates')).toBe(false);
+    expect(
+      await db.get(
+        `SELECT id, fingerprint, suggested_type, amount_paise, status, institution_code
+           FROM pending_sms_transactions WHERE id = 'sms-pending'`,
+      ),
+    ).toEqual({
+      id: 'sms-pending',
+      fingerprint: 'sms-fingerprint',
+      suggested_type: 'refund',
+      amount_paise: 2500,
+      status: 'pending',
+      institution_code: 'HDFC',
+    });
+    const pendingColumns = await db.all<{ name: string }>(
+      'PRAGMA table_info(pending_sms_transactions)',
+    );
+    const pendingColumnNames = pendingColumns.map(({ name }) => name);
+    expect(pendingColumnNames).not.toContain('received_at_ms');
+    expect(pendingColumnNames).not.toContain('reference_hash');
+    const retiredIndexes = await db.all<{ name: string }>(
+      `SELECT name FROM sqlite_master WHERE type = 'index'
+         AND name IN (
+           'idx_pending_sms_transfer_match',
+           'idx_sms_transfer_candidates_status',
+           'idx_sms_transfer_active_debit',
+           'idx_sms_transfer_active_credit'
+         )`,
+    );
+    expect(retiredIndexes).toHaveLength(0);
+    expect(await db.get<{ user_version: number }>('PRAGMA user_version')).toEqual({
+      user_version: 10,
+    });
+  });
+
   it('serializes concurrent initialization attempts', async () => {
     const db = await createSqlJsClient();
 
     await Promise.all([migrate(db), migrate(db)]);
 
     const userVersion = await db.get<{ user_version: number }>('PRAGMA user_version');
-    expect(userVersion?.user_version).toBe(8);
+    expect(userVersion?.user_version).toBe(10);
     expect(await tableExists(db, 'fixed_deposits')).toBe(true);
     expect(await tableExists(db, 'vault_items')).toBe(true);
   });
@@ -613,9 +735,9 @@ describe('canonical modular migration database initialization', () => {
     );
     const backup = await createBackup(db);
 
-    expect(CURRENT_SCHEMA_VERSION).toBe(8);
-    expect(readyVersions).toEqual([8]);
-    expect(backup.schemaVersion).toBe(8);
+    expect(CURRENT_SCHEMA_VERSION).toBe(10);
+    expect(readyVersions).toEqual([10]);
+    expect(backup.schemaVersion).toBe(10);
   });
 
   it('restores legacy finance backup while preserving Vault tables and Vault key metadata', async () => {
@@ -720,8 +842,8 @@ describe('canonical modular migration database initialization', () => {
     );
     expect(vaultKey?.wrapped_dek).toBe('wrapped-dek-data');
 
-    // Verify PRAGMA user_version is preserved at 7
+    // Verify PRAGMA user_version reflects the current schema
     const finalVersion = await db.get<{ user_version: number }>('PRAGMA user_version');
-    expect(finalVersion?.user_version).toBe(8);
+    expect(finalVersion?.user_version).toBe(10);
   });
 });

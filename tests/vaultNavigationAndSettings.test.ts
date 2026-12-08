@@ -44,7 +44,11 @@ import {
   buildBirthdayReminderSchedules,
   type BirthdayReminderInput,
 } from '../src/core/notifications/notificationReminders';
-import { nativeBirthdayRecords, syncNotifications } from '../src/core/notifications/notifications';
+import {
+  removeLegacyGenericNotifications,
+  nativeBirthdayRecords,
+  syncNotifications,
+} from '../src/core/notifications/notifications';
 import { createBackup, restoreBackup, type BackupPayload } from '../src/services/backup/backup';
 import { useAppNavigation } from '../src/navigation/useAppNavigation';
 import SettingsScreen from '../src/features/settings/screens/SettingsScreen';
@@ -146,6 +150,7 @@ jest.mock('expo-notifications', () => ({
       trigger: unknown;
     }) => {
       const id = req.identifier || `notif-${Date.now()}-${Math.random()}`;
+      mockScheduledNotifications = mockScheduledNotifications.filter((n) => n.identifier !== id);
       mockScheduledNotifications.push({
         identifier: id,
         content: req.content,
@@ -157,6 +162,7 @@ jest.mock('expo-notifications', () => ({
   getPermissionsAsync: jest.fn(async () => ({ status: mockNotificationPermissionStatus })),
   setNotificationChannelAsync: jest.fn(async () => {}),
   AndroidImportance: { DEFAULT: 3 },
+  AndroidNotificationVisibility: { PUBLIC: 1 },
   SchedulableTriggerInputTypes: { DATE: 'date' },
 }));
 
@@ -836,6 +842,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
         advanceDays: 7,
       }),
     ]);
+    expect(records.every((record) => record.name === 'Native Friend')).toBe(true);
   });
 
   it('13aa. uses native annual alarms and clears them on global disable', async () => {
@@ -881,6 +888,12 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
       birthdayDayEnabled: true,
     };
     await syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], [birthday], true);
+    expect(JSON.stringify(mockScheduledNotifications)).toContain('Stable');
+    expect(
+      mockScheduledNotifications.every((notification) =>
+        notification.content.body?.includes("Stable's birthday"),
+      ),
+    ).toBe(true);
     const firstIds = mockScheduledNotifications.map((item) => item.identifier).sort();
     const firstDayIds = mockScheduledNotifications
       .filter((item) => item.content.data?.birthdayKind === 'birthday_day')
@@ -1178,7 +1191,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     ).toBeUndefined();
   });
 
-  it('13i. schedules Vault Reminder main and advance without private note content', async () => {
+  it('13i. schedules Vault Reminder main and advance with their original content', async () => {
     const reminders = [
       {
         reminderId: 'reminder-sync',
@@ -1210,12 +1223,13 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
       (notification) => notification.content.data?.reminderType === 'vault_reminder',
     );
     expect(scheduled).toHaveLength(2);
-    expect(scheduled.map((notification) => notification.content.body).sort()).toEqual([
-      'Renew insurance – Due in 7 days',
+    expect(scheduled.map((notification) => notification.content.body)).toEqual([
       'Renew insurance – Due today',
+      'Renew insurance – Due in 7 days',
     ]);
+    expect(JSON.stringify(scheduled)).toContain('Renew insurance');
     expect(
-      scheduled.every((notification) => notification.content.title === 'Khisafe — Reminder'),
+      scheduled.every((notification) => notification.content.title === 'Renew insurance'),
     ).toBe(true);
 
     await syncNotifications(
@@ -1259,6 +1273,91 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
         (notification) => notification.content.data?.reminderType === 'vault_reminder',
       ),
     ).toHaveLength(0);
+  });
+
+  it('cancels generic schedules until unlock without touching rich or finance notifications', async () => {
+    mockScheduledNotifications.push(
+      {
+        identifier: 'generic-vault',
+        content: {
+          body: 'Open your Vault',
+          data: { reminderType: 'vault_reminder', privacyVersion: 2 },
+        },
+        trigger: null,
+      },
+      {
+        identifier: 'generic-birthday',
+        content: { body: 'Open your Vault', data: { reminderType: 'birthday', privacyVersion: 2 } },
+        trigger: null,
+      },
+      {
+        identifier: 'generic-v1',
+        content: {
+          body: 'Open your Vault to view this reminder.',
+          data: { reminderType: 'vault_reminder', privacyVersion: 1 },
+        },
+        trigger: null,
+      },
+      {
+        identifier: 'rich-vault',
+        content: { body: 'Renew insurance – Due today', data: { reminderType: 'vault_reminder' } },
+        trigger: null,
+      },
+      {
+        identifier: 'finance',
+        content: { body: 'Finance reminder', data: { reminderType: 'loan_due' } },
+        trigger: null,
+      },
+    );
+    await removeLegacyGenericNotifications();
+    await removeLegacyGenericNotifications();
+    expect(mockScheduledNotifications.map((request) => request.identifier)).toEqual([
+      'rich-vault',
+      'finance',
+    ]);
+  });
+
+  it('recreates cancelled generic reminders with their content after Vault unlock', async () => {
+    mockScheduledNotifications.push({
+      identifier: 'generic-vault',
+      content: {
+        body: 'Open your Vault',
+        data: { reminderType: 'vault_reminder', privacyVersion: 2 },
+      },
+      trigger: null,
+    });
+    await removeLegacyGenericNotifications();
+    expect(mockScheduledNotifications).toHaveLength(0);
+    await syncNotifications(
+      db,
+      [],
+      [],
+      [],
+      new Map(),
+      true,
+      '09:00',
+      [],
+      [],
+      null,
+      true,
+      [],
+      [
+        {
+          reminderId: 'restored',
+          title: 'Renew insurance',
+          reminderDate: '2099-12-20',
+          reminderTime: '09:00',
+          notificationEnabled: true,
+          advanceNotificationEnabled: false,
+          advanceDays: 1,
+          completedAt: null,
+        },
+      ],
+    );
+    expect(mockScheduledNotifications[0]?.content).toMatchObject({
+      title: 'Renew insurance',
+      body: 'Renew insurance – Due today',
+    });
   });
 
   it('13j. reconciles Reminder content changes and preserves schedules while Vault is locked', async () => {
@@ -1307,6 +1406,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
         (notification) => notification.content.data?.reminderType === 'vault_reminder',
       )[0]?.content.body,
     ).toBe('New title – Due today');
+    expect(JSON.stringify(mockScheduledNotifications)).toContain('New title');
 
     await syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], null, true, [], null);
     expect(
@@ -1357,7 +1457,10 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
       },
       {
         identifier: 'birthday-valid',
-        content: { data: { reminderType: 'birthday', birthdayId: 'birthday-1' } },
+        content: {
+          body: "Today is Asha's birthday!",
+          data: { reminderType: 'birthday', birthdayId: 'birthday-1' },
+        },
         trigger: null,
       },
     );

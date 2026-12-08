@@ -40,7 +40,7 @@ class BirthdayAlarmSchedulerTest {
                     id = "birthday:leap:birthday_day",
                     birthdayId = "leap",
                     kind = "birthday_day",
-                    name = "Leap",
+                    name = "Asha",
                     birthMonth = 2,
                     birthDay = 29,
                     advanceDays = 0,

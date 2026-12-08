@@ -11,7 +11,9 @@ export type DataChangeScope =
   | 'vault'
   | 'all';
 
-type Listener = (scope?: DataChangeScope) => void | Promise<void>;
+export type DataChangeEvent = DataChangeScope | readonly DataChangeScope[];
+
+type Listener = (scope?: DataChangeEvent) => void | Promise<void>;
 
 const listeners = new Map<Listener, Set<DataChangeScope> | null>();
 
@@ -22,11 +24,19 @@ export function onDataChanged(listener: Listener, scopes?: DataChangeScope[]): (
   };
 }
 
-export async function notifyDataChanged(scope: DataChangeScope = 'all'): Promise<void> {
+export async function notifyDataChanged(
+  scope: DataChangeScope | readonly DataChangeScope[] = 'all',
+): Promise<void> {
+  const scopes = [...new Set(typeof scope === 'string' ? [scope] : scope)];
   const promises: Promise<void>[] = [];
   for (const [listener, subscribedScopes] of listeners.entries()) {
-    if (scope === 'all' || !subscribedScopes || subscribedScopes.has(scope)) {
-      const result = listener(scope);
+    if (
+      scopes.includes('all') ||
+      !subscribedScopes ||
+      scopes.some((item) => subscribedScopes.has(item))
+    ) {
+      const event = scopes.length === 1 ? scopes[0] : scopes;
+      const result = listener(event);
       if (result && typeof (result as Promise<void>).then === 'function') {
         promises.push(result as Promise<void>);
       }

@@ -21,7 +21,7 @@ data class ParsedBankTransaction(
         val fingerprint: String,
         val secondaryMaskedAccount: String? = null,
         val institutionCode: String? = null,
-        val referenceHash: String? = null,
+        val smsReferenceHash: String? = null,
 )
 
 object BankSmsParser {
@@ -411,8 +411,6 @@ object BankSmsParser {
     val fingerprint = fingerprintSha256(fingerprintInput)
 
     val senderMatch = BankSenderRegistry.identifyDetailed(sender)
-    val referenceHash = hashNormalizedReference(referenceId)
-
     return ParsedBankTransaction(
             type,
             amountPaise,
@@ -426,7 +424,7 @@ object BankSmsParser {
             fingerprint,
             secondaryMaskedAccount,
             senderMatch?.institutionCode,
-            referenceHash,
+            hashSmsReference(referenceId),
     )
   }
 
@@ -437,28 +435,23 @@ object BankSmsParser {
             Regex("""^\d{1,2}(,\d{2})*,\d{3}$""").matches(whole)
   }
 
-  fun normalizeReferenceForHash(rawReference: String?): String? {
-    val normalized =
-            rawReference
-                    ?.trim()
-                    ?.uppercase(Locale.ROOT)
-                    ?.replace(Regex("[^A-Z0-9]"), "")
-                    .orEmpty()
-    return if (normalized.length >= 4) normalized else null
-  }
-
-  fun hashNormalizedReference(rawReference: String?): String? {
-    val normalized = normalizeReferenceForHash(rawReference) ?: return null
-    val digest =
-            MessageDigest.getInstance("SHA-256").digest(normalized.toByteArray(Charsets.UTF_8))
-    return digest.joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
-  }
-
   private fun fingerprintSha256(source: String): String =
           "sms-" +
                   MessageDigest.getInstance("SHA-256")
                           .digest(source.toByteArray(Charsets.UTF_8))
                           .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
+
+  private fun hashSmsReference(referenceId: String?): String? {
+    val normalized =
+            referenceId
+                    ?.uppercase(Locale.ROOT)
+                    ?.filter { it in 'A'..'Z' || it in '0'..'9' }
+                    ?: return null
+    if (normalized.length < 4) return null
+    return MessageDigest.getInstance("SHA-256")
+            .digest(normalized.toByteArray(Charsets.UTF_8))
+            .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
+  }
 
   private fun confidenceScore(
           sender: String,

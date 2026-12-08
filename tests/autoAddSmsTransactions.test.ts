@@ -80,7 +80,12 @@ describe('Auto Add SMS transactions', () => {
     await setSmsAutoAddTransactionsEnabled(db, true);
     expect((await getAppSettings(db)).smsAutoAddTransactionsEnabled).toBe(true);
 
-    const created = await autoAddSmsTransaction(db, 'auto-mode-fingerprint-create', input);
+    const created = await autoAddSmsTransaction(
+      db,
+      'auto-mode-fingerprint-create',
+      input,
+      'reference-hash',
+    );
     expect(created).not.toBeNull();
 
     const transactions = await listTransactions(db);
@@ -93,6 +98,15 @@ describe('Auto Add SMS transactions', () => {
         categoryId: input.categoryId,
       },
     ]);
+    expect(
+      await db.get<{ sms_fingerprint: string; sms_reference_hash: string | null }>(
+        'SELECT sms_fingerprint, sms_reference_hash FROM transactions WHERE id = ?',
+        [created!.id],
+      ),
+    ).toEqual({
+      sms_fingerprint: 'auto-mode-fingerprint-create',
+      sms_reference_hash: 'reference-hash',
+    });
   });
 
   it('5. Auto Add ON does not create pending entries', async () => {
@@ -152,7 +166,7 @@ describe('Auto Add SMS transactions', () => {
     }
   });
 
-  it('9. Pending SMS count reflects pending, confirmed, and dismissed records', async () => {
+  it('9. Pending SMS count reflects pending and dismissed records, not accepted items', async () => {
     expect(pendingSmsReviewCount(await listPendingSmsTransactions(db))).toBe(0);
 
     await insertPendingSms(db, 'pending-count-1');

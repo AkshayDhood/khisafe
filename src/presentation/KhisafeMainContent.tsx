@@ -1,7 +1,7 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { File, Paths } from 'expo-file-system';
 import * as DocumentPicker from 'expo-document-picker';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -53,8 +53,6 @@ import {
   deletePendingSmsTransaction,
   saveMonthlyBudget,
   confirmPendingSmsTransaction,
-  confirmSmsTransferCandidate,
-  rejectSmsTransferCandidate,
   updatePendingSmsTransaction,
   updateAccount,
   updateCategory,
@@ -257,6 +255,11 @@ import {
   formatAccountTransactionDirection,
 } from '../features/home/services/accountOverview';
 import { useFinanceDataStore } from '../providers/FinanceDataContext';
+import {
+  clearDecryptedVaultCache,
+  getVaultCacheGeneration,
+  subscribeToVaultCacheInvalidation,
+} from '../core/vault/services/vaultCacheService';
 
 let didCleanStaleExportFiles = false;
 
@@ -301,7 +304,7 @@ export default function KhisafeMainContent({
     updateLastUsedAccountInSnapshot,
   } = snapshotState;
   const { locked, unlock, vaultFailure, setVaultFailure } = biometric;
-  const [form, setForm] = useState<FormRequest | null>(null);
+  const [form, setForm] = useState<(FormRequest & { vaultForm?: boolean }) | null>(null);
   const [search, setSearch] = useState('');
   const [transactionTypeFilter, setTransactionTypeFilter] = useState<TransactionKindFilter>(
     () => initialTransactionFilters.kind,
@@ -371,13 +374,66 @@ export default function KhisafeMainContent({
   );
   const [vaultRecoveryBusy, setVaultRecoveryBusy] = useState(false);
   const vaultRecoveryBusyRef = useRef(false);
+  const vaultRefreshRef = useRef({ generation: 0, locked, mounted: true });
   const [restoringBackup, setRestoringBackup] = useState(false);
   const restoringBackupRef = useRef(false);
+
+  const clearVaultState = useCallback(
+    (failure: VaultRecoveryInfo | null) => {
+      setVaultCategories([]);
+      setVaultItems([]);
+      setVaultLoaded(true);
+      setVaultUnlocked(false);
+      setVaultRecoveryInfo(failure);
+      setVaultDecryptErrorCount(0);
+      setForm((current) => (current?.vaultForm ? null : current));
+      store?.setVaultResult({
+        categories: [],
+        items: [],
+        unlocked: false,
+        recoveryInfo: failure,
+        decryptionFailureCount: 0,
+      });
+    },
+    [setForm, store],
+  );
+
+  useLayoutEffect(() => {
+    const state = vaultRefreshRef.current;
+    state.mounted = true;
+    const unsubscribe = subscribeToVaultCacheInvalidation(() => {
+      if (!state.mounted) return;
+      state.generation += 1;
+      clearVaultState(getVaultRecoveryInfo());
+    });
+    return () => {
+      unsubscribe();
+      state.mounted = false;
+      state.generation += 1;
+    };
+  }, [clearVaultState]);
+
+  useLayoutEffect(() => {
+    const state = vaultRefreshRef.current;
+    if (state.locked !== locked) {
+      state.locked = locked;
+      state.generation += 1;
+    }
+  }, [locked]);
+
+  useEffect(() => {
+    if (!locked) return;
+    setVaultCategories([]);
+    setVaultItems([]);
+    setVaultLoaded(false);
+    setVaultUnlocked(false);
+    setVaultDecryptErrorCount(0);
+  }, [locked]);
 
   useEffect(() => {
     if (!store) return;
     return store.subscribe('vault', () => {
-      if (!store.vaultData) {
+      if (!store.vaultData || vaultRefreshRef.current.locked) {
         setVaultCategories([]);
         setVaultItems([]);
         setVaultLoaded(false);
@@ -396,29 +452,59 @@ export default function KhisafeMainContent({
   }, [store]);
 
   const refreshVaultData = useCallback(async () => {
+    const state = vaultRefreshRef.current;
+    if (state.locked || !state.mounted) return;
+    const generation = ++state.generation;
+    const cacheGeneration = getVaultCacheGeneration();
+    const isLatest = () =>
+      state.mounted && !state.locked && state.generation === generation && !store?.locked;
+    const clearFailedRefresh = (failure: VaultRecoveryInfo) => {
+      if (
+        !isLatest() ||
+        (cacheGeneration !== getVaultCacheGeneration() &&
+          getVaultSessionState() !== 'recovery_required')
+      ) {
+        return;
+      }
+      clearDecryptedVaultCache();
+      clearVaultState(failure);
+    };
+    const isCurrent = () => {
+      if (!isLatest()) return false;
+      if (cacheGeneration === getVaultCacheGeneration()) return true;
+      const failure = getVaultRecoveryInfo();
+      if (getVaultSessionState() === 'recovery_required' && failure?.recoveryRequired) {
+        clearFailedRefresh(failure);
+      }
+      return false;
+    };
     try {
       const db = await openDatabase();
+      if (!isCurrent()) return;
       await seedVaultCategoriesIfEmpty(db);
       const [cats, items] = await Promise.all([
         listVaultCategories(db),
         listVaultItems(db, { includeArchived: false, includeDeleted: false }),
       ]);
-      setVaultCategories(cats);
+      if (!isCurrent()) return;
 
-      let unlockFailure: VaultRecoveryInfo | null = null;
       if (!locked && !isVaultExplicitlyLocked()) {
         try {
           await ensureVaultUnlocked(db);
         } catch (unlockError) {
-          unlockFailure = classifyVaultError(unlockError);
+          clearFailedRefresh(classifyVaultError(unlockError));
+          return;
         }
       }
 
       const sessionState = getVaultSessionState();
       const effectiveRecoveryInfo =
-        unlockFailure ??
         (sessionState === 'recovery_required' ? getVaultRecoveryInfo() : null) ??
         (vaultFailure?.recoveryRequired ? vaultFailure : null);
+      if (effectiveRecoveryInfo?.recoveryRequired) {
+        clearFailedRefresh(effectiveRecoveryInfo);
+        return;
+      }
 
       const unlocked =
         !locked &&
@@ -432,6 +518,7 @@ export default function KhisafeMainContent({
       if (unlocked) {
         const itemsWithDetails: VaultItemWithDetails[] = [];
         for (const item of items) {
+          if (!isCurrent()) return;
           try {
             const data = await getVaultItemWithDecryptedFields(db, item.id);
             const rawBirthDate = data?.fields.birth_date ?? data?.fields.date_of_birth;
@@ -482,6 +569,10 @@ export default function KhisafeMainContent({
               ...item,
               decryptError: itemFailure.message,
             });
+            if (itemFailure.recoveryRequired) {
+              clearFailedRefresh(itemFailure);
+              return;
+            }
           }
         }
         resolvedItems = itemsWithDetails;
@@ -489,6 +580,8 @@ export default function KhisafeMainContent({
         // Strict lock & recovery enforcement: never expose decrypted fields while locked or recovering.
         resolvedItems = items.map((i) => ({ ...i }));
       }
+      if (!isCurrent() || (unlocked && isVaultExplicitlyLocked())) return;
+      setVaultCategories(cats);
       setVaultItems(resolvedItems);
       setVaultLoaded(true);
       setVaultUnlocked(unlocked);
@@ -503,12 +596,11 @@ export default function KhisafeMainContent({
       });
     } catch (err) {
       const classified = classifyVaultError(err);
+      if (!isLatest()) return;
       console.warn('[vault] load error', classified.code);
-      setVaultUnlocked(false);
-      setVaultRecoveryInfo(classified);
-      setVaultLoaded(true);
+      clearFailedRefresh(classified);
     }
-  }, [locked, store, vaultFailure]);
+  }, [locked, store, vaultFailure, clearVaultState]);
 
   useEffect(() => {
     if (showVault || tab === 'settings') {
@@ -521,7 +613,7 @@ export default function KhisafeMainContent({
   useEffect(() => {
     if (!showVault && tab !== 'settings') return;
     const unsubscribe = onDataChanged(() => {
-      void refreshVaultData();
+      return refreshVaultData();
     }, ['vault', 'all']);
     return () => unsubscribe();
   }, [refreshVaultData, showVault, tab]);
@@ -547,11 +639,18 @@ export default function KhisafeMainContent({
         | 'refundPicker'
         | 'validate'
         | 'validateSecondary'
-      >,
+      > & { vaultForm?: boolean },
     ) => {
       setForm({ key: Date.now(), title, fields, onSubmit, ...options });
     },
     [setForm],
+  );
+
+  const openVaultForm = useCallback(
+    (...[title, fields, onSubmit, options]: Parameters<typeof openForm>) => {
+      openForm(title, fields, onSubmit, { ...options, vaultForm: true });
+    },
+    [openForm],
   );
 
   const dbAction = useCallback(async (action: (db: DbClient) => Promise<void>) => {
@@ -1699,8 +1798,7 @@ export default function KhisafeMainContent({
                   startDate: parseDateInput(values.emiStartDate),
                   onDayNotification: values.emiOnDay === '1',
                   advanceNotification: values.emiAdvance === '1',
-                  advanceDays:
-                    values.emiAdvance === '1' ? Number(values.emiAdvanceDays) : 1,
+                  advanceDays: values.emiAdvance === '1' ? Number(values.emiAdvanceDays) : 1,
                 }
               : null,
         });
@@ -1814,8 +1912,7 @@ export default function KhisafeMainContent({
                   startDate: parseDateInput(values.emiStartDate),
                   onDayNotification: values.emiOnDay === '1',
                   advanceNotification: values.emiAdvance === '1',
-                  advanceDays:
-                    values.emiAdvance === '1' ? Number(values.emiAdvanceDays) : 1,
+                  advanceDays: values.emiAdvance === '1' ? Number(values.emiAdvanceDays) : 1,
                 }
               : null,
         });
@@ -2278,11 +2375,9 @@ export default function KhisafeMainContent({
   const renderSmsReview = () => {
     if (!snapshot) return null;
     const smsList = smsReviewData.pendingSmsTransactions;
-    const transferCandidates = smsReviewData.transferCandidates ?? [];
     const target = resolvePendingSmsReviewTarget(smsList, pendingSmsId);
     const pendingItems = pendingSmsId ? (target ? [target] : []) : smsList;
     const targetWasRemoved = Boolean(pendingSmsId && !target);
-    const pendingById = new Map(smsList.map((item) => [item.id, item]));
     return (
       <View style={styles.flex}>
         <SmsPageHeader
@@ -2296,75 +2391,6 @@ export default function KhisafeMainContent({
             Confirm each parsed alert before it enters your ledger. Message text and OTPs are not
             stored.
           </Text>
-          {!pendingSmsId &&
-            transferCandidates.map((candidate) => {
-              const sourceAcc = accountMap.get(candidate.sourceAccountId);
-              const destAcc = accountMap.get(candidate.destinationAccountId);
-              const debitSms = pendingById.get(candidate.debitPendingSmsId);
-              const creditSms = pendingById.get(candidate.creditPendingSmsId);
-              const isProcessing = processingSmsIds.has(candidate.id);
-              const formatReceivedTime = (ms: number | null | undefined, fallbackDate?: string) => {
-                if (ms != null) {
-                  return new Date(ms).toLocaleTimeString([], {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  });
-                }
-                return fallbackDate ? formatDisplayDate(fallbackDate) : 'Unknown time';
-              };
-              return (
-                <Card key={candidate.id} styles={styles}>
-                  <Text style={styles.eyebrow}>SUGGESTED INTERNAL TRANSFER</Text>
-                  <View style={styles.rowBetween}>
-                    <MoneyAmount
-                      amountPaise={candidate.amountPaise}
-                      hideAmounts={snapshot.hideAmounts}
-                      style={styles.sectionTitle}
-                    />
-                    <Text style={styles.smallMuted}>
-                      {candidate.utrStatus === 'matched' ? 'UTR matched' : 'UTR not verified'}
-                    </Text>
-                  </View>
-                  <Text style={styles.bodyText}>
-                    From {sourceAcc?.name ?? 'Source account'} to{' '}
-                    {destAcc?.name ?? 'Destination account'}
-                  </Text>
-                  <Text style={styles.smallMuted}>
-                    Debit: {sourceAcc?.institutionName ?? sourceAcc?.name ?? 'Bank'} (
-                    {formatReceivedTime(debitSms?.receivedAtMs, debitSms?.localDate)}) · Credit:{' '}
-                    {destAcc?.institutionName ?? destAcc?.name ?? 'Bank'} (
-                    {formatReceivedTime(creditSms?.receivedAtMs, creditSms?.localDate)})
-                  </Text>
-                  <View style={styles.loanActions}>
-                    <Button
-                      label="Confirm Transfer"
-                      onPress={() =>
-                        // This handler runs on user interaction; the ref prevents duplicate SMS processing.
-                        // eslint-disable-next-line react-hooks/refs
-                        runPendingSmsAction(candidate.id, (db) =>
-                          confirmSmsTransferCandidate(db, candidate.id).then(() => undefined),
-                        )
-                      }
-                      disabled={isProcessing}
-                      styles={styles}
-                      colors={colors}
-                    />
-                    <Button
-                      label="Keep as Separate Transactions"
-                      secondary
-                      onPress={() =>
-                        runPendingSmsAction(candidate.id, (db) =>
-                          rejectSmsTransferCandidate(db, candidate.id),
-                        )
-                      }
-                      disabled={isProcessing}
-                      styles={styles}
-                      colors={colors}
-                    />
-                  </View>
-                </Card>
-              );
-            })}
           {targetWasRemoved ? (
             <Text style={styles.smallMuted}>
               This SMS item has already been reviewed or removed.
@@ -2690,7 +2716,7 @@ export default function KhisafeMainContent({
   };
 
   const addVaultCategory = useCallback(() => {
-    openForm(
+    openVaultForm(
       'Add vault category',
       [{ key: 'name', label: 'Category name', placeholder: 'Enter name' }],
       async (values) => {
@@ -2710,12 +2736,12 @@ export default function KhisafeMainContent({
         },
       },
     );
-  }, [openForm, refreshVaultData]);
+  }, [openVaultForm, refreshVaultData]);
 
   const editVaultCategory = useCallback(
     (category: VaultCategory) => {
       if (isDefaultVaultCategory(category.name)) return;
-      openForm(
+      openVaultForm(
         'Edit vault category',
         [{ key: 'name', label: 'Category name' }],
         async (values) => {
@@ -2737,7 +2763,7 @@ export default function KhisafeMainContent({
         },
       );
     },
-    [openForm, refreshVaultData],
+    [openVaultForm, refreshVaultData],
   );
 
   const deleteVaultCategoryAction = useCallback(
@@ -2758,7 +2784,7 @@ export default function KhisafeMainContent({
     const categoryOptions = vaultCategories.map((c) => ({ label: c.name, value: c.id }));
 
     if (itemType === 'NOTE') {
-      openForm(
+      openVaultForm(
         'Add Secure Note',
         [
           { key: 'title', label: 'Title', placeholder: 'Note title' },
@@ -2790,7 +2816,7 @@ export default function KhisafeMainContent({
         },
       );
     } else if (itemType === 'PASSWORD') {
-      openForm(
+      openVaultForm(
         'Add Password',
         [
           { key: 'title', label: 'Account / Title', placeholder: 'e.g. Google, GitHub, WiFi' },
@@ -2845,7 +2871,7 @@ export default function KhisafeMainContent({
         },
       );
     } else if (itemType === 'BIRTHDAY') {
-      openForm(
+      openVaultForm(
         'Add Birthday',
         [
           { key: 'title', label: 'Person name', placeholder: 'e.g. John Doe' },
@@ -2934,7 +2960,7 @@ export default function KhisafeMainContent({
         },
       );
     } else if (itemType === 'REMINDER') {
-      openForm(
+      openVaultForm(
         'Add Reminder',
         [
           { key: 'title', label: 'Title', placeholder: 'e.g. Renew insurance' },
@@ -3046,7 +3072,7 @@ export default function KhisafeMainContent({
       const initialCategoryId = item.categoryId ?? defaultCatId;
 
       if (item.type === 'NOTE') {
-        openForm(
+        openVaultForm(
           'Edit Secure Note',
           [
             { key: 'title', label: 'Title' },
@@ -3083,7 +3109,7 @@ export default function KhisafeMainContent({
           },
         );
       } else if (item.type === 'PASSWORD') {
-        openForm(
+        openVaultForm(
           'Edit Password',
           [
             { key: 'title', label: 'Account / Title' },
@@ -3135,7 +3161,7 @@ export default function KhisafeMainContent({
           },
         );
       } else if (item.type === 'BIRTHDAY') {
-        openForm(
+        openVaultForm(
           'Edit Birthday',
           [
             { key: 'title', label: 'Person name' },
@@ -3243,7 +3269,7 @@ export default function KhisafeMainContent({
           },
         );
       } else if (item.type === 'REMINDER') {
-        openForm(
+        openVaultForm(
           'Edit Reminder',
           [
             { key: 'title', label: 'Title' },
@@ -3343,7 +3369,7 @@ export default function KhisafeMainContent({
         );
       }
     },
-    [openForm, refreshVaultData, vaultCategories],
+    [openVaultForm, refreshVaultData, vaultCategories],
   );
 
   const deleteVaultItem = useCallback(
@@ -3392,7 +3418,7 @@ export default function KhisafeMainContent({
       { label: 'In 3 days', days: 3 },
       { label: 'Next week', days: 7 },
     ];
-    openForm(
+    openVaultForm(
       'Reschedule Reminder',
       [
         {
@@ -3885,7 +3911,11 @@ export default function KhisafeMainContent({
                 : undefined
             }
             onAction={() => navigateToLoansDetails(direction)}
-            onAdd={direction === 'lent' || direction === 'borrowed' ? () => addLoan(direction) : undefined}
+            onAdd={
+              direction === 'lent' || direction === 'borrowed'
+                ? () => addLoan(direction)
+                : undefined
+            }
             addAccessibilityLabel={
               direction === 'lent'
                 ? 'Add Money Lent'

@@ -16,6 +16,7 @@ import {
   classifyVaultError,
   clearDecryptedVaultCache,
   ensureVaultKeyInitialized,
+  ensureVaultUnlocked,
   generateSafeFreshVaultKeyMetadata,
   getActiveVaultKeyMetadata,
   getDecryptedVaultCache,
@@ -153,6 +154,137 @@ describe('C2 Vault Key Invalidation, Security Upgrade & Recovery Flow', () => {
     setVaultCipherDriver(softwareVaultDriver);
     resetVaultSessionState('not_initialized');
     jest.restoreAllMocks();
+  });
+
+  it('does not repopulate the decrypted cache when a pre-lock decrypt finishes after unlock', async () => {
+    await unlockVault(db, { fromAuthentication: true });
+    const item = await saveVaultItemWithFields(
+      db,
+      { type: 'PASSWORD', title: 'Private', categoryId: null },
+      { password: 'secret' },
+    );
+    clearDecryptedVaultCache();
+    let release!: () => void;
+    let started!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const decryptStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    setVaultCipherDriver({
+      ...softwareVaultDriver,
+      decryptVaultField: async (...args) => {
+        const plaintext = await softwareVaultDriver.decryptVaultField(...args);
+        started();
+        await gate;
+        return plaintext;
+      },
+    });
+
+    const oldRead = getVaultItemWithDecryptedFields(db, item.id);
+    await decryptStarted;
+    await lockVault();
+    await unlockVault(db, { fromAuthentication: true });
+    release();
+    await expect(oldRead).rejects.toThrow('Vault was locked while loading sensitive item data.');
+    expect(getDecryptedVaultCache(item.id)).toBeUndefined();
+    setVaultCipherDriver(softwareVaultDriver);
+    expect((await getVaultItemWithDecryptedFields(db, item.id))?.fields.password).toBe('secret');
+  });
+
+  it('does not restore the unlocked session from a stale native status after recovery', async () => {
+    await unlockVault(db, { fromAuthentication: true });
+    let release!: (unlocked: boolean) => void;
+    let started!: () => void;
+    const loading = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    setVaultCipherDriver({
+      ...softwareVaultDriver,
+      isVaultUnlocked: () => {
+        started();
+        return new Promise<boolean>((resolve) => {
+          release = resolve;
+        });
+      },
+    });
+    const checking = ensureVaultUnlocked(db);
+    await loading;
+    const failure = new VaultError('VAULT_KEY_INVALIDATED', 'key_invalidated', 'Invalid', {
+      recoveryRequired: true,
+    });
+    resetVaultSessionState('recovery_required', failure.toRecoveryInfo());
+    release(true);
+    expect(await checking).toBe(false);
+    expect(getVaultSessionState()).toBe('recovery_required');
+    expect(getVaultRecoveryInfo()?.code).toBe('VAULT_KEY_INVALIDATED');
+  });
+
+  it('does not retry a stale locked status after a newer unlock succeeds', async () => {
+    await unlockVault(db, { fromAuthentication: true });
+    let release!: (unlocked: boolean) => void;
+    let started!: () => void;
+    const loading = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const unwrap = jest
+      .fn(softwareVaultDriver.unlockVaultCrypto)
+      .mockImplementationOnce(softwareVaultDriver.unlockVaultCrypto)
+      .mockImplementationOnce(async () => {
+        throw new VaultError('VAULT_KEY_INVALIDATED', 'key_invalidated', 'Stale retry', {
+          recoveryRequired: true,
+        });
+      });
+    setVaultCipherDriver({
+      ...softwareVaultDriver,
+      isVaultUnlocked: () => {
+        started();
+        return new Promise<boolean>((resolve) => {
+          release = resolve;
+        });
+      },
+      unlockVaultCrypto: unwrap,
+    });
+    const staleCheck = ensureVaultUnlocked(db);
+    await loading;
+    expect(await unlockVault(db, { fromAuthentication: true })).toBe(true);
+    release(false);
+    expect(await staleCheck).toBe(true);
+    expect(unwrap).toHaveBeenCalledTimes(1);
+    expect(getVaultSessionState()).toBe('unlocked');
+  });
+
+  it('does not cache plaintext when a pre-lock save finishes after lock', async () => {
+    await unlockVault(db, { fromAuthentication: true });
+    let release!: () => void;
+    let started!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const encryptionStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    setVaultCipherDriver({
+      ...softwareVaultDriver,
+      encryptVaultField: async (...args) => {
+        const ciphertext = await softwareVaultDriver.encryptVaultField(...args);
+        started();
+        await gate;
+        return ciphertext;
+      },
+    });
+
+    const saving = saveVaultItemWithFields(
+      db,
+      { type: 'NOTE', title: 'Private', categoryId: null },
+      { content: 'secret' },
+    );
+    await encryptionStarted;
+    await lockVault();
+    release();
+    const item = await saving;
+    expect(getDecryptedVaultCache(item.id)).toBeUndefined();
   });
 
   it('1. classifies temporary VAULT_NOT_AUTHENTICATED as retryable auth_required and preserves data', async () => {

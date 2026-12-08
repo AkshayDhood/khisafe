@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { loadInvestmentsDataFromDb, type InvestmentsData } from '../../../core/data/financeLoaders';
+import {
+  loadInvestmentPendingDataFromDb,
+  loadInvestmentsDataFromDb,
+  type InvestmentsData,
+} from '../../../core/data/financeLoaders';
 import { onDataChanged } from '../../../core/database/initialization/notify';
 import { useFinanceDataStore } from '../../../providers/FinanceDataContext';
+import { AppState } from 'react-native';
+import { toLocalDateString } from '../../../shared/utils/dates';
 
 export type { InvestmentsData };
 
@@ -15,6 +21,7 @@ export function useInvestmentsData(enabled: boolean) {
   const dataRef = useRef<InvestmentsData | null>(store?.investmentsData ?? null);
   const enabledRef = useRef(enabled);
   const inFlightPromiseRef = useRef<Promise<void> | null>(null);
+  const dateRefreshPromiseRef = useRef<Promise<void> | null>(null);
   const invalidationSeqRef = useRef(0);
   const activeForceRef = useRef(false);
 
@@ -103,12 +110,82 @@ export function useInvestmentsData(enabled: boolean) {
     fetchInvestmentsRef.current = fetchInvestments;
   }, [fetchInvestments]);
 
+  const refreshPendingForDate = useCallback(async () => {
+    if (!enabledRef.current) return;
+    if (dateRefreshPromiseRef.current) {
+      await dateRefreshPromiseRef.current;
+      return;
+    }
+    if (inFlightPromiseRef.current) {
+      await inFlightPromiseRef.current;
+    }
+
+    const currentData = dataRef.current;
+    if (!currentData) {
+      await fetchInvestmentsRef.current(true);
+      return;
+    }
+    if (currentData.currentDate === toLocalDateString() && !store?.investmentsStale) {
+      return;
+    }
+    if (store?.investmentsStale || staleRef.current) {
+      await fetchInvestmentsRef.current(true);
+      return;
+    }
+
+    const currentVersion = ++versionRef.current;
+    const refresh = (async () => {
+      try {
+        const pending = await loadInvestmentPendingDataFromDb();
+        if (currentVersion !== versionRef.current || !enabledRef.current || !dataRef.current) {
+          return;
+        }
+        const nextData = { ...dataRef.current, ...pending };
+        dataRef.current = nextData;
+        staleRef.current = false;
+        setData(nextData);
+        setError(null);
+        store?.setInvestmentsResult(nextData);
+      } catch (cause) {
+        if (currentVersion === versionRef.current) {
+          setError(cause instanceof Error ? cause.message : 'Could not load investments data');
+        }
+      }
+    })();
+
+    dateRefreshPromiseRef.current = refresh;
+    try {
+      await refresh;
+    } finally {
+      if (dateRefreshPromiseRef.current === refresh) {
+        dateRefreshPromiseRef.current = null;
+      }
+    }
+  }, [store]);
+
+  const refreshPendingForDateRef = useRef(refreshPendingForDate);
+
+  useEffect(() => {
+    refreshPendingForDateRef.current = refreshPendingForDate;
+  }, [refreshPendingForDate]);
+
   useEffect(() => {
     const isStale = store ? store.investmentsStale : staleRef.current;
     if (enabled && (isStale || dataRef.current === null)) {
       void fetchInvestmentsRef.current();
+    } else if (enabled && dataRef.current?.currentDate !== toLocalDateString()) {
+      void refreshPendingForDateRef.current();
     }
   }, [enabled, store]);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && enabledRef.current) {
+        void refreshPendingForDateRef.current();
+      }
+    });
+    return () => subscription.remove();
+  }, []);
 
   useEffect(() => {
     const unsubscribe = onDataChanged(async () => {
@@ -139,8 +216,10 @@ export function useInvestmentsData(enabled: boolean) {
     }
     if (isStale || dataRef.current === null) {
       await fetchInvestments(true);
+    } else if (dataRef.current.currentDate !== toLocalDateString()) {
+      await refreshPendingForDate();
     }
-  }, [fetchInvestments, store]);
+  }, [fetchInvestments, refreshPendingForDate, store]);
 
   return {
     data,

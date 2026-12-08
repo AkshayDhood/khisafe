@@ -83,10 +83,10 @@ class DeferredSmsQueueTest {
   
       assertEquals(1, summary.duplicates)
       assertTrue(queue.entries().isEmpty())
-      assertTrue(SmsDatabaseReadiness.isSchemaVersionReady(8, 8, 8))
-      assertFalse(SmsDatabaseReadiness.isSchemaVersionReady(8, 7, 7))
-      assertFalse(SmsDatabaseReadiness.isSchemaVersionReady(8, 8, 7))
-      assertFalse(SmsDatabaseReadiness.isSchemaVersionReady(8, 8, null))
+      assertTrue(SmsDatabaseReadiness.isSchemaVersionReady(9, 9, 9))
+      assertFalse(SmsDatabaseReadiness.isSchemaVersionReady(9, 8, 8))
+      assertFalse(SmsDatabaseReadiness.isSchemaVersionReady(9, 9, 8))
+      assertFalse(SmsDatabaseReadiness.isSchemaVersionReady(9, 9, null))
   }
 
   @Test
@@ -297,6 +297,45 @@ class DeferredSmsQueueTest {
                     defaultAccountId = sbiAccount.id,
             )
     assertEquals(hdfcAccount.id, matchedId)
+  }
+
+  @Test
+  fun writesV6RecordsAndContinuesReadingLegacyV4Records() {
+    val persistence = InMemoryDeferredSmsPersistence()
+    val queue = DeferredSmsQueue(persistence)
+    val current = deferredSms(8_000L, "fp-current")
+
+    assertEquals(DeferredSmsEnqueueResult.ENQUEUED, queue.enqueue(current))
+    val currentRecord = persistence.values.values.single().split("\t")
+    assertEquals("6", currentRecord.first())
+    assertEquals(16, currentRecord.size)
+
+    val legacyV4 =
+            listOf(
+                            "4",
+                            "9000",
+                            "fp-v4-legacy",
+                            "expense",
+                            "12500",
+                            "2026-03-10",
+                            "10%3A20%3A30",
+                            "0",
+                            "1upi",
+                            "0",
+                            "0",
+                            "85",
+                            "0",
+                            "0",
+                            "1HDFC",
+                            "1legacy-reference-hash",
+                    )
+                    .joinToString("\t")
+    persistence.put("deferred_sms:legacy-v4", legacyV4)
+
+    val recovered = queue.entries().first { it.key == "deferred_sms:legacy-v4" }.transaction
+    assertEquals("fp-v4-legacy", recovered?.parsed?.fingerprint)
+    assertEquals("HDFC", recovered?.parsed?.institutionCode)
+    assertEquals("legacy-reference-hash", recovered?.parsed?.smsReferenceHash)
   }
 
   private fun deferredSms(

@@ -7,7 +7,6 @@ import { invalidateInvestmentPendingSync } from './investments';
 
 export async function clearFinancialData(db: DbClient): Promise<void> {
   await db.withExclusiveTransaction(async (transactionDb) => {
-    await transactionDb.run('DELETE FROM sms_transfer_candidates');
     await transactionDb.run('DELETE FROM pending_sms_transactions');
     await transactionDb.run('DELETE FROM fixed_deposits');
     await transactionDb.run('DELETE FROM recurring_deposit_pending');

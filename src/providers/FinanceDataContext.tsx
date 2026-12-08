@@ -8,10 +8,9 @@ import {
   type LoansData,
   type ReportsData,
 } from '../core/data/financeLoaders';
-import { onDataChanged, type DataChangeScope } from '../core/database/initialization/notify';
+import { onDataChanged, type DataChangeEvent } from '../core/database/initialization/notify';
 import { invalidateInvestmentPendingSync } from '../core/database/repositories/investments';
 import type { PendingSmsTransaction } from '../core/database/repositories/smsReview';
-import type { SmsTransferCandidate } from '../features/sms-import/services/smsTransferMatching';
 import type { VaultCategory, VaultRecoveryInfo } from '../core/vault/types';
 import type { VaultItemWithDetails } from '../features/vault/screens/VaultHomeScreen';
 import type { RecentTransactionsCache } from '../features/transactions/utils/transactionCache';
@@ -27,7 +26,6 @@ type VaultCacheData = {
 
 type SmsReviewCacheData = {
   pendingSmsTransactions: PendingSmsTransaction[];
-  transferCandidates?: SmsTransferCandidate[];
 };
 
 type ReportsCacheEntry = {
@@ -156,39 +154,40 @@ export class FinanceDataStore {
     this.addTransactionHandler?.();
   }
 
-  handleDataChanged(scope: DataChangeScope = 'all'): void {
-    if (scope === 'all') {
+  handleDataChanged(event: DataChangeEvent = 'all'): void {
+    const scopes = typeof event === 'string' ? [event] : event;
+    if (scopes.includes('all')) {
       invalidateInvestmentPendingSync();
       this.clearAll();
       return;
     }
-    if (scope === 'transactions') {
+    if (scopes.includes('transactions')) {
       this.homeStale = true;
       this.recentStale = true;
       this.reportsStale = true;
       this.loansStale = true;
     }
-    if (scope === 'loans') {
+    if (scopes.includes('loans')) {
       this.loansStale = true;
       this.homeStale = true;
       this.reportsStale = true;
       this.recentStale = true;
     }
-    if (scope === 'accounts' || scope === 'categories') {
+    if (scopes.includes('accounts') || scopes.includes('categories')) {
       this.homeStale = true;
       this.reportsStale = true;
     }
-    if (scope === 'budgets' || scope === 'recurring') {
+    if (scopes.includes('budgets') || scopes.includes('recurring')) {
       this.homeStale = true;
     }
-    if (scope === 'sms') {
+    if (scopes.includes('sms')) {
       this.smsReviewStale = true;
       this.homeStale = true;
     }
-    if (scope === 'investments') {
+    if (scopes.includes('investments')) {
       this.investmentsStale = true;
     }
-    if (scope === 'vault') {
+    if (scopes.includes('vault')) {
       this.vaultStale = true;
     }
   }

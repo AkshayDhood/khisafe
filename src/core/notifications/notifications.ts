@@ -1,5 +1,5 @@
 import * as Notifications from 'expo-notifications';
-import { AndroidImportance } from 'expo-notifications';
+import { AndroidImportance, AndroidNotificationVisibility } from 'expo-notifications';
 import { NativeModules, Platform } from 'react-native';
 import { toLocalDateString } from '../../shared/utils/dates';
 import {
@@ -33,6 +33,8 @@ const LEGACY_RUNTIME_PREFIXES = [
   'birthday_notified_',
 ];
 let syncQueue: Promise<void> = Promise.resolve();
+
+export class LegacyNotificationCleanupError extends Error {}
 
 type NativeBirthdayAlarmRecord = {
   id: string;
@@ -233,6 +235,7 @@ export async function requestNotificationPermission(): Promise<boolean> {
       name: 'Vault reminders',
       description: 'Private one-time Vault reminders',
       importance: AndroidImportance.DEFAULT,
+      lockscreenVisibility: AndroidNotificationVisibility.PUBLIC,
     });
   }
   const current = await Notifications.getPermissionsAsync();
@@ -249,6 +252,38 @@ function normalizeVaultReminderReconciliation(
   if (input === null) return { status: 'unavailable' };
   if (Array.isArray(input)) return { status: 'complete', reminders: input };
   return input;
+}
+
+async function removeGenericSchedules(
+  scheduled: Notifications.NotificationRequest[],
+): Promise<boolean> {
+  let removed = false;
+  for (const notification of scheduled) {
+    const data = notification.content.data;
+    if (data?.reminderType !== 'vault_reminder' && data?.reminderType !== 'birthday') continue;
+    if (
+      data.privacyVersion !== 2 &&
+      notification.content.body !== 'Open your Vault to view this reminder.' &&
+      notification.content.body !== 'Open your Vault to view this birthday reminder.'
+    )
+      continue;
+    try {
+      await Notifications.cancelScheduledNotificationAsync(notification.identifier);
+      removed = true;
+    } catch {
+      throw new LegacyNotificationCleanupError('Could not remove generic reminder schedules');
+    }
+  }
+  return removed;
+}
+
+export function removeLegacyGenericNotifications(): Promise<void> {
+  const operation = syncQueue.then(async () => {
+    const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+    await removeGenericSchedules(scheduled);
+  });
+  syncQueue = operation.catch(() => undefined);
+  return operation;
 }
 
 function vaultReminderPlanSignature(
@@ -269,7 +304,9 @@ async function reconcileVaultReminderNotifications(
   existing: Notifications.NotificationRequest[],
   input: VaultReminderSyncInput,
   canSchedule: boolean,
+  isVaultContentCurrent: () => boolean,
 ): Promise<void> {
+  if (!isVaultContentCurrent()) return;
   const reconciliation = normalizeVaultReminderReconciliation(input);
   if (reconciliation.status === 'unavailable') return;
 
@@ -287,6 +324,7 @@ async function reconcileVaultReminderNotifications(
   const retained = new Map<string, Notifications.NotificationRequest>();
 
   for (const notification of existingVault) {
+    if (!isVaultContentCurrent()) return;
     const data = notification.content.data;
     const reminderId = typeof data?.reminderId === 'string' ? data.reminderId : null;
     if (reminderId && unreadableIds.has(reminderId)) continue;
@@ -298,7 +336,12 @@ async function reconcileVaultReminderNotifications(
       continue;
     }
 
-    if (data?.planSignature !== vaultReminderPlanSignature(plan)) {
+    if (
+      data?.planSignature !== vaultReminderPlanSignature(plan) ||
+      notification.content.title !== plan.title ||
+      notification.content.body !==
+        formatVaultReminderMessage(plan.title, plan.kind, plan.daysUntilDue)
+    ) {
       await Notifications.cancelScheduledNotificationAsync(notification.identifier);
       continue;
     }
@@ -307,10 +350,11 @@ async function reconcileVaultReminderNotifications(
 
   if (!canSchedule) return;
   for (const plan of plans) {
+    if (!isVaultContentCurrent()) return;
     if (retained.has(plan.key)) continue;
     await Notifications.scheduleNotificationAsync({
       content: {
-        title: 'Khisafe — Reminder',
+        title: plan.title,
         body: formatVaultReminderMessage(plan.title, plan.kind, plan.daysUntilDue),
         data: {
           reminderType: 'vault_reminder',
@@ -339,6 +383,7 @@ export function syncNotifications(
   birthdayNotificationsEnabled = true,
   emiReminders: LoanEmiReminder[] = [],
   vaultReminders: VaultReminderSyncInput = null,
+  isVaultContentCurrent: () => boolean = () => true,
 ): Promise<void> {
   const operation = syncQueue.then(() =>
     syncNotificationsNow(
@@ -355,6 +400,7 @@ export function syncNotifications(
       birthdayNotificationsEnabled,
       emiReminders,
       vaultReminders,
+      isVaultContentCurrent,
     ),
   );
   syncQueue = operation.catch(() => undefined);
@@ -375,8 +421,21 @@ async function syncNotificationsNow(
   birthdayNotificationsEnabled = true,
   emiReminders: LoanEmiReminder[] = [],
   vaultReminders: VaultReminderSyncInput = null,
+  isVaultContentCurrent: () => boolean = () => true,
 ): Promise<void> {
-  const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+  let scheduled = await Notifications.getAllScheduledNotificationsAsync();
+  let cleanupError: unknown = null;
+  let removed = false;
+  try {
+    removed = await removeGenericSchedules(scheduled);
+  } catch (cause) {
+    cleanupError = cause;
+    removed = true;
+  }
+  if (removed) {
+    scheduled = await Notifications.getAllScheduledNotificationsAsync();
+  }
+  const canSyncVault = () => !cleanupError && isVaultContentCurrent();
   const existing = scheduled.filter(
     (notification) =>
       typeof notification.content.data?.loanDueKey === 'string' ||
@@ -394,11 +453,16 @@ async function syncNotificationsNow(
       await Notifications.cancelScheduledNotificationAsync(notification.identifier);
     }
     await clearLegacyRuntimeMarkers(db);
+    if (cleanupError) throw cleanupError;
     return;
   }
 
   const nativeBirthday = getNativeBirthdayModule();
-  if (nativeBirthday && (birthdayReminders !== null || !birthdayNotificationsEnabled)) {
+  if (
+    nativeBirthday &&
+    canSyncVault() &&
+    (birthdayReminders !== null || !birthdayNotificationsEnabled)
+  ) {
     await nativeBirthday.syncBirthdaySchedules(
       birthdayNotificationsEnabled && birthdayReminders !== null
         ? nativeBirthdayRecords(birthdayReminders, time)
@@ -408,7 +472,7 @@ async function syncNotificationsNow(
 
   const permission = await Notifications.getPermissionsAsync();
   if (permission.status !== 'granted') {
-    await reconcileVaultReminderNotifications(existing, vaultReminders, false);
+    await reconcileVaultReminderNotifications(existing, vaultReminders, false, canSyncVault);
     await clearLegacyRuntimeMarkers(db);
     throw new Error('Allow notifications in device settings to receive reminders');
   }
@@ -428,6 +492,7 @@ async function syncNotificationsNow(
       name: 'Vault reminders',
       description: 'Private one-time Vault reminders',
       importance: AndroidImportance.DEFAULT,
+      lockscreenVisibility: AndroidNotificationVisibility.PUBLIC,
     });
   }
   const plans = buildReminderWindowSchedules({
@@ -511,19 +576,21 @@ async function syncNotificationsNow(
     (n) => n.content.data?.reminderType === 'birthday' || n.identifier.startsWith('birthday:'),
   );
 
-  if (!birthdayNotificationsEnabled) {
+  if (!birthdayNotificationsEnabled && canSyncVault()) {
     for (const notification of existingBirthdayNotifications) {
+      if (!canSyncVault()) break;
       await Notifications.cancelScheduledNotificationAsync(notification.identifier);
     }
     await clearLegacyRuntimeMarkers(db);
   }
 
-  if (birthdayReminders !== null && nativeBirthday) {
+  if (birthdayReminders !== null && nativeBirthday && canSyncVault()) {
     for (const notification of existingBirthdayNotifications) {
+      if (!canSyncVault()) break;
       await Notifications.cancelScheduledNotificationAsync(notification.identifier);
     }
     await clearLegacyRuntimeMarkers(db);
-  } else if (birthdayReminders !== null) {
+  } else if (birthdayReminders !== null && !nativeBirthday && canSyncVault()) {
     const birthdayPlans = buildBirthdayReminderSchedules({
       birthdays: birthdayReminders,
       time,
@@ -537,6 +604,7 @@ async function syncNotificationsNow(
     const scheduledBirthdayByKey = new Map<string, Notifications.NotificationRequest>();
 
     for (const notification of existingBirthdayNotifications) {
+      if (!canSyncVault()) break;
       const data = notification.content.data;
       const key =
         typeof data?.reminderWindowKey === 'string'
@@ -567,6 +635,7 @@ async function syncNotificationsNow(
     }
 
     for (const plan of birthdayPlans) {
+      if (!canSyncVault()) break;
       if (scheduledBirthdayByKey.has(plan.key)) continue;
       const signature = JSON.stringify({
         planKey: plan.key,
@@ -603,7 +672,8 @@ async function syncNotificationsNow(
     }
   }
 
-  await reconcileVaultReminderNotifications(existing, vaultReminders, true);
+  await reconcileVaultReminderNotifications(existing, vaultReminders, true, canSyncVault);
 
   await clearLegacyRuntimeMarkers(db);
+  if (cleanupError) throw cleanupError;
 }

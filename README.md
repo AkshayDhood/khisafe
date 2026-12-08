@@ -25,7 +25,6 @@ Built with privacy, security, and simplicity in mind, Khisafe keeps your financi
 - Review pending transactions before adding them.
 - Configure custom SMS parsing rules.
 - Optional automatic transaction addition.
-- Identify potential transfers between your bank accounts.
 
 ### 🔐 Secure Vault
 
@@ -36,6 +35,8 @@ Keep important personal information protected in one place.
 - Birthday information and reminders.
 - Custom vault categories.
 - Encrypted storage for sensitive information.
+- Vault and birthday reminders show their details in system notifications, including when the app
+  is closed. Notification content is stored by the system and may be visible on the lock screen.
 
 ### 🔒 Privacy & Security
 

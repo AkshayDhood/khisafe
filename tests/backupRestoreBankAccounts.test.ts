@@ -25,20 +25,13 @@ import {
   setDefaultAccount,
   setLastUsedAccountForPaymentMethod,
 } from '../src/core/database/repositories/settings';
-import {
-  confirmSmsTransferCandidate,
-  findAndCreateTransferCandidateForPendingSms,
-  listPendingSmsTransactions,
-  listPendingSmsTransferCandidates,
-  rejectSmsTransferCandidate,
-} from '../src/core/database/repositories/smsReview';
+import { listPendingSmsTransactions } from '../src/core/database/repositories/smsReview';
 import {
   createTransaction,
   getAccountBalancesAndDues,
   listTransactions,
 } from '../src/core/database/repositories/transactions';
 import { incomeExpenseTotals, loanOutstanding } from '../src/features/home/services/accounting';
-import { hashSmsReference } from '../src/features/sms-import/services/smsTransferMatching';
 import {
   BACKUP_VERSION,
   BACKUP_VERSION_V1,
@@ -49,7 +42,7 @@ import {
 import { ValidationError } from '../src/shared/utils/validation';
 
 describe('Phase 8: Backup, Restore & Data Integrity Verification', () => {
-  it('1. Scenario B (Fresh Installation): round-trips all account types, transactions, loans, FDs, settings, and balances without leaking SMS/UTR secrets', async () => {
+  it('1. Scenario B (Fresh Installation): round-trips financial data without exporting local SMS review records', async () => {
     const srcDb = await createSqlJsClient();
     await migrate(srcDb);
     await seedIfEmpty(srcDb);
@@ -189,22 +182,18 @@ describe('Phase 8: Backup, Restore & Data Integrity Verification', () => {
       compoundingFrequency: 'quarterly',
     });
 
-    // 5. SMS pending & confirmed transfer candidate (with secret UTR that must NEVER appear in backup)
-    const secretUtr = 'SECRETUTR987654321';
-    const utrHash = hashSmsReference(secretUtr)!;
-    const t0 = 1_700_000_000_000;
+    // SMS review records remain local and are intentionally excluded from backups.
+    const utrHash = 'sha256-reference-hash';
     await srcDb.run(
       `INSERT INTO pending_sms_transactions (
          id, fingerprint, reference_id, masked_account, suggested_type, amount_paise,
          local_date, local_time, merchant, payment_method, confidence, category_id,
-         account_id, status, received_at_ms, reference_hash, institution_code, created_at, updated_at
+         account_id, status, institution_code, sms_reference_hash, created_at, updated_at
        ) VALUES
-       ('sms-d', 'fp-d', 'XXXX4321', 'XXXX1234', 'expense', 20000, '2026-11-15', '10:00:00', NULL, 'bank_transfer', 90, NULL, ?, 'pending', ?, ?, 'HDFC', '2026-11-15', '2026-11-15'),
-       ('sms-c', 'fp-c', 'XXXX4321', 'XXXX5678', 'income', 20000, '2026-11-15', '10:02:00', NULL, 'bank_transfer', 90, NULL, ?, 'pending', ?, ?, 'SBI', '2026-11-15', '2026-11-15')`,
-      [hdfc.id, t0, utrHash, sbi.id, t0 + 120_000, utrHash],
+       ('sms-d', 'fp-d', 'XXXX4321', 'XXXX1234', 'expense', 20000, '2026-11-15', '10:00:00', NULL, 'bank_transfer', 90, NULL, ?, 'pending', 'HDFC', ?, '2026-11-15', '2026-11-15'),
+       ('sms-c', 'fp-c', 'XXXX4321', 'XXXX5678', 'income', 20000, '2026-11-15', '10:02:00', NULL, 'bank_transfer', 90, NULL, ?, 'pending', 'SBI', ?, '2026-11-15', '2026-11-15')`,
+      [hdfc.id, utrHash, sbi.id, utrHash],
     );
-    const cand = await findAndCreateTransferCandidateForPendingSms(srcDb, 'sms-c');
-    await confirmSmsTransferCandidate(srcDb, cand!.id);
 
     // Snapshot financial values before backup
     const srcAccounts = await listAccounts(srcDb, true);
@@ -217,7 +206,8 @@ describe('Phase 8: Backup, Restore & Data Integrity Verification', () => {
 
     // Export & verify privacy
     const rawBackup = JSON.stringify(await createBackup(srcDb));
-    expect(rawBackup).not.toContain(secretUtr);
+    expect(rawBackup).not.toContain('fp-d');
+    expect(rawBackup).not.toContain('fp-c');
     expect(rawBackup).not.toContain('sms-d');
     expect(rawBackup).not.toContain('sms-c');
     expect(rawBackup).not.toContain(utrHash);
@@ -261,7 +251,7 @@ describe('Phase 8: Backup, Restore & Data Integrity Verification', () => {
     expect((await listFixedDeposits(destDb))[0]?.id).toBe(fd.id);
   });
 
-  it('2. Scenario A (Same Installation): preserves local SMS review/transfer candidates and is idempotent on repeat restore', async () => {
+  it('2. Scenario A (Same Installation): preserves local SMS review rows and is idempotent on repeat restore', async () => {
     const db = await createSqlJsClient();
     await migrate(db);
     await seedIfEmpty(db);
@@ -286,55 +276,23 @@ describe('Phase 8: Backup, Restore & Data Integrity Verification', () => {
       `INSERT INTO pending_sms_transactions (
          id, fingerprint, reference_id, masked_account, suggested_type, amount_paise,
          local_date, local_time, merchant, payment_method, confidence, category_id,
-         account_id, status, received_at_ms, reference_hash, institution_code, created_at, updated_at
+         account_id, status, institution_code, created_at, updated_at
        ) VALUES
-       ('sms-p1', 'fp-p1', NULL, 'XXXX1234', 'expense', 15000, '2026-11-20', '11:00:00', NULL, 'bank_transfer', 90, NULL, ?, 'pending', 1700000000000, NULL, 'HDFC', '2026-11-20', '2026-11-20'),
-       ('sms-p2', 'fp-p2', NULL, 'XXXX5678', 'income', 15000, '2026-11-20', '11:01:00', NULL, 'bank_transfer', 90, NULL, ?, 'pending', 1700000060000, NULL, 'SBI', '2026-11-20', '2026-11-20'),
-       ('sms-c1', 'fp-c1', NULL, 'XXXX1234', 'expense', 22000, '2026-11-21', '12:00:00', NULL, 'bank_transfer', 95, NULL, ?, 'pending', 1700086400000, NULL, 'HDFC', '2026-11-21', '2026-11-21'),
-       ('sms-c2', 'fp-c2', NULL, 'XXXX5678', 'income', 22000, '2026-11-21', '12:01:00', NULL, 'bank_transfer', 95, NULL, ?, 'pending', 1700086460000, NULL, 'SBI', '2026-11-21', '2026-11-21'),
-       ('sms-r1', 'fp-r1', NULL, 'XXXX1234', 'expense', 33000, '2026-11-22', '13:00:00', NULL, 'bank_transfer', 90, NULL, ?, 'pending', 1700172800000, NULL, 'HDFC', '2026-11-22', '2026-11-22'),
-       ('sms-r2', 'fp-r2', NULL, 'XXXX5678', 'income', 33000, '2026-11-22', '13:01:00', NULL, 'bank_transfer', 90, NULL, ?, 'pending', 1700172860000, NULL, 'SBI', '2026-11-22', '2026-11-22')`,
+       ('sms-p1', 'fp-p1', NULL, 'XXXX1234', 'expense', 15000, '2026-11-20', '11:00:00', NULL, 'bank_transfer', 90, NULL, ?, 'pending', 'HDFC', '2026-11-20', '2026-11-20'),
+       ('sms-p2', 'fp-p2', NULL, 'XXXX5678', 'income', 15000, '2026-11-20', '11:01:00', NULL, 'bank_transfer', 90, NULL, ?, 'pending', 'SBI', '2026-11-20', '2026-11-20'),
+       ('sms-c1', 'fp-c1', NULL, 'XXXX1234', 'expense', 22000, '2026-11-21', '12:00:00', NULL, 'bank_transfer', 95, NULL, ?, 'pending', 'HDFC', '2026-11-21', '2026-11-21'),
+       ('sms-c2', 'fp-c2', NULL, 'XXXX5678', 'income', 22000, '2026-11-21', '12:01:00', NULL, 'bank_transfer', 95, NULL, ?, 'pending', 'SBI', '2026-11-21', '2026-11-21'),
+       ('sms-r1', 'fp-r1', NULL, 'XXXX1234', 'expense', 33000, '2026-11-22', '13:00:00', NULL, 'bank_transfer', 90, NULL, ?, 'pending', 'HDFC', '2026-11-22', '2026-11-22'),
+       ('sms-r2', 'fp-r2', NULL, 'XXXX5678', 'income', 33000, '2026-11-22', '13:01:00', NULL, 'bank_transfer', 90, NULL, ?, 'pending', 'SBI', '2026-11-22', '2026-11-22')`,
       [hdfc.id, sbi.id, hdfc.id, sbi.id, hdfc.id, sbi.id],
     );
-    await findAndCreateTransferCandidateForPendingSms(db, 'sms-p2');
-    const confirmedCand = await findAndCreateTransferCandidateForPendingSms(db, 'sms-c2');
-    const rejectedCand = await findAndCreateTransferCandidateForPendingSms(db, 'sms-r2');
-    const confirmedResult = await confirmSmsTransferCandidate(db, confirmedCand!.id);
-    await rejectSmsTransferCandidate(db, rejectedCand!.id);
 
     const backup = parseAndValidateBackup(JSON.stringify(await createBackup(db)));
     await restoreBackup(db, backup);
     await restoreBackup(db, backup);
 
-    expect(await listPendingSmsTransactions(db)).toHaveLength(4);
+    expect(await listPendingSmsTransactions(db)).toHaveLength(6);
     expect(await db.all('SELECT id FROM pending_sms_transactions')).toHaveLength(6);
-    expect(await listPendingSmsTransferCandidates(db)).toHaveLength(1);
-    const allCandidates = await db.all<{
-      id: string;
-      debit_pending_sms_id: string;
-      credit_pending_sms_id: string;
-      status: string;
-      transfer_transaction_id: string | null;
-    }>(
-      `SELECT id, debit_pending_sms_id, credit_pending_sms_id, status, transfer_transaction_id
-       FROM sms_transfer_candidates ORDER BY created_at, id`,
-    );
-    expect(allCandidates).toHaveLength(3);
-    expect(allCandidates.find((c) => c.status === 'pending')).toMatchObject({
-      debit_pending_sms_id: 'sms-p1',
-      credit_pending_sms_id: 'sms-p2',
-      transfer_transaction_id: null,
-    });
-    expect(allCandidates.find((c) => c.status === 'confirmed')).toMatchObject({
-      debit_pending_sms_id: 'sms-c1',
-      credit_pending_sms_id: 'sms-c2',
-      transfer_transaction_id: confirmedResult.id,
-    });
-    expect(allCandidates.find((c) => c.status === 'rejected')).toMatchObject({
-      debit_pending_sms_id: 'sms-r1',
-      credit_pending_sms_id: 'sms-r2',
-      transfer_transaction_id: null,
-    });
     expect((await listAccounts(db)).filter((a) => a.id === hdfc.id)).toHaveLength(1);
 
     // Fresh-install restore intentionally excludes device-local SMS tables
@@ -343,7 +301,7 @@ describe('Phase 8: Backup, Restore & Data Integrity Verification', () => {
     await seedIfEmpty(freshInstallDb);
     await restoreBackup(freshInstallDb, backup);
     expect(await listPendingSmsTransactions(freshInstallDb)).toHaveLength(0);
-    expect(await freshInstallDb.all('SELECT id FROM sms_transfer_candidates')).toHaveLength(0);
+    expect(await freshInstallDb.all('SELECT id FROM pending_sms_transactions')).toHaveLength(0);
   });
 
   it('3. rejects unsupported future versions, corrupted JSON, invalid account metadata, and rolls back atomically on injected failure', async () => {

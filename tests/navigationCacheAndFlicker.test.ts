@@ -4,6 +4,7 @@ import type { DbClient } from '../src/core/database/connection/adapter';
 import { migrate } from '../src/core/database/initialization/migrate';
 import { seedIfEmpty } from '../src/core/database/initialization/seed';
 import * as expoClient from '../src/core/database/connection/expoClient';
+import * as financeLoaders from '../src/core/data/financeLoaders';
 import * as txRepo from '../src/core/database/repositories/transactions';
 import { createAccount, listAccounts } from '../src/core/database/repositories/accounts';
 import { listCategories } from '../src/core/database/repositories/categories';
@@ -31,6 +32,8 @@ import {
   startOfMonth,
   toLocalDateString,
 } from '../src/shared/utils/dates';
+import * as dateUtils from '../src/shared/utils/dates';
+import { AppState, type AppStateStatus } from 'react-native';
 import { createHookHarness } from './setup/hookTestRunner';
 
 const mockRouter = {
@@ -70,6 +73,10 @@ jest.mock('react-native', () => {
   const actualRN = jest.requireActual<typeof import('react-native')>('react-native');
   return {
     ...actualRN,
+    AppState: {
+      ...actualRN.AppState,
+      addEventListener: jest.fn(() => ({ remove: jest.fn() })),
+    },
     Platform: { ...actualRN.Platform, OS: 'android' },
     Modal: 'Modal',
     View: 'View',
@@ -93,6 +100,7 @@ describe('Navigation caching, bounded shared transactions, and SQLite balance ag
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    jest.mocked(AppState.addEventListener).mockImplementation(() => ({ remove: jest.fn() }));
     activeCleanup = [];
     db = await createSqlJsClient();
     await migrate(db);
@@ -548,6 +556,33 @@ describe('Navigation caching, bounded shared transactions, and SQLite balance ag
     reportsHarness.unmount();
     loansHarness.unmount();
     invHarness.unmount();
+  });
+
+  it('refreshes Loans after returning to the foreground on a new date', async () => {
+    let onAppStateChange: ((state: AppStateStatus) => void) | undefined;
+    const appStateMock = jest.mocked(AppState.addEventListener);
+    appStateMock.mockImplementation((_event, listener) => {
+      onAppStateChange = listener as (state: AppStateStatus) => void;
+      return { remove: jest.fn() };
+    });
+    const dateSpy = jest.spyOn(dateUtils, 'toLocalDateString').mockReturnValue(today);
+    const loadSpy = jest.spyOn(financeLoaders, 'loadLoansDataFromDb');
+    const harness = createHookHarness(useLoansData, true as boolean);
+    activeCleanup.push(() => harness.unmount());
+
+    await harness.current.refresh();
+    harness.rerender();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    loadSpy.mockClear();
+
+    dateSpy.mockReturnValue(addDays(today, 1));
+    onAppStateChange?.('active');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(loadSpy).toHaveBeenCalledTimes(1);
+    appStateMock.mockImplementation(() => ({ remove: jest.fn() }));
+    dateSpy.mockRestore();
+    loadSpy.mockRestore();
   });
 
   it('caches StyleSheet creation per palette in makeStyles and avoids empty-state flashes while loading Reports and Vault', () => {

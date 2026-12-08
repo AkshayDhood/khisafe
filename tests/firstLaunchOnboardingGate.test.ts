@@ -11,6 +11,21 @@ import type { useKhisafeSnapshot } from '../src/features/home/hooks/useKhisafeSn
 import type { useBiometricLock } from '../src/core/security/hooks/useBiometricLock';
 import type { useAppNavigation } from '../src/navigation/useAppNavigation';
 import { LIGHT } from '../src/shared/theme/makeStyles';
+import VaultHomeScreen from '../src/features/vault/screens/VaultHomeScreen';
+import VaultItemDetailScreen from '../src/features/vault/screens/VaultItemDetailScreen';
+import SettingsScreen from '../src/features/settings/screens/SettingsScreen';
+import FormSheet from '../src/app/components/FormSheet/FormSheet';
+import * as vault from '../src/core/vault';
+import * as expoClient from '../src/core/database/connection/expoClient';
+import { notifyDataChanged } from '../src/core/database/initialization/notify';
+import type { FinanceDataStore } from '../src/providers/FinanceDataContext';
+import type { DbClient } from '../src/core/database/connection/adapter';
+import { createSqlJsClient } from '../src/core/database/transactions/sqljs';
+import { migrate } from '../src/core/database/initialization/migrate';
+import { seedIfEmpty } from '../src/core/database/initialization/seed';
+import { softwareResetVault, softwareVaultDriver } from './mocks/softwareVaultCipher';
+
+let mockFinanceStore: FinanceDataStore | null = null;
 
 jest.mock('@expo/vector-icons', () => ({ MaterialCommunityIcons: () => null }));
 jest.mock('expo-constants', () => ({
@@ -24,6 +39,7 @@ jest.mock('expo-local-authentication', () => ({
 }));
 jest.mock('expo-notifications', () => ({
   AndroidImportance: { DEFAULT: 3, HIGH: 4 },
+  AndroidNotificationVisibility: { PUBLIC: 1 },
   setNotificationHandler: jest.fn(),
   setNotificationChannelAsync: jest.fn(async () => undefined),
   getPermissionsAsync: jest.fn(async () => ({ status: 'granted' })),
@@ -70,7 +86,10 @@ jest.mock('../src/shared/theme/ThemeProvider', () => ({
   }),
 }));
 jest.mock('../src/providers/FinanceDataContext', () => ({
-  useFinanceDataStore: () => null,
+  useFinanceDataStore: () => mockFinanceStore,
+}));
+jest.mock('../src/core/vault', () => ({
+  ...jest.requireActual<typeof import('../src/core/vault')>('../src/core/vault'),
 }));
 jest.mock('../src/features/home/screens/HomeScreen', () => ({
   __esModule: true,
@@ -292,6 +311,476 @@ describe('First-Launch Home Screen Flash & Onboarding Gating', () => {
     expect(
       findElements(tree, (el) => el.props.accessibilityLabel === 'Loading Khisafe'),
     ).toHaveLength(1);
+  });
+
+  describe('Vault refresh lifecycle', () => {
+    it('clears recovery failures and rejects stale failures and decryptions across a new unlock', async () => {
+      const { FinanceDataStore: Store } = jest.requireActual<
+        typeof import('../src/providers/FinanceDataContext')
+      >('../src/providers/FinanceDataContext');
+      const store = new Store();
+      mockFinanceStore = store;
+      store.setVaultResult({ categories: [], items: [], unlocked: false });
+      jest.spyOn(expoClient, 'getDatabase').mockResolvedValue({} as DbClient);
+      const mockedVault = jest.requireMock<typeof import('../src/core/vault')>('../src/core/vault');
+      jest.spyOn(mockedVault, 'seedVaultCategoriesIfEmpty').mockResolvedValue([]);
+      const category = { id: 'category', name: 'Private', createdAt: '', updatedAt: '' };
+      const item: vault.VaultItem = {
+        id: 'item',
+        type: 'PASSWORD',
+        title: 'Private',
+        categoryId: 'category',
+        isArchived: false,
+        isDeleted: false,
+        deletedAt: null,
+        createdAt: '',
+        updatedAt: '',
+      };
+      jest.spyOn(mockedVault, 'listVaultCategories').mockResolvedValue([category]);
+      jest.spyOn(mockedVault, 'listVaultItems').mockResolvedValue([item]);
+      const ensure = jest.spyOn(mockedVault, 'ensureVaultUnlocked').mockResolvedValue(true);
+      jest.spyOn(mockedVault, 'isVaultUnlocked').mockResolvedValue(true);
+      jest.spyOn(mockedVault, 'isVaultExplicitlyLocked').mockReturnValue(false);
+      const session = jest.spyOn(mockedVault, 'getVaultSessionState').mockReturnValue('unlocked');
+      const decrypt = jest
+        .spyOn(mockedVault, 'getVaultItemWithDecryptedFields')
+        .mockResolvedValue({ item, fields: { password: 'initial secret' } });
+      const snapshotState: ReturnType<typeof useKhisafeSnapshot> = {
+        snapshot: makeSnapshot(true),
+        busy: false,
+        showSlowLoading: false,
+        error: null,
+        setError: jest.fn(),
+        smsPermissionGranted: false,
+        setSmsPermissionGranted: jest.fn(),
+        snapshotComplete: true,
+        refresh: jest.fn(async () => undefined),
+        updateLastUsedAccountInSnapshot: jest.fn(),
+        clearSensitiveData: jest.fn(),
+        setLocked: jest.fn(),
+      };
+      const navigation = { ...makeNavigation(), showVault: true };
+      const harness = createHookHarness(
+        () =>
+          KhisafeMainContent({
+            inTabNavigator: true,
+            navigation,
+            snapshotState,
+            biometric: {
+              locked: false,
+              unlock: jest.fn(async () => true),
+              vaultFailure: null,
+              setVaultFailure: jest.fn(),
+            },
+          }),
+        undefined,
+      );
+      const vaultProps = () =>
+        findElements(harness.current, (element) => element.type === VaultHomeScreen)[0]!
+          .props as React.ComponentProps<typeof VaultHomeScreen>;
+      const failure = new vault.VaultError('VAULT_KEY_INVALIDATED', 'key_invalidated', 'Invalid', {
+        recoveryRequired: true,
+      });
+      try {
+        await notifyDataChanged('vault');
+        harness.rerender();
+        expect(vaultProps().items).toEqual([
+          expect.objectContaining({ password: 'initial secret' }),
+        ]);
+        const loadingProps: React.ComponentProps<typeof VaultHomeScreen> = {
+          ...vaultProps(),
+          items: [],
+          unlocked: false,
+          loading: true,
+          initialSelectedId: item.id,
+        };
+        const loadingScreen = createHookHarness(VaultHomeScreen, loadingProps);
+        loadingScreen.rerender({ ...vaultProps(), initialSelectedId: item.id });
+        expect(loadingScreen.current.type).toBe(VaultItemDetailScreen);
+        loadingScreen.unmount();
+        const screen = createHookHarness(VaultHomeScreen, {
+          ...vaultProps(),
+          initialSelectedId: item.id,
+        });
+        expect(screen.current.type).toBe(VaultItemDetailScreen);
+        vaultProps().onEditItem(vaultProps().items[0]);
+        harness.rerender();
+        const form = findElements(harness.current, (element) => element.type === FormSheet)[0];
+        expect(form?.props.request).toMatchObject({
+          initialValues: { password: 'initial secret' },
+        });
+        vault.setDecryptedVaultCache(item.id, { password: 'cached secret' });
+
+        let releaseOld!: (
+          value: Awaited<ReturnType<typeof vault.getVaultItemWithDecryptedFields>>,
+        ) => void;
+        let oldStarted!: () => void;
+        const oldLoading = new Promise<void>((resolve) => {
+          oldStarted = resolve;
+        });
+        decrypt.mockImplementationOnce(() => {
+          oldStarted();
+          return new Promise((resolve) => {
+            releaseOld = resolve;
+          });
+        });
+        const oldRefresh = notifyDataChanged('vault');
+        await oldLoading;
+        ensure.mockImplementationOnce(async () => {
+          session.mockReturnValue('recovery_required');
+          vault.resetVaultSessionState('recovery_required', failure.toRecoveryInfo());
+          throw failure;
+        });
+        await notifyDataChanged('vault');
+        harness.rerender();
+        expect(vaultProps()).toMatchObject({
+          items: [],
+          categories: [],
+          unlocked: false,
+          recoveryInfo: { recoveryRequired: true, code: 'VAULT_KEY_INVALIDATED' },
+        });
+        expect(store.vaultData).toMatchObject({
+          items: [],
+          categories: [],
+          unlocked: false,
+          recoveryInfo: { recoveryRequired: true },
+        });
+        expect(vault.getDecryptedVaultCache(item.id)).toBeUndefined();
+        expect(findElements(harness.current, (element) => element.type === FormSheet)).toHaveLength(
+          0,
+        );
+        screen.rerender({ ...vaultProps(), initialSelectedId: item.id });
+        expect(screen.current.type).not.toBe(VaultItemDetailScreen);
+        releaseOld({ item, fields: { password: 'stale secret' } });
+        await oldRefresh;
+        expect(store.vaultData?.items).toEqual([]);
+
+        vault.resetVaultSessionState('unlocked');
+        session.mockReturnValue('unlocked');
+        decrypt.mockResolvedValue({ item, fields: { password: 'new secret' } });
+        await notifyDataChanged('vault');
+        harness.rerender();
+        expect(vaultProps().items).toEqual([expect.objectContaining({ password: 'new secret' })]);
+        screen.rerender({ ...vaultProps(), initialSelectedId: item.id });
+        expect(screen.current.type).not.toBe(VaultItemDetailScreen);
+
+        let rejectOld!: (reason: Error) => void;
+        let failureStarted!: () => void;
+        const failureLoading = new Promise<void>((resolve) => {
+          failureStarted = resolve;
+        });
+        ensure.mockImplementationOnce(() => {
+          failureStarted();
+          return new Promise((_resolve, reject) => {
+            rejectOld = reject;
+          });
+        });
+        const staleFailure = notifyDataChanged('vault');
+        await failureLoading;
+        decrypt.mockResolvedValue({ item, fields: { password: 'latest secret' } });
+        await notifyDataChanged('vault');
+        rejectOld(failure);
+        await staleFailure;
+        harness.rerender();
+        expect(vaultProps().items).toEqual([
+          expect.objectContaining({ password: 'latest secret' }),
+        ]);
+        expect(vaultProps().unlocked).toBe(true);
+        screen.unmount();
+
+        navigation.showVault = false;
+        navigation.tab = 'settings';
+        harness.rerender();
+        const settings = findElements(
+          harness.current,
+          (element) => element.type === SettingsScreen,
+        )[0]!.props as React.ComponentProps<typeof SettingsScreen>;
+        settings.editNotificationTime();
+        harness.rerender();
+        vault.clearDecryptedVaultCache();
+        harness.rerender();
+        expect(
+          findElements(harness.current, (element) => element.type === FormSheet)[0]?.props,
+        ).toMatchObject({ request: { title: 'Notification time' } });
+      } finally {
+        harness.unmount();
+        vault.clearDecryptedVaultCache();
+        vault.resetVaultSessionState('not_initialized');
+        mockFinanceStore = null;
+        jest.restoreAllMocks();
+      }
+    });
+
+    it('clears displayed data when an older real unlock fails while a newer refresh is loading', async () => {
+      const { FinanceDataStore: Store } = jest.requireActual<
+        typeof import('../src/providers/FinanceDataContext')
+      >('../src/providers/FinanceDataContext');
+      const db = await createSqlJsClient();
+      await migrate(db);
+      await seedIfEmpty(db);
+      softwareResetVault();
+      vault.resetVaultSessionState('not_initialized');
+      vault.setVaultCipherDriver(softwareVaultDriver);
+      await vault.unlockVault(db, { fromAuthentication: true });
+      const item = await vault.saveVaultItemWithFields(
+        db,
+        { type: 'PASSWORD', title: 'Private', categoryId: null },
+        { password: 'initial secret' },
+      );
+      const store = new Store();
+      mockFinanceStore = store;
+      store.setVaultResult({ categories: [], items: [], unlocked: false });
+      jest.spyOn(expoClient, 'getDatabase').mockResolvedValue(db);
+      const mockedVault = jest.requireMock<typeof import('../src/core/vault')>('../src/core/vault');
+      const snapshotState: ReturnType<typeof useKhisafeSnapshot> = {
+        snapshot: makeSnapshot(true),
+        busy: false,
+        showSlowLoading: false,
+        error: null,
+        setError: jest.fn(),
+        smsPermissionGranted: false,
+        setSmsPermissionGranted: jest.fn(),
+        snapshotComplete: true,
+        refresh: jest.fn(async () => undefined),
+        updateLastUsedAccountInSnapshot: jest.fn(),
+        clearSensitiveData: jest.fn(),
+        setLocked: jest.fn(),
+      };
+      const harness = createHookHarness(
+        () =>
+          KhisafeMainContent({
+            inTabNavigator: true,
+            navigation: { ...makeNavigation(), showVault: true },
+            snapshotState,
+            biometric: {
+              locked: false,
+              unlock: jest.fn(async () => true),
+              vaultFailure: null,
+              setVaultFailure: jest.fn(),
+            },
+          }),
+        undefined,
+      );
+      const vaultProps = () =>
+        findElements(harness.current, (element) => element.type === VaultHomeScreen)[0]!
+          .props as React.ComponentProps<typeof VaultHomeScreen>;
+      let failUnlock!: () => void;
+      let unlockStarted!: () => void;
+      const unlocking = new Promise<void>((resolve) => {
+        unlockStarted = resolve;
+      });
+      let releaseCategories!: () => void;
+      let categoriesStarted!: () => void;
+      const categoriesLoading = new Promise<void>((resolve) => {
+        categoriesStarted = resolve;
+      });
+      try {
+        await notifyDataChanged('vault');
+        harness.rerender();
+        expect(vaultProps().items).toEqual([
+          expect.objectContaining({ password: 'initial secret' }),
+        ]);
+        vaultProps().onEditItem(vaultProps().items[0]);
+        harness.rerender();
+        expect(findElements(harness.current, (element) => element.type === FormSheet)).toHaveLength(
+          1,
+        );
+
+        vault.setVaultCipherDriver({
+          ...softwareVaultDriver,
+          isVaultUnlocked: async () => false,
+          unlockVaultCrypto: async () => {
+            unlockStarted();
+            await new Promise<void>((resolve) => {
+              failUnlock = resolve;
+            });
+            throw new vault.VaultError('VAULT_KEY_INVALIDATED', 'key_invalidated', 'Invalid', {
+              recoveryRequired: true,
+            });
+          },
+        });
+        const older = notifyDataChanged('vault');
+        await unlocking;
+        const listCategories = mockedVault.listVaultCategories;
+        jest.spyOn(mockedVault, 'listVaultCategories').mockImplementationOnce(async (database) => {
+          categoriesStarted();
+          await new Promise<void>((resolve) => {
+            releaseCategories = resolve;
+          });
+          return listCategories(database);
+        });
+        const newer = notifyDataChanged('vault');
+        await categoriesLoading;
+        failUnlock();
+        await older;
+        harness.rerender();
+        expect(vault.getVaultSessionState()).toBe('recovery_required');
+        expect(vault.getDecryptedVaultCache(item.id)).toBeUndefined();
+        expect(vaultProps()).toMatchObject({
+          items: [],
+          categories: [],
+          unlocked: false,
+          recoveryInfo: { recoveryRequired: true },
+        });
+        expect(store.vaultData?.items).toEqual([]);
+        expect(findElements(harness.current, (element) => element.type === FormSheet)).toHaveLength(
+          0,
+        );
+        releaseCategories();
+        await newer;
+        harness.rerender();
+        expect(vaultProps().items).toEqual([]);
+        expect(store.vaultData?.items).toEqual([]);
+
+        vault.setVaultCipherDriver(softwareVaultDriver);
+        expect(await vault.unlockVault(db, { fromAuthentication: true })).toBe(true);
+        await notifyDataChanged('vault');
+        harness.rerender();
+        expect(vaultProps().items).toEqual([
+          expect.objectContaining({ password: 'initial secret' }),
+        ]);
+      } finally {
+        harness.unmount();
+        mockFinanceStore = null;
+        jest.restoreAllMocks();
+        softwareResetVault();
+        vault.setVaultCipherDriver(softwareVaultDriver);
+        vault.resetVaultSessionState('not_initialized');
+      }
+    });
+
+    it('discards pre-lock, superseded, and unmounted refreshes while allowing refresh after unlock', async () => {
+      const { FinanceDataStore: Store } = jest.requireActual<
+        typeof import('../src/providers/FinanceDataContext')
+      >('../src/providers/FinanceDataContext');
+      const store = new Store();
+      mockFinanceStore = store;
+      const empty = { categories: [], items: [], unlocked: false };
+      store.setVaultResult(empty);
+      const storeSpy = jest.spyOn(store, 'setVaultResult');
+      jest.spyOn(expoClient, 'getDatabase').mockResolvedValue({} as DbClient);
+      const mockedVault = jest.requireMock<typeof import('../src/core/vault')>('../src/core/vault');
+      jest.spyOn(mockedVault, 'seedVaultCategoriesIfEmpty').mockResolvedValue([]);
+      const category = { id: 'category', name: 'Private', createdAt: '', updatedAt: '' };
+      const item: vault.VaultItem = {
+        id: 'item',
+        type: 'PASSWORD',
+        title: 'Private',
+        categoryId: 'category',
+        isArchived: false,
+        isDeleted: false,
+        deletedAt: null,
+        createdAt: '',
+        updatedAt: '',
+      };
+      jest.spyOn(mockedVault, 'listVaultCategories').mockResolvedValue([category]);
+      jest.spyOn(mockedVault, 'listVaultItems').mockResolvedValue([item]);
+      jest.spyOn(mockedVault, 'ensureVaultUnlocked').mockResolvedValue(true);
+      jest.spyOn(mockedVault, 'isVaultUnlocked').mockResolvedValue(true);
+      jest.spyOn(mockedVault, 'isVaultExplicitlyLocked').mockReturnValue(false);
+      jest.spyOn(mockedVault, 'getVaultSessionState').mockReturnValue('unlocked');
+      type Result = Awaited<ReturnType<typeof vault.getVaultItemWithDecryptedFields>>;
+      const calls: { resolve: (value: Result) => void }[] = [];
+      const startResolvers: (() => void)[] = [];
+      const starts = Array.from(
+        { length: 5 },
+        () =>
+          new Promise<void>((resolve) => {
+            startResolvers.push(resolve);
+          }),
+      );
+      jest.spyOn(mockedVault, 'getVaultItemWithDecryptedFields').mockImplementation(() => {
+        let resolve!: (value: Result) => void;
+        const promise = new Promise<Result>((done) => {
+          resolve = done;
+        });
+        calls.push({ resolve });
+        startResolvers[calls.length - 1]();
+        return promise;
+      });
+      const snapshotState: ReturnType<typeof useKhisafeSnapshot> = {
+        snapshot: makeSnapshot(true),
+        busy: false,
+        showSlowLoading: false,
+        error: null,
+        setError: jest.fn(),
+        smsPermissionGranted: false,
+        setSmsPermissionGranted: jest.fn(),
+        snapshotComplete: true,
+        refresh: jest.fn(async () => undefined),
+        updateLastUsedAccountInSnapshot: jest.fn(),
+        clearSensitiveData: jest.fn(),
+        setLocked: jest.fn(),
+      };
+      const navigation = { ...makeNavigation(), showVault: true };
+      const harness = createHookHarness(
+        (locked: boolean) =>
+          KhisafeMainContent({
+            inTabNavigator: true,
+            navigation,
+            snapshotState,
+            biometric: {
+              locked,
+              unlock: jest.fn(async () => true),
+              vaultFailure: null,
+              setVaultFailure: jest.fn(),
+            },
+          }),
+        false as boolean,
+      );
+      const vaultProps = () =>
+        findElements(harness.current, (element) => element.type === VaultHomeScreen)[0]?.props;
+      try {
+        const oldRefresh = notifyDataChanged('vault');
+        await starts[0];
+        store.setLocked(true);
+        harness.rerender(true);
+        calls[0].resolve({ item, fields: { password: 'old secret' } });
+        await oldRefresh;
+        expect(store.vaultData).toBeNull();
+
+        store.setLocked(false);
+        store.setVaultResult(empty);
+        harness.rerender(false);
+        expect(vaultProps()?.items).toEqual([]);
+        expect(vaultProps()?.categories).toEqual([]);
+
+        const unlockedRefresh = notifyDataChanged('vault');
+        await starts[1];
+        calls[1].resolve({ item, fields: { password: 'new secret' } });
+        await unlockedRefresh;
+        harness.rerender(false);
+        expect(vaultProps()?.items).toEqual([expect.objectContaining({ password: 'new secret' })]);
+        expect(vaultProps()?.categories).toEqual([category]);
+
+        const olderRefresh = notifyDataChanged('vault');
+        await starts[2];
+        const newerRefresh = notifyDataChanged('vault');
+        await starts[3];
+        calls[3].resolve({ item, fields: { password: 'latest secret' } });
+        await newerRefresh;
+        calls[2].resolve({ item, fields: { password: 'superseded secret' } });
+        await olderRefresh;
+        harness.rerender(false);
+        expect(vaultProps()?.items).toEqual([
+          expect.objectContaining({ password: 'latest secret' }),
+        ]);
+
+        const unmountedRefresh = notifyDataChanged('vault');
+        await starts[4];
+        harness.unmount();
+        storeSpy.mockClear();
+        const updatesAfterUnmount = harness.updatesAfterUnmount;
+        calls[4].resolve({ item, fields: { password: 'unmounted secret' } });
+        await unmountedRefresh;
+        expect(storeSpy).not.toHaveBeenCalled();
+        expect(harness.updatesAfterUnmount).toBe(updatesAfterUnmount);
+      } finally {
+        harness.unmount();
+        mockFinanceStore = null;
+        jest.restoreAllMocks();
+      }
+    });
   });
 
   it('2. incomplete onboarding renders BankOnboardingScreen directly without HomeScreen or HomeLoading', () => {

@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import android.util.Log
 import java.nio.charset.StandardCharsets
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -17,7 +18,7 @@ data class BirthdayAlarmRecord(
         val id: String,
         val birthdayId: String,
         val kind: String,
-        val name: String,
+        val name: String?,
         val birthMonth: Int,
         val birthDay: Int,
         val advanceDays: Int,
@@ -48,15 +49,10 @@ object BirthdayAlarmStore {
                     ?: return emptyList()
     return try {
       val array = JSONArray(String(decrypt(context, ciphertext), StandardCharsets.UTF_8))
-      (0 until array.length()).mapNotNull { index ->
-        try {
-          fromJson(array.getJSONObject(index))
-        } catch (_: Exception) {
-          null
-        }
-      }
+      (0 until array.length()).map { index -> fromJson(array.getJSONObject(index)) }
     } catch (_: Exception) {
-      emptyList()
+      Log.e("KhisafeBirthday", "Could not read or migrate birthday schedules")
+      throw IllegalStateException("Could not read or migrate birthday schedules")
     }
   }
 
@@ -78,7 +74,7 @@ object BirthdayAlarmStore {
                   id = value.getString("id"),
                   birthdayId = value.getString("birthdayId"),
                   kind = value.getString("kind"),
-                  name = value.getString("name"),
+                  name = if (value.isNull("name")) null else value.getString("name"),
                   birthMonth = value.getInt("birthMonth"),
                   birthDay = value.getInt("birthDay"),
                   advanceDays = value.getInt("advanceDays"),

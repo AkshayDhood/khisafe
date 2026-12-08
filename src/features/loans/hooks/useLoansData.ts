@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import { loadLoansDataFromDb, type LoansData } from '../../../core/data/financeLoaders';
 import { onDataChanged } from '../../../core/database/initialization/notify';
 import { useFinanceDataStore } from '../../../providers/FinanceDataContext';
+import { toLocalDateString } from '../../../shared/utils/dates';
 
 export type { LoansData };
 
@@ -12,6 +14,11 @@ export function useLoansData(enabled: boolean) {
   const versionRef = useRef(0);
   const staleRef = useRef(store?.loansData === null || Boolean(store?.loansStale));
   const dataRef = useRef<LoansData | null>(store?.loansData ?? null);
+  const enabledRef = useRef(enabled);
+
+  useEffect(() => {
+    enabledRef.current = enabled;
+  }, [enabled]);
 
   useEffect(() => {
     if (!store) return;
@@ -47,10 +54,18 @@ export function useLoansData(enabled: boolean) {
     }
   }, [enabled, store]);
 
+  const fetchLoansRef = useRef(fetchLoans);
+
+  useEffect(() => {
+    fetchLoansRef.current = fetchLoans;
+  }, [fetchLoans]);
+
   useEffect(() => {
     let cancelled = false;
 
-    const isStale = store ? store.loansStale : staleRef.current;
+    const isDateStale =
+      dataRef.current !== null && dataRef.current.currentDate !== toLocalDateString();
+    const isStale = (store ? store.loansStale : staleRef.current) || isDateStale;
     if (enabled && (isStale || dataRef.current === null)) {
       void fetchLoans();
     }
@@ -69,6 +84,17 @@ export function useLoansData(enabled: boolean) {
       unsubscribe();
     };
   }, [enabled, fetchLoans, store]);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state !== 'active' || !enabledRef.current) return;
+      if (dataRef.current && dataRef.current.currentDate !== toLocalDateString()) {
+        staleRef.current = true;
+        void fetchLoansRef.current();
+      }
+    });
+    return () => subscription.remove();
+  }, []);
 
   const clearData = useCallback(() => {
     ++versionRef.current;

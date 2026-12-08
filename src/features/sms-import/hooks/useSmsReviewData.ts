@@ -3,19 +3,14 @@ import { getDatabase } from '../../../core/database/connection/expoClient';
 import { onDataChanged } from '../../../core/database/initialization/notify';
 import {
   listPendingSmsTransactions,
-  listPendingSmsTransferCandidates,
   type PendingSmsTransaction,
 } from '../../../core/database/repositories/smsReview';
-import type { SmsTransferCandidate } from '../services/smsTransferMatching';
 import { useFinanceDataStore } from '../../../providers/FinanceDataContext';
 
 export function useSmsReviewData(enabled: boolean) {
   const store = useFinanceDataStore();
   const [pendingSmsTransactions, setPendingSmsTransactions] = useState<PendingSmsTransaction[]>(
     () => store?.smsReviewData?.pendingSmsTransactions ?? [],
-  );
-  const [transferCandidates, setTransferCandidates] = useState<SmsTransferCandidate[]>(
-    () => store?.smsReviewData?.transferCandidates ?? [],
   );
   const [loading, setLoading] = useState(() => (store ? store.smsReviewData === null : true));
   const versionRef = useRef(0);
@@ -29,12 +24,10 @@ export function useSmsReviewData(enabled: boolean) {
         loadedRef.current = false;
         staleRef.current = true;
         setPendingSmsTransactions([]);
-        setTransferCandidates([]);
       } else {
         loadedRef.current = true;
         staleRef.current = store.smsReviewStale;
         setPendingSmsTransactions(store.smsReviewData.pendingSmsTransactions);
-        setTransferCandidates(store.smsReviewData.transferCandidates ?? []);
         setLoading(false);
       }
     });
@@ -48,21 +41,14 @@ export function useSmsReviewData(enabled: boolean) {
     }
     try {
       const db = await getDatabase();
-      const [pending, candidates] = await Promise.all([
-        listPendingSmsTransactions(db),
-        listPendingSmsTransferCandidates(db),
-      ]);
+      const pending = await listPendingSmsTransactions(db);
 
       if (currentVersion !== versionRef.current || !enabled) return;
 
       staleRef.current = false;
       loadedRef.current = true;
       setPendingSmsTransactions(pending);
-      setTransferCandidates(candidates);
-      store?.setSmsReviewResult({
-        pendingSmsTransactions: pending,
-        transferCandidates: candidates,
-      });
+      store?.setSmsReviewResult({ pendingSmsTransactions: pending });
     } finally {
       if (currentVersion === versionRef.current && enabled) {
         setLoading(false);
@@ -98,12 +84,10 @@ export function useSmsReviewData(enabled: boolean) {
     staleRef.current = true;
     loadedRef.current = false;
     setPendingSmsTransactions([]);
-    setTransferCandidates([]);
   }, []);
 
   return {
     pendingSmsTransactions,
-    transferCandidates,
     loading,
     refresh: fetchSmsData,
     clearData,

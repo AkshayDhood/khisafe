@@ -1,4 +1,5 @@
 import { getDatabase } from '../database/connection/expoClient';
+import type { DbClient } from '../database/connection/adapter';
 import { listAccounts } from '../database/repositories/accounts';
 import { getOverallMonthlyBudget, listBudgets } from '../database/repositories/budgets';
 import {
@@ -98,6 +99,7 @@ export type ReportsData = {
 };
 
 export type LoansData = {
+  currentDate: string;
   loans: Loan[];
   repayments: LoanRepayment[];
   loanActivities: LoanActivity[];
@@ -108,6 +110,7 @@ export type LoansData = {
 };
 
 export type InvestmentsData = {
+  currentDate: string;
   fixedDeposits: FixedDeposit[];
   recurringDeposits: RecurringDeposit[];
   rdTransactions: RecurringDepositTransaction[];
@@ -121,6 +124,46 @@ export type InvestmentsData = {
   investmentActivities: InvestmentActivity[];
 };
 
+export type DashboardSharedData = {
+  accounts: Account[];
+  budgets: MonthlyBudget[];
+  overallMonthlyBudgetPaise: number | null;
+  recurring: RecurringTransaction[];
+};
+
+const pendingDashboardReads = new WeakMap<DbClient, Map<string, Promise<unknown>>>();
+
+function shareDashboardRead<T>(db: DbClient, key: string, read: () => Promise<T>): Promise<T> {
+  let reads = pendingDashboardReads.get(db);
+  if (!reads) {
+    reads = new Map();
+    pendingDashboardReads.set(db, reads);
+  }
+  const existing = reads.get(key) as Promise<T> | undefined;
+  if (existing) return existing;
+
+  const pending = read().finally(() => {
+    if (reads?.get(key) === pending) reads.delete(key);
+  });
+  reads.set(key, pending);
+  return pending;
+}
+
+export async function loadDashboardSharedData(
+  db: DbClient,
+  currentMonth: string,
+): Promise<DashboardSharedData> {
+  const [accounts, budgets, overallMonthlyBudgetPaise, recurring] = await Promise.all([
+    shareDashboardRead(db, 'accounts', () => listAccounts(db)),
+    shareDashboardRead(db, 'budgets', () => listBudgets(db)),
+    shareDashboardRead(db, `overall-budget:${currentMonth}`, () =>
+      getOverallMonthlyBudget(db, currentMonth),
+    ),
+    shareDashboardRead(db, 'recurring', () => listRecurring(db)),
+  ]);
+  return { accounts, budgets, overallMonthlyBudgetPaise, recurring };
+}
+
 export async function loadHomeDataFromDb(): Promise<{
   homeData: HomeData;
   recentCache: RecentTransactionsCache;
@@ -133,24 +176,18 @@ export async function loadHomeDataFromDb(): Promise<{
   const monthRange: DateRange = { start: monthStart, end: monthEnd };
 
   const [
-    accounts,
+    sharedData,
     loans,
     repayments,
-    budgets,
-    overallMonthlyBudgetPaise,
-    recurring,
     totalsSummary,
     dailyTotalsSummary,
     categoryTotals,
     recentRows,
     pendingSmsCount,
   ] = await Promise.all([
-    listAccounts(db),
+    loadDashboardSharedData(db, currentMonth),
     listLoans(db),
     listRepayments(db),
-    listBudgets(db),
-    getOverallMonthlyBudget(db, currentMonth),
-    listRecurring(db),
     getIncomeExpenseTotals(db, monthStart, monthEnd),
     getIncomeExpenseTotals(db, currentDate, currentDate),
     getCategoryExpenseTotals(db, monthStart, monthEnd),
@@ -161,6 +198,7 @@ export async function loadHomeDataFromDb(): Promise<{
     }),
     countPendingSmsTransactions(db),
   ]);
+  const { accounts, budgets, overallMonthlyBudgetPaise, recurring } = sharedData;
 
   const { accountBalances, dues } = await getAccountBalancesAndDues(db, accounts);
   const lentAndBorrowed = loanTotals(loans, repayments);
@@ -250,7 +288,8 @@ export async function loadReportsDataFromDb(
 
 export async function loadLoansDataFromDb(): Promise<LoansData> {
   const db = await getDatabase();
-  await generateDueLoanEmiEntries(db);
+  const currentDate = toLocalDateString();
+  await generateDueLoanEmiEntries(db, currentDate);
   const [loans, repayments, activities, emiSchedules, emiEntries] = await Promise.all([
     listLoans(db),
     listRepayments(db),
@@ -263,6 +302,7 @@ export async function loadLoansDataFromDb(): Promise<LoansData> {
   const loanDirectionMap = new Map(loans.map((loan) => [loan.id, loan.direction]));
 
   return {
+    currentDate,
     loans,
     repayments,
     loanActivities: activities,
@@ -273,15 +313,36 @@ export async function loadLoansDataFromDb(): Promise<LoansData> {
   };
 }
 
+async function syncInvestmentPendingData(
+  db: Awaited<ReturnType<typeof getDatabase>>,
+  currentDate: string,
+) {
+  if (!isInvestmentPendingSyncNeeded(db, currentDate)) return;
+  await generateDueRecurringDepositPending(db, currentDate);
+  await generateDueMutualFundPending(db, currentDate);
+  markInvestmentPendingSynced(db, currentDate);
+}
+
+export async function loadInvestmentPendingDataFromDb(): Promise<{
+  currentDate: string;
+  rdPending: RecurringDepositPending[];
+  mfPending: MutualFundPendingEntry[];
+}> {
+  const db = await getDatabase();
+  const currentDate = toLocalDateString();
+  await syncInvestmentPendingData(db, currentDate);
+  const [rdPending, mfPending] = await Promise.all([
+    listRecurringDepositPending(db),
+    listMutualFundPendingEntries(db),
+  ]);
+  return { currentDate, rdPending, mfPending };
+}
+
 export async function loadInvestmentsDataFromDb(): Promise<InvestmentsData> {
   const db = await getDatabase();
   const today = toLocalDateString();
 
-  if (isInvestmentPendingSyncNeeded(db, today)) {
-    await generateDueRecurringDepositPending(db, today);
-    await generateDueMutualFundPending(db, today);
-    markInvestmentPendingSynced(db, today);
-  }
+  await syncInvestmentPendingData(db, today);
 
   const [
     fixedDeposits,
@@ -310,6 +371,7 @@ export async function loadInvestmentsDataFromDb(): Promise<InvestmentsData> {
   ]);
 
   return {
+    currentDate: today,
     fixedDeposits,
     recurringDeposits,
     rdTransactions,

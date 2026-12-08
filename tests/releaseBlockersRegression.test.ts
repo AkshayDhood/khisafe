@@ -132,10 +132,10 @@ describe('Release blocker regressions (P0-3, P0-4)', () => {
       'utf8',
     );
 
-    // No auto_add_incomplete dead-end loop; confidence threshold enforced
+    // No auto_add_incomplete dead-end loop; parsed confidence reaches the native policy helper.
     expect(receiverKt).not.toContain('"auto_add_incomplete"');
-    expect(receiverKt).toContain('AUTO_ADD_MIN_CONFIDENCE = 75');
-    expect(receiverKt).toContain('parsed.confidence >= AUTO_ADD_MIN_CONFIDENCE');
+    expect(receiverKt).toContain('canAutoAddSmsTransaction(');
+    expect(receiverKt).toContain('confidence = parsed.confidence,');
 
     // Transfer counterparty requires matched secondaryMaskedAccount, never blind ORDER BY created_at LIMIT 1
     const counterpartyBlock = receiverKt.slice(

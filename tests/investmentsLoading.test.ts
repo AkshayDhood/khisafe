@@ -10,6 +10,7 @@ import {
   createFixedDeposit,
   updateFixedDeposit,
 } from '../src/core/database/repositories/fixedDeposits';
+import * as fdRepo from '../src/core/database/repositories/fixedDeposits';
 import {
   acceptRecurringDepositPending,
   createRecurringDeposit,
@@ -32,6 +33,7 @@ import {
 } from '../src/core/database/repositories/mutualFunds';
 import { useHomeData } from '../src/features/home/hooks/useHomeData';
 import { useInvestmentsData } from '../src/features/investments/hooks/useInvestmentsData';
+import { AppState, type AppStateStatus } from 'react-native';
 import { summarizeFixedDeposits } from '../src/features/investments/services/fixedDeposits';
 import {
   combineInvestmentSummaries,
@@ -41,10 +43,22 @@ import { summarizeMutualFunds } from '../src/features/investments/services/mutua
 import { createHookHarness } from './setup/hookTestRunner';
 import { toLocalDateString } from '../src/shared/utils/dates';
 
+jest.mock('react-native', () => {
+  const actualRN = jest.requireActual<typeof import('react-native')>('react-native');
+  return {
+    ...actualRN,
+    AppState: {
+      ...actualRN.AppState,
+      addEventListener: jest.fn(() => ({ remove: jest.fn() })),
+    },
+  };
+});
+
 describe('Investments Module Loading and Empty State Verification', () => {
   let db: DbClient;
 
   beforeEach(async () => {
+    jest.mocked(AppState.addEventListener).mockImplementation(() => ({ remove: jest.fn() }));
     db = await createSqlJsClient();
     await migrate(db);
     await seedIfEmpty(db);
@@ -81,6 +95,60 @@ describe('Investments Module Loading and Empty State Verification', () => {
       expect(data.investmentActivities).toEqual([]);
 
       harness.unmount();
+    });
+
+    it('refreshes only date-dependent pending investment lists when resumed on a new date', async () => {
+      let onAppStateChange: ((state: AppStateStatus) => void) | undefined;
+      const appStateMock = jest.mocked(AppState.addEventListener);
+      appStateMock.mockImplementation((_event, listener) => {
+        onAppStateChange = listener as (state: AppStateStatus) => void;
+        return { remove: jest.fn() };
+      });
+      const dateSpy = jest.spyOn(dateUtils, 'toLocalDateString').mockReturnValue('2026-11-27');
+      const fullLoadSpy = jest.spyOn(financeLoaders, 'loadInvestmentsDataFromDb');
+      const pendingLoadSpy = jest.spyOn(financeLoaders, 'loadInvestmentPendingDataFromDb');
+      const pendingRdSpy = jest.spyOn(rdRepo, 'listRecurringDepositPending');
+      const pendingMfSpy = jest.spyOn(mfRepo, 'listMutualFundPendingEntries');
+      const fixedDepositsSpy = jest.spyOn(fdRepo, 'listFixedDeposits');
+      const recurringDepositsSpy = jest.spyOn(rdRepo, 'listRecurringDeposits');
+      const mutualFundsSpy = jest.spyOn(mfRepo, 'listMutualFunds');
+      const harness = createHookHarness(useInvestmentsData, true as boolean);
+      try {
+        await harness.current.refresh();
+        harness.rerender();
+        fullLoadSpy.mockClear();
+        pendingLoadSpy.mockClear();
+        pendingRdSpy.mockClear();
+        pendingMfSpy.mockClear();
+        fixedDepositsSpy.mockClear();
+        recurringDepositsSpy.mockClear();
+        mutualFundsSpy.mockClear();
+
+        dateSpy.mockReturnValue('2026-11-28');
+        onAppStateChange?.('active');
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        harness.rerender();
+
+        expect(fullLoadSpy).not.toHaveBeenCalled();
+        expect(pendingLoadSpy).toHaveBeenCalledTimes(1);
+        expect(pendingRdSpy).toHaveBeenCalledTimes(1);
+        expect(pendingMfSpy).toHaveBeenCalledTimes(1);
+        expect(fixedDepositsSpy).not.toHaveBeenCalled();
+        expect(recurringDepositsSpy).not.toHaveBeenCalled();
+        expect(mutualFundsSpy).not.toHaveBeenCalled();
+        expect(harness.current.data?.currentDate).toBe('2026-11-28');
+      } finally {
+        harness.unmount();
+        mutualFundsSpy.mockRestore();
+        recurringDepositsSpy.mockRestore();
+        fixedDepositsSpy.mockRestore();
+        pendingMfSpy.mockRestore();
+        pendingRdSpy.mockRestore();
+        pendingLoadSpy.mockRestore();
+        fullLoadSpy.mockRestore();
+        dateSpy.mockRestore();
+        appStateMock.mockImplementation(() => ({ remove: jest.fn() }));
+      }
     });
 
     it('ensures waitingForInvestments evaluates to false when data arrives for empty DB', async () => {

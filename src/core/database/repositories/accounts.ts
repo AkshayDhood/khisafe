@@ -403,20 +403,6 @@ export async function deleteAccount(db: DbClient, id: string): Promise<AccountDe
       'UPDATE pending_sms_transactions SET counterparty_account_id = ? WHERE counterparty_account_id = ?',
       [fallback.account.id, id],
     );
-    await txDb.run(
-      'UPDATE sms_transfer_candidates SET source_account_id = ? WHERE source_account_id = ?',
-      [fallback.account.id, id],
-    );
-    await txDb.run(
-      'UPDATE sms_transfer_candidates SET destination_account_id = ? WHERE destination_account_id = ?',
-      [fallback.account.id, id],
-    );
-    await txDb.run(
-      `UPDATE sms_transfer_candidates
-       SET status = 'rejected', updated_at = ?
-       WHERE status = 'pending' AND source_account_id = destination_account_id`,
-      [nowIso()],
-    );
 
     for (const setting of STORED_ACCOUNT_SETTINGS) {
       const row = await txDb.get<{ value: string }>(

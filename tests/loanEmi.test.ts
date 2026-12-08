@@ -1,8 +1,11 @@
-import { beforeEach, describe, expect, it } from '@jest/globals';
+import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import * as expoClient from '../src/core/database/connection/expoClient';
 import type { DbClient } from '../src/core/database/connection/adapter';
+import * as financeLoaders from '../src/core/data/financeLoaders';
 import { migrate } from '../src/core/database/initialization/migrate';
 import { seedIfEmpty } from '../src/core/database/initialization/seed';
 import { createSqlJsClient } from '../src/core/database/transactions/sqljs';
+import { setNotificationsEnabled } from '../src/core/database/repositories/settings';
 import {
   addRepayment,
   buildLoanEmiReminders,
@@ -19,6 +22,7 @@ import {
 } from '../src/core/database/repositories';
 import { createBackup, parseAndValidateBackup, restoreBackup } from '../src/services/backup/backup';
 import type { LoanEmiInput } from '../src/shared/types/domain';
+import * as dateUtils from '../src/shared/utils/dates';
 import {
   computeAccountBalance,
   incomeExpenseTotals,
@@ -100,6 +104,29 @@ describe('independent loan EMI schedules', () => {
     ).toEqual(['2024-01-31', '2024-02-29', '2024-03-31', '2024-04-30']);
     expect(await generateDueLoanEmiEntries(db, '2024-04-30')).toBe(0);
     expect(await listLoanEmiEntries(db, loan.id)).toHaveLength(4);
+  });
+
+  it('generates due loan EMIs independently of the notification setting', async () => {
+    const todaySpy = jest.spyOn(dateUtils, 'toLocalDateString').mockReturnValue('2026-11-27');
+    const dbSpy = jest.spyOn(expoClient, 'getDatabase').mockResolvedValue(db);
+    try {
+      const loan = await makeLoan('lent', undefined, '2026-10-28');
+      await saveLoanEmiSchedule(db, loan.id, emi('2026-11-28'), '2026-11-27');
+      await setNotificationsEnabled(db, false);
+
+      todaySpy.mockReturnValue('2026-11-28');
+      const loansData = await financeLoaders.loadLoansDataFromDb();
+
+      expect(loansData.emiEntries).toEqual([
+        expect.objectContaining({
+          loanId: loan.id,
+          scheduledDate: '2026-11-28',
+        }),
+      ]);
+    } finally {
+      dbSpy.mockRestore();
+      todaySpy.mockRestore();
+    }
   });
 
   it('preserves generated history when EMI settings change or the schedule is disabled', async () => {

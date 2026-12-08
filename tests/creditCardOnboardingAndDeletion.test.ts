@@ -204,14 +204,6 @@ describe('atomic account and credit card deletion', () => {
         timestamp,
       ],
     );
-    await db.run(
-      `INSERT INTO sms_transfer_candidates (
-        id, debit_pending_sms_id, credit_pending_sms_id, source_account_id,
-        destination_account_id, amount_paise, utr_status, status, created_at, updated_at
-      ) VALUES ('candidate', 'sms-bank', 'sms-cash', ?, ?, 1000, 'matched', 'pending', ?, ?)`,
-      [bank.id, cash.id, timestamp, timestamp],
-    );
-
     const beforeNet = await netWorth(db);
     await deleteAccount(db, bank.id);
 
@@ -236,11 +228,6 @@ describe('atomic account and credit card deletion', () => {
         ['sms-bank'],
       ),
     ).toEqual({ account_id: cash.id, counterparty_account_id: cash.id });
-    expect(
-      await db.get<{ status: string }>('SELECT status FROM sms_transfer_candidates WHERE id = ?', [
-        'candidate',
-      ]),
-    ).toEqual({ status: 'rejected' });
     const settings = await getAppSettings(db);
     expect(settings.defaultAccountId).toBe(cash.id);
     expect(settings.bankAccountOnboardingCompleted).toBe(true);

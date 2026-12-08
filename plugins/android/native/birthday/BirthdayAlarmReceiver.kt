@@ -23,6 +23,11 @@ class BirthdayAlarmReceiver : BroadcastReceiver() {
       ACTION_FIRE -> {
         val recordId = intent.getStringExtra(EXTRA_RECORD_ID) ?: return
         val record = BirthdayAlarmStore.read(context).firstOrNull { it.id == recordId } ?: return
+        if (record.name == null) {
+          Log.w("KhisafeBirthday", "Cancelling birthday schedule without a name")
+          BirthdayAlarmScheduler.cancel(context, record)
+          return
+        }
         BirthdayAlarmScheduler.scheduleNext(context, record)
         if (hasNotificationPermission(context)) {
           showNotification(context, record)

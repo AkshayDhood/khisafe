@@ -94,6 +94,28 @@ class BankSmsParserTest {
             "sms-2f829bd35c926f5f4550e4bf41b22c77c5039696a72114e211108e19feeb48f8",
             result?.fingerprint,
     )
+    assertTrue(result?.smsReferenceHash?.matches(Regex("""[a-f0-9]{64}""")) == true)
+  }
+
+  @Test
+  fun hashesNormalizedSmsReferencesWithoutRetainingThePlaintext() {
+    val dashed =
+            BankSmsParser.parse(
+                    "HDFCBK",
+                    "Rs 25 debited from A/c XX123 via UPI Ref: ABC-1234567.",
+                    fixtureTime(),
+            )
+    val compact =
+            BankSmsParser.parse(
+                    "HDFCBK",
+                    "Rs 25 debited from A/c XX123 via UPI Ref: abc1234567.",
+                    fixtureTime(),
+            )
+
+    assertEquals("ABC-1234567", dashed?.referenceId)
+    assertEquals("abc1234567", compact?.referenceId)
+    assertEquals(dashed?.smsReferenceHash, compact?.smsReferenceHash)
+    assertFalse(dashed?.smsReferenceHash?.contains("ABC") == true)
   }
 
   @Test

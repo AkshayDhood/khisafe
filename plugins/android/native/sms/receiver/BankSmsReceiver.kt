@@ -182,103 +182,6 @@ internal object SmsAccountMatcher {
   }
 }
 
-internal data class SmsTransferCandidateLeg(
-        val id: String,
-        val type: String,
-        val amountPaise: Long,
-        val accountId: String?,
-        val paymentMethod: String?,
-        val merchant: String?,
-        val receivedAtMs: Long?,
-        val referenceHash: String?,
-)
-
-internal sealed class TransferMatchEvaluation {
-  data class Unique(
-          val debitPendingSmsId: String,
-          val creditPendingSmsId: String,
-          val sourceAccountId: String,
-          val destinationAccountId: String,
-          val amountPaise: Long,
-          val utrStatus: String,
-  ) : TransferMatchEvaluation()
-
-  object Ambiguous : TransferMatchEvaluation()
-
-  object None : TransferMatchEvaluation()
-}
-
-internal object SmsTransferMatcher {
-  const val TRANSFER_WINDOW_MS: Long = 30L * 60L * 1000L
-
-  fun isBankMovementLeg(
-          type: String,
-          accountType: String?,
-          paymentMethod: String?,
-          merchant: String?,
-          hasMatchingUtr: Boolean,
-  ): Boolean {
-    if (type != "expense" && type != "income") return false
-    if (accountType != "bank") return false
-    if (paymentMethod == "credit_card") return false
-    if (!hasMatchingUtr && !merchant.isNullOrBlank()) return false
-    return true
-  }
-
-  fun evaluateMatch(
-          incoming: SmsTransferCandidateLeg,
-          existingPending: List<SmsTransferCandidateLeg>,
-          activeAccountTypesById: Map<String, String>,
-          alreadyPairedSmsIds: Set<String>,
-  ): TransferMatchEvaluation {
-    if (incoming.id in alreadyPairedSmsIds) return TransferMatchEvaluation.None
-    val incomingAccountId = incoming.accountId ?: return TransferMatchEvaluation.None
-    val incomingAccountType = activeAccountTypesById[incomingAccountId] ?: return TransferMatchEvaluation.None
-    val incomingReceivedAt = incoming.receivedAtMs ?: return TransferMatchEvaluation.None
-    if (incoming.amountPaise <= 0L) return TransferMatchEvaluation.None
-    if (incoming.type != "expense" && incoming.type != "income") return TransferMatchEvaluation.None
-    if (incomingAccountType != "bank") return TransferMatchEvaluation.None
-    if (incoming.paymentMethod == "credit_card") return TransferMatchEvaluation.None
-
-    val matches = mutableListOf<TransferMatchEvaluation.Unique>()
-    for (candidate in existingPending) {
-      if (candidate.id == incoming.id || candidate.id in alreadyPairedSmsIds) continue
-      if (candidate.type == incoming.type) continue
-      if (candidate.amountPaise != incoming.amountPaise) continue
-      val candidateAccountId = candidate.accountId ?: continue
-      if (candidateAccountId == incomingAccountId) continue
-      val candidateAccountType = activeAccountTypesById[candidateAccountId] ?: continue
-      val candidateReceivedAt = candidate.receivedAtMs ?: continue
-      if (kotlin.math.abs(incomingReceivedAt - candidateReceivedAt) > TRANSFER_WINDOW_MS) continue
-
-      val bothHaveHash = !incoming.referenceHash.isNullOrBlank() && !candidate.referenceHash.isNullOrBlank()
-      if (bothHaveHash && incoming.referenceHash != candidate.referenceHash) continue
-
-      val hasMatchingUtr = bothHaveHash && incoming.referenceHash == candidate.referenceHash
-      if (!isBankMovementLeg(incoming.type, incomingAccountType, incoming.paymentMethod, incoming.merchant, hasMatchingUtr)) continue
-      if (!isBankMovementLeg(candidate.type, candidateAccountType, candidate.paymentMethod, candidate.merchant, hasMatchingUtr)) continue
-
-      val debit = if (incoming.type == "expense") incoming else candidate
-      val credit = if (incoming.type == "income") incoming else candidate
-      matches +=
-              TransferMatchEvaluation.Unique(
-                      debitPendingSmsId = debit.id,
-                      creditPendingSmsId = credit.id,
-                      sourceAccountId = debit.accountId!!,
-                      destinationAccountId = credit.accountId!!,
-                      amountPaise = incoming.amountPaise,
-                      utrStatus = if (hasMatchingUtr) "matched" else "unverified",
-              )
-    }
-
-    return when {
-      matches.size == 1 -> matches.single()
-      matches.size > 1 -> TransferMatchEvaluation.Ambiguous
-      else -> TransferMatchEvaluation.None
-    }
-  }
-}
-
 class BankSmsReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
@@ -474,27 +377,16 @@ class BankSmsReceiver : BroadcastReceiver() {
                     disposition = SmsProcessingDisposition.DUPLICATE
                     return@withExclusiveTransaction true
                   }
-                  val transferMatch =
-                          evaluateTransferCandidate(
-                                  writeDb,
-                                  SmsTransferCandidateLeg(
-                                          id = pendingSmsId,
-                                          type = parsed.type,
-                                          amountPaise = parsed.amountPaise,
-                                          accountId = accountId,
-                                          paymentMethod = parsed.paymentMethod,
-                                          merchant = parsed.merchant,
-                                          receivedAtMs = receivedAt,
-                                          referenceHash = parsed.referenceHash,
-                                  ),
-                          )
-                  if (shouldAutoAdd && transferMatch is TransferMatchEvaluation.None) {
+                  if (shouldAutoAdd) {
                     val linkedTransactionId =
                             if (parsed.type == "refund") {
                               suggestRefundLinkedTransactionId(
                                       writeDb,
                                       parsed.amountPaise,
+                                      accountId,
                                       parsed.localDate,
+                                      parsed.localTime,
+                                      parsed.merchant,
                               )
                             } else {
                               null
@@ -506,19 +398,16 @@ class BankSmsReceiver : BroadcastReceiver() {
                               categoryId
                             }
                     val canAutoAdd =
-                            parsed.confidence >= AUTO_ADD_MIN_CONFIDENCE &&
-                                    canAutoFinalize(
-                                            parsed.type,
-                                            accountId,
-                                            finalCategoryId,
-                                            parsed.paymentMethod,
-                                            counterpartyAccountId,
-                                            linkedTransactionId,
-                                    ) &&
-                                    (parsed.type != "transfer" ||
-                                            (accountId != null &&
-                                                    counterpartyAccountId != null &&
-                                                    accountId != counterpartyAccountId))
+                            canAutoAddSmsTransaction(
+                                    enabled = shouldAutoAdd,
+                                    confidence = parsed.confidence,
+                                    type = parsed.type,
+                                    accountId = accountId,
+                                    categoryId = finalCategoryId,
+                                    paymentMethod = parsed.paymentMethod,
+                                    counterpartyAccountId = counterpartyAccountId,
+                                    linkedTransactionId = linkedTransactionId,
+                            )
                     if (canAutoAdd) {
                       pendingSmsId = UUID.randomUUID().toString()
                       insertedRowId =
@@ -561,8 +450,7 @@ class BankSmsReceiver : BroadcastReceiver() {
                             put("account_id", accountId)
                             put("counterparty_account_id", counterpartyAccountId)
                             put("status", "pending")
-                            put("received_at_ms", receivedAt)
-                            put("reference_hash", parsed.referenceHash)
+                            put("sms_reference_hash", parsed.smsReferenceHash)
                             put("institution_code", parsed.institutionCode)
                             put("created_at", java.time.Instant.now().toString())
                             put("updated_at", java.time.Instant.now().toString())
@@ -574,28 +462,6 @@ class BankSmsReceiver : BroadcastReceiver() {
                                   values,
                                   SQLiteDatabase.CONFLICT_IGNORE,
                           )
-                  if (insertedRowId > 0L && transferMatch is TransferMatchEvaluation.Unique) {
-                    val nowTs = java.time.Instant.now().toString()
-                    val candidateValues =
-                            ContentValues().apply {
-                              put("id", UUID.randomUUID().toString())
-                              put("debit_pending_sms_id", transferMatch.debitPendingSmsId)
-                              put("credit_pending_sms_id", transferMatch.creditPendingSmsId)
-                              put("source_account_id", transferMatch.sourceAccountId)
-                              put("destination_account_id", transferMatch.destinationAccountId)
-                              put("amount_paise", transferMatch.amountPaise)
-                              put("utr_status", transferMatch.utrStatus)
-                              put("status", "pending")
-                              put("created_at", nowTs)
-                              put("updated_at", nowTs)
-                            }
-                    writeDb.insertWithOnConflict(
-                            "sms_transfer_candidates",
-                            null,
-                            candidateValues,
-                            SQLiteDatabase.CONFLICT_IGNORE,
-                    )
-                  }
                   if (insertedRowId == -1L) {
                     duplicate =
                             writeDb.rawQuery(
@@ -690,8 +556,10 @@ class BankSmsReceiver : BroadcastReceiver() {
       return true
     }
     return db.rawQuery(
-                    "SELECT 1 FROM app_settings WHERE key = ?",
-                    arrayOf(autoAddedFingerprintKey(fingerprint)),
+                    """SELECT 1 FROM transactions WHERE sms_fingerprint = ?
+                       UNION ALL
+                       SELECT 1 FROM app_settings WHERE key = ?""",
+                    arrayOf(fingerprint, autoAddedFingerprintKey(fingerprint)),
             )
             .use { cursor -> cursor.moveToFirst() }
   }
@@ -730,77 +598,6 @@ class BankSmsReceiver : BroadcastReceiver() {
       } catch (error: RuntimeException) {
           false
       }
-  }
-
-  private fun evaluateTransferCandidate(
-          db: SQLiteDatabase,
-          incoming: SmsTransferCandidateLeg,
-  ): TransferMatchEvaluation {
-    if (incoming.type != "expense" && incoming.type != "income") return TransferMatchEvaluation.None
-    if (incoming.accountId.isNullOrBlank() || incoming.receivedAtMs == null) {
-      return TransferMatchEvaluation.None
-    }
-    val oppositeType = if (incoming.type == "expense") "income" else "expense"
-    val minTime = incoming.receivedAtMs - SmsTransferMatcher.TRANSFER_WINDOW_MS
-    val maxTime = incoming.receivedAtMs + SmsTransferMatcher.TRANSFER_WINDOW_MS
-
-    val activeAccountTypes = mutableMapOf<String, String>()
-    db.rawQuery("SELECT id, type FROM accounts WHERE is_archived = 0", null).use { cursor ->
-      while (cursor.moveToNext()) {
-        activeAccountTypes[cursor.getString(0)] = cursor.getString(1)
-      }
-    }
-
-    val alreadyPaired = mutableSetOf<String>()
-    db.rawQuery(
-                    "SELECT debit_pending_sms_id, credit_pending_sms_id FROM sms_transfer_candidates WHERE status IN ('pending', 'confirmed')",
-                    null,
-            )
-            .use { cursor ->
-              while (cursor.moveToNext()) {
-                alreadyPaired += cursor.getString(0)
-                alreadyPaired += cursor.getString(1)
-              }
-            }
-
-    val existingPending = mutableListOf<SmsTransferCandidateLeg>()
-    db.rawQuery(
-                    """SELECT id, suggested_type, amount_paise, account_id, payment_method, merchant, received_at_ms, reference_hash
-                       FROM $PENDING_TABLE
-                       WHERE status = 'pending'
-                         AND suggested_type = ?
-                         AND amount_paise = ?
-                         AND received_at_ms IS NOT NULL
-                         AND received_at_ms BETWEEN ? AND ?""",
-                    arrayOf(
-                            oppositeType,
-                            incoming.amountPaise.toString(),
-                            minTime.toString(),
-                            maxTime.toString(),
-                    ),
-            )
-            .use { cursor ->
-              while (cursor.moveToNext()) {
-                existingPending +=
-                        SmsTransferCandidateLeg(
-                                id = cursor.getString(0),
-                                type = cursor.getString(1),
-                                amountPaise = cursor.getLong(2),
-                                accountId = cursor.getString(3),
-                                paymentMethod = cursor.getString(4),
-                                merchant = cursor.getString(5),
-                                receivedAtMs = if (cursor.isNull(6)) null else cursor.getLong(6),
-                                referenceHash = cursor.getString(7),
-                        )
-              }
-            }
-
-    return SmsTransferMatcher.evaluateMatch(
-            incoming = incoming,
-            existingPending = existingPending,
-            activeAccountTypesById = activeAccountTypes,
-            alreadyPairedSmsIds = alreadyPaired,
-    )
   }
 
   private fun suggestAccountId(
@@ -992,13 +789,24 @@ class BankSmsReceiver : BroadcastReceiver() {
   private fun suggestRefundLinkedTransactionId(
             db: SQLiteDatabase,
             amountPaise: Long,
+            accountId: String?,
             localDate: String,
-    ): String? =
-            db.rawQuery(
-                            """SELECT t.id
+            localTime: String?,
+            merchant: String?,
+    ): String? {
+    val refundAccountId = accountId?.takeIf { it.isNotBlank() } ?: return null
+    val candidates = mutableListOf<SmsRefundExpenseCandidate>()
+    db.rawQuery(
+                            """SELECT t.id, t.account_id, t.amount_paise,
+                                      COALESCE((
+                                        SELECT SUM(r.amount_paise)
+                                        FROM transactions r
+                                        WHERE r.type = 'refund' AND r.linked_transaction_id = t.id
+                                      ), 0) AS already_refunded_paise,
+                                      t.local_date, t.local_time, t.merchant
                                FROM transactions t
                                WHERE t.type = 'expense'
-                                 AND t.amount_paise = ?
+                                 AND t.account_id = ?
                                  AND t.local_date <= ?
                                  AND t.local_date >= date(?, '-14 days')
                                  AND t.amount_paise - COALESCE((
@@ -1006,20 +814,39 @@ class BankSmsReceiver : BroadcastReceiver() {
                                    FROM transactions r
                                    WHERE r.type = 'refund' AND r.linked_transaction_id = t.id
                                  ), 0) >= ?
-                               ORDER BY t.created_at
-                               LIMIT 2""",
+                               ORDER BY t.local_date DESC, t.local_time DESC, t.created_at DESC""",
                             arrayOf(
-                                    amountPaise.toString(),
+                                    refundAccountId,
                                     localDate,
                                     localDate,
                                     amountPaise.toString(),
                             ),
                     )
                     .use { cursor ->
-                      if (!cursor.moveToFirst()) return@use null
-                      val result = cursor.getString(0)
-                      if (cursor.moveToNext()) null else result
+                      while (cursor.moveToNext()) {
+                        candidates +=
+                                SmsRefundExpenseCandidate(
+                                        id = cursor.getString(0),
+                                        accountId = cursor.getString(1),
+                                        amountPaise = cursor.getLong(2),
+                                        alreadyRefundedPaise = cursor.getLong(3),
+                                        localDate = cursor.getString(4),
+                                        localTime = cursor.getString(5),
+                                        merchant = cursor.getString(6),
+                                )
+                      }
                     }
+    return SmsRefundMatcher.findUniqueOriginalExpense(
+            SmsRefundMatchInput(
+                    accountId = refundAccountId,
+                    amountPaise = amountPaise,
+                    localDate = localDate,
+                    localTime = localTime,
+                    merchant = merchant,
+            ),
+            candidates,
+    )
+  }
 
   private fun readTransactionCategoryId(db: SQLiteDatabase, transactionId: String): String? =
             db.rawQuery(
@@ -1027,24 +854,6 @@ class BankSmsReceiver : BroadcastReceiver() {
                             arrayOf(transactionId),
                     )
                     .use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-
-  private fun canAutoFinalize(
-            type: String,
-            accountId: String?,
-            categoryId: String?,
-            paymentMethod: String?,
-            counterpartyAccountId: String?,
-            linkedTransactionId: String?,
-    ): Boolean {
-      if (accountId.isNullOrBlank()) return false
-      return when (type) {
-        "income", "expense" ->
-                !categoryId.isNullOrBlank() && !paymentMethod.isNullOrBlank()
-        "refund" -> !linkedTransactionId.isNullOrBlank() && !paymentMethod.isNullOrBlank()
-        "transfer", "credit_card_payment" -> !counterpartyAccountId.isNullOrBlank()
-        else -> false
-      }
-    }
 
   private fun insertAutoAddedTransaction(
             db: SQLiteDatabase,
@@ -1075,6 +884,8 @@ class BankSmsReceiver : BroadcastReceiver() {
                 put("merchant", parsed.merchant)
                 put("loan_id", null as String?)
                 put("linked_transaction_id", linkedTransactionId)
+                put("sms_fingerprint", parsed.fingerprint)
+                put("sms_reference_hash", parsed.smsReferenceHash)
                 put("created_at", timestamp)
                 put("updated_at", timestamp)
               }
@@ -1301,7 +1112,6 @@ class BankSmsReceiver : BroadcastReceiver() {
     private const val NOTIFICATION_CHANNEL_ID = "sms_transaction_review"
     private const val URL_SCHEME_METADATA = "__PACKAGE__.url_scheme"
     private const val AUTO_ADDED_FINGERPRINT_PREFIX = "sms_auto_added_fingerprint:"
-    private const val AUTO_ADD_MIN_CONFIDENCE = 75
     private val executor = Executors.newSingleThreadExecutor()
 
     private fun autoAddedFingerprintKey(fingerprint: String) =

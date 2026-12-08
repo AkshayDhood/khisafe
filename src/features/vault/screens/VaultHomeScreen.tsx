@@ -1,5 +1,5 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, AppState, Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import Button from '../../../shared/components/Button/Button';
 import Card from '../../../shared/components/Card/Card';
@@ -245,6 +245,14 @@ export default function VaultHomeScreen({
   const [reminderFilter, setReminderFilter] = useState<
     'ALL' | 'UPCOMING' | 'OVERDUE' | 'COMPLETED'
   >('ALL');
+  const wasUnlocked = useRef(unlocked);
+  useEffect(() => {
+    if ((!unlocked && wasUnlocked.current) || recoveryRequired) {
+      setSelectedItemId(null);
+      setSearchQuery('');
+    }
+    wasUnlocked.current = unlocked && !recoveryRequired;
+  }, [unlocked, recoveryRequired]);
   const statusNow = useReminderStatusClock(items);
 
   const featureStyles = useMemo(() => makeInvestmentStyles(colors), [colors]);

@@ -9,6 +9,7 @@ import {
 import {
   deleteDecryptedVaultCache,
   getDecryptedVaultCache,
+  getVaultCacheGeneration,
   setDecryptedVaultCache,
 } from './vaultCacheService';
 import {
@@ -28,6 +29,7 @@ export async function saveVaultItemWithFields(
   itemInput: VaultItemInput,
   fields: Record<string, string>,
 ): Promise<VaultItem> {
+  const cacheGeneration = getVaultCacheGeneration();
   if (isVaultResetInProgress()) {
     throw new Error('Vault reset is in progress.');
   }
@@ -59,7 +61,9 @@ export async function saveVaultItemWithFields(
     }
 
     // Update ephemeral cache
-    setDecryptedVaultCache(item.id, fields);
+    if (cacheGeneration === getVaultCacheGeneration()) {
+      setDecryptedVaultCache(item.id, fields);
+    }
 
     return item;
   });
@@ -69,6 +73,7 @@ export async function getVaultItemWithDecryptedFields(
   db: DbClient,
   id: string,
 ): Promise<{ item: VaultItem; fields: Record<string, string> } | null> {
+  const cacheGeneration = getVaultCacheGeneration();
   const explicitlyLocked = isVaultExplicitlyLocked();
   if (explicitlyLocked) {
     throw new Error('Vault is locked. Cannot decrypt sensitive item data.');
@@ -88,6 +93,9 @@ export async function getVaultItemWithDecryptedFields(
   // Ephemeral cache hit avoids unnecessary decryption operations
   const cached = getDecryptedVaultCache(id);
   if (cached) {
+    if (cacheGeneration !== getVaultCacheGeneration()) {
+      throw new Error('Vault was locked while loading sensitive item data.');
+    }
     return { item, fields: cached };
   }
 
@@ -105,6 +113,9 @@ export async function getVaultItemWithDecryptedFields(
     fields[row.fieldKey] = plaintext;
   }
 
+  if (cacheGeneration !== getVaultCacheGeneration()) {
+    throw new Error('Vault was locked while loading sensitive item data.');
+  }
   setDecryptedVaultCache(id, fields);
 
   return { item, fields };

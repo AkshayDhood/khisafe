@@ -7,6 +7,7 @@ import type { DbClient } from '../src/core/database/connection/adapter';
 import { migrate } from '../src/core/database/initialization/migrate';
 import { seedIfEmpty } from '../src/core/database/initialization/seed';
 import {
+  autoAddSmsTransaction,
   confirmPendingSmsTransaction,
   deletePendingSmsTransaction,
   listPendingSmsTransactions,
@@ -191,7 +192,10 @@ describe('local SMS transaction review', () => {
     const categories = await listCategories(db);
     const account = accounts.find((item) => item.type === 'bank')!;
     const category = categories.find((item) => item.kind === 'expense')!;
-    await insertPendingSmsFixture(db, candidate());
+    await insertPendingSmsFixture(
+      db,
+      candidate({ fingerprint: 'accepted-sms-fingerprint', smsReferenceHash: 'accepted-ref-hash' }),
+    );
     const [pending] = await listPendingSmsTransactions(db);
     const input = {
       type: 'expense' as const,
@@ -215,14 +219,24 @@ describe('local SMS transaction review', () => {
     expect(await listPendingSmsTransactions(db)).toHaveLength(0);
     expect(await listTransactions(db)).toHaveLength(1);
     expect(
-      await db.get<{ status: string; transaction_id: string | null }>(
-        'SELECT status, transaction_id FROM pending_sms_transactions WHERE id = ?',
-        [pending.id],
-      ),
-    ).toMatchObject({
-      status: 'confirmed',
-      transaction_id: expect.any(String),
+      await db.get('SELECT status, transaction_id FROM pending_sms_transactions WHERE id = ?', [
+        pending.id,
+      ]),
+    ).toBeUndefined();
+    const finalized = await db.get<{
+      sms_fingerprint: string | null;
+      sms_reference_hash: string | null;
+    }>('SELECT sms_fingerprint, sms_reference_hash FROM transactions');
+    expect(finalized).toEqual({
+      sms_fingerprint: 'accepted-sms-fingerprint',
+      sms_reference_hash: 'accepted-ref-hash',
     });
+    expect(
+      await db.get<{ value: string }>(`SELECT value FROM app_settings WHERE key = ?`, [
+        'sms_auto_added_fingerprint:accepted-sms-fingerprint',
+      ]),
+    ).toEqual({ value: expect.any(String) });
+    expect(await autoAddSmsTransaction(db, 'accepted-sms-fingerprint', input)).toBeNull();
 
     for (const [index, type] of ['loan_given', 'loan_received', 'loan_repayment'].entries()) {
       await expect(
@@ -442,11 +456,10 @@ describe('local SMS transaction review', () => {
     expect(await listTransactions(db)).toHaveLength(1);
     expect(await listPendingSmsTransactions(db)).toHaveLength(0);
     expect(
-      await db.get<{ transaction_id: string | null }>(
-        'SELECT transaction_id FROM pending_sms_transactions WHERE id = ?',
-        [pending.id],
-      ),
-    ).toMatchObject({ transaction_id: expect.any(String) });
+      await db.get<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', [
+        `sms_auto_added_fingerprint:${pending.fingerprint}`,
+      ]),
+    ).toEqual({ value: expect.any(String) });
   });
 
   it('confirms credit-card purchases as one expense in the existing ledger', async () => {
@@ -639,11 +652,11 @@ describe('local SMS transaction review', () => {
       counterpartyAccountId: null,
       linkedTransactionId: null,
     };
-    const failure = new Error('injected final review update failure');
+    const failure = new Error('injected final SMS delete failure');
     const failingClient = (client: DbClient): DbClient => ({
       exec: (sql) => client.exec(sql),
       run: async (sql, params) => {
-        if (sql.includes('SET suggested_type = ?') && sql.includes('transaction_id = ?')) {
+        if (sql.includes('DELETE FROM pending_sms_transactions')) {
           throw failure;
         }
         await client.run(sql, params);
@@ -657,9 +670,14 @@ describe('local SMS transaction review', () => {
     });
     await expect(
       confirmPendingSmsTransaction(failingClient(db), pending.id, input),
-    ).rejects.toThrow('injected final review update failure');
+    ).rejects.toThrow('injected final SMS delete failure');
     expect(await listPendingSmsTransactions(db)).toHaveLength(1);
     expect(await listTransactions(db)).toHaveLength(0);
+    expect(
+      await db.get(`SELECT value FROM app_settings WHERE key = ?`, [
+        `sms_auto_added_fingerprint:${pending.fingerprint}`,
+      ]),
+    ).toBeUndefined();
     expect(await db.get<{ integrity_check: string }>('PRAGMA integrity_check')).toEqual({
       integrity_check: 'ok',
     });
@@ -699,7 +717,7 @@ describe('local SMS transaction review', () => {
     expect(await listTransactions(db)).toHaveLength(0);
   });
 
-  it('keeps detection opt-in local and preserves pending SMS records across merge restore', async () => {
+  it('keeps detection opt-in local and preserves accepted transactions across merge restore', async () => {
     const backup = await createBackup(db);
     expect(backup.data.app_settings.map((setting) => setting.key)).not.toContain(
       'sms_detection_enabled',
@@ -729,7 +747,8 @@ describe('local SMS transaction review', () => {
     const persistedSmsRows = await db.all<{ id: string; status: string }>(
       'SELECT id, status FROM pending_sms_transactions',
     );
-    expect(persistedSmsRows).toEqual([{ id: pending.id, status: 'confirmed' }]);
+    expect(persistedSmsRows).toEqual([]);
+    expect(await listTransactions(db)).toHaveLength(1);
     expect((await getAppSettings(db)).smsDetectionEnabled).toBe(true);
   });
 
@@ -810,6 +829,7 @@ describe('local SMS transaction review', () => {
 
 type PendingSmsFixture = {
   fingerprint: string;
+  smsReferenceHash?: string | null;
   referenceId: string | null;
   maskedAccount: string | null;
   type: 'income' | 'expense' | 'refund' | 'transfer' | 'credit_card_payment';
@@ -833,8 +853,9 @@ async function insertPendingSmsFixture(db: DbClient, fixture: PendingSmsFixture)
     `INSERT INTO pending_sms_transactions (
       id, fingerprint, reference_id, masked_account, suggested_type, amount_paise,
       local_date, local_time, transaction_datetime, merchant, payment_method, confidence,
-      category_id, account_id, counterparty_account_id, status, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+      category_id, account_id, counterparty_account_id, sms_reference_hash,
+      status, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
     [
       `pending-${fixture.fingerprint}`,
       fixture.fingerprint,
@@ -851,6 +872,7 @@ async function insertPendingSmsFixture(db: DbClient, fixture: PendingSmsFixture)
       fixture.categoryId ?? null,
       fixture.accountId ?? null,
       fixture.counterpartyAccountId ?? null,
+      fixture.smsReferenceHash ?? null,
       '2026-10-12T12:30:00.000Z',
       '2026-10-12T12:30:00.000Z',
     ],

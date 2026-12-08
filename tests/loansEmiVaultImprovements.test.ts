@@ -90,6 +90,7 @@ jest.mock('expo-notifications', () => ({
   getPermissionsAsync: jest.fn(async () => ({ status: 'granted' })),
   setNotificationChannelAsync: jest.fn(async () => {}),
   AndroidImportance: { DEFAULT: 3 },
+  AndroidNotificationVisibility: { PUBLIC: 1 },
   SchedulableTriggerInputTypes: { DATE: 'date' },
 }));
 
