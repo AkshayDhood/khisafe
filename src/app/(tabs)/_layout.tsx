@@ -1,7 +1,9 @@
-import { Tabs } from 'expo-router';
+import { Tabs, usePathname, useRouter } from 'expo-router';
 import { useCallback, type ComponentProps } from 'react';
-import { View } from 'react-native';
+import { Animated, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { TAB_ROUTES } from '../../navigation/routeState';
+import { useMainTabSwipe, type MainTab } from '../../navigation/useMainTabSwipe';
 import { shouldBlockForLoading } from '../../features/sms-import/utils/smsReviewNavigation';
 import { shouldShowBankOnboarding } from '../../features/onboarding/services/bankOnboardingService';
 import { shouldShowCreditCardOnboarding } from '../../features/onboarding/services/creditCardOnboardingService';
@@ -15,7 +17,7 @@ import { makeStyles } from '../../shared/theme/makeStyles';
 import { useTheme } from '../../shared/theme/ThemeProvider';
 import type { AppTab } from '../../shared/types/appTypes';
 
-function routeNameToTab(routeName: string): AppTab {
+function routeNameToTab(routeName: string): MainTab {
   switch (routeName) {
     case 'reports':
       return 'reports';
@@ -26,6 +28,28 @@ function routeNameToTab(routeName: string): AppTab {
     default:
       return 'home';
   }
+}
+
+function isTabUiVisible({
+  locked,
+  busy,
+  snapshot,
+  tab,
+  nestedInvestment,
+}: {
+  locked: boolean;
+  busy: boolean;
+  snapshot: ReturnType<typeof useSharedKhisafeSnapshot>['snapshot'];
+  tab: MainTab;
+  nestedInvestment: boolean;
+}): boolean {
+  return !(
+    locked ||
+    snapshot === null ||
+    (tab === 'investments' && nestedInvestment) ||
+    shouldShowBankOnboarding({ locked, busy, snapshot }) ||
+    shouldShowCreditCardOnboarding({ locked, busy, snapshot })
+  );
 }
 
 function PersistentTabBar({
@@ -42,13 +66,7 @@ function PersistentTabBar({
   const { nestedInvestment, openAddTransaction } = useTabBarCoordination();
 
   const tab = routeNameToTab(activeRouteName);
-  if (
-    locked ||
-    snapshot === null ||
-    (tab === 'investments' && nestedInvestment) ||
-    shouldShowBankOnboarding({ locked, busy, snapshot }) ||
-    shouldShowCreditCardOnboarding({ locked, busy, snapshot })
-  ) {
+  if (!isTabUiVisible({ locked, busy, snapshot, tab, nestedInvestment })) {
     return null;
   }
 
@@ -69,6 +87,31 @@ export default function TabsLayout() {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const styles = makeStyles(colors);
+  const router = useRouter();
+  const pathname = usePathname();
+  const { locked } = useSharedBiometricLock();
+  const { busy, snapshot } = useSharedKhisafeSnapshot();
+  const { nestedInvestment } = useTabBarCoordination();
+
+  const currentTab = routeNameToTab(pathname === '/' ? 'index' : pathname.slice(1));
+  const swipeEnabled = isTabUiVisible({
+    locked,
+    busy,
+    snapshot,
+    tab: currentTab,
+    nestedInvestment,
+  });
+  const handleSwipeSelectTab = useCallback(
+    (nextTab: MainTab) => {
+      router.navigate(TAB_ROUTES[nextTab]);
+    },
+    [router],
+  );
+  const { panHandlers, swipeStyle } = useMainTabSwipe({
+    currentTab,
+    enabled: swipeEnabled,
+    onSelectTab: handleSwipeSelectTab,
+  });
 
   const renderTabBar = useCallback((props: TabBarProps) => {
     const activeRouteName = props.state.routes[props.state.index]?.name ?? 'index';
@@ -98,21 +141,23 @@ export default function TabsLayout() {
         },
       ]}
     >
-      <Tabs
-        detachInactiveScreens={false}
-        tabBar={renderTabBar}
-        screenOptions={{
-          headerShown: false,
-          animation: 'none',
-          lazy: false,
-          sceneStyle: { backgroundColor: colors.background },
-        }}
-      >
-        <Tabs.Screen name="index" />
-        <Tabs.Screen name="reports" />
-        <Tabs.Screen name="loans" />
-        <Tabs.Screen name="investments" />
-      </Tabs>
+      <Animated.View style={[{ flex: 1 }, swipeStyle]} {...panHandlers}>
+        <Tabs
+          detachInactiveScreens={false}
+          tabBar={renderTabBar}
+          screenOptions={{
+            headerShown: false,
+            animation: 'none',
+            lazy: false,
+            sceneStyle: { backgroundColor: colors.background },
+          }}
+        >
+          <Tabs.Screen name="index" />
+          <Tabs.Screen name="reports" />
+          <Tabs.Screen name="loans" />
+          <Tabs.Screen name="investments" />
+        </Tabs>
+      </Animated.View>
     </View>
   );
 }
