@@ -1,9 +1,19 @@
 import { Tabs, usePathname, useRouter } from 'expo-router';
-import { useCallback, type ComponentProps } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import { Animated, View } from 'react-native';
+import {
+  GestureHandlerRootView,
+  PanGestureHandler,
+  State,
+  type PanGestureHandlerStateChangeEvent,
+} from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { TAB_ROUTES } from '../../navigation/routeState';
-import { useMainTabSwipe, type MainTab } from '../../navigation/useMainTabSwipe';
+import {
+  getMainTabSwipeInterpolateConfig,
+  resolveMainTabSwipeRelease,
+  type MainTab,
+} from '../../navigation/useMainTabSwipe';
 import { shouldBlockForLoading } from '../../features/sms-import/utils/smsReviewNavigation';
 import { shouldShowBankOnboarding } from '../../features/onboarding/services/bankOnboardingService';
 import { shouldShowCreditCardOnboarding } from '../../features/onboarding/services/creditCardOnboardingService';
@@ -60,7 +70,7 @@ function PersistentTabBar({
   onSelectTab: (tab: AppTab) => void;
 }) {
   const { colors } = useTheme();
-  const styles = makeStyles(colors);
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   const { locked } = useSharedBiometricLock();
   const { busy, snapshot } = useSharedKhisafeSnapshot();
   const { nestedInvestment, openAddTransaction } = useTabBarCoordination();
@@ -86,7 +96,7 @@ type TabBarProps = Parameters<NonNullable<ComponentProps<typeof Tabs>['tabBar']>
 export default function TabsLayout() {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
-  const styles = makeStyles(colors);
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
   const pathname = usePathname();
   const { locked } = useSharedBiometricLock();
@@ -107,11 +117,91 @@ export default function TabsLayout() {
     },
     [router],
   );
-  const { panHandlers, swipeStyle } = useMainTabSwipe({
-    currentTab,
-    enabled: swipeEnabled,
-    onSelectTab: handleSwipeSelectTab,
-  });
+
+  const [rawDragX] = useState(() => new Animated.Value(0));
+  const [settleX] = useState(() => new Animated.Value(0));
+  const currentTabRef = useRef(currentTab);
+  const swipeEnabledRef = useRef(swipeEnabled);
+  const onSelectTabRef = useRef(handleSwipeSelectTab);
+  currentTabRef.current = currentTab;
+  swipeEnabledRef.current = swipeEnabled;
+  onSelectTabRef.current = handleSwipeSelectTab;
+
+  useEffect(() => {
+    if (!swipeEnabled) {
+      rawDragX.setValue(0);
+      settleX.setValue(0);
+    }
+  }, [swipeEnabled, rawDragX, settleX]);
+
+  const interpolateConfig = useMemo(
+    () => getMainTabSwipeInterpolateConfig(currentTab),
+    [currentTab],
+  );
+  const translateX = useMemo(
+    () =>
+      Animated.add(
+        rawDragX.interpolate({
+          inputRange: interpolateConfig.inputRange,
+          outputRange: interpolateConfig.outputRange,
+          extrapolate: 'clamp',
+        }),
+        settleX,
+      ),
+    [rawDragX, settleX, interpolateConfig],
+  );
+
+  const onGestureEvent = useMemo(
+    () =>
+      Animated.event([{ nativeEvent: { translationX: rawDragX } }], {
+        useNativeDriver: true,
+      }),
+    [rawDragX],
+  );
+
+  const onHandlerStateChange = useCallback(
+    (event: PanGestureHandlerStateChangeEvent) => {
+      const { state, translationX, velocityX } = event.nativeEvent;
+      if (state === State.END) {
+        const activeTab = currentTabRef.current;
+        const isEnabled = swipeEnabledRef.current;
+        const { nextTab, entryOffset } = resolveMainTabSwipeRelease(
+          translationX,
+          velocityX / 1000,
+          activeTab,
+          isEnabled,
+        );
+        if (nextTab) {
+          rawDragX.setValue(0);
+          settleX.setValue(entryOffset);
+          Animated.spring(settleX, {
+            toValue: 0,
+            useNativeDriver: true,
+            tension: 110,
+            friction: 16,
+          }).start();
+          requestAnimationFrame(() => {
+            onSelectTabRef.current(nextTab);
+          });
+          return;
+        }
+        Animated.spring(rawDragX, {
+          toValue: 0,
+          useNativeDriver: true,
+          tension: 120,
+          friction: 16,
+        }).start();
+      } else if (state === State.CANCELLED || state === State.FAILED) {
+        Animated.spring(rawDragX, {
+          toValue: 0,
+          useNativeDriver: true,
+          tension: 120,
+          friction: 16,
+        }).start();
+      }
+    },
+    [rawDragX, settleX],
+  );
 
   const renderTabBar = useCallback((props: TabBarProps) => {
     const activeRouteName = props.state.routes[props.state.index]?.name ?? 'index';
@@ -130,34 +220,44 @@ export default function TabsLayout() {
   }, []);
 
   return (
-    <View
-      style={[
-        styles.appRoot,
-        {
-          paddingTop: insets.top,
-          paddingBottom: insets.bottom,
-          paddingLeft: insets.left,
-          paddingRight: insets.right,
-        },
-      ]}
-    >
-      <Animated.View style={[{ flex: 1 }, swipeStyle]} {...panHandlers}>
-        <Tabs
-          detachInactiveScreens={false}
-          tabBar={renderTabBar}
-          screenOptions={{
-            headerShown: false,
-            animation: 'none',
-            lazy: false,
-            sceneStyle: { backgroundColor: colors.background },
-          }}
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <View
+        style={[
+          styles.appRoot,
+          {
+            paddingTop: insets.top,
+            paddingBottom: insets.bottom,
+            paddingLeft: insets.left,
+            paddingRight: insets.right,
+          },
+        ]}
+      >
+        <PanGestureHandler
+          enabled={swipeEnabled}
+          activeOffsetX={[-18, 18]}
+          failOffsetY={[-12, 12]}
+          onGestureEvent={onGestureEvent}
+          onHandlerStateChange={onHandlerStateChange}
         >
-          <Tabs.Screen name="index" />
-          <Tabs.Screen name="reports" />
-          <Tabs.Screen name="loans" />
-          <Tabs.Screen name="investments" />
-        </Tabs>
-      </Animated.View>
-    </View>
+          <Animated.View style={[{ flex: 1 }, { transform: [{ translateX }] }]}>
+            <Tabs
+              detachInactiveScreens={false}
+              tabBar={renderTabBar}
+              screenOptions={{
+                headerShown: false,
+                animation: 'none',
+                lazy: false,
+                sceneStyle: { backgroundColor: colors.background },
+              }}
+            >
+              <Tabs.Screen name="index" />
+              <Tabs.Screen name="reports" />
+              <Tabs.Screen name="loans" />
+              <Tabs.Screen name="investments" />
+            </Tabs>
+          </Animated.View>
+        </PanGestureHandler>
+      </View>
+    </GestureHandlerRootView>
   );
 }

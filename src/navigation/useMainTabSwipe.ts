@@ -11,7 +11,32 @@ const FLING_DISTANCE_PX = 24;
 const FLING_VELOCITY_X = 0.45;
 const MAX_DRAG_OFFSET_PX = 140;
 const DRAG_DAMPING = 0.45;
+const MAX_RAW_DRAG_PX = MAX_DRAG_OFFSET_PX / DRAG_DAMPING;
 const ENTRY_SLIDE_OFFSET_PX = 24;
+
+export function getMainTabSwipeInterpolateConfig(currentTab: MainTab): {
+  inputRange: number[];
+  outputRange: number[];
+  entryRawOffset: (entryOffset: number) => number;
+} {
+  const canSwipeLeft = adjacentMainTab(currentTab, 'left') !== null;
+  const canSwipeRight = adjacentMainTab(currentTab, 'right') !== null;
+  const inputRange = [
+    canSwipeLeft ? -MAX_RAW_DRAG_PX : -1,
+    0,
+    canSwipeRight ? MAX_RAW_DRAG_PX : 1,
+  ];
+  const outputRange = [
+    canSwipeLeft ? -MAX_DRAG_OFFSET_PX : 0,
+    0,
+    canSwipeRight ? MAX_DRAG_OFFSET_PX : 0,
+  ];
+  return {
+    inputRange,
+    outputRange,
+    entryRawOffset: (entryOffset: number) => entryOffset / DRAG_DAMPING,
+  };
+}
 
 export function adjacentMainTab(currentTab: MainTab, direction: 'left' | 'right'): MainTab | null {
   const index = MAIN_TAB_ORDER.indexOf(currentTab);
