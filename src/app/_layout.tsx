@@ -7,6 +7,7 @@ import { getNotificationRoute } from '../navigation/notificationRouting';
 import { AppBackHandler } from '../navigation/AppBackHandler';
 import { useApplicationNotifications } from '../initialization/useApplicationNotifications';
 import { ThemeProvider, useTheme } from '../shared/theme/ThemeProvider';
+import { GoogleDriveBackupProvider } from '../providers/GoogleDriveBackupProvider';
 import {
   BiometricProvider,
   FinanceDataProvider,
@@ -50,9 +51,11 @@ function RootRuntime() {
   useApplicationNotifications(!biometric.locked && snapshotComplete, setError);
 
   return (
-    <FinanceDataProvider locked={biometric.locked}>
-      <RootNavigator />
-    </FinanceDataProvider>
+    <GoogleDriveBackupProvider appUnlocked={snapshotComplete && !biometric.locked}>
+      <FinanceDataProvider locked={biometric.locked}>
+        <RootNavigator />
+      </FinanceDataProvider>
+    </GoogleDriveBackupProvider>
   );
 }
 

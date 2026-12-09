@@ -6,7 +6,6 @@ const PRODUCTION_PACKAGE = 'com.khisafe.app';
 const VALID_ENVS = new Set(['development', 'staging', 'production']);
 
 const PROHIBITED_PERMISSIONS = [
-  'android.permission.INTERNET',
   'android.permission.SYSTEM_ALERT_WINDOW',
   'android.permission.USE_FINGERPRINT',
   'android.permission.READ_EXTERNAL_STORAGE',
@@ -14,6 +13,9 @@ const PROHIBITED_PERMISSIONS = [
 ];
 
 const REQUIRED_PERMISSIONS = [
+  'android.permission.INTERNET',
+  'android.permission.ACCESS_NETWORK_STATE',
+  'android.permission.WAKE_LOCK',
   'android.permission.RECEIVE_SMS',
   'android.permission.POST_NOTIFICATIONS',
   'android.permission.RECEIVE_BOOT_COMPLETED',

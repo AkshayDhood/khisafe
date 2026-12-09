@@ -69,7 +69,7 @@ const mockFileExists = (targetPath: string) => targetPath === MOCK_APK_PATH;
 const mockStatFile = () => ({ isFile: () => true });
 
 describe('Production APK Permission Security Verification', () => {
-  it('1. passes when all prohibited permissions are absent and required permissions are present', () => {
+  it('1. passes when required network and app permissions are present', () => {
     const logs: string[] = [];
     const outcome = runProductionPermissionAudit({
       env: { APP_ENV: 'production' },
@@ -87,13 +87,13 @@ describe('Production APK Permission Security Verification', () => {
     expect(outcome.passed).toBe(true);
     expect(logs[0]).toContain('Environment: production');
     expect(logs[0]).toContain('Package: com.khisafe.app');
-    expect(logs[0]).toContain('[PASS] INTERNET not present');
+    expect(logs[0]).toContain('[PASS] INTERNET present');
     expect(logs[0]).toContain('[PASS] RECEIVE_SMS present');
     expect(logs[0]).toContain('[PASS] POST_NOTIFICATIONS present');
     expect(logs[0]).toContain('RESULT: ALL SECURITY CHECKS PASSED');
   });
 
-  it('2. fails when android.permission.INTERNET is present', () => {
+  it('2. fails when android.permission.INTERNET is missing', () => {
     const logs: string[] = [];
     expect(() =>
       runProductionPermissionAudit({
@@ -103,12 +103,14 @@ describe('Production APK Permission Security Verification', () => {
         toolInfo: { tool: 'apkanalyzer', command: 'apkanalyzer' },
         inspectApk: () => ({
           packageName: PRODUCTION_PACKAGE,
-          permissions: [...REQUIRED_PERMISSIONS, 'android.permission.INTERNET'],
+          permissions: REQUIRED_PERMISSIONS.filter(
+            (permission) => permission !== 'android.permission.INTERNET',
+          ),
         }),
         logger: (msg: string) => logs.push(msg),
       }),
     ).toThrow(/android\.permission\.INTERNET/);
-    expect(logs[0]).toContain('[FAIL] android.permission.INTERNET present (prohibited)');
+    expect(logs[0]).toContain('[FAIL] android.permission.INTERNET missing (required)');
     expect(logs[0]).toContain('RESULT: SECURITY CHECKS FAILED');
   });
 
@@ -320,7 +322,7 @@ describe('Production APK Permission Security Verification', () => {
       packageName: 'com.khisafe.app',
       permissions: ['android.permission.RECEIVE_SMS', 'android.permission.POST_NOTIFICATIONS'],
     });
-    expect(PROHIBITED_PERMISSIONS).toHaveLength(5);
-    expect(REQUIRED_PERMISSIONS).toHaveLength(3);
+    expect(PROHIBITED_PERMISSIONS).toHaveLength(4);
+    expect(REQUIRED_PERMISSIONS).toHaveLength(6);
   });
 });

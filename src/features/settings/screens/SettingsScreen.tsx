@@ -21,6 +21,8 @@ import type { VaultCategory } from '../../../core/vault/types';
 import { smsFailureMessage, smsStatusMessage } from '../../../shared/presentation';
 import { type Palette, makeStyles } from '../../../shared/theme/makeStyles';
 import { shouldShowPendingSmsReview } from '../../sms-import/utils/smsReviewNavigation';
+import GoogleDriveBackupSettingsCard from './GoogleDriveBackupSettingsCard';
+import type { GoogleDriveBackupController } from '../../../providers/GoogleDriveBackupContext';
 
 type Props = {
   snapshot: KhisafeSnapshot;
@@ -55,6 +57,8 @@ type Props = {
   addVaultCategory?: () => void;
   editVaultCategory?: (category: VaultCategory) => void;
   deleteVaultCategory?: (category: VaultCategory) => void;
+  driveBackup?: GoogleDriveBackupController | null;
+  onRequestVaultUnlock?: (resumePendingBackup?: boolean) => Promise<boolean>;
 };
 
 export default function SettingsScreen({
@@ -90,6 +94,8 @@ export default function SettingsScreen({
   addVaultCategory,
   editVaultCategory,
   deleteVaultCategory,
+  driveBackup,
+  onRequestVaultUnlock,
 }: Props) {
   if (module === 'vault') {
     return (
@@ -148,6 +154,15 @@ export default function SettingsScreen({
             colors={colors}
           />
         </Card>
+
+        {driveBackup ? (
+          <GoogleDriveBackupSettingsCard
+            backup={driveBackup}
+            styles={styles}
+            colors={colors}
+            onRequestVaultUnlock={onRequestVaultUnlock}
+          />
+        ) : null}
 
         <Card styles={styles}>
           <SectionHeading title="Backup & restore" styles={styles} />
@@ -366,6 +381,15 @@ export default function SettingsScreen({
         addCategory={addCategory}
         editCategory={editCategory}
       />
+
+      {driveBackup ? (
+        <GoogleDriveBackupSettingsCard
+          backup={driveBackup}
+          styles={styles}
+          colors={colors}
+          onRequestVaultUnlock={onRequestVaultUnlock}
+        />
+      ) : null}
 
       <Card styles={styles}>
         <SectionHeading title="Backup & export" styles={styles} />

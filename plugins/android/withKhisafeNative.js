@@ -10,7 +10,6 @@ const {
 const BIOMETRIC_DEPENDENCY = "implementation 'androidx.biometric:biometric:1.1.0'";
 
 const DEBUG_ONLY_PERMISSIONS = [
-    "android.permission.INTERNET",
     "android.permission.SYSTEM_ALERT_WINDOW",
 ];
 
@@ -21,6 +20,9 @@ const ALWAYS_REMOVED_PERMISSIONS = [
 ];
 
 const REQUIRED_PERMISSIONS = [
+    "android.permission.INTERNET",
+    "android.permission.ACCESS_NETWORK_STATE",
+    "android.permission.WAKE_LOCK",
     "android.permission.RECEIVE_SMS",
     "android.permission.POST_NOTIFICATIONS",
     "android.permission.RECEIVE_BOOT_COMPLETED",
@@ -171,8 +173,8 @@ function configureManifest(manifest, packageName, isDevelopment) {
     application.$["android:usesCleartextTraffic"] = "false";
 
     if (isDevelopment) {
-        // Keep INTERNET and SYSTEM_ALERT_WINDOW permitted in development so debug/debugOptimized
-        // builds can connect to Metro without main-manifest tools:node="remove" conflicts.
+        // Keep SYSTEM_ALERT_WINDOW available to debug/debugOptimized builds without
+        // main-manifest tools:node="remove" conflicts.
         stripRemovedPermissions(manifest, DEBUG_ONLY_PERMISSIONS);
     }
 

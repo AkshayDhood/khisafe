@@ -2,6 +2,11 @@ let nextId = 0;
 
 export const CryptoDigestAlgorithm = {
   SHA256: 'SHA-256',
+  MD5: 'MD5',
+} as const;
+
+export const CryptoEncoding = {
+  HEX: 'hex',
 } as const;
 
 export function randomUUID(): string {
@@ -13,6 +18,7 @@ export async function digestStringAsync(
   algorithm: (typeof CryptoDigestAlgorithm)[keyof typeof CryptoDigestAlgorithm],
   data: string,
 ): Promise<string> {
+  if (algorithm === CryptoDigestAlgorithm.MD5) return 'a'.repeat(32);
   if (algorithm !== CryptoDigestAlgorithm.SHA256) {
     throw new Error(`Unsupported digest algorithm: ${algorithm}`);
   }

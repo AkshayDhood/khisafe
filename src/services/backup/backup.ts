@@ -60,6 +60,13 @@ export const BACKUP_FORMAT = 'khisafe-backup';
 export const BACKUP_VERSION_V1 = 1;
 export const BACKUP_VERSION = 2;
 
+export class BackupRequiresVaultUnlockError extends Error {
+  constructor(message = 'Vault is locked. Unlock your Vault before creating a full backup.') {
+    super(message);
+    this.name = 'BackupRequiresVaultUnlockError';
+  }
+}
+
 type PortableVaultItem = {
   id: string;
   type: VaultItemType;
@@ -269,6 +276,10 @@ function isRuntimeNotificationSetting(key: string): boolean {
   return RUNTIME_NOTIFICATION_SETTING_PREFIXES.some((prefix) => key.startsWith(prefix));
 }
 
+function isDriveBackupRuntimeSetting(key: string): boolean {
+  return key === 'drive_backup_runtime_lock';
+}
+
 function isFinancialBudgetSettingKey(key: string): boolean {
   return /^overall_monthly_budget_\d{4}-\d{2}$/.test(key);
 }
@@ -311,7 +322,7 @@ async function exportPortableVaultItems(db: DbClient): Promise<PortableVaultItem
   }
 
   if (isVaultExplicitlyLocked()) {
-    throw new ValidationError('Vault is locked. Unlock your Vault before creating a backup.');
+    throw new BackupRequiresVaultUnlockError();
   }
 
   const itemIds = new Set(vaultItems.map((item) => item.id));
@@ -334,6 +345,14 @@ async function exportPortableVaultItems(db: DbClient): Promise<PortableVaultItem
     try {
       unlocked = await unlockVaultCrypto(activeKey);
     } catch (cause) {
+      const vaultError = classifyVaultError(cause);
+      if (vaultError.kind === 'auth_required' || vaultError.kind === 'locked') {
+        throw new BackupRequiresVaultUnlockError(
+          `Vault could not be unlocked for backup: ${
+            cause instanceof Error ? cause.message : 'unlock failed'
+          }`,
+        );
+      }
       throw new Error(
         `Vault could not be unlocked for backup: ${
           cause instanceof Error ? cause.message : 'unlock failed'
@@ -341,7 +360,9 @@ async function exportPortableVaultItems(db: DbClient): Promise<PortableVaultItem
       );
     }
     if (!unlocked) {
-      throw new Error('Vault could not be unlocked. Unlock your Vault before creating a backup.');
+      throw new BackupRequiresVaultUnlockError(
+        'Vault could not be unlocked. Unlock your Vault before creating a backup.',
+      );
     }
     resetVaultSessionState('unlocked');
   }
@@ -386,7 +407,11 @@ async function exportPortableVaultItems(db: DbClient): Promise<PortableVaultItem
 export async function createBackup(db: DbClient): Promise<BackupPayload> {
   const settings = await getAllSettingsMap(db);
   for (const key of Object.keys(settings)) {
-    if (isExcludedSmsDeviceSetting(key) || isRuntimeNotificationSetting(key)) {
+    if (
+      isExcludedSmsDeviceSetting(key) ||
+      isRuntimeNotificationSetting(key) ||
+      isDriveBackupRuntimeSetting(key)
+    ) {
       delete settings[key];
     }
   }

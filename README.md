@@ -84,6 +84,72 @@ Your data is stored locally on your device.
 
 Always maintain a secure backup of important information.
 
+### Optional Google Drive backup
+
+Khisafe can upload the existing full-backup JSON format to a `khisafe` folder in the connected
+Google Drive account. It updates one backup file and verifies the uploaded file before removing
+older duplicates. This feature uploads backups only; it does not restore or download data from
+Google Drive. Disconnecting an account stops future scheduled uploads but does not delete the
+existing Drive backup.
+
+**A Drive backup contains readable finance and Vault backup data.** Vault fields are decrypted for
+the existing portable-backup format before upload; they are not additionally encrypted with a
+Khisafe-only key in Drive. Anyone with sufficient access to the connected Google account or the
+backup file can read its contents. Keep the Google account protected and use local backups if you
+do not want this data in Drive. OAuth tokens are stored in Android SecureStore.
+
+Google Drive integration requests
+`https://www.googleapis.com/auth/drive.file` plus OpenID and account-identity scopes. This grants
+Khisafe access only to files it creates or files explicitly opened/shared with it; it does not
+grant access to unrelated Drive files. Khisafe creates and manages its own `My Drive/khisafe`
+folder and backup files. A same-named folder created outside Khisafe is not visible to this
+per-file scope, so Khisafe may create its own folder instead. Existing broad-scope credentials are
+revoked when next used and require reconnecting with the narrower permission. You can also
+disconnect in either Finance or Vault Settings, or revoke Khisafe from your Google Account
+security settings.
+
+#### Configure Google OAuth
+
+1. In Google Cloud Console, create or select a project, enable the Google Drive API, and configure
+   the OAuth consent screen. Add the Google accounts that will test the app if the consent screen
+   remains in testing mode.
+2. Create Android OAuth client IDs for the development and production package names below. Use
+   the SHA-1 signing fingerprints for the corresponding builds (including the release signing key
+   used to distribute production builds).
+3. Provide the public Android client IDs in the build environment. A Web client ID is optional
+   for this Android-only app and is not required by its Google AuthSession configuration. Do not
+   commit credentials or local
+   `.env` values:
+
+   ```text
+   EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID_DEV=<android-client-id-for-com.khisafe.app.dev>
+   EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID_PROD=<android-client-id-for-com.khisafe.app>
+   # Optional:
+   EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID=<web-client-id>
+   ```
+
+The app selects the Android client ID using `APP_ENV`. Development uses
+`com.khisafe.app.dev`; production uses `com.khisafe.app`. Google Drive backup is intentionally
+unavailable in staging and does not require a staging OAuth client. OAuth IDs are public
+identifiers, not client secrets.
+
+#### Backup timing and troubleshooting
+
+- **Back up to Google Drive now** creates the same full backup as Local Backup. The Vault must be
+  unlocked. Upload progress and the last verified backup time and size appear in either Settings
+  module.
+- Automatic backups are optional and run approximately monthly through Android WorkManager.
+  WorkManager timing is inexact and depends on Android scheduling and network availability; the
+  task can run on Wi-Fi or mobile data. Android's Internet, network-state, and wake-lock
+  permissions are required.
+- A scheduled full backup cannot export Vault fields while the Vault is locked. It remains pending
+  until Khisafe is opened and the user unlocks the Vault; the app then retries. This preserves the
+  existing Vault security boundary rather than weakening it for background access.
+- Backup status notifications follow the app's notification setting and Android notification
+  permission. If an upload is pending, check internet access and Drive storage, reconnect Google
+  if authorization expired, or open Khisafe and unlock the Vault. Retry manually from either
+  Finance or Vault Settings.
+
 ## 🎯 Project Philosophy
 
 Khisafe is built around three principles:

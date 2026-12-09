@@ -32,6 +32,12 @@ if (!APP_CONFIG[APP_ENV]) {
 }
 
 const currentConfig = APP_CONFIG[APP_ENV];
+const googleAndroidClientId =
+  APP_ENV === 'development'
+    ? process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID_DEV
+    : APP_ENV === 'production'
+      ? process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID_PROD
+      : undefined;
 
 module.exports = {
   expo: {
@@ -85,6 +91,10 @@ module.exports = {
 
     extra: {
       appEnv: APP_ENV,
+      googleOAuth: {
+        androidClientId: googleAndroidClientId || null,
+        webClientId: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || null,
+      },
     },
   },
 };

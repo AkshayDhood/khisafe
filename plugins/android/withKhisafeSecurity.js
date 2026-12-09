@@ -80,10 +80,7 @@ function applyFlagSecureToActivity(contents, enableFlagSecure, activityName = "A
 }
 
 const PRODUCTION_BLOCKED_PERMISSIONS = [
-  // Network and remote push permissions
-  "android.permission.INTERNET",
-  "android.permission.ACCESS_NETWORK_STATE",
-  "android.permission.WAKE_LOCK",
+  // Remote push permission
   "com.google.android.c2dm.permission.RECEIVE",
 
   // Overlay and legacy biometric permissions

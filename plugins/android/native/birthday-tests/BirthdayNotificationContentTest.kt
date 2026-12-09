@@ -1,5 +1,6 @@
 package __PACKAGE__.birthday
 
+import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
@@ -12,7 +13,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], application = Application::class)
 class BirthdayNotificationContentTest {
   @Test
   fun postsOriginalBirthdayAndAdvanceMessages() {

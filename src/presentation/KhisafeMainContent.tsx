@@ -255,6 +255,7 @@ import {
   formatAccountTransactionDirection,
 } from '../features/home/services/accountOverview';
 import { useFinanceDataStore } from '../providers/FinanceDataContext';
+import { useGoogleDriveBackup } from '../providers/GoogleDriveBackupContext';
 import {
   clearDecryptedVaultCache,
   getVaultCacheGeneration,
@@ -279,6 +280,7 @@ export default function KhisafeMainContent({
   const { themeMode, colors, updateTheme } = useTheme();
   const insets = useSafeAreaInsets();
   const store = useFinanceDataStore();
+  const driveBackup = useGoogleDriveBackup();
   const { pathname, isFocused } = navigation;
   const {
     id: pendingSmsId,
@@ -1274,12 +1276,12 @@ export default function KhisafeMainContent({
     }
   }
 
-  async function retryVaultUnlock(): Promise<void> {
-    if (vaultRecoveryBusyRef.current) return;
+  async function retryVaultUnlock(resumePendingBackup = true): Promise<boolean> {
+    if (vaultRecoveryBusyRef.current) return false;
     vaultRecoveryBusyRef.current = true;
     setVaultRecoveryBusy(true);
     try {
-      await executeRetryVaultUnlock({
+      const unlocked = await executeRetryVaultUnlock({
         locked,
         recoveryInfo: vaultRecoveryInfo,
         unlockWithAuth: unlock,
@@ -1293,6 +1295,10 @@ export default function KhisafeMainContent({
         },
         onResolved: refreshVaultData,
       });
+      if (unlocked && resumePendingBackup && !locked) {
+        await driveBackup?.resumePendingAutomaticBackup();
+      }
+      return unlocked;
     } finally {
       vaultRecoveryBusyRef.current = false;
       setVaultRecoveryBusy(false);
@@ -5159,6 +5165,8 @@ export default function KhisafeMainContent({
                 editCategory={editCategory}
                 exportBackup={exportBackup}
                 importBackup={importBackup}
+                driveBackup={driveBackup}
+                onRequestVaultUnlock={retryVaultUnlock}
                 restoringBackup={restoringBackup}
                 exportFile={exportFile}
                 openDatabase={openDatabase}

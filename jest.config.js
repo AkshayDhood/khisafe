@@ -5,6 +5,10 @@ module.exports = {
   setupFilesAfterEnv: ['<rootDir>/tests/setup/setupVaultTests.ts'],
   moduleNameMapper: {
     '^expo-crypto$': '<rootDir>/tests/mocks/expoCrypto.ts',
+    '^expo-auth-session/providers/google$': '<rootDir>/tests/mocks/expoGoogleAuthProvider.ts',
+    '^expo-auth-session$': '<rootDir>/tests/mocks/expoAuthSession.ts',
+    '^expo-file-system$': '<rootDir>/tests/mocks/expoFileSystem.ts',
+    '^expo-secure-store$': '<rootDir>/tests/mocks/expoSecureStore.ts',
     '^react-native$': '<rootDir>/tests/mocks/reactNative.ts',
   },
 };

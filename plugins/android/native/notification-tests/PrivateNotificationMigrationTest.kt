@@ -1,5 +1,6 @@
 package __PACKAGE__.notification
 
+import android.app.Application
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
@@ -23,7 +24,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], application = Application::class)
 class PrivateNotificationMigrationTest {
   private lateinit var context: Context
   private lateinit var delegate: ExpoSchedulingDelegate
