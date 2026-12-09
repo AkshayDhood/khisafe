@@ -18,6 +18,7 @@ class SqlJsClient implements DbClient {
   constructor(
     private readonly db: SqlJsDatabase,
     private readonly transactionState = { depth: 0 },
+    private readonly inTransaction = false,
   ) {}
 
   async exec(sql: string, _context?: string): Promise<void> {
@@ -55,7 +56,7 @@ class SqlJsClient implements DbClient {
     this.transactionState.depth += 1;
     let result: T;
     try {
-      result = await fn(new SqlJsClient(this.db, this.transactionState));
+      result = await fn(new SqlJsClient(this.db, this.transactionState, true));
     } catch (error) {
       this.transactionState.depth -= 1;
       if (outermost) {
@@ -84,6 +85,9 @@ class SqlJsClient implements DbClient {
   }
 
   async withExclusiveTransaction<T>(fn: (transactionDb: DbClient) => Promise<T>): Promise<T> {
+    if (this.inTransaction) {
+      return this.withTransaction(fn);
+    }
     return serializeSqliteWrite(() => this.withTransaction(fn));
   }
 }

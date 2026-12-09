@@ -215,8 +215,8 @@ describe('Phase 1: Individual Bank Accounts Foundation', () => {
     await setDefaultAccount(db, hdfc.id);
     expect((await getAppSettings(db)).defaultAccountId).toBe(hdfc.id);
 
-    await setDefaultAccount(db, null);
-    expect((await getAppSettings(db)).defaultAccountId).toBeNull();
+    await expect(setDefaultAccount(db, null)).rejects.toThrow(ValidationError);
+    expect((await getAppSettings(db)).defaultAccountId).toBe(hdfc.id);
 
     expect(isAccountCompatibleWithPaymentMethod(hdfc.type, 'bank_transfer', 'income')).toBe(true);
     expect(isAccountCompatibleWithPaymentMethod(hdfc.type, 'bank_transfer', 'expense')).toBe(true);
@@ -250,6 +250,8 @@ describe('Phase 1: Individual Bank Accounts Foundation', () => {
     await setDefaultAccount(db, hdfc.id);
     expect((await getAppSettings(db)).defaultAccountId).toBe(hdfc.id);
 
+    await expect(archiveAccount(db, hdfc.id, true)).rejects.toThrow(ValidationError);
+    await setDefaultAccount(db, sbi.id);
     await archiveAccount(db, hdfc.id, true);
     expect((await getAppSettings(db)).defaultAccountId).toBe(sbi.id);
 
@@ -292,7 +294,7 @@ describe('Phase 1: Individual Bank Accounts Foundation', () => {
     expect(settings.defaultAccountId).toBe('acc-exp');
   });
 
-  it('10. leaves defaultAccountId unset when neither old default is valid (missing or archived)', async () => {
+  it('10. repairs defaultAccountId to an active account when neither old default is valid (missing or archived)', async () => {
     const db = await createSqlJsClient();
     await migrateUpToVersion(db, 4);
 
@@ -308,7 +310,7 @@ describe('Phase 1: Individual Bank Accounts Foundation', () => {
 
     await migrate(db);
     const settings = await getAppSettings(db);
-    expect(settings.defaultAccountId).toBeNull();
+    expect(settings.defaultAccountId).toBe('acc-other');
   });
 
   it('11. sets bankAccountOnboardingCompleted to true for existing installations and false for new ones', async () => {

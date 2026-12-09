@@ -140,7 +140,7 @@ describe('atomic account and credit card deletion', () => {
       openingBalancePaise: 25_000,
     });
     await skipBankAccountOnboarding(db);
-    await setDefaultAccount(db, bank.id);
+    await setDefaultAccount(db, cash.id);
     await setLastUsedAccountForPaymentMethod(db, 'bank_transfer', bank.id);
     const expenseCategory = (await listCategories(db)).find(
       (category) => category.kind === 'expense',
@@ -408,7 +408,7 @@ describe('atomic account and credit card deletion', () => {
       type: 'bank',
       openingBalancePaise: 10_000,
     });
-    await setDefaultAccount(db, bank.id);
+    await setDefaultAccount(db, cash.id);
     const originalNet = await netWorth(db);
     await db.exec(
       `CREATE TRIGGER reject_account_delete BEFORE DELETE ON accounts
@@ -419,14 +419,16 @@ describe('atomic account and credit card deletion', () => {
     await expect(deleteAccount(db, bank.id)).rejects.toThrow('injected deletion failure');
     expect(await getAccount(db, bank.id)).toBeDefined();
     expect((await getAccount(db, cash.id))?.openingBalancePaise).toBe(0);
-    expect((await getAppSettings(db)).defaultAccountId).toBe(bank.id);
+    expect((await getAppSettings(db)).defaultAccountId).toBe(cash.id);
     expect(await netWorth(db)).toBe(originalNet);
   });
 
   it('exports and restores migrated account references without stale deleted IDs', async () => {
     const db = await freshDb();
     await skipBankAccountOnboarding(db);
+    const cash = (await listAccounts(db)).find((account) => account.type === 'cash')!;
     const bank = (await listAccounts(db)).find((account) => account.type === 'bank')!;
+    await setDefaultAccount(db, cash.id);
     await deleteAccount(db, bank.id);
 
     const restored = await freshDb();

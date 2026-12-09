@@ -53,10 +53,6 @@ export function useKhisafeSnapshot() {
     isFullRefreshRunning.current = true;
     try {
       const db = await openDatabase();
-      const preSettings = await getAppSettings(db);
-      if (preSettings.bankAccountOnboardingCompleted && preSettings.creditCardOnboardingCompleted) {
-        await repairAccountAndCreditCardDefaults(db, { createMissingFallbacks: true });
-      }
       const currentDate = toLocalDateString();
       const currentMonth = yearMonthOf(currentDate);
       const [
@@ -78,6 +74,24 @@ export function useKhisafeSnapshot() {
       ]);
       const { accounts, budgets, overallMonthlyBudgetPaise, recurring } = sharedData;
       if (version !== refreshVersion.current || isLockedRef.current) return;
+      if (settings.bankAccountOnboardingCompleted && settings.creditCardOnboardingCompleted) {
+        const hasValidDefaultAccount = Boolean(
+          settings.defaultAccountId &&
+            accounts.some(
+              (a) => a.id === settings.defaultAccountId && !a.isArchived && a.type !== 'credit_card',
+            ),
+        );
+        const hasValidDefaultCard = Boolean(
+          settings.defaultCreditCardId &&
+            accounts.some(
+              (a) =>
+                a.id === settings.defaultCreditCardId && !a.isArchived && a.type === 'credit_card',
+            ),
+        );
+        if (!hasValidDefaultAccount || !hasValidDefaultCard) {
+          await repairAccountAndCreditCardDefaults(db, { createMissingFallbacks: true });
+        }
+      }
       const smsPermission = phoneSmsPermissionGranted && settings.smsDetectionEnabled;
       setSmsPermissionGranted(smsPermission);
 

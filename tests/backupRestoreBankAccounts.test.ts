@@ -342,7 +342,9 @@ describe('Phase 8: Backup, Restore & Data Integrity Verification', () => {
       value: 'non-existent-account',
     });
     await restoreBackup(freshDb, badDefaultBackup);
-    expect((await getAppSettings(freshDb)).defaultAccountId).toBeNull();
+    const repairedDefault = (await getAppSettings(freshDb)).defaultAccountId;
+    expect(repairedDefault).toBeTruthy();
+    expect(repairedDefault).not.toBe('non-existent-account');
 
     // Atomic rollback on injected table failure during restore
     const incoming = JSON.parse(JSON.stringify(base));
@@ -572,7 +574,7 @@ describe('Phase 8: Backup, Restore & Data Integrity Verification', () => {
     expect(restoredAcc?.lastFourDigits).toBeNull();
 
     const settings = await getAppSettings(destDb);
-    expect(settings.defaultAccountId).toBeNull();
+    expect(settings.defaultAccountId).toBe('v1-acc-bank');
     expect(settings.bankAccountOnboardingCompleted).toBe(false);
 
     const txs = await listTransactions(destDb);

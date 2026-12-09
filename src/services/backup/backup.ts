@@ -2223,18 +2223,17 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
   }
   invalidateInvestmentPendingSync(db);
 
-  const postRestoreSettings = await getAppSettings(db);
-  if (
-    postRestoreSettings.bankAccountOnboardingCompleted &&
-    postRestoreSettings.creditCardOnboardingCompleted
-  ) {
-    await repairAccountAndCreditCardDefaults(db, { createMissingFallbacks: true });
-  } else {
-    await repairAccountAndCreditCardDefaults(db, { createMissingFallbacks: false });
-  }
-
   const cleanupErrors: unknown[] = [];
   try {
+    const postRestoreSettings = await getAppSettings(db);
+    if (
+      postRestoreSettings.bankAccountOnboardingCompleted &&
+      postRestoreSettings.creditCardOnboardingCompleted
+    ) {
+      await repairAccountAndCreditCardDefaults(db, { createMissingFallbacks: true });
+    } else {
+      await repairAccountAndCreditCardDefaults(db, { createMissingFallbacks: false });
+    }
     refreshWidgetAfterCommit();
   } catch (cleanupErr) {
     cleanupErrors.push(cleanupErr);
