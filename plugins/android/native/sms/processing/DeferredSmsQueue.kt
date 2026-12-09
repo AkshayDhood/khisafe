@@ -9,6 +9,7 @@ internal data class DeferredSmsTransaction(
         val receivedAt: Long,
         val parsed: ParsedBankTransaction,
         val matchText: String? = null,
+        val referenceHmac: String? = null,
 )
 
 internal data class DeferredSmsQueueEntry(
@@ -67,7 +68,13 @@ internal class DeferredSmsQueue(private val persistence: DeferredSmsPersistence)
             }
 
             val validCount = persistence.keys(KEY_PREFIX).count { queueKey ->
-                persistence.get(queueKey)?.let(::decodeOrNull) != null
+                val decoded = persistence.get(queueKey)?.let(::decodeOrNull)
+                if (decoded == null) {
+                    false
+                } else {
+                    sanitize(queueKey, decoded)
+                    true
+                }
             }
 
             if (validCount >= MAX_QUEUE_SIZE) {
@@ -186,9 +193,10 @@ internal class DeferredSmsQueue(private val persistence: DeferredSmsPersistence)
                     encodeNullable(maskSmsReferenceId(parsed.referenceId)),
                     parsed.confidence.toString(),
                     encodeNullable(parsed.secondaryMaskedAccount),
-                    encodeNullable(transaction.matchText),
+                    encodeNullable(null),
                     encodeNullable(normalizeInstitutionCode(parsed.institutionCode)),
                     encodeNullable(parsed.smsReferenceHash),
+                    encodeNullable(transaction.referenceHmac),
             )
             .joinToString(FIELD_SEPARATOR)
   }
@@ -198,9 +206,10 @@ internal class DeferredSmsQueue(private val persistence: DeferredSmsPersistence)
           transaction: DeferredSmsTransaction,
   ): DeferredSmsTransaction {
     val referenceId = maskSmsReferenceId(transaction.parsed.referenceId)
-    if (referenceId == transaction.parsed.referenceId) return transaction
-    val sanitized =
-            transaction.copy(parsed = transaction.parsed.copy(referenceId = referenceId))
+    val sanitized = transaction.copy(
+            parsed = transaction.parsed.copy(referenceId = referenceId),
+            matchText = null,
+    )
     check(persistence.put(key, encode(sanitized))) {
       "Could not sanitize deferred SMS reference data"
     }
@@ -214,12 +223,13 @@ internal class DeferredSmsQueue(private val persistence: DeferredSmsPersistence)
     val isV3 = fields.size == V3_FIELD_COUNT && fields[0] == V3_FORMAT_VERSION
     val isV4 = fields.size == V4_FIELD_COUNT && fields[0] == V4_FORMAT_VERSION
     val isV5 = fields.size == V5_FIELD_COUNT && fields[0] == V5_FORMAT_VERSION
-    val isV6 = fields.size == FIELD_COUNT && fields[0] == FORMAT_VERSION
-    require(isLegacyV1 || isV2 || isV3 || isV4 || isV5 || isV6) {
+    val isV6 = fields.size == V6_FIELD_COUNT && fields[0] == V6_FORMAT_VERSION
+    val isV7 = fields.size == FIELD_COUNT && fields[0] == FORMAT_VERSION
+    require(isLegacyV1 || isV2 || isV3 || isV4 || isV5 || isV6 || isV7) {
       "Unsupported deferred SMS record"
     }
-    val hasV2Fields = isV2 || isV3 || isV4 || isV5 || isV6
-    val hasV3Fields = isV3 || isV4 || isV5 || isV6
+    val hasV2Fields = isV2 || isV3 || isV4 || isV5 || isV6 || isV7
+    val hasV3Fields = isV3 || isV4 || isV5 || isV6 || isV7
     val parsed =
             ParsedBankTransaction(
                     type = decodeRequired(fields[3]),
@@ -237,10 +247,11 @@ internal class DeferredSmsQueue(private val persistence: DeferredSmsPersistence)
                             if (hasV3Fields) normalizeInstitutionCode(decodeNullable(fields[14]))
                             else null,
                     smsReferenceHash =
-                            if (isV4 || isV6) decodeNullable(fields[15]) else null,
+                            if (isV4 || isV6 || isV7) decodeNullable(fields[15]) else null,
             )
     val matchText = if (hasV2Fields) decodeNullable(fields[13]) else null
-    return DeferredSmsTransaction(fields[1].toLong(), parsed, matchText)
+    val referenceHmac = if (isV7) decodeNullable(fields[16]) else null
+    return DeferredSmsTransaction(fields[1].toLong(), parsed, matchText, referenceHmac)
   }
 
   private fun decodeOrNull(encoded: String): DeferredSmsTransaction? =
@@ -296,9 +307,11 @@ internal class DeferredSmsQueue(private val persistence: DeferredSmsPersistence)
     private const val V4_FIELD_COUNT = 16
     private const val V5_FORMAT_VERSION = "5"
     private const val V5_FIELD_COUNT = 15
-    private const val FORMAT_VERSION = "6"
+    private const val V6_FORMAT_VERSION = "6"
+    private const val V6_FIELD_COUNT = 16
+    private const val FORMAT_VERSION = "7"
     private const val FIELD_SEPARATOR = "\t"
-    private const val FIELD_COUNT = 16
+    private const val FIELD_COUNT = 17
     private const val UTF_8 = "UTF-8"
     private const val MAX_QUEUE_SIZE = 100
     private val LOCK = Any()

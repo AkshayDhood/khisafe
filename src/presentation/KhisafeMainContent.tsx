@@ -50,10 +50,10 @@ import {
   setSmsDetectionEnabled,
   setThemeMode,
   type RememberedPaymentMethod,
-  deletePendingSmsTransaction,
+  rejectPendingTransaction,
   saveMonthlyBudget,
-  confirmPendingSmsTransaction,
-  updatePendingSmsTransaction,
+  approvePendingTransaction,
+  updatePendingTransaction,
   updateAccount,
   updateCategory,
   updateTransaction,
@@ -125,11 +125,11 @@ import { CATEGORY_COLORS, ICON_IDS } from '../shared/utils/icons';
 import { parseRupeeInput, paiseToRupeeInput } from '../shared/utils/money';
 import { monthlyBudgetFormValues } from '../features/budgets/helpers/budgetPresentation';
 import {
-  isSmsReviewReady,
-  resolvePendingSmsReviewTarget,
-  resolveSmsRefundCategoryId,
+  isPendingTransactionReady,
+  resolvePendingTransactionTarget,
+  resolvePendingRefundCategoryId,
   shouldBlockForLoading,
-} from '../features/sms-import/utils/smsReviewNavigation';
+} from '../features/pending-transactions/utils/pendingTransactionNavigation';
 import SmsPageHeader from '../features/sms-import/screens/SmsPageHeader';
 import {
   getRecurringTransactionDefaults,
@@ -149,6 +149,8 @@ import type {
   FixedDepositForeclosureInput,
   LedgerTransaction,
   Loan,
+  PendingTransaction,
+  PendingTransactionType,
   PaymentMethod,
   RecurringDepositInstalmentInput,
   RecurringFrequency,
@@ -156,11 +158,7 @@ import type {
   TransactionType,
   ThemeMode,
 } from '../shared/types/domain';
-import type {
-  ConfirmPendingSmsInput,
-  PendingSmsTransaction,
-  SmsTransactionType,
-} from '../core/database/repositories/smsReview';
+import type { ConfirmPendingTransactionInput } from '../core/database/repositories/smsReview';
 import {
   PostCommitCleanupError,
   createBackup,
@@ -195,7 +193,7 @@ import { usePaginatedTransactions } from '../features/transactions/hooks/usePagi
 import { useReportsData } from '../features/reports/hooks/useReportsData';
 import { useLoansData } from '../features/loans/hooks/useLoansData';
 import { useInvestmentsData } from '../features/investments/hooks/useInvestmentsData';
-import { useSmsReviewData } from '../features/sms-import/hooks/useSmsReviewData';
+import { usePendingTransactions } from '../features/pending-transactions/hooks/usePendingTransactions';
 import { makeStyles } from '../shared/theme/makeStyles';
 import { useTheme } from '../shared/theme/ThemeProvider';
 import Button from '../shared/components/Button/Button';
@@ -283,7 +281,7 @@ export default function KhisafeMainContent({
   const driveBackup = useGoogleDriveBackup();
   const { pathname, isFocused } = navigation;
   const {
-    id: pendingSmsId,
+    id: routeItemId,
     path: redirectionPath,
     filter: transactionRouteFilter,
     date: transactionRouteDate,
@@ -342,14 +340,16 @@ export default function KhisafeMainContent({
     formatDisplayDate(startOfMonth(toLocalDateString())),
   );
   const [customEnd, setCustomEnd] = useState(formatDisplayDate(toLocalDateString()));
-  const [processingSmsIds, setProcessingSmsIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [processingPendingIds, setProcessingPendingIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const [showFullBalance, setShowFullBalance] = useState(false);
-  const processingSmsIdsRef = useRef(new Set<string>());
+  const processingPendingIdsRef = useRef(new Set<string>());
   const {
     showTransactions,
     showAccountDetails,
     showLoansDetails,
-    showSmsReview,
+    showPendingTransactions,
     showRecurringReminders,
     showRdPending,
     showInvestmentActivity,
@@ -636,7 +636,7 @@ export default function KhisafeMainContent({
         | 'onSecondaryAction'
         | 'initialValues'
         | 'transactionForm'
-        | 'smsReviewForm'
+        | 'pendingTransactionForm'
         | 'accountSelection'
         | 'refundPicker'
         | 'validate'
@@ -767,7 +767,7 @@ export default function KhisafeMainContent({
   const confirmClearFinancialData = () => {
     Alert.alert(
       'Clear all data?',
-      'This permanently deletes transactions, loans, repayments, budgets, reminders, pending SMS reviews, and custom account/category data. Default accounts and categories will be recreated; app preferences and the database schema will be kept.',
+      'This permanently deletes transactions, loans, repayments, budgets, reminders, pending transactions, and custom account/category data. Default accounts and categories will be recreated; app preferences and the database schema will be kept.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -914,7 +914,6 @@ export default function KhisafeMainContent({
       },
       {
         transactionForm: true,
-        smsReviewForm: true,
         accountSelection: {
           accounts,
           defaultAccountId: snapshot.defaultAccountId,
@@ -1080,14 +1079,16 @@ export default function KhisafeMainContent({
   const investmentsData = useInvestmentsData(
     !locked && isFocused && (tab === 'investments' || showRdPending || showInvestmentActivity),
   );
-  const smsReviewData = useSmsReviewData(!locked && isFocused && showSmsReview);
+  const pendingTransactionsData = usePendingTransactions(
+    !locked && isFocused && showPendingTransactions,
+  );
 
   const { clearData: clearHomeData } = homeData;
   const { clearData: clearTransactions } = paginatedTransactions;
   const { clearData: clearReports } = reportsData;
   const { clearData: clearLoans } = loansData;
   const { clearData: clearInvestments } = investmentsData;
-  const { clearData: clearSmsReview } = smsReviewData;
+  const { clearData: clearPendingTransactions } = pendingTransactionsData;
 
   useEffect(() => {
     if (locked) {
@@ -1096,7 +1097,7 @@ export default function KhisafeMainContent({
       clearReports();
       clearLoans();
       clearInvestments();
-      clearSmsReview();
+      clearPendingTransactions();
       setForm(null);
       setShowFullBalance(false);
     }
@@ -1107,7 +1108,7 @@ export default function KhisafeMainContent({
     clearReports,
     clearLoans,
     clearInvestments,
-    clearSmsReview,
+    clearPendingTransactions,
   ]);
 
   const transactions = snapshot?.transactions ?? null;
@@ -2093,7 +2094,7 @@ export default function KhisafeMainContent({
     );
   };
 
-  const editSmsReviewItem = async (item: PendingSmsTransaction) => {
+  const editPendingTransaction = async (item: PendingTransaction) => {
     if (!snapshot) return;
     const activeAccounts = snapshot.accounts.filter((account) => !account.isArchived);
     let initialRefundExpense: RefundableExpenseItem | null = null;
@@ -2176,11 +2177,11 @@ export default function KhisafeMainContent({
       { key: 'merchant', label: 'Merchant / payee', placeholder: 'Optional' },
     ];
     openForm(
-      'Edit bank SMS transaction',
+      'Edit pending transaction',
       fields,
       async (values) => {
-        const type = (values.type ?? item.type) as SmsTransactionType;
-        const input: ConfirmPendingSmsInput = {
+        const type = (values.type ?? item.type) as PendingTransactionType;
+        const input: ConfirmPendingTransactionInput = {
           type,
           amountPaise: parseRupeeInput(values.amount),
           localDate: values.localDate ? parseDateInput(values.localDate) : item.localDate,
@@ -2200,12 +2201,13 @@ export default function KhisafeMainContent({
             : null,
           linkedTransactionId: type === 'refund' ? values.linkedTransactionId || null : null,
         };
-        await updatePendingSmsTransaction(await openDatabase(), item.id, input);
+        await updatePendingTransaction(await openDatabase(), item.id, input);
         await refresh();
       },
       {
         transactionForm: true,
-        smsReviewForm: true,
+        pendingTransactionForm: true,
+        requireExplicitPendingSelections: item.source === 'email',
         refundPicker: {
           categoryNames,
           initialSelectedExpense: initialRefundExpense,
@@ -2222,23 +2224,28 @@ export default function KhisafeMainContent({
           linkedTransactionId: item.linkedTransactionId ?? '',
           accountId:
             item.accountId ??
-            suggestSmsAccountId(activeAccounts, {
-              type: item.type,
-              paymentMethod: item.paymentMethod,
-              maskedAccount: item.maskedAccount,
-              defaultAccountId: snapshot.defaultAccountId,
-            }) ??
+            (item.source === 'sms'
+              ? suggestSmsAccountId(activeAccounts, {
+                  type: item.type,
+                  paymentMethod: item.paymentMethod,
+                  maskedAccount: item.maskedAccount,
+                  defaultAccountId: snapshot.defaultAccountId,
+                }) ?? null
+              : null) ??
             '',
-          paymentMethod: item.paymentMethod ?? 'bank_transfer',
+          paymentMethod:
+            item.paymentMethod ?? (item.source === 'sms' ? 'bank_transfer' : ''),
           counterpartyAccountId:
             item.counterpartyAccountId ??
-            (item.type === 'credit_card_payment'
-              ? (suggestCreditCardAccountId(activeAccounts, item.maskedAccount) ?? '')
-              : item.type === 'transfer'
-                ? activeAccounts.find(
-                    (account) => account.type !== 'credit_card' && account.id !== item.accountId,
-                  )?.id
-                : undefined) ??
+            (item.source === 'sms'
+              ? item.type === 'credit_card_payment'
+                ? (suggestCreditCardAccountId(activeAccounts, item.maskedAccount) ?? '')
+                : item.type === 'transfer'
+                  ? activeAccounts.find(
+                      (account) => account.type !== 'credit_card' && account.id !== item.accountId,
+                    )?.id
+                  : undefined
+              : undefined) ??
             '',
           localDate: formatDisplayDate(item.localDate),
           localTime: item.localTime ?? '',
@@ -2248,33 +2255,37 @@ export default function KhisafeMainContent({
     );
   };
 
-  const smsConfirmationInput = (item: PendingSmsTransaction): ConfirmPendingSmsInput => {
+  const pendingTransactionInput = (item: PendingTransaction): ConfirmPendingTransactionInput => {
     if (!snapshot) {
       throw new Error('Your data is still loading');
     }
     const accountId =
       item.accountId ??
-      suggestSmsAccountId(snapshot.accounts, {
-        type: item.type,
-        paymentMethod: item.paymentMethod,
-        maskedAccount: item.maskedAccount,
-        defaultAccountId: snapshot.defaultAccountId,
-      });
+      (item.source === 'sms'
+        ? suggestSmsAccountId(snapshot.accounts, {
+            type: item.type,
+            paymentMethod: item.paymentMethod,
+            maskedAccount: item.maskedAccount,
+            defaultAccountId: snapshot.defaultAccountId,
+          })
+        : null);
     const counterpartyAccountId =
       item.counterpartyAccountId ??
-      (item.type === 'credit_card_payment'
-        ? suggestCreditCardAccountId(snapshot.accounts, item.maskedAccount)
-        : item.type === 'transfer'
-          ? snapshot.accounts.find(
-              (account) =>
-                !account.isArchived && account.type !== 'credit_card' && account.id !== accountId,
-            )?.id
-          : null) ??
+      (item.source === 'sms'
+        ? item.type === 'credit_card_payment'
+          ? suggestCreditCardAccountId(snapshot.accounts, item.maskedAccount)
+          : item.type === 'transfer'
+            ? snapshot.accounts.find(
+                (account) =>
+                  !account.isArchived && account.type !== 'credit_card' && account.id !== accountId,
+              )?.id
+            : null
+        : null) ??
       null;
     const linkedTransactionId = item.linkedTransactionId ?? null;
     const categoryId =
       item.type === 'refund'
-        ? resolveSmsRefundCategoryId(item.categoryId, snapshot.categories)
+        ? resolvePendingRefundCategoryId(item.categoryId, snapshot.categories)
         : (item.categoryId ??
           snapshot.categories.find(
             (category) =>
@@ -2290,7 +2301,8 @@ export default function KhisafeMainContent({
       localTime: item.localTime,
       merchant: item.merchant,
       paymentMethod: ['income', 'expense', 'refund'].includes(item.type)
-        ? (item.paymentMethod ?? (account?.type === 'cash' ? 'cash' : 'bank_transfer'))
+        ? (item.paymentMethod ??
+          (item.source === 'sms' ? (account?.type === 'cash' ? 'cash' : 'bank_transfer') : null))
         : null,
       categoryId:
         ['income', 'expense'].includes(item.type) ||
@@ -2303,22 +2315,26 @@ export default function KhisafeMainContent({
     };
   };
 
-  const smsReviewIsReady = (input: ConfirmPendingSmsInput): boolean => isSmsReviewReady(input);
+  const pendingTransactionIsReady = (input: ConfirmPendingTransactionInput): boolean =>
+    isPendingTransactionReady(input);
 
-  const runPendingSmsAction = (id: string, action: (db: DbClient) => Promise<void>) => {
-    if (processingSmsIdsRef.current.has(id)) return;
-    processingSmsIdsRef.current.add(id);
-    setProcessingSmsIds(new Set(processingSmsIdsRef.current));
-    void dbAction(action).finally(() => {
-      processingSmsIdsRef.current.delete(id);
-      setProcessingSmsIds(new Set(processingSmsIdsRef.current));
+  const runPendingTransactionAction = (
+    id: string,
+    action: (db: DbClient) => Promise<void>,
+  ): Promise<boolean> => {
+    if (processingPendingIdsRef.current.has(id)) return Promise.resolve(false);
+    processingPendingIdsRef.current.add(id);
+    setProcessingPendingIds(new Set(processingPendingIdsRef.current));
+    return dbAction(action).finally(() => {
+      processingPendingIdsRef.current.delete(id);
+      setProcessingPendingIds(new Set(processingPendingIdsRef.current));
     });
   };
 
-  const confirmSmsReviewItem = async (item: PendingSmsTransaction) => {
-    let input: ConfirmPendingSmsInput;
+  const confirmPendingTransaction = async (item: PendingTransaction) => {
+    let input: ConfirmPendingTransactionInput;
     try {
-      input = smsConfirmationInput(item);
+      input = pendingTransactionInput(item);
     } catch (cause) {
       Alert.alert(
         'Could not confirm',
@@ -2344,7 +2360,7 @@ export default function KhisafeMainContent({
         // Fall back to ready check below
       }
     }
-    if (!smsReviewIsReady(input)) {
+    if (!pendingTransactionIsReady(input)) {
       Alert.alert(
         'Complete the review',
         input.type === 'refund' && !input.linkedTransactionId && !input.categoryId
@@ -2365,15 +2381,40 @@ export default function KhisafeMainContent({
     } catch {
       duplicate = false;
     }
-    const save = () =>
-      runPendingSmsAction(item.id, (db) => confirmPendingSmsTransaction(db, item.id, input));
+    duplicate =
+      duplicate ||
+      pendingTransactionsData.pendingTransactions.some(
+        (pending) =>
+          pending.id !== item.id &&
+          pending.type === input.type &&
+          pending.amountPaise === input.amountPaise &&
+          pending.localDate === input.localDate &&
+          Boolean(input.accountId && pending.accountId === input.accountId),
+      );
+    const save = (allowPossibleDuplicate = false) => {
+      let approvalResult: 'approved' | 'possible_duplicate' = 'approved';
+      void runPendingTransactionAction(item.id, async (db) => {
+        approvalResult = await approvePendingTransaction(db, item.id, input, allowPossibleDuplicate);
+      }).then((succeeded) => {
+        if (succeeded && approvalResult === 'possible_duplicate') {
+          Alert.alert(
+            'Possible duplicate',
+            'A pending or completed transaction with the same type, amount, date, and account may already exist.',
+            [
+              { text: 'Cancel', style: 'cancel' },
+              { text: 'Save anyway', onPress: () => save(true) },
+            ],
+          );
+        }
+      });
+    };
     if (duplicate) {
       Alert.alert(
         'Possible duplicate',
-        'A transaction with the same type, amount, date, and account is already recorded.',
+        'A pending or completed transaction with the same type, amount, date, and account may already exist.',
         [
           { text: 'Cancel', style: 'cancel' },
-          { text: 'Save anyway', onPress: save },
+          { text: 'Save anyway', onPress: () => save(true) },
         ],
       );
     } else {
@@ -2381,28 +2422,30 @@ export default function KhisafeMainContent({
     }
   };
 
-  const renderSmsReview = () => {
+  const renderPendingTransactions = () => {
     if (!snapshot) return null;
-    const smsList = smsReviewData.pendingSmsTransactions;
-    const target = resolvePendingSmsReviewTarget(smsList, pendingSmsId);
-    const pendingItems = pendingSmsId ? (target ? [target] : []) : smsList;
-    const targetWasRemoved = Boolean(pendingSmsId && !target);
+    const pendingList = pendingTransactionsData.pendingTransactions;
+    const target = resolvePendingTransactionTarget(pendingList, routeItemId);
+    const pendingItems = routeItemId && target ? [target] : pendingList;
+    const targetWasRemoved = Boolean(
+      routeItemId && !pendingTransactionsData.loading && !target,
+    );
     return (
       <View style={styles.flex}>
         <SmsPageHeader
-          title="Bank SMS Review"
+          title="Pending Transactions"
           backLabel="Back to settings"
           styles={styles}
           colors={colors}
         />
         <ScrollView contentContainerStyle={styles.content}>
           <Text style={styles.bodyText}>
-            Confirm each parsed alert before it enters your ledger. Message text and OTPs are not
-            stored.
+            Review detected transactions before they enter your ledger. Message bodies and
+            attachments are not stored.
           </Text>
           {targetWasRemoved ? (
             <Text style={styles.smallMuted}>
-              This SMS item has already been reviewed or removed.
+              This pending transaction has already been reviewed or removed.
             </Text>
           ) : null}
           {pendingItems.length === 0 ? (
@@ -2411,26 +2454,35 @@ export default function KhisafeMainContent({
               body={
                 targetWasRemoved
                   ? 'It is no longer in the pending review queue.'
-                  : 'New parsed bank alerts will appear here while detection is enabled.'
+                  : 'New detected transactions will appear here for review.'
               }
             />
           ) : (
             pendingItems.map((item) => {
-              const input = smsConfirmationInput(item);
-              const duplicate = (homeData.data?.recentTransactions ?? snapshot.transactions).some(
+              const input = pendingTransactionInput(item);
+              const duplicate =
+                (homeData.data?.recentTransactions ?? snapshot.transactions).some(
                 (transaction) =>
                   transaction.type === input.type &&
                   transaction.amountPaise === input.amountPaise &&
                   transaction.localDate === input.localDate &&
                   (!input.accountId || transaction.accountId === input.accountId),
-              );
+                ) ||
+                pendingList.some(
+                  (pending) =>
+                    pending.id !== item.id &&
+                    pending.type === input.type &&
+                    pending.amountPaise === input.amountPaise &&
+                    pending.localDate === input.localDate &&
+                    Boolean(input.accountId && pending.accountId === input.accountId),
+                );
               const account = snapshot.accounts.find(
                 (candidate) => candidate.id === input.accountId,
               );
               const category = input.categoryId
                 ? snapshot.categories.find((candidate) => candidate.id === input.categoryId)
                 : undefined;
-              const isProcessing = processingSmsIds.has(item.id);
+              const isProcessing = processingPendingIds.has(item.id);
               return (
                 <Card key={item.id} styles={styles}>
                   <View style={styles.rowBetween}>
@@ -2444,6 +2496,7 @@ export default function KhisafeMainContent({
                       {item.localTime ? ` · ${item.localTime}` : ''}
                     </Text>
                   </View>
+                  <Text style={styles.smallMuted}>{item.source === 'sms' ? 'SMS' : 'Email'}</Text>
                   <Text style={styles.bodyText}>{item.merchant ?? labelForType(item.type)}</Text>
                   <Text style={styles.smallMuted}>
                     Suggested: {labelForType(item.type)} · {account?.name ?? 'Choose an account'} ·
@@ -2464,9 +2517,9 @@ export default function KhisafeMainContent({
                   <View style={styles.loanActions}>
                     <Button
                       label="Accept"
-                      // This handler runs on user interaction; the ref prevents duplicate SMS processing.
+                      // This handler runs on user interaction; the ref prevents duplicate processing.
                       // eslint-disable-next-line react-hooks/refs
-                      onPress={() => confirmSmsReviewItem(item)}
+                      onPress={() => confirmPendingTransaction(item)}
                       disabled={isProcessing}
                       styles={styles}
                       colors={colors}
@@ -2474,7 +2527,7 @@ export default function KhisafeMainContent({
                     <Button
                       label="Edit"
                       secondary
-                      onPress={() => editSmsReviewItem(item)}
+                      onPress={() => editPendingTransaction(item)}
                       disabled={isProcessing}
                       styles={styles}
                       colors={colors}
@@ -2483,8 +2536,8 @@ export default function KhisafeMainContent({
                       label="Delete"
                       secondary
                       onPress={() =>
-                        runPendingSmsAction(item.id, (db) =>
-                          deletePendingSmsTransaction(db, item.id),
+                        runPendingTransactionAction(item.id, (db) =>
+                          rejectPendingTransaction(db, item.id),
                         )
                       }
                       disabled={isProcessing}
@@ -2498,9 +2551,9 @@ export default function KhisafeMainContent({
           )}
           {targetWasRemoved ? (
             <Button
-              label="View all pending reviews"
+              label="View all pending transactions"
               secondary
-              onPress={navigation.showAllSmsReviews}
+              onPress={navigation.showAllPendingTransactions}
               styles={styles}
               colors={colors}
             />
@@ -3599,7 +3652,7 @@ export default function KhisafeMainContent({
       { condition: showTransactions, title: 'Transactions' },
       { condition: showAccountDetails, title: 'Account Details' },
       { condition: showLoansDetails, title: 'Loan Details' },
-      { condition: showSmsReview, title: 'Bank SMS Review' },
+      { condition: showPendingTransactions, title: 'Pending Transactions' },
       { condition: showRecurringReminders, title: 'Recurring Reminders' },
       { condition: showRdPending, title: 'Pending installments' },
       { condition: showInvestmentActivity, title: 'Recent Activity' },
@@ -3658,7 +3711,9 @@ export default function KhisafeMainContent({
               ) : (
                 <SmsPageHeader
                   title={title}
-                  backLabel={showSmsReview ? 'Back to settings' : 'Back to investments'}
+                  backLabel={
+                    showPendingTransactions ? 'Back to settings' : 'Back to investments'
+                  }
                   styles={styles}
                   colors={colors}
                 />
@@ -4375,7 +4430,7 @@ export default function KhisafeMainContent({
         </View>
       );
     }
-    const rdId = Array.isArray(pendingSmsId) ? pendingSmsId[0] : pendingSmsId;
+    const rdId = Array.isArray(routeItemId) ? routeItemId[0] : routeItemId;
     return (
       <RdPendingScreen
         pending={
@@ -4711,8 +4766,8 @@ export default function KhisafeMainContent({
           renderRdPending()
         ) : showInvestmentActivity ? (
           renderInvestmentActivity()
-        ) : showSmsReview ? (
-          renderSmsReview()
+        ) : showPendingTransactions ? (
+          renderPendingTransactions()
         ) : showAccountDetails ? (
           (() => {
             const selectedAccount = selectedAccountId
@@ -5091,13 +5146,12 @@ export default function KhisafeMainContent({
                   onOpenTransactions={navigation.openTransactions}
                   onOpenVault={navigation.openVault}
                   onOpenSettings={() => navigation.openSettings('finance')}
-                  onOpenSmsReview={navigation.openSmsReview}
+                  onOpenPendingTransactions={navigation.openPendingTransactions}
                   onManageRecurring={navigation.openRecurringReminders}
                   renderTransactionList={renderTransactionList}
                   categoryTotals={homeData.data?.categoryTotals}
                   recentTransactions={homeData.data?.recentTransactions}
-                  pendingSmsCount={homeData.data?.pendingSmsCount}
-                  smsPermissionGranted={smsPermissionGranted}
+                  pendingTransactionCount={homeData.data?.pendingTransactionCount}
                 />
               )
             ) : tab === 'reports' ? (
@@ -5175,7 +5229,7 @@ export default function KhisafeMainContent({
                 openDatabase={openDatabase}
                 currentDate={currentDate}
                 confirmClearFinancialData={confirmClearFinancialData}
-                onOpenSmsReview={navigation.openSmsReview}
+                onOpenPendingTransactions={navigation.openPendingTransactions}
                 onOpenCustomSmsRules={navigation.openCustomSmsRules}
                 onOpenRecurringReminders={navigation.openRecurringReminders}
                 onOpenTransactions={navigation.openTransactions}
@@ -5188,7 +5242,7 @@ export default function KhisafeMainContent({
         !showTransactions &&
         !showAccountDetails &&
         !showLoansDetails &&
-        !showSmsReview &&
+        !showPendingTransactions &&
         !showRecurringReminders &&
         !showRdPending &&
         !showInvestmentActivity &&

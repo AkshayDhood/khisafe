@@ -17,7 +17,7 @@ import {
   type RememberedPaymentMethod,
 } from '../../../core/database/repositories';
 import { loadDashboardSharedData } from '../../../core/data/financeLoaders';
-import { listPendingSmsTransactions } from '../../../core/database/repositories/smsReview';
+import { listPendingTransactions } from '../../../core/database/repositories/smsReview';
 import { toLocalDateString, yearMonthOf } from '../../../shared/utils/dates';
 import { shouldShowLoadingFeedback } from '../../../shared/utils/loadingState';
 import { createPendingSmsRefreshCoordinator } from '../../sms-import/utils/smsReviewNavigation';
@@ -60,14 +60,14 @@ export function useKhisafeSnapshot() {
         categories,
         settings,
         lastUsedAccountsByPaymentMethod,
-        pendingSmsTransactions,
+        pendingTransactions,
         phoneSmsPermissionGranted,
       ] = await Promise.all([
         loadDashboardSharedData(db, currentMonth),
         listCategories(db),
         getAppSettings(db),
         getLastUsedAccountsByPaymentMethod(db),
-        listPendingSmsTransactions(db),
+        listPendingTransactions(db),
         Platform.OS === 'android'
           ? PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECEIVE_SMS)
           : Promise.resolve(false),
@@ -120,7 +120,7 @@ export function useKhisafeSnapshot() {
         smsLastFailureReason: settings.smsLastFailureReason ?? null,
         notificationsEnabled: settings.notificationsEnabled,
         notificationTime: settings.notificationTime,
-        pendingSmsTransactions,
+        pendingTransactions,
         investments: null,
       };
 
@@ -162,9 +162,9 @@ export function useKhisafeSnapshot() {
     const version = ++refreshVersion.current;
     try {
       const db = await openDatabase();
-      const [settings, pendingSmsTransactions, phoneSmsPermissionGranted] = await Promise.all([
+      const [settings, pendingTransactions, phoneSmsPermissionGranted] = await Promise.all([
         getAppSettings(db),
-        listPendingSmsTransactions(db),
+        listPendingTransactions(db),
         Platform.OS === 'android'
           ? PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECEIVE_SMS)
           : Promise.resolve(false),
@@ -180,7 +180,7 @@ export function useKhisafeSnapshot() {
         smsLastReceivedAt: settings.smsLastReceivedAt ?? null,
         smsLastProcessingStatus: settings.smsLastProcessingStatus ?? null,
         smsLastFailureReason: settings.smsLastFailureReason ?? null,
-        pendingSmsTransactions,
+        pendingTransactions,
       };
       latestSnapshotRef.current = nextSnapshot;
       setSnapshot(nextSnapshot);
@@ -239,13 +239,15 @@ export function useKhisafeSnapshot() {
         const scopes = event === undefined ? [] : typeof event === 'string' ? [event] : event;
         if (
           scopes.length > 0 &&
-          scopes.every((scope) => scope === 'sms' || scope === 'transactions')
+          scopes.every(
+            (scope) => scope === 'sms' || scope === 'pending' || scope === 'transactions',
+          )
         ) {
           return smsRefreshCoordinator.current?.request() ?? performSmsRefresh();
         }
         return requestRefresh();
       },
-      ['accounts', 'categories', 'budgets', 'recurring', 'settings', 'sms', 'all'],
+      ['accounts', 'categories', 'budgets', 'recurring', 'settings', 'sms', 'pending', 'all'],
     );
     return unsubscribe;
   }, [performSmsRefresh, requestRefresh]);
@@ -261,7 +263,7 @@ export function useKhisafeSnapshot() {
           console.error('[khisafe-sms] deferred replay request failed');
         });
         return (async () => {
-          await notifyDataChanged(['sms', 'transactions']);
+          await notifyDataChanged(['sms', 'pending', 'transactions']);
           if (!isLockedRef.current && snapshotDateRef.current !== toLocalDateString()) {
             await requestRefresh();
           }
@@ -276,7 +278,7 @@ export function useKhisafeSnapshot() {
   useEffect(() => {
     const subscription = subscribeToPendingSmsChanges(async () => {
       await resetDatabaseConnection();
-      await notifyDataChanged(['sms', 'transactions']);
+      await notifyDataChanged(['sms', 'pending', 'transactions']);
     });
     return () => {
       subscription.remove();
@@ -322,7 +324,7 @@ export function useKhisafeSnapshot() {
       smsLastReceivedAt: null,
       smsLastProcessingStatus: null,
       smsLastFailureReason: null,
-      pendingSmsTransactions: [],
+      pendingTransactions: [],
       investments: null,
     };
     latestSnapshotRef.current = redactedSnapshot;

@@ -192,20 +192,62 @@ class DeferredSmsQueueTest {
   }
 
   @Test
-  fun preservesMatchTextForCustomRuleReplayAndSupportsLegacyV1Records() {
+  fun discardsCustomRuleTextBeforePersistenceAndScrubsLegacyQueueRecords() {
     val persistence = InMemoryDeferredSmsPersistence()
     val queue = DeferredSmsQueue(persistence)
     val base = deferredSms(4_000L, "fp-v2-rule", merchant = "Merchant")
-    val withMatchText = base.copy(matchText = "Rs 500 spent at SpecialCoffeeKeyword via UPI")
+    val sensitiveMatchText = "Rs 500 spent at SpecialCoffeeKeyword UTR ABC123456 OTP 1234"
+    val withMatchText =
+            base.copy(
+                    parsed = base.parsed.copy(referenceId = "ABC123456"),
+                    matchText = sensitiveMatchText,
+            )
 
     assertEquals(DeferredSmsEnqueueResult.ENQUEUED, queue.enqueue(withMatchText))
+    assertFalse(persistence.values.values.any { it.contains(sensitiveMatchText) })
+    assertFalse(persistence.values.values.any { it.contains("ABC123456") })
     val replayed = queue.entries().single().transaction
-    assertEquals("Rs 500 spent at SpecialCoffeeKeyword via UPI", replayed?.matchText)
+    assertEquals(null, replayed?.matchText)
+    assertEquals("Merchant", replayed?.parsed?.merchant)
+    assertEquals("XXXX3456", replayed?.parsed?.referenceId)
+
+    val legacyV2MatchText = "Rs 500 spent at LegacyKeyword UTR ABC654321 OTP 4321"
+    val legacyV2 =
+            listOf(
+                            "2",
+                            "5000",
+                            "fp-v2-legacy",
+                            "expense",
+                            "25000",
+                            "2026-03-10",
+                            "10%3A20%3A30",
+                            "1Merchant",
+                            "1upi",
+                            "0",
+                            "1ABC654321",
+                            "85",
+                            "0",
+                            "1${java.net.URLEncoder.encode(legacyV2MatchText, "UTF-8")}",
+                    )
+                    .joinToString("\t")
+    persistence.put("deferred_sms:legacy-v2-sensitive", legacyV2)
+    val decodedLegacy =
+            queue.entries().find { it.key == "deferred_sms:legacy-v2-sensitive" }?.transaction
+    assertEquals("fp-v2-legacy", decodedLegacy?.parsed?.fingerprint)
+    assertEquals("Merchant", decodedLegacy?.parsed?.merchant)
+    assertEquals("XXXX4321", decodedLegacy?.parsed?.referenceId)
+    assertEquals(null, decodedLegacy?.matchText)
+    assertFalse(
+        persistence.values["deferred_sms:legacy-v2-sensitive"]!!.contains(legacyV2MatchText),
+    )
+    assertFalse(
+        persistence.values["deferred_sms:legacy-v2-sensitive"]!!.contains("ABC654321"),
+    )
 
     val legacyV1 =
             listOf(
                             "1",
-                            "5000",
+                            "6000",
                             "fp-v1-legacy",
                             "expense",
                             "25000",
@@ -218,11 +260,12 @@ class DeferredSmsQueueTest {
                             "85",
                     )
                     .joinToString("\t")
-    persistence.put("deferred_sms:legacy", legacyV1)
-    val decodedLegacy = queue.entries().find { it.key == "deferred_sms:legacy" }?.transaction
-    assertEquals("fp-v1-legacy", decodedLegacy?.parsed?.fingerprint)
-    assertEquals(null, decodedLegacy?.matchText)
-    assertEquals(null, decodedLegacy?.parsed?.institutionCode)
+    persistence.put("deferred_sms:legacy-v1", legacyV1)
+    val decodedLegacyV1 =
+            queue.entries().find { it.key == "deferred_sms:legacy-v1" }?.transaction
+    assertEquals("fp-v1-legacy", decodedLegacyV1?.parsed?.fingerprint)
+    assertEquals(null, decodedLegacyV1?.matchText)
+    assertEquals(null, decodedLegacyV1?.parsed?.institutionCode)
   }
 
   @Test
@@ -300,15 +343,16 @@ class DeferredSmsQueueTest {
   }
 
   @Test
-  fun writesV6RecordsAndContinuesReadingLegacyV4Records() {
+  fun writesV7RecordsWithReferenceHmacAndContinuesReadingLegacyV4Records() {
     val persistence = InMemoryDeferredSmsPersistence()
     val queue = DeferredSmsQueue(persistence)
-    val current = deferredSms(8_000L, "fp-current")
+    val current = deferredSms(8_000L, "fp-current").copy(referenceHmac = "a".repeat(64))
 
     assertEquals(DeferredSmsEnqueueResult.ENQUEUED, queue.enqueue(current))
     val currentRecord = persistence.values.values.single().split("\t")
-    assertEquals("6", currentRecord.first())
-    assertEquals(16, currentRecord.size)
+    assertEquals("7", currentRecord.first())
+    assertEquals(17, currentRecord.size)
+    assertEquals("a".repeat(64), queue.entries().single().transaction?.referenceHmac)
 
     val legacyV4 =
             listOf(

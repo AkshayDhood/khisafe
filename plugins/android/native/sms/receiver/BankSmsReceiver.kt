@@ -26,6 +26,7 @@ import __PACKAGE__.sms.processing.DeferredSmsReplayResult
 import __PACKAGE__.sms.processing.DeferredSmsTransaction
 import __PACKAGE__.sms.processing.maskSmsReferenceId
 import __PACKAGE__.database.KhisafeDatabaseManager
+import __PACKAGE__.security.ReferenceFingerprint
 import __PACKAGE__.widget.providers.ExpenseWidgetProvider
 import java.io.File
 import java.util.UUID
@@ -256,9 +257,15 @@ class BankSmsReceiver : BroadcastReceiver() {
 
         val result =
                 try {
-                  processParsedSms(context, parsed, body, receivedAt)
+                  processParsedSms(
+                          context,
+                          parsed,
+                          body,
+                          receivedAt,
+                          ReferenceFingerprint.create(parsed.referenceId),
+                  )
                 } catch (error: RuntimeException) {
-                  if (deferParsedSms(context, receivedAt, parsed, body)) {
+                  if (deferParsedSms(context, receivedAt, parsed)) {
                     stage("database_deferred", true)
                   } else {
                     stage("database_deferred", false, "deferred_storage_failed")
@@ -270,7 +277,7 @@ class BankSmsReceiver : BroadcastReceiver() {
                   stage(if (result.autoAdded) "transaction_added" else "pending_entry_saved", true)
           SmsProcessingDisposition.DUPLICATE -> stage("duplicate", true)
           SmsProcessingDisposition.NOT_READY -> {
-            if (deferParsedSms(context, receivedAt, parsed, body)) {
+            if (deferParsedSms(context, receivedAt, parsed)) {
               stage("database_deferred", true)
             } else {
               stage("database_deferred", false, "deferred_storage_failed")
@@ -282,7 +289,7 @@ class BankSmsReceiver : BroadcastReceiver() {
                   stage("permission_recheck", false, "permission_denied")
           SmsProcessingDisposition.FAILED -> {
             stage("pending_entry_saved", false, result.failureReason)
-            if (!deferParsedSms(context, receivedAt, parsed, body)) {
+            if (!deferParsedSms(context, receivedAt, parsed)) {
               stage("database_deferred", false, "deferred_storage_failed")
             }
           }
@@ -312,6 +319,7 @@ class BankSmsReceiver : BroadcastReceiver() {
           parsed: ParsedBankTransaction,
           matchText: String = parsed.merchant.orEmpty(),
           receivedAt: Long = System.currentTimeMillis(),
+          referenceHmac: String? = null,
   ): SmsProcessingResult {
     val manager = KhisafeDatabaseManager.get(context)
     if (!isDatabaseReady(context, manager)) {
@@ -372,7 +380,14 @@ class BankSmsReceiver : BroadcastReceiver() {
                                   parsed.secondaryMaskedAccount,
                                   parsed.institutionCode,
                           )
-                  if (hasProcessedSmsFingerprint(writeDb, parsed.fingerprint)) {
+                  if (
+                          hasProcessedSmsFingerprint(
+                                  writeDb,
+                                  parsed.fingerprint,
+                                  referenceHmac,
+                                  parsed.smsReferenceHash,
+                          )
+                  ) {
                     duplicate = true
                     disposition = SmsProcessingDisposition.DUPLICATE
                     return@withExclusiveTransaction true
@@ -419,6 +434,7 @@ class BankSmsReceiver : BroadcastReceiver() {
                                       accountId,
                                       counterpartyAccountId,
                                       linkedTransactionId,
+                                      referenceHmac,
                               )
                       writeDb.execSQL(
                               "INSERT INTO app_settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -432,6 +448,7 @@ class BankSmsReceiver : BroadcastReceiver() {
                   val values =
                           ContentValues().apply {
                             put("id", pendingSmsId)
+                            put("source", "sms")
                             put("fingerprint", parsed.fingerprint)
                             put("reference_id", maskSmsReferenceId(parsed.referenceId))
                             put("masked_account", parsed.maskedAccount)
@@ -451,6 +468,11 @@ class BankSmsReceiver : BroadcastReceiver() {
                             put("counterparty_account_id", counterpartyAccountId)
                             put("status", "pending")
                             put("sms_reference_hash", parsed.smsReferenceHash)
+                            put("reference_hmac", referenceHmac)
+                            put(
+                              "dedupe_key",
+                              referenceHmac?.let { "ref:$it" } ?: "legacy:${parsed.fingerprint}",
+                            )
                             put("institution_code", parsed.institutionCode)
                             put("created_at", java.time.Instant.now().toString())
                             put("updated_at", java.time.Instant.now().toString())
@@ -465,8 +487,16 @@ class BankSmsReceiver : BroadcastReceiver() {
                   if (insertedRowId == -1L) {
                     duplicate =
                             writeDb.rawQuery(
-                                            "SELECT 1 FROM $PENDING_TABLE WHERE fingerprint = ?",
-                                            arrayOf(parsed.fingerprint),
+                                            """SELECT 1 FROM $PENDING_TABLE
+                                               WHERE fingerprint = ? OR dedupe_key = ?
+                                                  OR (? IS NOT NULL AND sms_reference_hash = ?)""",
+                                            arrayOf(
+                                              parsed.fingerprint,
+                                              referenceHmac?.let { "ref:$it" }
+                                                ?: "legacy:${parsed.fingerprint}",
+                                              parsed.smsReferenceHash,
+                                              parsed.smsReferenceHash,
+                                            ),
                                     )
                                     .use { cursor -> cursor.moveToFirst() }
                     if (!duplicate) {
@@ -547,19 +577,43 @@ class BankSmsReceiver : BroadcastReceiver() {
                   )
                   .use { cursor -> cursor.moveToFirst() && cursor.getString(0) == "1" }
 
-  private fun hasProcessedSmsFingerprint(db: SQLiteDatabase, fingerprint: String): Boolean {
+  private fun hasProcessedSmsFingerprint(
+          db: SQLiteDatabase,
+          fingerprint: String,
+          referenceHmac: String?,
+          legacyReferenceHash: String?,
+  ): Boolean {
     if (db.rawQuery(
-                    "SELECT 1 FROM $PENDING_TABLE WHERE fingerprint = ?",
-                    arrayOf(fingerprint),
+                    """SELECT 1 FROM $PENDING_TABLE
+                       WHERE fingerprint = ? OR (? IS NOT NULL AND dedupe_key = ?)
+                          OR (? IS NOT NULL AND sms_reference_hash = ?)""",
+                    arrayOf(
+                      fingerprint,
+                      referenceHmac?.let { "ref:$it" },
+                      referenceHmac?.let { "ref:$it" },
+                      legacyReferenceHash,
+                      legacyReferenceHash,
+                    ),
             )
             .use { cursor -> cursor.moveToFirst() }) {
       return true
     }
     return db.rawQuery(
-                    """SELECT 1 FROM transactions WHERE sms_fingerprint = ?
+                    """SELECT 1 FROM transactions
+                       WHERE sms_fingerprint = ? OR source_fingerprint = ?
+                          OR (? IS NOT NULL AND dedupe_key = ?)
+                          OR (? IS NOT NULL AND sms_reference_hash = ?)
                        UNION ALL
                        SELECT 1 FROM app_settings WHERE key = ?""",
-                    arrayOf(fingerprint, autoAddedFingerprintKey(fingerprint)),
+                    arrayOf(
+                      fingerprint,
+                      fingerprint,
+                      referenceHmac?.let { "ref:$it" },
+                      referenceHmac?.let { "ref:$it" },
+                      legacyReferenceHash,
+                      legacyReferenceHash,
+                      autoAddedFingerprintKey(fingerprint),
+                    ),
             )
             .use { cursor -> cursor.moveToFirst() }
   }
@@ -579,12 +633,12 @@ class BankSmsReceiver : BroadcastReceiver() {
       context: Context,
       receivedAt: Long,
       parsed: ParsedBankTransaction,
-      matchText: String? = null,
   ): Boolean {
       return try {
+          val referenceHmac = ReferenceFingerprint.create(parsed.referenceId)
           when (
               SmsDatabaseReadiness.deferredQueue(context)
-                  .enqueue(DeferredSmsTransaction(receivedAt, parsed, matchText))
+                  .enqueue(DeferredSmsTransaction(receivedAt, parsed, referenceHmac = referenceHmac))
           ) {
               DeferredSmsEnqueueResult.ENQUEUED -> true
               DeferredSmsEnqueueResult.DUPLICATE -> true
@@ -863,6 +917,7 @@ class BankSmsReceiver : BroadcastReceiver() {
             accountId: String?,
             counterpartyAccountId: String?,
             linkedTransactionId: String?,
+            referenceHmac: String?,
     ): Long {
       val timestamp = java.time.Instant.now().toString()
       val values =
@@ -884,6 +939,12 @@ class BankSmsReceiver : BroadcastReceiver() {
                 put("merchant", parsed.merchant)
                 put("loan_id", null as String?)
                 put("linked_transaction_id", linkedTransactionId)
+                put("source_fingerprint", parsed.fingerprint)
+                put("reference_hmac", referenceHmac)
+                put(
+                  "dedupe_key",
+                  referenceHmac?.let { "ref:$it" } ?: "legacy:${parsed.fingerprint}",
+                )
                 put("sms_fingerprint", parsed.fingerprint)
                 put("sms_reference_hash", parsed.smsReferenceHash)
                 put("created_at", timestamp)
@@ -972,7 +1033,11 @@ class BankSmsReceiver : BroadcastReceiver() {
 
       val scheme = appInfo.metaData?.getString(URL_SCHEME_METADATA) ?: "khisafe"
 
-      val deepLink = Uri.parse("$scheme:///sms-review")
+      val deepLink =
+              Uri.parse("$scheme:///pending-transactions")
+                      .buildUpon()
+                      .appendQueryParameter("id", pendingId)
+                      .build()
 
       val launchIntent =
               Intent(Intent.ACTION_VIEW, deepLink).apply {
@@ -1007,7 +1072,7 @@ class BankSmsReceiver : BroadcastReceiver() {
       val notification =
               builder.setSmallIcon(context.applicationInfo.icon)
                       .setContentTitle("Khisafe transaction detected")
-                      .setContentText("Open Khisafe to review a detected bank transaction.")
+                      .setContentText("Open Khisafe to review a detected transaction.")
                       .setVisibility(Notification.VISIBILITY_PRIVATE)
                       .setPublicVersion(
                               publicBuilder
@@ -1105,7 +1170,7 @@ class BankSmsReceiver : BroadcastReceiver() {
 
   companion object {
     private const val TAG = "KhisafeSmsReceiver"
-    private const val PENDING_TABLE = "pending_sms_transactions"
+    private const val PENDING_TABLE = "pending_transactions"
     private const val SMS_SETTING_KEY = "sms_detection_enabled"
     private const val AUTO_ADD_SETTING_KEY = "sms_auto_add_transactions_enabled"
     private const val CUSTOM_SMS_RULES_SETTING_KEY = "custom_sms_rules_enabled"
@@ -1140,6 +1205,7 @@ class BankSmsReceiver : BroadcastReceiver() {
                                         deferred.parsed,
                                         deferred.matchText ?: deferred.parsed.merchant.orEmpty(),
                                         deferred.receivedAt,
+                                        deferred.referenceHmac,
                                 )
                         when (result.disposition) {
                           SmsProcessingDisposition.INSERTED -> {

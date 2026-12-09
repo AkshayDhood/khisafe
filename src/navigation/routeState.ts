@@ -16,7 +16,7 @@ type AppRouteState = {
   showTransactions: boolean;
   showAccountDetails: boolean;
   showLoansDetails: boolean;
-  showSmsReview: boolean;
+  showPendingTransactions: boolean;
   showRecurringReminders: boolean;
   showRdPending: boolean;
   showInvestmentActivity: boolean;
@@ -39,7 +39,8 @@ export function getAppRouteState(pathname: string): AppRouteState {
   const showTransactions = pathname === '/transactions';
   const showAccountDetails = pathname === '/account-details';
   const showLoansDetails = pathname === '/loans-details';
-  const showSmsReview = pathname === '/sms-review';
+  const showPendingTransactions =
+    pathname === '/pending-transactions' || pathname === '/sms-review';
   const showRecurringReminders = pathname === '/recurring-reminders';
   const showRdPending = pathname === '/rd-pending';
   const showInvestmentActivity = pathname === '/investment-activity';
@@ -52,7 +53,7 @@ export function getAppRouteState(pathname: string): AppRouteState {
         ? 'loans'
         : pathname === '/investments' || showRdPending || showInvestmentActivity
           ? 'investments'
-          : pathname === '/settings' || showSmsReview || showRecurringReminders
+          : pathname === '/settings' || showPendingTransactions || showRecurringReminders
             ? 'settings'
             : 'home';
 
@@ -60,7 +61,7 @@ export function getAppRouteState(pathname: string): AppRouteState {
     showTransactions,
     showAccountDetails,
     showLoansDetails,
-    showSmsReview,
+    showPendingTransactions,
     showRecurringReminders,
     showRdPending,
     showInvestmentActivity,

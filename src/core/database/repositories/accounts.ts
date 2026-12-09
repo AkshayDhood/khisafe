@@ -569,12 +569,12 @@ export async function deleteAccount(db: DbClient, id: string): Promise<AccountDe
       id,
     ]);
 
-    await txDb.run('UPDATE pending_sms_transactions SET account_id = ? WHERE account_id = ?', [
+    await txDb.run('UPDATE pending_transactions SET account_id = ? WHERE account_id = ?', [
       fallback.account.id,
       id,
     ]);
     await txDb.run(
-      'UPDATE pending_sms_transactions SET counterparty_account_id = ? WHERE counterparty_account_id = ?',
+      'UPDATE pending_transactions SET counterparty_account_id = ? WHERE counterparty_account_id = ?',
       [fallback.account.id, id],
     );
 

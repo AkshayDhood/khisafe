@@ -185,7 +185,7 @@ describe('Phase 8: Backup, Restore & Data Integrity Verification', () => {
     // SMS review records remain local and are intentionally excluded from backups.
     const utrHash = 'sha256-reference-hash';
     await srcDb.run(
-      `INSERT INTO pending_sms_transactions (
+      `INSERT INTO pending_transactions (
          id, fingerprint, reference_id, masked_account, suggested_type, amount_paise,
          local_date, local_time, merchant, payment_method, confidence, category_id,
          account_id, status, institution_code, sms_reference_hash, created_at, updated_at
@@ -273,7 +273,7 @@ describe('Phase 8: Backup, Restore & Data Integrity Verification', () => {
     await setDefaultAccount(db, hdfc.id);
 
     await db.run(
-      `INSERT INTO pending_sms_transactions (
+      `INSERT INTO pending_transactions (
          id, fingerprint, reference_id, masked_account, suggested_type, amount_paise,
          local_date, local_time, merchant, payment_method, confidence, category_id,
          account_id, status, institution_code, created_at, updated_at
@@ -292,7 +292,7 @@ describe('Phase 8: Backup, Restore & Data Integrity Verification', () => {
     await restoreBackup(db, backup);
 
     expect(await listPendingSmsTransactions(db)).toHaveLength(6);
-    expect(await db.all('SELECT id FROM pending_sms_transactions')).toHaveLength(6);
+    expect(await db.all('SELECT id FROM pending_transactions')).toHaveLength(6);
     expect((await listAccounts(db)).filter((a) => a.id === hdfc.id)).toHaveLength(1);
 
     // Fresh-install restore intentionally excludes device-local SMS tables
@@ -301,7 +301,7 @@ describe('Phase 8: Backup, Restore & Data Integrity Verification', () => {
     await seedIfEmpty(freshInstallDb);
     await restoreBackup(freshInstallDb, backup);
     expect(await listPendingSmsTransactions(freshInstallDb)).toHaveLength(0);
-    expect(await freshInstallDb.all('SELECT id FROM pending_sms_transactions')).toHaveLength(0);
+    expect(await freshInstallDb.all('SELECT id FROM pending_transactions')).toHaveLength(0);
   });
 
   it('3. rejects unsupported future versions, corrupted JSON, invalid account metadata, and rolls back atomically on injected failure', async () => {

@@ -379,7 +379,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
       bankAccountOnboardingCompleted: true,
       creditCardOnboardingCompleted: true,
       themeMode: 'dark',
-      pendingSmsTransactions: [],
+      pendingTransactions: [],
     };
 
     const styles = makeStyles(DARK);

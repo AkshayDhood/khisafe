@@ -19,8 +19,8 @@ import type {
   RecurringDepositTransaction,
   RecurringTransaction,
   ThemeMode,
+  PendingTransaction,
 } from './domain';
-import type { PendingSmsTransaction } from '../../core/database/repositories/smsReview';
 import type { RefundableExpenseItem } from '../../core/database/repositories/transactions';
 
 export type KhisafeSnapshot = {
@@ -61,7 +61,7 @@ export type KhisafeSnapshot = {
   smsLastFailureReason: string | null;
   notificationsEnabled: boolean;
   notificationTime: string;
-  pendingSmsTransactions: PendingSmsTransaction[];
+  pendingTransactions: PendingTransaction[];
 };
 
 export type Choice = { label: string; value: string; type?: string };
@@ -95,7 +95,8 @@ export type FormRequest = {
   key: number;
   title: string;
   transactionForm?: boolean;
-  smsReviewForm?: boolean;
+  pendingTransactionForm?: boolean;
+  requireExplicitPendingSelections?: boolean;
   accountSelection?: {
     accounts: Account[];
     defaultAccountId: string | null;

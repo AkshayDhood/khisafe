@@ -20,7 +20,6 @@ import type { Account, Category, ThemeMode } from '../../../shared/types/domain'
 import type { VaultCategory } from '../../../core/vault/types';
 import { smsFailureMessage, smsStatusMessage } from '../../../shared/presentation';
 import { type Palette, makeStyles } from '../../../shared/theme/makeStyles';
-import { shouldShowPendingSmsReview } from '../../sms-import/utils/smsReviewNavigation';
 import GoogleDriveBackupSettingsCard from './GoogleDriveBackupSettingsCard';
 import type { GoogleDriveBackupController } from '../../../providers/GoogleDriveBackupContext';
 
@@ -48,7 +47,7 @@ type Props = {
   openDatabase: () => Promise<DbClient>;
   currentDate: string;
   confirmClearFinancialData: () => void;
-  onOpenSmsReview: () => void;
+  onOpenPendingTransactions: () => void;
   onOpenCustomSmsRules: () => void;
   onOpenRecurringReminders: () => void;
   onOpenTransactions: () => void;
@@ -85,7 +84,7 @@ export default function SettingsScreen({
   openDatabase,
   currentDate,
   confirmClearFinancialData,
-  onOpenSmsReview,
+  onOpenPendingTransactions,
   onOpenCustomSmsRules,
   onOpenRecurringReminders,
   onOpenTransactions,
@@ -304,22 +303,20 @@ export default function SettingsScreen({
             delivered SMS_RECEIVED to Khisafe.
           </Text>
         ) : null}
-        {shouldShowPendingSmsReview(smsPermissionGranted) && (
-          <>
-            <Button
-              label={`Review pending transactions (${snapshot.pendingSmsTransactions.length})`}
-              onPress={onOpenSmsReview}
-              styles={styles}
-              colors={colors}
-            />
-            <Button
-              label="Custom SMS Rules"
-              secondary
-              onPress={onOpenCustomSmsRules}
-              styles={styles}
-              colors={colors}
-            />
-          </>
+        <Button
+          label={`Pending Transactions (${snapshot.pendingTransactions.length})`}
+          onPress={onOpenPendingTransactions}
+          styles={styles}
+          colors={colors}
+        />
+        {smsPermissionGranted && (
+          <Button
+            label="Custom SMS Rules"
+            secondary
+            onPress={onOpenCustomSmsRules}
+            styles={styles}
+            colors={colors}
+          />
         )}
       </Card>
 

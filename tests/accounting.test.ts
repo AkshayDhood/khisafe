@@ -343,7 +343,7 @@ describe('financial accounting', () => {
       parseRupeeInput('42'),
     );
     await db.run(
-      `INSERT INTO pending_sms_transactions (
+      `INSERT INTO pending_transactions (
         id, fingerprint, suggested_type, amount_paise, local_date, confidence,
         status, transaction_id, created_at, updated_at
       ) VALUES (?, ?, 'expense', ?, '2026-02-14', 100, 'confirmed', ?, ?, ?)`,
@@ -360,7 +360,7 @@ describe('financial accounting', () => {
     expect(await listTransactions(db)).toHaveLength(0);
     expect(
       await db.get<{ transaction_id: string | null }>(
-        'SELECT transaction_id FROM pending_sms_transactions WHERE id = ?',
+        'SELECT transaction_id FROM pending_transactions WHERE id = ?',
         ['pending-linked'],
       ),
     ).toEqual({ transaction_id: null });

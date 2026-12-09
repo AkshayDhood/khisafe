@@ -8,7 +8,7 @@ import {
   markSmsDatabaseNotReady,
   markSmsDatabaseReady,
 } from './databaseReadiness';
-import { scrubSmsReviewData } from '../repositories/smsReview';
+import { scrubPendingTransactionData } from '../repositories/smsReview';
 import { serializeSqliteWrite } from './sqliteBusy';
 
 let activeDatabase: Promise<DbClient> | null = null;
@@ -26,7 +26,7 @@ async function openDatabaseConnection(): Promise<DbClient> {
         client = openedClient;
         await migrate(openedClient, true);
         await openedClient.withExclusiveTransaction(async (transactionDb) => {
-          await scrubSmsReviewData(transactionDb);
+          await scrubPendingTransactionData(transactionDb);
           await seedIfEmpty(transactionDb);
         });
         const smsDetectionSetting = await openedClient.get<{ value: string }>(

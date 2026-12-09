@@ -6,6 +6,7 @@ export type DataChangeScope =
   | 'loans'
   | 'investments'
   | 'sms'
+  | 'pending'
   | 'settings'
   | 'recurring'
   | 'vault'

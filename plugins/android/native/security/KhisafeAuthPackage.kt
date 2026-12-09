@@ -8,7 +8,7 @@ import com.facebook.react.uimanager.ViewManager
 
 class KhisafeAuthPackage : ReactPackage {
   override fun createNativeModules(reactContext: ReactApplicationContext): List<NativeModule> =
-          listOf(KhisafeAuthModule(reactContext))
+          listOf(KhisafeAuthModule(reactContext), KhisafeFingerprintModule(reactContext))
 
   override fun createViewManagers(
           reactContext: ReactApplicationContext

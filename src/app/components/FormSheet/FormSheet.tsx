@@ -115,7 +115,7 @@ export default function FormSheet({
           ),
         );
       }
-      if (request.smsReviewForm && selectedType === 'income') {
+      if (request.pendingTransactionForm && selectedType === 'income') {
         return options.filter((option) => option.type !== 'credit_card');
       }
       return options.filter((option) =>
@@ -154,39 +154,51 @@ export default function FormSheet({
       }
       if (field.key !== 'type') return { ...current, [field.key]: option.value };
       const nextType = option.value as TransactionType;
+      const requireExplicitPendingSelections =
+        request.pendingTransactionForm && request.requireExplicitPendingSelections === true;
       const categoryKind = nextType === 'income' ? 'income' : 'expense';
       const firstCategory = request.fields
         .find((item) => item.key === 'categoryId')
         ?.options?.find((candidate) => candidate.type === categoryKind)?.value;
-      const nextPaymentMethod =
-        nextType === 'income' && current.paymentMethod === 'credit_card'
-          ? 'upi'
-          : ((current.paymentMethod || 'upi') as PaymentMethod);
+      let nextPaymentMethod: PaymentMethod | '';
+      if (requireExplicitPendingSelections) {
+        nextPaymentMethod =
+          nextType === 'income' && current.paymentMethod === 'credit_card'
+            ? ''
+            : current.paymentMethod || '';
+      } else if (nextType === 'income' && current.paymentMethod === 'credit_card') {
+        nextPaymentMethod = 'upi';
+      } else {
+        nextPaymentMethod = (current.paymentMethod || 'upi') as PaymentMethod;
+      }
       const firstAsset = request.fields
         .find((item) => item.key === 'accountId')
         ?.options?.find(
           (candidate) => candidate.type === 'cash' || candidate.type === 'bank',
         )?.value;
-      const resolvedAccountId = request.accountSelection
-        ? resolveAccountForPaymentMethod({
-            accounts: request.accountSelection.accounts,
-            transactionType: nextType,
-            paymentMethod: nextPaymentMethod,
-            defaultAccountId: request.accountSelection.defaultAccountId,
-            defaultCreditCardId: request.accountSelection.defaultCreditCardId,
-            lastUsedAccountsByPaymentMethod:
-              request.accountSelection.lastUsedAccountsByPaymentMethod,
-          })
-        : (firstAsset ?? current.accountId ?? '');
+      const resolvedAccountId = requireExplicitPendingSelections
+        ? current.accountId || ''
+        : request.accountSelection
+          ? resolveAccountForPaymentMethod({
+              accounts: request.accountSelection.accounts,
+              transactionType: nextType,
+              paymentMethod: nextPaymentMethod as PaymentMethod,
+              defaultAccountId: request.accountSelection.defaultAccountId,
+              defaultCreditCardId: request.accountSelection.defaultCreditCardId,
+              lastUsedAccountsByPaymentMethod:
+                request.accountSelection.lastUsedAccountsByPaymentMethod,
+            })
+          : (firstAsset ?? current.accountId ?? '');
       const cardOptions = request.fields
         .find((item) => item.key === 'counterpartyAccountId')
         ?.options?.filter((candidate) => candidate.type === 'credit_card');
-      const preferredCard =
-        (request.accountSelection?.defaultCreditCardId
-          ? cardOptions?.find(
-              (candidate) => candidate.value === request.accountSelection?.defaultCreditCardId,
-            )?.value
-          : undefined) ?? cardOptions?.[0]?.value;
+      const preferredCard = requireExplicitPendingSelections
+        ? undefined
+        : (request.accountSelection?.defaultCreditCardId
+            ? cardOptions?.find(
+                (candidate) => candidate.value === request.accountSelection?.defaultCreditCardId,
+              )?.value
+            : undefined) ?? cardOptions?.[0]?.value;
       return {
         ...current,
         type: option.value,

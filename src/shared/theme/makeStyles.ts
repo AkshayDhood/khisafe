@@ -123,7 +123,7 @@ function createStyles(c: Palette) {
       borderWidth: 1,
       borderColor: c.border,
     },
-    smsReviewHomeCard: {
+    pendingTransactionsHomeCard: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',

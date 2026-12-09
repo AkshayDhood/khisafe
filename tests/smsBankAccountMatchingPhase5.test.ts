@@ -283,7 +283,7 @@ describe('Phase 5: SMS Bank Account Identification', () => {
 
     // Insert pending SMS with unresolved accountId
     await db.run(
-      `INSERT INTO pending_sms_transactions (
+      `INSERT INTO pending_transactions (
         id, fingerprint, reference_id, masked_account, suggested_type, amount_paise,
         local_date, local_time, merchant, payment_method, confidence, category_id, account_id,
         status, created_at, updated_at

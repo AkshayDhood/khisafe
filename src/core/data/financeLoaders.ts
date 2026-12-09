@@ -25,7 +25,7 @@ import {
 import { listLoanActivities, listLoans, listRepayments } from '../database/repositories/loans';
 import { listLoanEmiEntries, listLoanEmiSchedules } from '../database/repositories/loanEmi';
 import { listRecurring } from '../database/repositories/recurring';
-import { countPendingSmsTransactions } from '../database/repositories/smsReview';
+import { countPendingTransactions } from '../database/repositories/smsReview';
 import {
   getAccountBalancesAndDues,
   getCategoryExpenseTotals,
@@ -83,7 +83,7 @@ export type HomeData = {
   budgets: MonthlyBudget[];
   overallMonthlyBudgetPaise: number | null;
   recurring: RecurringTransaction[];
-  pendingSmsCount: number;
+  pendingTransactionCount: number;
   monthRange: DateRange;
   currentDate: string;
   loanDirectionMap: ReadonlyMap<string, 'lent' | 'borrowed' | 'settled'>;
@@ -183,7 +183,7 @@ export async function loadHomeDataFromDb(): Promise<{
     dailyTotalsSummary,
     categoryTotals,
     recentRows,
-    pendingSmsCount,
+    pendingTransactionCount,
   ] = await Promise.all([
     loadDashboardSharedData(db, currentMonth),
     listLoans(db),
@@ -196,7 +196,7 @@ export async function loadHomeDataFromDb(): Promise<{
       limit: RECENT_TRANSACTIONS_CACHE_LIMIT + 1,
       sort: 'newest',
     }),
-    countPendingSmsTransactions(db),
+    countPendingTransactions(db),
   ]);
   const { accounts, budgets, overallMonthlyBudgetPaise, recurring } = sharedData;
 
@@ -218,7 +218,7 @@ export async function loadHomeDataFromDb(): Promise<{
     budgets,
     overallMonthlyBudgetPaise,
     recurring,
-    pendingSmsCount,
+    pendingTransactionCount,
     monthRange,
     currentDate,
     loanDirectionMap,

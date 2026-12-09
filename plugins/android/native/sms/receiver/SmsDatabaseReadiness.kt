@@ -20,7 +20,7 @@ internal object SmsDatabaseReadiness {
 
   private val REQUIRED_SMS_TABLES = arrayOf(
           "transactions",
-          "pending_sms_transactions",
+          "pending_transactions",
           "custom_sms_rules",
           "app_settings",
   )
@@ -116,12 +116,7 @@ internal class EncryptedDeferredSmsPersistence(
 ) : DeferredSmsPersistence {
   override fun get(key: String): String? {
     val value = preferences.getString(key, null) ?: return null
-    if (!value.startsWith(AndroidKeyStoreValueCipher.ENVELOPE_PREFIX)) {
-      if (!put(key, value)) {
-        throw IllegalStateException("Could not encrypt a deferred SMS record")
-      }
-      return value
-    }
+    if (!value.startsWith(AndroidKeyStoreValueCipher.ENVELOPE_PREFIX)) return value
     return try {
       cipher.decrypt(key, value)
     } catch (_: AEADBadTagException) {

@@ -11,6 +11,7 @@ import { MIGRATION_008_VAULT_REMINDERS } from '../migrations/008_vault_reminders
 import { MIGRATION_009_REMOVE_SMS_TRANSFER_CANDIDATES } from '../migrations/009_remove_sms_transfer_candidates';
 import { MIGRATION_010_SMS_FINGERPRINT_DEDUP } from '../migrations/010_sms_fingerprint_dedup';
 import { MIGRATION_011_DEFAULT_ACCOUNT_AND_CREDIT_CARD } from '../migrations/011_default_account_and_credit_card';
+import { MIGRATION_012_PENDING_TRANSACTIONS } from '../migrations/012_pending_transactions';
 
 export const CURRENT_SCHEMA_VERSION = schemaConfig.version;
 
@@ -48,6 +49,7 @@ export const MIGRATIONS: readonly Migration[] = [
     name: '011_default_account_and_credit_card',
     sql: MIGRATION_011_DEFAULT_ACCOUNT_AND_CREDIT_CARD,
   },
+  { version: 12, name: '012_pending_transactions', sql: MIGRATION_012_PENDING_TRANSACTIONS },
 ];
 
 /**

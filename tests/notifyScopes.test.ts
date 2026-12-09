@@ -439,7 +439,7 @@ describe('Notification Scope Contract & Snapshot Isolation', () => {
       await settingsRepo.setSetting(db, key, value);
     }
     await db.run(
-      `INSERT INTO pending_sms_transactions
+      `INSERT INTO pending_transactions
         (id, fingerprint, suggested_type, amount_paise, local_date, confidence, status, created_at, updated_at)
        VALUES ('pending', 'private-fingerprint', 'expense', 100, '2026-11-27', 75, 'pending', 'x', 'x')`,
     );
@@ -508,7 +508,7 @@ describe('Notification Scope Contract & Snapshot Isolation', () => {
       expect(before.categories.length).toBeGreaterThan(0);
       expect(before.budgets).toHaveLength(1);
       expect(before.recurring).toHaveLength(1);
-      expect(before.pendingSmsTransactions).toHaveLength(1);
+      expect(before.pendingTransactions).toHaveLength(1);
       expect(before.transactions.length).toBeGreaterThan(0);
       expect(before.loans).toHaveLength(1);
       expect(before.repayments).toHaveLength(1);
@@ -527,7 +527,7 @@ describe('Notification Scope Contract & Snapshot Isolation', () => {
         budgets: [],
         overallMonthlyBudgetPaise: null,
         recurring: [],
-        pendingSmsTransactions: [],
+        pendingTransactions: [],
         investments: null,
         defaultAccountId: null,
         defaultExpenseAccountId: null,

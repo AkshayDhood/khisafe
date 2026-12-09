@@ -187,14 +187,14 @@ describe('Auto Add SMS transactions', () => {
 
   it('13. Existing pending notification redirects to Pending SMS Review', () => {
     expect(getNotificationRoute({ type: 'bank_sms_transaction', id: 'pending-1' })).toEqual({
-      pathname: '/sms-review',
+      pathname: '/pending-transactions',
       params: { id: 'pending-1' },
     });
-    expect(getNotificationRoute({ type: 'bank_sms_transaction' })).toBe('/sms-review');
+    expect(getNotificationRoute({ type: 'bank_sms_transaction' })).toBe('/pending-transactions');
     expect(
       getNotificationRoute({ type: 'bank_sms_transaction', pendingSmsId: 'pending-2' }),
     ).toEqual({
-      pathname: '/sms-review',
+      pathname: '/pending-transactions',
       params: { id: 'pending-2' },
     });
   });
@@ -227,7 +227,7 @@ describe('Auto Add SMS transactions', () => {
 async function insertPendingSms(db: DbClient, fingerprint: string): Promise<void> {
   const timestamp = '2025-01-02T10:15:00.000Z';
   await db.run(
-    `INSERT INTO pending_sms_transactions (
+    `INSERT INTO pending_transactions (
       id, fingerprint, reference_id, masked_account, suggested_type, amount_paise,
       local_date, local_time, transaction_datetime, merchant, payment_method, confidence,
       category_id, account_id, counterparty_account_id, linked_transaction_id, status,

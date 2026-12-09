@@ -186,7 +186,7 @@ describe('atomic account and credit card deletion', () => {
 
     const timestamp = new Date().toISOString();
     await db.run(
-      `INSERT INTO pending_sms_transactions (
+      `INSERT INTO pending_transactions (
         id, fingerprint, suggested_type, amount_paise, local_date, account_id,
         counterparty_account_id, confidence, status, created_at, updated_at
       ) VALUES
@@ -224,7 +224,7 @@ describe('atomic account and credit card deletion', () => {
     expect((await listRepayments(db, loan.id))[0]?.accountId).toBe(cash.id);
     expect(
       await db.get<{ account_id: string; counterparty_account_id: string }>(
-        'SELECT account_id, counterparty_account_id FROM pending_sms_transactions WHERE id = ?',
+        'SELECT account_id, counterparty_account_id FROM pending_transactions WHERE id = ?',
         ['sms-bank'],
       ),
     ).toEqual({ account_id: cash.id, counterparty_account_id: cash.id });

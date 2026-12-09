@@ -60,6 +60,8 @@ const SECURITY_SOURCE_FILES = [
     "VaultKeyManager.kt",
     "KhisafeAuthModule.kt",
     "KhisafeAuthPackage.kt",
+    "KhisafeFingerprintModule.kt",
+    "ReferenceFingerprint.kt",
 ];
 
 function addBiometricDependency(buildGradleContents) {

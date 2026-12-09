@@ -219,7 +219,7 @@ function makeSnapshot(bankAccountOnboardingCompleted: boolean): KhisafeSnapshot 
     smsLastFailureReason: null,
     notificationsEnabled: false,
     notificationTime: '09:00',
-    pendingSmsTransactions: [],
+    pendingTransactions: [],
     investments: null,
   };
 }
@@ -233,7 +233,7 @@ function makeNavigation(): ReturnType<typeof useAppNavigation> {
     showTransactions: false,
     showAccountDetails: false,
     showLoansDetails: false,
-    showSmsReview: false,
+    showPendingTransactions: false,
     showCustomSmsRules: false,
     showCustomSmsRuleEdit: false,
     showRecurringReminders: false,
@@ -246,7 +246,7 @@ function makeNavigation(): ReturnType<typeof useAppNavigation> {
     openTransactions: jest.fn(),
     openAccountDetails: jest.fn(),
     openLoansDetails: jest.fn(),
-    openSmsReview: jest.fn(),
+    openPendingTransactions: jest.fn(),
     openCustomSmsRules: jest.fn(),
     openCustomSmsRuleEdit: jest.fn(),
     openRecurringReminders: jest.fn(),

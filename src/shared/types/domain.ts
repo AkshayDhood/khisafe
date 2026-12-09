@@ -13,6 +13,12 @@ export type TransactionType =
   | 'credit_card_payment'
   | 'refund';
 
+export type PendingTransactionSource = 'sms' | 'email';
+export type PendingTransactionType = Exclude<
+  TransactionType,
+  'loan_given' | 'loan_received' | 'loan_repayment'
+>;
+
 export type CategoryKind = 'income' | 'expense';
 
 export type LoanDirection = 'lent' | 'borrowed' | 'settled';
@@ -62,6 +68,33 @@ export type LedgerTransaction = {
   merchant: string | null;
   loanId: string | null;
   linkedTransactionId: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type PendingTransaction = {
+  id: string;
+  source: PendingTransactionSource;
+  fingerprint: string;
+  smsReferenceHash: string | null;
+  referenceHmac: string | null;
+  dedupeKey: string | null;
+  referenceId: string | null;
+  maskedAccount: string | null;
+  type: PendingTransactionType;
+  amountPaise: number;
+  localDate: string;
+  localTime: string | null;
+  merchant: string | null;
+  paymentMethod: PaymentMethod | null;
+  confidence: number;
+  categoryId: string | null;
+  accountId: string | null;
+  counterpartyAccountId: string | null;
+  linkedTransactionId: string | null;
+  status: 'pending' | 'dismissed' | 'confirmed';
+  transactionId: string | null;
+  institutionCode?: string | null;
   createdAt: string;
   updatedAt: string;
 };

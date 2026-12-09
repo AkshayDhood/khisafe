@@ -851,13 +851,13 @@ describe('C3 Safe Backup Merge Restore', () => {
     expect(await getOverallMonthlyBudget(db, '2026-12')).toBe(80_000); // backup-only month added
   });
 
-  it('27-28. preserves pending_sms_transactions and custom_sms_rules across restore', async () => {
+  it('27-28. preserves pending transactions and custom_sms_rules across restore', async () => {
     const acc = (await listAccounts(db))[0]!;
     const cat = (await listCategories(db, 'expense'))[0]!;
     const backup = parseAndValidateBackup(JSON.stringify(await createBackup(db)));
 
     await db.run(
-      `INSERT INTO pending_sms_transactions (
+      `INSERT INTO pending_transactions (
         id, fingerprint, reference_id, masked_account, suggested_type, amount_paise,
         local_date, merchant, payment_method, confidence, category_id, account_id,
         status, created_at, updated_at

@@ -438,7 +438,7 @@ describe('Android widget registration and refresh reliability (H1)', () => {
 
     const timestamp = '2025-02-12T09:00:00.000Z';
     await db.run(
-      `INSERT INTO pending_sms_transactions (
+      `INSERT INTO pending_transactions (
         id, fingerprint, reference_id, masked_account, suggested_type, amount_paise,
         local_date, local_time, transaction_datetime, merchant, payment_method, confidence,
         category_id, account_id, counterparty_account_id, linked_transaction_id, status,

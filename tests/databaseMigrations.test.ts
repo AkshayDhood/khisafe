@@ -55,8 +55,11 @@ const EXPECTED_COLUMNS: Record<string, string[]> = {
     'transaction_datetime',
     'sms_fingerprint',
     'sms_reference_hash',
+    'source_fingerprint',
+    'reference_hmac',
+    'dedupe_key',
   ],
-  pending_sms_transactions: [
+  pending_transactions: [
     'id',
     'fingerprint',
     'reference_id',
@@ -79,6 +82,9 @@ const EXPECTED_COLUMNS: Record<string, string[]> = {
     'updated_at',
     'institution_code',
     'sms_reference_hash',
+    'source',
+    'reference_hmac',
+    'dedupe_key',
   ],
   custom_sms_rules: [
     'id',
@@ -389,11 +395,11 @@ async function tableExists(db: DbClient, table: string): Promise<boolean> {
 
 describe('canonical modular migration database initialization', () => {
   it('enforces canonical migrations in strictly ascending version order', () => {
-    expect(MIGRATIONS.length).toBeLessThanOrEqual(11);
-    expect(MIGRATIONS).toHaveLength(11);
-    expect(CURRENT_SCHEMA_VERSION).toBe(11);
-    expect(schemaConfig.version).toBe(11);
-    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(MIGRATIONS.length).toBeLessThanOrEqual(12);
+    expect(MIGRATIONS).toHaveLength(12);
+    expect(CURRENT_SCHEMA_VERSION).toBe(12);
+    expect(schemaConfig.version).toBe(12);
+    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
   });
 
   it('backfills finalized SMS fingerprints and enforces transaction-level uniqueness', async () => {
@@ -678,8 +684,9 @@ describe('canonical modular migration database initialization', () => {
     expect(await tableExists(db, 'sms_transfer_candidates')).toBe(false);
     expect(
       await db.get(
-        `SELECT id, fingerprint, suggested_type, amount_paise, status, institution_code
-           FROM pending_sms_transactions WHERE id = 'sms-pending'`,
+        `SELECT id, fingerprint, suggested_type, amount_paise, status, institution_code,
+                source, dedupe_key
+           FROM pending_transactions WHERE id = 'sms-pending'`,
       ),
     ).toEqual({
       id: 'sms-pending',
@@ -688,9 +695,11 @@ describe('canonical modular migration database initialization', () => {
       amount_paise: 2500,
       status: 'pending',
       institution_code: 'HDFC',
+      source: 'sms',
+      dedupe_key: 'legacy:sms-fingerprint',
     });
     const pendingColumns = await db.all<{ name: string }>(
-      'PRAGMA table_info(pending_sms_transactions)',
+      'PRAGMA table_info(pending_transactions)',
     );
     const pendingColumnNames = pendingColumns.map(({ name }) => name);
     expect(pendingColumnNames).not.toContain('received_at_ms');
@@ -706,7 +715,7 @@ describe('canonical modular migration database initialization', () => {
     );
     expect(retiredIndexes).toHaveLength(0);
     expect(await db.get<{ user_version: number }>('PRAGMA user_version')).toEqual({
-      user_version: 11,
+      user_version: 12,
     });
   });
 

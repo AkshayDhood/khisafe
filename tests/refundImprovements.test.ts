@@ -839,7 +839,7 @@ describe('Refund feature improvements', () => {
           key: 1,
           title: 'Edit bank SMS transaction',
           transactionForm: true,
-          smsReviewForm: true,
+          pendingTransactionForm: true,
           refundPicker: {
             categoryNames: new Map([[foodCategoryId, 'Food & Dining']]),
             initialSelectedExpense: initialExpense,

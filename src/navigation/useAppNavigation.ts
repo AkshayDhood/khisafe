@@ -52,8 +52,8 @@ export function useAppNavigation() {
     openFinance: () => (router.canGoBack() ? router.back() : router.replace('/')),
     openSettings: (module?: 'finance' | 'vault') =>
       router.push(module ? { pathname: '/settings', params: { module } } : '/settings'),
-    openSmsReview: () => router.push('/sms-review'),
-    showAllSmsReviews: () => router.replace('/sms-review'),
+    openPendingTransactions: () => router.push('/pending-transactions'),
+    showAllPendingTransactions: () => router.replace('/pending-transactions'),
     openRecurringReminders: () => router.push('/recurring-reminders'),
     openCustomSmsRules: () => router.push('/custom-sms-rules'),
     openTransactionPreset: (preset: 'today-spending' | 'credit-card-dues', date: string) =>

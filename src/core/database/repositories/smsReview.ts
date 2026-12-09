@@ -2,7 +2,9 @@ import { nowIso, safeLocalDate, transactionDatetime } from '../../../shared/util
 import type {
   LedgerTransaction,
   PaymentMethod,
-  TransactionType,
+  PendingTransaction,
+  PendingTransactionSource,
+  PendingTransactionType,
 } from '../../../shared/types/domain';
 import {
   ValidationError,
@@ -15,55 +17,49 @@ import { notifyDataChanged } from '../initialization/notify';
 import { withSqliteBusyRetry } from '../connection/sqliteBusy';
 import { insertTransaction, refreshWidgetAfterCommit } from './transactions';
 
-export type SmsTransactionType = Exclude<
-  TransactionType,
-  'loan_given' | 'loan_received' | 'loan_repayment'
->;
+export type { PendingTransaction, PendingTransactionSource, PendingTransactionType };
 
-export type PendingSmsTransaction = {
+export type ConfirmPendingTransactionInput = {
+  type: PendingTransactionType;
+  amountPaise: number;
+  localDate: string;
+  localTime: string | null;
+  merchant: string | null;
+  paymentMethod: PaymentMethod | null;
+  categoryId: string | null;
+  accountId: string | null;
+  counterpartyAccountId: string | null;
+  linkedTransactionId: string | null;
+};
+
+export type CreatePendingTransactionInput = ConfirmPendingTransactionInput & {
   id: string;
+  source: PendingTransactionSource;
   fingerprint: string;
-  smsReferenceHash: string | null;
-  referenceId: string | null;
-  maskedAccount: string | null;
-  type: SmsTransactionType;
-  amountPaise: number;
-  localDate: string;
-  localTime: string | null;
-  merchant: string | null;
-  paymentMethod: PaymentMethod | null;
-  confidence: number;
-  categoryId: string | null;
-  accountId: string | null;
-  counterpartyAccountId: string | null;
-  linkedTransactionId: string | null;
-  status: 'pending' | 'dismissed' | 'confirmed';
-  transactionId: string | null;
+  referenceHmac?: string | null;
+  legacyReferenceHash?: string | null;
+  referenceId?: string | null;
+  maskedAccount?: string | null;
+  confidence?: number;
   institutionCode?: string | null;
-  createdAt: string;
-  updatedAt: string;
 };
 
-export type ConfirmPendingSmsInput = {
-  type: SmsTransactionType;
-  amountPaise: number;
-  localDate: string;
-  localTime: string | null;
-  merchant: string | null;
-  paymentMethod: PaymentMethod | null;
-  categoryId: string | null;
-  accountId: string | null;
-  counterpartyAccountId: string | null;
-  linkedTransactionId: string | null;
-};
+export type CreatePendingTransactionResult =
+  | { outcome: 'inserted'; id: string }
+  | { outcome: 'duplicate'; id: string }
+  | { outcome: 'possible_duplicate'; id: string; matchingId: string };
+export type ApprovePendingTransactionResult = 'approved' | 'possible_duplicate';
 
-type PendingSmsRow = {
+type PendingTransactionRow = {
   id: string;
+  source: PendingTransactionSource;
   fingerprint: string;
   sms_reference_hash: string | null;
+  reference_hmac: string | null;
+  dedupe_key: string | null;
   reference_id: string | null;
   masked_account: string | null;
-  suggested_type: SmsTransactionType;
+  suggested_type: PendingTransactionType;
   amount_paise: number;
   local_date: string;
   local_time: string | null;
@@ -74,7 +70,7 @@ type PendingSmsRow = {
   account_id: string | null;
   counterparty_account_id: string | null;
   linked_transaction_id: string | null;
-  status: PendingSmsTransaction['status'];
+  status: PendingTransaction['status'];
   transaction_id: string | null;
   institution_code?: string | null;
   created_at: string;
@@ -84,7 +80,7 @@ type PendingSmsRow = {
 let confirmationQueue: Promise<void> = Promise.resolve();
 const AUTO_ADDED_FINGERPRINT_PREFIX = 'sms_auto_added_fingerprint:';
 
-const SMS_TOMBSTONE_ASSIGNMENTS = `
+const PENDING_TOMBSTONE_ASSIGNMENTS = `
   status = 'dismissed',
   suggested_type = 'expense',
   amount_paise = 1,
@@ -102,16 +98,21 @@ const SMS_TOMBSTONE_ASSIGNMENTS = `
   linked_transaction_id = NULL,
   transaction_id = NULL,
   sms_reference_hash = NULL,
+  reference_hmac = NULL,
+  dedupe_key = NULL,
   institution_code = NULL,
   created_at = '1970-01-01T00:00:00.000Z',
   updated_at = '1970-01-01T00:00:00.000Z'
 `;
 
-function mapPendingSms(row: PendingSmsRow): PendingSmsTransaction {
+function mapPendingTransaction(row: PendingTransactionRow): PendingTransaction {
   return {
     id: row.id,
+    source: row.source,
     fingerprint: row.fingerprint,
     smsReferenceHash: row.sms_reference_hash,
+    referenceHmac: row.reference_hmac,
+    dedupeKey: row.dedupe_key,
     referenceId: row.reference_id,
     maskedAccount: row.masked_account,
     type: row.suggested_type,
@@ -133,36 +134,36 @@ function mapPendingSms(row: PendingSmsRow): PendingSmsTransaction {
   };
 }
 
-export async function listPendingSmsTransactions(db: DbClient): Promise<PendingSmsTransaction[]> {
-  const rows = await db.all<PendingSmsRow>(
-    `SELECT * FROM pending_sms_transactions
+export async function listPendingTransactions(db: DbClient): Promise<PendingTransaction[]> {
+  const rows = await db.all<PendingTransactionRow>(
+    `SELECT * FROM pending_transactions
      WHERE status = 'pending' 
      ORDER BY created_at DESC`,
   );
 
-  return rows.map(mapPendingSms);
+  return rows.map(mapPendingTransaction);
 }
 
-export async function countPendingSmsTransactions(db: DbClient): Promise<number> {
+export async function countPendingTransactions(db: DbClient): Promise<number> {
   const row = await db.get<{ count: number }>(
-    "SELECT COUNT(*) AS count FROM pending_sms_transactions WHERE status = 'pending'",
+    "SELECT COUNT(*) AS count FROM pending_transactions WHERE status = 'pending'",
   );
   return row?.count ?? 0;
 }
 
-export async function updatePendingSmsTransaction(
+export async function updatePendingTransaction(
   db: DbClient,
   id: string,
-  input: ConfirmPendingSmsInput,
+  input: ConfirmPendingTransactionInput,
 ): Promise<void> {
   requirePositivePaise(input.amountPaise);
   requireLocalDate(input.localDate);
   requireNotFutureTransactionDate(input.type, input.localDate);
-  requireSmsTime(input.localTime);
+  requireTransactionTime(input.localTime);
   await withSqliteBusyRetry(() =>
     db.withExclusiveTransaction(async (transactionDb) => {
       await transactionDb.run(
-        `UPDATE pending_sms_transactions SET
+        `UPDATE pending_transactions SET
         suggested_type = ?, amount_paise = ?, local_date = ?, merchant = ?,
         local_time = ?, transaction_datetime = ?, payment_method = ?, category_id = ?, account_id = ?, counterparty_account_id = ?,
         linked_transaction_id = ?, updated_at = ?
@@ -186,32 +187,32 @@ export async function updatePendingSmsTransaction(
       await requirePendingRowChange(transactionDb);
     }),
   );
-  await notifyDataChanged('sms');
+  await notifyDataChanged('pending');
 }
 
-export async function deletePendingSmsTransaction(db: DbClient, id: string): Promise<void> {
+export async function rejectPendingTransaction(db: DbClient, id: string): Promise<void> {
   await withSqliteBusyRetry(() =>
     db.withExclusiveTransaction(async (transactionDb) => {
       await transactionDb.run(
-        `UPDATE pending_sms_transactions SET ${SMS_TOMBSTONE_ASSIGNMENTS}
+        `UPDATE pending_transactions SET ${PENDING_TOMBSTONE_ASSIGNMENTS}
        WHERE id = ? AND status = 'pending'`,
         [id],
       );
       await requirePendingRowChange(transactionDb);
     }),
   );
-  await notifyDataChanged('sms');
+  await notifyDataChanged('pending');
 }
 
-export async function scrubSmsReviewData(db: DbClient): Promise<void> {
+export async function scrubPendingTransactionData(db: DbClient): Promise<void> {
   await db.run(
-    `UPDATE pending_sms_transactions
+    `UPDATE pending_transactions
      SET reference_id = 'XXXX' || substr(reference_id, -4)
      WHERE reference_id IS NOT NULL
        AND reference_id != ('XXXX' || substr(reference_id, -4))`,
   );
   await db.run(
-    `UPDATE pending_sms_transactions SET ${SMS_TOMBSTONE_ASSIGNMENTS}
+    `UPDATE pending_transactions SET ${PENDING_TOMBSTONE_ASSIGNMENTS}
      WHERE status = 'dismissed' AND (
        suggested_type != 'expense' OR amount_paise != 1 OR local_date != '1970-01-01' OR
        local_time IS NOT NULL OR transaction_datetime IS NOT NULL OR merchant IS NOT NULL OR
@@ -219,96 +220,217 @@ export async function scrubSmsReviewData(db: DbClient): Promise<void> {
        confidence != 0 OR category_id IS NOT NULL OR account_id IS NOT NULL OR
        counterparty_account_id IS NOT NULL OR linked_transaction_id IS NOT NULL OR
        transaction_id IS NOT NULL OR institution_code IS NOT NULL OR
-       sms_reference_hash IS NOT NULL OR
+       sms_reference_hash IS NOT NULL OR reference_hmac IS NOT NULL OR dedupe_key IS NOT NULL OR
        created_at != '1970-01-01T00:00:00.000Z' OR
        updated_at != '1970-01-01T00:00:00.000Z'
      )`,
   );
 }
 
-export async function confirmPendingSmsTransaction(
+export async function approvePendingTransaction(
   db: DbClient,
   id: string,
-  input: ConfirmPendingSmsInput,
-): Promise<void> {
+  input: ConfirmPendingTransactionInput,
+  allowPossibleDuplicate = false,
+): Promise<ApprovePendingTransactionResult> {
+  let result: ApprovePendingTransactionResult = 'approved';
   const operation = confirmationQueue.then(async () => {
     requirePositivePaise(input.amountPaise);
     requireLocalDate(input.localDate);
     requireNotFutureTransactionDate(input.type, input.localDate);
-    requireSmsTime(input.localTime);
+    requireTransactionTime(input.localTime);
     await withSqliteBusyRetry(() =>
       db.withExclusiveTransaction(async (transactionDb) => {
         const pending = await transactionDb.get<{
           fingerprint: string;
+          source: PendingTransactionSource;
           sms_reference_hash: string | null;
+          reference_hmac: string | null;
+          dedupe_key: string | null;
         }>(
-          `SELECT fingerprint, sms_reference_hash
-         FROM pending_sms_transactions
+          `SELECT fingerprint, source, sms_reference_hash, reference_hmac, dedupe_key
+         FROM pending_transactions
          WHERE id = ? AND status = 'pending'`,
           [id],
         );
         if (!pending) {
-          throw new ValidationError('This SMS review item is no longer pending');
+          throw new ValidationError('This pending transaction is no longer available');
         }
-        await requireUnprocessedSmsFingerprint(transactionDb, pending.fingerprint);
-
-        const transaction = await insertFinalizedSmsTransaction(
+        await requireUnprocessedFingerprint(
           transactionDb,
-          input,
+          id,
+          pending.source,
           pending.fingerprint,
+          pending.dedupe_key,
           pending.sms_reference_hash,
         );
-        await recordProcessedSmsFingerprint(transactionDb, pending.fingerprint, transaction.id);
+        const possibleDuplicate = await findFallbackDuplicate(transactionDb, input, id);
+        if (possibleDuplicate && !allowPossibleDuplicate) {
+          result = 'possible_duplicate';
+          return;
+        }
+
+        const transaction = await insertFinalizedTransaction(
+          transactionDb,
+          input,
+          pending.source,
+          pending.fingerprint,
+          pending.sms_reference_hash,
+          pending.reference_hmac,
+          pending.dedupe_key,
+        );
+        if (pending.source === 'sms') {
+          await recordProcessedSmsFingerprint(transactionDb, pending.fingerprint, transaction.id);
+        }
         await transactionDb.run(
-          `DELETE FROM pending_sms_transactions
+          `DELETE FROM pending_transactions
          WHERE id = ? AND status = 'pending' AND fingerprint = ?`,
           [id, pending.fingerprint],
         );
         await requirePendingRowChange(transactionDb);
       }),
     );
-    refreshWidgetAfterCommit();
-    await notifyDataChanged(['sms', 'transactions']);
+    if (result === 'approved') {
+      refreshWidgetAfterCommit();
+      await notifyDataChanged(['pending', 'transactions']);
+    }
   });
   confirmationQueue = operation.then(
     () => undefined,
     () => undefined,
   );
   await operation;
+  return result;
+}
+
+export async function createPendingTransaction(
+  db: DbClient,
+  input: CreatePendingTransactionInput,
+): Promise<CreatePendingTransactionResult> {
+  requireValidPendingSource(input.source);
+  requireNonEmpty(input.id, 'Pending transaction ID is required');
+  requireNonEmpty(input.fingerprint, 'Pending transaction fingerprint is required');
+  validatePendingInput(input);
+
+  const referenceHmac = input.referenceHmac ?? null;
+  requireValidReferenceHmac(referenceHmac);
+  const normalizedReferenceHmac = referenceHmac?.toLowerCase() ?? null;
+  const rawReference = input.referenceId?.trim() ?? '';
+  if (rawReference && !normalizedReferenceHmac) {
+    throw new ValidationError(
+      'Reference fingerprint is required for transactions with a reference',
+    );
+  }
+  const legacyReferenceHash = normalizeLegacyReferenceHash(input.legacyReferenceHash);
+  const dedupeKey = normalizedReferenceHmac ? `ref:${normalizedReferenceHmac}` : null;
+
+  let result: CreatePendingTransactionResult = { outcome: 'inserted', id: input.id };
+  await withSqliteBusyRetry(() =>
+    db.withExclusiveTransaction(async (transactionDb) => {
+      const exact = await findStrongDuplicate(
+        transactionDb,
+        input.id,
+        input.fingerprint,
+        dedupeKey,
+        legacyReferenceHash,
+      );
+      if (exact) {
+        result = { outcome: 'duplicate', id: exact.id };
+        return;
+      }
+
+      const possibleDuplicate = await findFallbackDuplicate(transactionDb, input);
+      const maskedReference = maskReferenceId(rawReference || null);
+      await transactionDb.run(
+        `INSERT INTO pending_transactions (
+          id, source, fingerprint, reference_id, masked_account, suggested_type,
+          amount_paise, local_date, local_time, transaction_datetime, merchant,
+          payment_method, confidence, category_id, account_id, counterparty_account_id,
+          linked_transaction_id, status, transaction_id, institution_code,
+          reference_hmac, dedupe_key, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending',
+          NULL, ?, ?, ?, ?, ?)`,
+        [
+          input.id,
+          input.source,
+          input.fingerprint,
+          maskedReference,
+          input.maskedAccount ?? null,
+          input.type,
+          input.amountPaise,
+          input.localDate,
+          input.localTime,
+          transactionDatetime(input.localDate, input.localTime),
+          input.merchant,
+          input.paymentMethod,
+          input.confidence ?? 0,
+          input.categoryId,
+          input.accountId,
+          input.counterpartyAccountId,
+          input.linkedTransactionId,
+          input.institutionCode ?? null,
+          normalizedReferenceHmac,
+          dedupeKey,
+          nowIso(),
+          nowIso(),
+        ],
+      );
+      if (possibleDuplicate) {
+        result = {
+          outcome: 'possible_duplicate',
+          id: input.id,
+          matchingId: possibleDuplicate.id,
+        };
+      }
+    }),
+  );
+
+  if (result.outcome !== 'duplicate') await notifyDataChanged('pending');
+  return result;
 }
 
 export async function autoAddSmsTransaction(
   db: DbClient,
   fingerprint: string,
-  input: ConfirmPendingSmsInput,
+  input: ConfirmPendingTransactionInput,
   smsReferenceHash: string | null = null,
+  referenceHmac: string | null = null,
 ): Promise<LedgerTransaction | null> {
   let created: LedgerTransaction | null = null;
   const operation = confirmationQueue.then(async () => {
     requirePositivePaise(input.amountPaise);
     requireLocalDate(input.localDate);
     requireNotFutureTransactionDate(input.type, input.localDate);
-    requireSmsTime(input.localTime);
+    requireTransactionTime(input.localTime);
+    requireValidReferenceHmac(referenceHmac);
+    const normalizedReferenceHmac = referenceHmac?.toLowerCase() ?? null;
     await withSqliteBusyRetry(() =>
       db.withExclusiveTransaction(async (transactionDb) => {
         const markerKey = `${AUTO_ADDED_FINGERPRINT_PREFIX}${fingerprint}`;
-        const duplicate = await transactionDb.get<{ duplicate: number }>(
-          `SELECT EXISTS(
-             SELECT 1 FROM pending_sms_transactions WHERE fingerprint = ?
-             UNION ALL
-             SELECT 1 FROM transactions WHERE sms_fingerprint = ?
-             UNION ALL
-             SELECT 1 FROM app_settings WHERE key = ?
-           ) AS duplicate`,
-          [fingerprint, fingerprint, markerKey],
+        const dedupeKey = normalizedReferenceHmac
+          ? `ref:${normalizedReferenceHmac}`
+          : `legacy:${fingerprint}`;
+        const duplicate = await findStrongDuplicate(
+          transactionDb,
+          null,
+          fingerprint,
+          dedupeKey,
+          smsReferenceHash,
         );
-        if (duplicate?.duplicate) return;
+        const legacyMarker = await transactionDb.get<{ marker: number }>(
+          'SELECT EXISTS(SELECT 1 FROM app_settings WHERE key = ?) AS marker',
+          [markerKey],
+        );
+        if (duplicate || legacyMarker?.marker) return;
 
-        created = await insertFinalizedSmsTransaction(
+        created = await insertFinalizedTransaction(
           transactionDb,
           input,
+          'sms',
           fingerprint,
           smsReferenceHash,
+          normalizedReferenceHmac,
+          dedupeKey,
         );
         await recordProcessedSmsFingerprint(transactionDb, fingerprint, created.id);
       }),
@@ -326,11 +448,14 @@ export async function autoAddSmsTransaction(
   return created;
 }
 
-async function insertFinalizedSmsTransaction(
+async function insertFinalizedTransaction(
   db: DbClient,
-  input: ConfirmPendingSmsInput,
+  input: ConfirmPendingTransactionInput,
+  source: PendingTransactionSource,
   fingerprint: string,
   smsReferenceHash: string | null,
+  referenceHmac: string | null,
+  dedupeKey: string | null,
 ): Promise<LedgerTransaction> {
   const transaction = await insertTransaction(db, {
     type: input.type,
@@ -348,27 +473,168 @@ async function insertFinalizedSmsTransaction(
   });
   await db.run(
     `UPDATE transactions
-     SET sms_fingerprint = ?, sms_reference_hash = ?
-     WHERE id = ? AND sms_fingerprint IS NULL`,
-    [fingerprint, smsReferenceHash, transaction.id],
+     SET source_fingerprint = ?, reference_hmac = ?, dedupe_key = ?,
+         sms_fingerprint = CASE WHEN ? = 'sms' THEN ? ELSE sms_fingerprint END,
+         sms_reference_hash = CASE WHEN ? = 'sms' THEN ? ELSE sms_reference_hash END
+     WHERE id = ? AND source_fingerprint IS NULL`,
+    [
+      fingerprint,
+      referenceHmac,
+      dedupeKey,
+      source,
+      fingerprint,
+      source,
+      smsReferenceHash,
+      transaction.id,
+    ],
   );
-  await requireDatabaseRowChange(db, 'Could not persist SMS transaction metadata');
+  await requireDatabaseRowChange(db, 'Could not persist pending transaction metadata');
   return transaction;
 }
 
-async function requireUnprocessedSmsFingerprint(db: DbClient, fingerprint: string): Promise<void> {
-  const markerKey = `${AUTO_ADDED_FINGERPRINT_PREFIX}${fingerprint}`;
-  const processed = await db.get<{ processed: number }>(
-    `SELECT EXISTS(
-       SELECT 1 FROM transactions WHERE sms_fingerprint = ?
-       UNION ALL
-       SELECT 1 FROM app_settings WHERE key = ?
-     ) AS processed`,
-    [fingerprint, markerKey],
+async function requireUnprocessedFingerprint(
+  db: DbClient,
+  pendingId: string,
+  source: PendingTransactionSource,
+  fingerprint: string,
+  dedupeKey: string | null,
+  legacyReferenceHash: string | null,
+): Promise<void> {
+  const exact = await findStrongDuplicate(
+    db,
+    pendingId,
+    fingerprint,
+    dedupeKey,
+    legacyReferenceHash,
   );
-  if (processed?.processed) {
-    throw new ValidationError('This SMS transaction has already been processed');
+  const marker = source === 'sms'
+    ? await db.get<{ processed: number }>(
+        'SELECT EXISTS(SELECT 1 FROM app_settings WHERE key = ?) AS processed',
+        [`${AUTO_ADDED_FINGERPRINT_PREFIX}${fingerprint}`],
+      )
+    : undefined;
+  if (exact || marker?.processed) {
+    throw new ValidationError('This pending transaction has already been processed');
   }
+}
+
+async function findStrongDuplicate(
+  db: DbClient,
+  excludedPendingId: string | null,
+  fingerprint: string,
+  dedupeKey: string | null,
+  legacyReferenceHash: string | null = null,
+): Promise<{ id: string } | undefined> {
+  const pending = await db.get<{ id: string }>(
+    `SELECT id FROM pending_transactions
+     WHERE (? IS NULL OR id != ?)
+       AND (fingerprint = ? OR
+         (? IS NOT NULL AND dedupe_key = ?) OR
+         (? IS NOT NULL AND sms_reference_hash = ?))
+     LIMIT 1`,
+    [
+      excludedPendingId,
+      excludedPendingId,
+      fingerprint,
+      dedupeKey,
+      dedupeKey,
+      legacyReferenceHash,
+      legacyReferenceHash,
+    ],
+  );
+  if (pending) return pending;
+  return db.get<{ id: string }>(
+    `SELECT id FROM transactions
+     WHERE source_fingerprint = ?
+        OR (? IS NOT NULL AND dedupe_key = ?)
+        OR (? IS NOT NULL AND sms_reference_hash = ?)
+        OR (? IS NOT NULL AND sms_fingerprint = ?)
+        OR sms_fingerprint = ?
+     LIMIT 1`,
+    [
+      fingerprint,
+      dedupeKey,
+      dedupeKey,
+      legacyReferenceHash,
+      legacyReferenceHash,
+      legacyReferenceHash,
+      legacyReferenceHash,
+      fingerprint,
+    ],
+  );
+}
+
+async function findFallbackDuplicate(
+  db: DbClient,
+  input: ConfirmPendingTransactionInput,
+  excludedPendingId: string | null = null,
+): Promise<{ id: string } | undefined> {
+  if (!input.accountId) return undefined;
+  return db.get<{ id: string }>(
+    `SELECT id FROM pending_transactions
+     WHERE status = 'pending'
+       AND (? IS NULL OR id != ?)
+       AND account_id = ?
+       AND suggested_type = ?
+       AND amount_paise = ?
+       AND local_date = ?
+     UNION ALL
+     SELECT id FROM transactions
+     WHERE account_id = ?
+       AND type = ?
+       AND amount_paise = ?
+       AND local_date = ?
+     LIMIT 1`,
+    [
+      excludedPendingId,
+      excludedPendingId,
+      input.accountId,
+      input.type,
+      input.amountPaise,
+      input.localDate,
+      input.accountId,
+      input.type,
+      input.amountPaise,
+      input.localDate,
+    ],
+  );
+}
+
+function validatePendingInput(input: ConfirmPendingTransactionInput): void {
+  requirePositivePaise(input.amountPaise);
+  requireLocalDate(input.localDate);
+  requireNotFutureTransactionDate(input.type, input.localDate);
+  requireTransactionTime(input.localTime);
+}
+
+function requireValidPendingSource(source: string): asserts source is PendingTransactionSource {
+  if (source !== 'sms' && source !== 'email') {
+    throw new ValidationError('Unsupported pending transaction source');
+  }
+}
+
+function requireValidReferenceHmac(value: string | null | undefined): void {
+  if (value != null && !/^[a-f0-9]{64}$/i.test(value)) {
+    throw new ValidationError('Reference fingerprint is invalid');
+  }
+}
+
+function normalizeLegacyReferenceHash(value: string | null | undefined): string | null {
+  if (value == null) return null;
+  if (!/^[a-f0-9]{64}$/i.test(value)) {
+    throw new ValidationError('Legacy reference fingerprint is invalid');
+  }
+  return value.toLowerCase();
+}
+
+function requireNonEmpty(value: string, message: string): void {
+  if (!value.trim()) throw new ValidationError(message);
+}
+
+function maskReferenceId(value: string | null): string | null {
+  if (!value) return null;
+  const digitsAndLetters = value.replace(/[^a-z0-9]/gi, '');
+  return `XXXX${digitsAndLetters.slice(-4)}`;
 }
 
 async function recordProcessedSmsFingerprint(
@@ -385,7 +651,7 @@ async function recordProcessedSmsFingerprint(
 }
 
 async function requirePendingRowChange(db: DbClient): Promise<void> {
-  await requireDatabaseRowChange(db, 'This SMS review item is no longer pending');
+  await requireDatabaseRowChange(db, 'This pending transaction is no longer available');
 }
 
 async function requireDatabaseRowChange(db: DbClient, message: string): Promise<void> {
@@ -395,8 +661,18 @@ async function requireDatabaseRowChange(db: DbClient, message: string): Promise<
   }
 }
 
-function requireSmsTime(value: string | null): void {
+function requireTransactionTime(value: string | null): void {
   if (value !== null && !/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(value)) {
-    throw new ValidationError('SMS transaction time must be HH:mm or HH:mm:ss');
+    throw new ValidationError('Transaction time must be HH:mm or HH:mm:ss');
   }
 }
+
+export type SmsTransactionType = PendingTransactionType;
+export type PendingSmsTransaction = PendingTransaction;
+export type ConfirmPendingSmsInput = ConfirmPendingTransactionInput;
+export const listPendingSmsTransactions = listPendingTransactions;
+export const countPendingSmsTransactions = countPendingTransactions;
+export const updatePendingSmsTransaction = updatePendingTransaction;
+export const deletePendingSmsTransaction = rejectPendingTransaction;
+export const confirmPendingSmsTransaction = approvePendingTransaction;
+export const scrubSmsReviewData = scrubPendingTransactionData;

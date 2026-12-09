@@ -585,7 +585,7 @@ describe('requested app improvements', () => {
     await setSmsDetectionEnabled(db, true);
     await setNotificationTime(db, '08:45');
     await db.run(
-      `INSERT INTO pending_sms_transactions
+      `INSERT INTO pending_transactions
         (id, fingerprint, suggested_type, amount_paise, local_date, confidence, status, created_at, updated_at)
        VALUES (?, ?, 'income', 1000, ?, 45, 'pending', ?, ?)`,
       ['clear-test-sms', 'clear-test-sms', today, today, today],
@@ -606,7 +606,7 @@ describe('requested app improvements', () => {
       'loan_repayments',
       'monthly_budgets',
       'recurring_transactions',
-      'pending_sms_transactions',
+      'pending_transactions',
     ]) {
       expect(await db.get<{ count: number }>(`SELECT COUNT(*) AS count FROM ${table}`)).toEqual({
         count: 0,

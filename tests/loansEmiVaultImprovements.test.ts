@@ -385,7 +385,7 @@ describe('Loans, EMI & Vault Notification Improvements', () => {
         smsLastFailureReason: null,
         notificationsEnabled: true,
         notificationTime: '09:00',
-        pendingSmsTransactions: [],
+        pendingTransactions: [],
       };
       const element = SettingsScreen({
         snapshot,

@@ -10,10 +10,7 @@ import {
   getHomeRecurringReminderPreview,
   hasHomeRecurringReminders,
 } from '../services/recurringReminderPresentation';
-import {
-  pendingSmsReviewCount,
-  shouldShowPendingSmsReview,
-} from '../../sms-import/utils/smsReviewNavigation';
+import { pendingTransactionCount } from '../../pending-transactions/utils/pendingTransactionNavigation';
 import { formatDisplayDate } from '../../../shared/utils/dates';
 import { formatAccountSubtitle, groupActiveAccountsForHome } from '../services/accountOverview';
 import HeaderActions from '../../../shared/components/HeaderActions/HeaderActions';
@@ -60,13 +57,12 @@ type Props = {
   onOpenTransactions: () => void;
   onOpenVault?: () => void;
   onOpenSettings: () => void;
-  onOpenSmsReview: () => void;
+  onOpenPendingTransactions: () => void;
   onManageRecurring: () => void;
   renderTransactionList: (items: LedgerTransaction[], compact?: boolean) => ReactNode;
   categoryTotals?: Map<string, number>;
   recentTransactions?: LedgerTransaction[];
-  pendingSmsCount?: number;
-  smsPermissionGranted: boolean;
+  pendingTransactionCount?: number;
 };
 
 const HomeHeader = memo(function HomeHeader({
@@ -137,9 +133,9 @@ export function HomeLoading({
             </View>
           ))}
         </View>
-        <View style={[styles.card, styles.smsReviewHomeCard]}>
+        <View style={[styles.card, styles.pendingTransactionsHomeCard]}>
           <View style={styles.transactionDescription}>
-            <Text style={styles.rowTitle}>Bank SMS Pending Review</Text>
+            <Text style={styles.rowTitle}>Pending Transactions</Text>
             <View style={[placeholder, { width: 125, height: 14, marginTop: 4 }]} />
           </View>
         </View>
@@ -180,13 +176,12 @@ export default function HomeScreen({
   onOpenTransactions,
   onOpenVault,
   onOpenSettings,
-  onOpenSmsReview,
+  onOpenPendingTransactions,
   onManageRecurring,
   renderTransactionList,
   categoryTotals: categoryTotalsProp,
   recentTransactions,
-  pendingSmsCount: pendingSmsCountProp,
-  smsPermissionGranted,
+  pendingTransactionCount: pendingTransactionCountProp,
 }: Props) {
   const categoryTotals =
     categoryTotalsProp ?? categoryExpenseTotals(snapshot.transactions, monthRange);
@@ -210,9 +205,9 @@ export default function HomeScreen({
     () => getHomeRecurringReminderPreview(snapshot.recurring),
     [snapshot.recurring],
   );
-  const pendingSmsCount = useMemo(
-    () => pendingSmsCountProp ?? pendingSmsReviewCount(snapshot.pendingSmsTransactions),
-    [pendingSmsCountProp, snapshot.pendingSmsTransactions],
+  const pendingCount = useMemo(
+    () => pendingTransactionCountProp ?? pendingTransactionCount(snapshot.pendingTransactions),
+    [pendingTransactionCountProp, snapshot.pendingTransactions],
   );
   const availableBalance = useMemo(
     () =>
@@ -297,24 +292,21 @@ export default function HomeScreen({
           />
         </View>
 
-        {shouldShowPendingSmsReview(smsPermissionGranted) && (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`Bank SMS Pending Review, ${pendingSmsCount} pending`}
-            onPress={() => onOpenSmsReview()}
-          >
-            <View style={[styles.card, styles.smsReviewHomeCard]}>
-              <View style={styles.transactionDescription}>
-                <Text style={styles.rowTitle}>Bank SMS Pending Review</Text>
-                <Text style={styles.smallMuted}>
-                  {pendingSmsCount} {pendingSmsCount === 1 ? 'transaction' : 'transactions'} to
-                  review
-                </Text>
-              </View>
-              <MaterialCommunityIcons name="chevron-right" size={22} color={colors.accent} />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Pending Transactions, ${pendingCount} pending`}
+          onPress={() => onOpenPendingTransactions()}
+        >
+          <View style={[styles.card, styles.pendingTransactionsHomeCard]}>
+            <View style={styles.transactionDescription}>
+              <Text style={styles.rowTitle}>Pending Transactions</Text>
+              <Text style={styles.smallMuted}>
+                {pendingCount} {pendingCount === 1 ? 'transaction' : 'transactions'} to review
+              </Text>
             </View>
-          </Pressable>
-        )}
+            <MaterialCommunityIcons name="chevron-right" size={22} color={colors.accent} />
+          </View>
+        </Pressable>
 
         {hasHomeRecurringReminders(snapshot.recurring) && (
           <Card styles={styles}>
