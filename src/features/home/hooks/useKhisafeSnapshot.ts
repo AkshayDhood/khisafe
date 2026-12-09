@@ -77,16 +77,16 @@ export function useKhisafeSnapshot() {
       if (settings.bankAccountOnboardingCompleted && settings.creditCardOnboardingCompleted) {
         const hasValidDefaultAccount = Boolean(
           settings.defaultAccountId &&
-            accounts.some(
-              (a) => a.id === settings.defaultAccountId && !a.isArchived && a.type !== 'credit_card',
-            ),
+          accounts.some(
+            (a) => a.id === settings.defaultAccountId && !a.isArchived && a.type !== 'credit_card',
+          ),
         );
         const hasValidDefaultCard = Boolean(
           settings.defaultCreditCardId &&
-            accounts.some(
-              (a) =>
-                a.id === settings.defaultCreditCardId && !a.isArchived && a.type === 'credit_card',
-            ),
+          accounts.some(
+            (a) =>
+              a.id === settings.defaultCreditCardId && !a.isArchived && a.type === 'credit_card',
+          ),
         );
         if (!hasValidDefaultAccount || !hasValidDefaultCard) {
           await repairAccountAndCreditCardDefaults(db, { createMissingFallbacks: true });
