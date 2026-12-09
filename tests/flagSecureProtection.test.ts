@@ -155,7 +155,7 @@ function createTempAndroidProject(packageName: string): {
 
 async function runSecurityAndWidgetPlugins(params: {
   projectRoot: string;
-  appEnv: 'development' | 'staging' | 'production';
+  appEnv: 'development' | 'production';
   packageName: string;
   scheme: string;
 }): Promise<void> {
@@ -186,9 +186,8 @@ describe('H3 FLAG_SECURE protection (withKhisafeSecurity)', () => {
     }
   });
 
-  it('enables FLAG_SECURE policy strictly for staging and production environments', () => {
+  it('enables FLAG_SECURE policy strictly for production environment', () => {
     expect(withKhisafeSecurity.isScreenCaptureProtectedEnv('development')).toBe(false);
-    expect(withKhisafeSecurity.isScreenCaptureProtectedEnv('staging')).toBe(true);
     expect(withKhisafeSecurity.isScreenCaptureProtectedEnv('production')).toBe(true);
   });
 
@@ -217,11 +216,6 @@ describe('H3 FLAG_SECURE protection (withKhisafeSecurity)', () => {
   });
 
   it.each([
-    {
-      appEnv: 'staging' as const,
-      packageName: 'com.khisafe.app.staging',
-      scheme: 'khisafe-staging',
-    },
     { appEnv: 'production' as const, packageName: 'com.khisafe.app', scheme: 'khisafe' },
   ])(
     'applies FLAG_SECURE early in onCreate for both Activities in $appEnv builds without affecting widgets',

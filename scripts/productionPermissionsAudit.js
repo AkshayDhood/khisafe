@@ -3,7 +3,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
 const PRODUCTION_PACKAGE = 'com.khisafe.app';
-const VALID_ENVS = new Set(['development', 'staging', 'production']);
+const VALID_ENVS = new Set(['development', 'production']);
 
 const PROHIBITED_PERMISSIONS = [
   'android.permission.SYSTEM_ALERT_WINDOW',
@@ -39,13 +39,13 @@ function shortPermissionName(permission) {
 function validateEnvironment(appEnv) {
   if (typeof appEnv !== 'string' || !appEnv.trim()) {
     throw new Error(
-      'APP_ENV is required and must be one of: production, staging, development. Missing APP_ENV.',
+      'APP_ENV is required and must be one of: production, development. Missing APP_ENV.',
     );
   }
   const normalized = appEnv.trim();
   if (!VALID_ENVS.has(normalized)) {
     throw new Error(
-      `Invalid APP_ENV "${normalized}". Expected one of: production, staging, development.`,
+      `Invalid APP_ENV "${normalized}". Expected one of: production, development.`,
     );
   }
   return normalized;

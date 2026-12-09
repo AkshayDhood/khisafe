@@ -49,9 +49,6 @@ export function googleOAuthConfigurationError(): string | null {
       ? extra.appEnv.trim().toLowerCase()
       : 'production';
 
-  if (appEnv === 'staging') {
-    return 'Google Drive backup is not configured for staging. Use a development or production build.';
-  }
   if (appEnv !== 'development' && appEnv !== 'production') {
     return 'Google Drive backup is unavailable for this build environment.';
   }

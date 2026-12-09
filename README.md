@@ -129,8 +129,7 @@ security settings.
    ```
 
 The app selects the Android client ID using `APP_ENV`. Development uses
-`com.khisafe.app.dev`; production uses `com.khisafe.app`. Google Drive backup is intentionally
-unavailable in staging and does not require a staging OAuth client. OAuth IDs are public
+`com.khisafe.app.dev`; production uses `com.khisafe.app`. OAuth IDs are public
 identifiers, not client secrets.
 
 #### Backup timing and troubleshooting

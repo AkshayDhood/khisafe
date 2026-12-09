@@ -31,7 +31,6 @@ const REQUIRED_PERMISSIONS = [
 const KNOWN_PACKAGES = [
     "com.khisafe.app",
     "com.khisafe.app.dev",
-    "com.khisafe.app.staging",
 ];
 
 const SMS_SOURCE_FILES = [

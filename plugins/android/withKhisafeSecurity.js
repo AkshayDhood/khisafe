@@ -13,7 +13,7 @@ const FLAG_SECURE_END = "// KHISAFE_FLAG_SECURE_END";
 const WINDOW_MANAGER_IMPORT = "import android.view.WindowManager";
 
 function isScreenCaptureProtectedEnv(appEnv) {
-  return appEnv === "staging" || appEnv === "production";
+  return appEnv === "production";
 }
 
 function applyFlagSecureToActivity(contents, enableFlagSecure, activityName = "Activity") {
@@ -140,7 +140,7 @@ function withKhisafeSecurity(config) {
     manifest["uses-permission"] ??= [];
 
     // Block unwanted permissions only in production.
-    // Development and staging permissions remain untouched.
+    // Development permissions remain untouched.
     if (isProduction) {
       for (const permission of PRODUCTION_BLOCKED_PERMISSIONS) {
         const existing = manifest["uses-permission"].find(

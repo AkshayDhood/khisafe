@@ -15,11 +15,6 @@ const APP_CONFIG = {
     package: 'com.khisafe.app.dev',
     scheme: 'khisafe-dev',
   },
-  staging: {
-    name: 'Khisafe Staging',
-    package: 'com.khisafe.app.staging',
-    scheme: 'khisafe-staging',
-  },
   production: {
     name: 'Khisafe',
     package: 'com.khisafe.app',
@@ -28,16 +23,14 @@ const APP_CONFIG = {
 };
 
 if (!APP_CONFIG[APP_ENV]) {
-  throw new Error(`Invalid APP_ENV: ${APP_ENV}. Expected development, staging or production.`);
+  throw new Error(`Invalid APP_ENV: ${APP_ENV}. Expected development or production.`);
 }
 
 const currentConfig = APP_CONFIG[APP_ENV];
 const googleAndroidClientId =
   APP_ENV === 'development'
     ? process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID_DEV
-    : APP_ENV === 'production'
-      ? process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID_PROD
-      : undefined;
+    : process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID_PROD;
 
 module.exports = {
   expo: {

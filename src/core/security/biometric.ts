@@ -22,7 +22,7 @@ export function isDevelopmentEnv(): boolean {
 /**
  * Checks whether device authentication is required.
  * - In development: authentication is disabled.
- * - In staging / production: enabled if device has a secure screen lock.
+ * - In production: enabled if device has a secure screen lock.
  * - If device has no secure lock: disabled in every environment.
  */
 export async function isDeviceAuthenticationRequired(): Promise<boolean> {

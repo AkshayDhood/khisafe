@@ -261,20 +261,7 @@ describe('Production APK Permission Security Verification', () => {
     expect(logs[0]).toContain('APP_ENV=development');
   });
 
-  it('11. skips production verification in staging environment and reports skip', () => {
-    const logs: string[] = [];
-    const outcome = runProductionPermissionAudit({
-      env: { APP_ENV: 'staging' },
-      logger: (msg: string) => logs.push(msg),
-    });
-
-    expect(outcome.status).toBe('skipped');
-    expect(outcome.passed).toBe(true);
-    expect(logs[0]).toContain('SKIPPED');
-    expect(logs[0]).toContain('APP_ENV=staging');
-  });
-
-  it('12. fails safely when APP_ENV is missing or invalid', () => {
+  it('11. fails safely when APP_ENV is missing or invalid', () => {
     expect(() => validateEnvironment(undefined)).toThrow(/APP_ENV is required/);
     expect(() => validateEnvironment('')).toThrow(/APP_ENV is required/);
     expect(() => validateEnvironment('qa')).toThrow(/Invalid APP_ENV "qa"/);

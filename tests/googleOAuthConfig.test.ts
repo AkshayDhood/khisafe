@@ -33,9 +33,9 @@ describe('Google Drive OAuth configuration', () => {
     });
   });
 
-  it('does not make a staging OAuth client necessary or available', () => {
+  it('rejects unsupported environments such as non-dev/non-prod', () => {
     expect(
-      resolveGoogleOAuthConfig('staging', {
+      resolveGoogleOAuthConfig('qa', {
         androidClientId: DEV_CLIENT_ID,
         webClientId: WEB_CLIENT_ID,
       }),
