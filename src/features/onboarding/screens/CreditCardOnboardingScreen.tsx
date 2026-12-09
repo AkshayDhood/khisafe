@@ -163,47 +163,51 @@ export default function CreditCardOnboardingScreen({
                         })
                       }
                     >
-                      <MaterialCommunityIcons name="delete-outline" size={20} color={colors.danger} />
+                      <MaterialCommunityIcons
+                        name="delete-outline"
+                        size={20}
+                        color={colors.danger}
+                      />
                     </Pressable>
                   ) : null}
                 </View>
               </View>
-            <Text style={styles.formLabel}>Card name</Text>
-            <TextInput
-              style={styles.textInput}
-              value={draft.name}
-              onChangeText={(value) => update(draft.key, 'name', value)}
-              placeholder="e.g. HDFC Regalia"
-              placeholderTextColor={colors.muted}
-            />
-            <Text style={styles.formLabel}>Opening balance (₹)</Text>
-            <TextInput
-              style={styles.textInput}
-              value={draft.openingBalance}
-              onChangeText={(value) => update(draft.key, 'openingBalance', value)}
-              placeholder="0.00"
-              placeholderTextColor={colors.muted}
-              keyboardType="decimal-pad"
-            />
-            <Text style={styles.formLabel}>Credit limit (₹, optional)</Text>
-            <TextInput
-              style={styles.textInput}
-              value={draft.creditLimit}
-              onChangeText={(value) => update(draft.key, 'creditLimit', value)}
-              placeholder="0.00"
-              placeholderTextColor={colors.muted}
-              keyboardType="decimal-pad"
-            />
-            <Text style={styles.formLabel}>Last 4 digits (optional)</Text>
-            <TextInput
-              style={styles.textInput}
-              value={draft.lastFourDigits}
-              onChangeText={(value) => update(draft.key, 'lastFourDigits', value)}
-              placeholder="1234"
-              placeholderTextColor={colors.muted}
-              keyboardType="numeric"
-              maxLength={4}
-            />
+              <Text style={styles.formLabel}>Card name</Text>
+              <TextInput
+                style={styles.textInput}
+                value={draft.name}
+                onChangeText={(value) => update(draft.key, 'name', value)}
+                placeholder="e.g. HDFC Regalia"
+                placeholderTextColor={colors.muted}
+              />
+              <Text style={styles.formLabel}>Opening balance (₹)</Text>
+              <TextInput
+                style={styles.textInput}
+                value={draft.openingBalance}
+                onChangeText={(value) => update(draft.key, 'openingBalance', value)}
+                placeholder="0.00"
+                placeholderTextColor={colors.muted}
+                keyboardType="decimal-pad"
+              />
+              <Text style={styles.formLabel}>Credit limit (₹, optional)</Text>
+              <TextInput
+                style={styles.textInput}
+                value={draft.creditLimit}
+                onChangeText={(value) => update(draft.key, 'creditLimit', value)}
+                placeholder="0.00"
+                placeholderTextColor={colors.muted}
+                keyboardType="decimal-pad"
+              />
+              <Text style={styles.formLabel}>Last 4 digits (optional)</Text>
+              <TextInput
+                style={styles.textInput}
+                value={draft.lastFourDigits}
+                onChangeText={(value) => update(draft.key, 'lastFourDigits', value)}
+                placeholder="1234"
+                placeholderTextColor={colors.muted}
+                keyboardType="numeric"
+                maxLength={4}
+              />
             </Card>
           );
         })}

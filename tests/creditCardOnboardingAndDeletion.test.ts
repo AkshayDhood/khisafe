@@ -356,10 +356,7 @@ describe('atomic account and credit card deletion', () => {
        ('last_used_account_credit_card', ?),
        ('last_used_account_bank_transfer', ?)
        ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-      [
-        fallbackBank.id,
-        ...Array.from({ length: 7 }, () => oldBank.id),
-      ],
+      [fallbackBank.id, ...Array.from({ length: 7 }, () => oldBank.id)],
     );
 
     await deleteAccount(db, oldBank.id);

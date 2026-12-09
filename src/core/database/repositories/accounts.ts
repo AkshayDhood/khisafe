@@ -290,7 +290,9 @@ export async function repairAccountAndCreditCardDefaults(
 }> {
   const outcome = await db.withExclusiveTransaction(async (txDb) => {
     const [defaultAccRow, defaultCardRow, cardOnboardingRow] = await Promise.all([
-      txDb.get<{ value: string }>("SELECT value FROM app_settings WHERE key = 'default_account_id'"),
+      txDb.get<{ value: string }>(
+        "SELECT value FROM app_settings WHERE key = 'default_account_id'",
+      ),
       txDb.get<{ value: string }>(
         "SELECT value FROM app_settings WHERE key = 'default_credit_card_id'",
       ),

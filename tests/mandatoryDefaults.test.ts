@@ -15,10 +15,7 @@ import {
   setDefaultAccount,
   setDefaultCreditCard,
 } from '../src/core/database/repositories/settings';
-import {
-  createTransaction,
-  getTransaction,
-} from '../src/core/database/repositories/transactions';
+import { createTransaction, getTransaction } from '../src/core/database/repositories/transactions';
 import { createSqlJsClient } from '../src/core/database/transactions/sqljs';
 import {
   completeBankAccountOnboarding,
@@ -80,7 +77,12 @@ describe('Mandatory Default Account and Default Credit Card', () => {
   it('5 & 6. handles single and multiple credit cards during onboarding', async () => {
     await skipBankAccountOnboarding(db);
     const single = await completeCreditCardOnboarding(db, [
-      { name: 'Regalia', openingBalancePaise: 0, creditLimitPaise: 500_000, lastFourDigits: '1234' },
+      {
+        name: 'Regalia',
+        openingBalancePaise: 0,
+        creditLimitPaise: 500_000,
+        lastFourDigits: '1234',
+      },
     ]);
     expect((await getAppSettings(db)).defaultCreditCardId).toBe(single[0]!.id);
 

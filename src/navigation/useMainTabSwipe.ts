@@ -29,7 +29,10 @@ export function shouldStartMainTabSwipe(dx: number, dy: number, currentTab: Main
 
 export function shouldCompleteMainTabSwipe(dx: number, vx: number): boolean {
   const absDx = Math.abs(dx);
-  return absDx >= COMPLETE_DISTANCE_PX || (absDx >= FLING_DISTANCE_PX && Math.abs(vx) >= FLING_VELOCITY_X);
+  return (
+    absDx >= COMPLETE_DISTANCE_PX ||
+    (absDx >= FLING_DISTANCE_PX && Math.abs(vx) >= FLING_VELOCITY_X)
+  );
 }
 
 export function clampMainTabDragOffset(dx: number, currentTab: MainTab): number {

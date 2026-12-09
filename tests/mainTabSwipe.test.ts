@@ -17,9 +17,7 @@ type MockPanHandlers = {
 };
 
 const dummyEvent = {} as GestureResponderEvent;
-const makeGesture = (
-  overrides: Partial<PanResponderGestureState>,
-): PanResponderGestureState =>
+const makeGesture = (overrides: Partial<PanResponderGestureState>): PanResponderGestureState =>
   ({
     stateID: 1,
     moveX: 0,
