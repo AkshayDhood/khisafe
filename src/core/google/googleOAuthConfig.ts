@@ -50,7 +50,7 @@ export function googleOAuthConfigurationError(): string | null {
       : 'production';
 
   if (appEnv !== 'development' && appEnv !== 'production') {
-    return 'Google Drive backup is unavailable for this build environment.';
+    return 'Google integrations are unavailable for this build environment.';
   }
 
   const key =

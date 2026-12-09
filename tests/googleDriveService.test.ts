@@ -24,6 +24,7 @@ type MockApiOptions = {
   initialFiles?: DriveFile[];
   finalFiles?: DriveFile[];
   verifiedFiles?: Record<string, DriveFile>;
+  uploadLocation?: string;
 };
 
 type DriveFile = {
@@ -83,9 +84,14 @@ function createService(options: MockApiOptions = {}) {
     }),
     authorizedFetch: jest.fn(async (url: string) => {
       uploadStarts.push(url);
+      const requestUrl = new URL(url);
       return {
         ok: true,
-        headers: { get: () => 'https://upload.example/session' },
+        headers: {
+          get: () =>
+            options.uploadLocation ??
+            `https://www.googleapis.com${requestUrl.pathname}?upload_id=session`,
+        },
       };
     }),
     getUploadToken: jest.fn(async () => 'access-token'),
@@ -207,6 +213,17 @@ describe('Google Drive backup upload', () => {
     await expect(service.uploadBackup(CONTENT, FOLDER.id, existing.id)).rejects.toThrow(
       /verification failed/i,
     );
+    expect(trashed).toEqual([]);
+  });
+
+  it('rejects a resumable upload URL outside the Google Drive upload endpoint', async () => {
+    const { service, trashed } = createService({
+      uploadLocation: 'https://upload.example/session?upload_id=session',
+    });
+
+    await expect(service.uploadBackup(CONTENT, null, null)).rejects.toMatchObject({
+      category: 'api',
+    });
     expect(trashed).toEqual([]);
   });
 });

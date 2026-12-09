@@ -1,4 +1,8 @@
-import { GoogleReauthorizationRequiredError, GoogleTokenManager } from './googleTokenManager';
+import {
+  GoogleReauthorizationRequiredError,
+  GoogleTokenManager,
+  type GoogleService,
+} from './googleTokenManager';
 
 export type GoogleApiErrorCategory =
   | 'authentication'
@@ -24,18 +28,30 @@ export class GoogleApiError extends Error {
 }
 
 export class GoogleApiClient {
-  constructor(private readonly tokenManager: GoogleTokenManager) {}
+  constructor(
+    private readonly tokenManager: GoogleTokenManager,
+    private readonly service: GoogleService = 'drive',
+  ) {}
 
-  getUploadToken(forceRefresh = false): Promise<string> {
-    return this.tokenManager.getAccessToken(forceRefresh);
+  async getUploadToken(forceRefresh = false): Promise<string> {
+    try {
+      return await this.tokenManager.getAccessToken(forceRefresh);
+    } catch (cause) {
+      throw tokenRefreshError(cause, this.service);
+    }
   }
 
-  refreshAccessToken(): Promise<string> {
-    return this.tokenManager.getAccessToken(true);
+  async refreshAccessToken(): Promise<string> {
+    try {
+      return await this.tokenManager.getAccessToken(true);
+    } catch (cause) {
+      throw tokenRefreshError(cause, this.service);
+    }
   }
 
   async requestJson<T>(url: string, init: RequestInit = {}): Promise<T> {
     const method = (init.method ?? 'GET').toUpperCase();
+    assertAllowedEndpoint(url, method, this.service);
     const retryableMethod = method === 'GET';
     const attempts = retryableMethod ? 3 : 1;
 
@@ -66,11 +82,14 @@ export class GoogleApiClient {
         try {
           return (await response.json()) as T;
         } catch {
-          throw new GoogleApiError('api', 'Google Drive returned an unreadable response.');
+          throw new GoogleApiError(
+            'api',
+            `${this.service === 'drive' ? 'Google Drive' : 'Gmail'} returned an unreadable response.`,
+          );
         }
       }
 
-      const error = await toGoogleApiError(response);
+      const error = await toGoogleApiError(response, this.service);
       if (!retryableMethod || !error.retryable || attempt === attempts - 1) throw error;
       await delay(300 * 2 ** attempt);
     }
@@ -79,6 +98,7 @@ export class GoogleApiClient {
   }
 
   async authorizedFetch(url: string, init: RequestInit = {}): Promise<Response> {
+    assertAllowedEndpoint(url, (init.method ?? 'GET').toUpperCase(), this.service);
     const token = await this.getUploadToken();
     const response = await fetchWithAuthorization(url, init, token);
     if (response.status !== 401) return response;
@@ -86,15 +106,58 @@ export class GoogleApiClient {
     let refreshedToken: string;
     try {
       refreshedToken = await this.tokenManager.getAccessToken(true);
-    } catch {
-      throw new GoogleApiError(
-        'authentication',
-        'Google authorization expired. Reconnect your Google account.',
-        401,
-      );
+    } catch (cause) {
+      throw tokenRefreshError(cause, this.service);
     }
     return fetchWithAuthorization(url, init, refreshedToken);
   }
+}
+
+function tokenRefreshError(cause: unknown, service: GoogleService): GoogleApiError {
+  if (cause instanceof GoogleApiError) return cause;
+  if (cause instanceof GoogleReauthorizationRequiredError) {
+    return new GoogleApiError(
+      'authentication',
+      `Google ${service === 'drive' ? 'Drive' : 'Gmail'} authorization expired. Reconnect the integration.`,
+      401,
+    );
+  }
+  const oauthErrorCode = getOAuthErrorCode(cause);
+  if (oauthErrorCode === 'temporarily_unavailable' || oauthErrorCode === 'server_error') {
+    return new GoogleApiError(
+      'network',
+      'Network connection failed while refreshing Google authorization. Try again when online.',
+      undefined,
+      true,
+    );
+  }
+  if (oauthErrorCode) {
+    return new GoogleApiError(
+      'api',
+      `Google ${service === 'drive' ? 'Drive' : 'Gmail'} could not refresh authorization. Check the OAuth configuration and reconnect.`,
+      400,
+    );
+  }
+  return new GoogleApiError(
+    'network',
+    'Network connection failed while refreshing Google authorization. Try again when online.',
+    undefined,
+    true,
+  );
+}
+
+function getOAuthErrorCode(cause: unknown): string | null {
+  if (!cause || typeof cause !== 'object' || !('params' in cause)) return null;
+  const params = cause.params;
+  if (
+    typeof params === 'object' &&
+    params !== null &&
+    'error' in params &&
+    typeof params.error === 'string'
+  ) {
+    return params.error;
+  }
+  return null;
 }
 
 async function fetchWithAuthorization(
@@ -116,7 +179,10 @@ async function fetchWithAuthorization(
   }
 }
 
-async function toGoogleApiError(response: Response): Promise<GoogleApiError> {
+async function toGoogleApiError(
+  response: Response,
+  service: GoogleService,
+): Promise<GoogleApiError> {
   let reason = '';
   try {
     const payload = (await response.json()) as {
@@ -130,7 +196,7 @@ async function toGoogleApiError(response: Response): Promise<GoogleApiError> {
   if (response.status === 401) {
     return new GoogleApiError(
       'authentication',
-      'Google authorization expired. Reconnect your Google account.',
+      `Google ${service === 'drive' ? 'Drive' : 'Gmail'} authorization expired. Reconnect the integration.`,
       401,
     );
   }
@@ -152,17 +218,25 @@ async function toGoogleApiError(response: Response): Promise<GoogleApiError> {
   if (response.status === 403) {
     return new GoogleApiError(
       'permission',
-      'Google Drive access was denied. Reconnect and approve Drive access.',
+      service === 'drive'
+        ? 'Google Drive access was denied. Reconnect and approve Drive access.'
+        : 'Gmail read access was denied. Reconnect Gmail and approve read-only access.',
       403,
     );
   }
   if (response.status === 404) {
-    return new GoogleApiError('not_found', 'The Drive folder or backup file was not found.', 404);
+    return new GoogleApiError(
+      'not_found',
+      service === 'drive'
+        ? 'The Drive folder or backup file was not found.'
+        : 'The Gmail message is no longer available.',
+      404,
+    );
   }
   if (response.status === 429) {
     return new GoogleApiError(
       'rate_limit',
-      'Google Drive is receiving too many requests. Khisafe will retry later.',
+      `${service === 'drive' ? 'Google Drive' : 'Gmail'} is receiving too many requests. Khisafe will retry later.`,
       429,
       true,
     );
@@ -170,14 +244,76 @@ async function toGoogleApiError(response: Response): Promise<GoogleApiError> {
   if (response.status >= 500) {
     return new GoogleApiError(
       'server',
-      'Google Drive is temporarily unavailable. Khisafe will retry later.',
+      `${service === 'drive' ? 'Google Drive' : 'Gmail'} is temporarily unavailable. Khisafe will retry later.`,
       response.status,
       true,
     );
   }
-  return new GoogleApiError('api', 'Google Drive could not complete the request.', response.status);
+  return new GoogleApiError(
+    'api',
+    `${service === 'drive' ? 'Google Drive' : 'Gmail'} could not complete the request.`,
+    response.status,
+  );
 }
 
 function delay(milliseconds: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+function assertAllowedEndpoint(urlValue: string, method: string, service: GoogleService): void {
+  let url: URL;
+  try {
+    url = new URL(urlValue);
+  } catch {
+    throw new GoogleApiError('api', 'Google API endpoint is invalid.');
+  }
+  if (url.protocol !== 'https:') {
+    throw new GoogleApiError('api', 'Google API requests must use HTTPS.');
+  }
+
+  if (service === 'drive') {
+    const validHost = url.hostname === 'www.googleapis.com';
+    const validPath =
+      url.pathname.startsWith('/drive/v3/') || url.pathname.startsWith('/upload/drive/v3/');
+    if (!validHost || !validPath) {
+      throw new GoogleApiError('api', 'Google Drive request targeted an unsupported endpoint.');
+    }
+    return;
+  }
+
+  if (method !== 'GET' || url.hostname !== 'gmail.googleapis.com') {
+    throw new GoogleApiError('api', 'Gmail requests are restricted to read-only API calls.');
+  }
+  if (url.pathname === '/gmail/v1/users/me/profile') return;
+
+  const listPath = url.pathname === '/gmail/v1/users/me/messages';
+  const messagePath = /^\/gmail\/v1\/users\/me\/messages\/[A-Za-z0-9_-]+$/.test(url.pathname);
+  if (!listPath && !messagePath) {
+    throw new GoogleApiError('api', 'Gmail request targeted an unsupported endpoint.');
+  }
+
+  if (listPath) {
+    const query = url.searchParams.get('q') ?? '';
+    const hasRequiredSearchShape = /^after:\d+ \{in:inbox in:trash\}$/i.test(query);
+    const includeSpamTrash = url.searchParams.get('includeSpamTrash') === 'true';
+    const maxResults = Number(url.searchParams.get('maxResults'));
+    if (
+      !hasRequiredSearchShape ||
+      !includeSpamTrash ||
+      !Number.isInteger(maxResults) ||
+      maxResults < 1 ||
+      maxResults > 500
+    ) {
+      throw new GoogleApiError(
+        'api',
+        'Gmail message searches must be date-bounded and restricted to Inbox and Trash.',
+      );
+    }
+    return;
+  }
+
+  const format = url.searchParams.get('format');
+  if (format !== 'metadata' && format !== 'full') {
+    throw new GoogleApiError('api', 'Gmail message retrieval must use metadata or full format.');
+  }
 }

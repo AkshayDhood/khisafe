@@ -1,0 +1,142 @@
+import * as SecureStore from 'expo-secure-store';
+import { createId } from '../../shared/utils/ids';
+
+export type GmailSyncStatus = 'idle' | 'syncing' | 'success' | 'reconnect_required' | 'failed';
+export type GmailSyncErrorCategory =
+  | 'authentication'
+  | 'permission'
+  | 'network'
+  | 'rate_limit'
+  | 'server'
+  | 'api'
+  | 'configuration'
+  | 'state';
+
+export type GmailAccount = {
+  id: string;
+  email: string;
+};
+
+export type GmailSyncState = {
+  account: GmailAccount | null;
+  connectionId: string | null;
+  activeSyncId: string | null;
+  checkpointAt: string | null;
+  lastSuccessfulAt: string | null;
+  lastAttemptAt: string | null;
+  status: GmailSyncStatus;
+  lastErrorCategory: GmailSyncErrorCategory | null;
+};
+
+const STATE_KEY = 'google_gmail_sync_state';
+
+export const DEFAULT_GMAIL_SYNC_STATE: GmailSyncState = {
+  account: null,
+  connectionId: null,
+  activeSyncId: null,
+  checkpointAt: null,
+  lastSuccessfulAt: null,
+  lastAttemptAt: null,
+  status: 'idle',
+  lastErrorCategory: null,
+};
+
+export class GmailSyncStateError extends Error {
+  constructor() {
+    super('Gmail synchronization settings could not be read. Reconnect Gmail to continue.');
+    this.name = 'GmailSyncStateError';
+  }
+}
+
+export async function getGmailSyncState(): Promise<GmailSyncState> {
+  const raw = await SecureStore.getItemAsync(STATE_KEY);
+  if (raw === null) return { ...DEFAULT_GMAIL_SYNC_STATE };
+
+  try {
+    const value = JSON.parse(raw) as Partial<GmailSyncState>;
+    if (!isStatus(value.status)) throw new Error('Invalid Gmail sync status');
+    const account = isAccount(value.account) ? value.account : null;
+    const connectionId = account
+      ? nonEmptyString(value.connectionId) ?? createId()
+      : null;
+    const activeSyncId =
+      account && value.status === 'syncing' ? nonEmptyString(value.activeSyncId) : null;
+    const checkpointAt = nullableTimestamp(value.checkpointAt);
+    const lastSuccessfulAt = nullableTimestamp(value.lastSuccessfulAt);
+    const lastAttemptAt = nullableTimestamp(value.lastAttemptAt);
+    const state: GmailSyncState = {
+      ...DEFAULT_GMAIL_SYNC_STATE,
+      ...value,
+      account,
+      connectionId,
+      activeSyncId,
+      checkpointAt,
+      lastSuccessfulAt,
+      lastAttemptAt,
+      lastErrorCategory: isErrorCategory(value.lastErrorCategory)
+        ? value.lastErrorCategory
+        : null,
+    };
+    if (
+      value.connectionId !== connectionId ||
+      value.activeSyncId !== activeSyncId
+    ) {
+      await SecureStore.setItemAsync(STATE_KEY, JSON.stringify(state));
+    }
+    return state;
+  } catch {
+    throw new GmailSyncStateError();
+  }
+}
+
+export async function saveGmailSyncState(state: GmailSyncState): Promise<void> {
+  if (state.account && !state.connectionId) {
+    throw new GmailSyncStateError();
+  }
+  await SecureStore.setItemAsync(STATE_KEY, JSON.stringify(state));
+}
+
+export async function clearGmailSyncState(): Promise<void> {
+  await SecureStore.deleteItemAsync(STATE_KEY);
+}
+
+function isAccount(value: unknown): value is GmailAccount {
+  if (!value || typeof value !== 'object') return false;
+  const account = value as Partial<GmailAccount>;
+  return typeof account.id === 'string' && typeof account.email === 'string';
+}
+
+function isStatus(value: unknown): value is GmailSyncStatus {
+  return (
+    value === 'idle' ||
+    value === 'syncing' ||
+    value === 'success' ||
+    value === 'reconnect_required' ||
+    value === 'failed'
+  );
+}
+
+function isErrorCategory(value: unknown): value is GmailSyncErrorCategory {
+  return (
+    value === 'authentication' ||
+    value === 'permission' ||
+    value === 'network' ||
+    value === 'rate_limit' ||
+    value === 'server' ||
+    value === 'api' ||
+    value === 'configuration' ||
+    value === 'state'
+  );
+}
+
+function nullableTimestamp(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'string' || !Number.isFinite(Date.parse(value))) {
+    throw new Error('Invalid Gmail sync timestamp');
+  }
+  return value;
+}
+
+function nonEmptyString(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value : null;
+}

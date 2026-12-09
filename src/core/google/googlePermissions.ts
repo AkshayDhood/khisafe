@@ -1,4 +1,5 @@
 export const GOOGLE_DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+export const GOOGLE_GMAIL_READONLY_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly';
 
 const GOOGLE_IDENTITY_SCOPES = [
   'openid',
@@ -12,4 +13,8 @@ export function googleScopesForServices(serviceScopes: readonly string[] = []): 
 
 export function googleDriveScopes(): string[] {
   return googleScopesForServices([GOOGLE_DRIVE_SCOPE]);
+}
+
+export function googleGmailScopes(): string[] {
+  return googleScopesForServices([GOOGLE_GMAIL_READONLY_SCOPE]);
 }

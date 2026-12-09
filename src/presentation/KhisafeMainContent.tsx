@@ -254,6 +254,7 @@ import {
 } from '../features/home/services/accountOverview';
 import { useFinanceDataStore } from '../providers/FinanceDataContext';
 import { useGoogleDriveBackup } from '../providers/GoogleDriveBackupContext';
+import { useGoogleGmail } from '../providers/GoogleGmailContext';
 import {
   clearDecryptedVaultCache,
   getVaultCacheGeneration,
@@ -279,6 +280,7 @@ export default function KhisafeMainContent({
   const insets = useSafeAreaInsets();
   const store = useFinanceDataStore();
   const driveBackup = useGoogleDriveBackup();
+  const gmail = useGoogleGmail();
   const { pathname, isFocused } = navigation;
   const {
     id: routeItemId,
@@ -5234,6 +5236,7 @@ export default function KhisafeMainContent({
                 exportBackup={exportBackup}
                 importBackup={importBackup}
                 driveBackup={driveBackup}
+                gmail={gmail}
                 onRequestVaultUnlock={retryVaultUnlock}
                 restoringBackup={restoringBackup}
                 exportFile={exportFile}

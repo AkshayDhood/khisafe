@@ -1,7 +1,9 @@
 import * as BackgroundTask from 'expo-background-task';
 import * as TaskManager from 'expo-task-manager';
+import * as SecureStore from 'expo-secure-store';
 import { getDatabase } from '../../core/database/connection/expoClient';
 import { getGoogleOAuthConfig } from '../../core/google/googleOAuthConfig';
+import { GoogleApiError } from '../../core/google/googleApiClient';
 import {
   DriveBackupBusyError,
   DriveBackupOperationError,
@@ -10,25 +12,65 @@ import {
 } from './driveBackupCoordinator';
 import { isBackupDue, MONTHLY_BACKUP_WORK_INTERVAL_MINUTES } from './driveBackupSchedule';
 import { getDriveBackupMetadata, saveDriveBackupMetadata } from './driveBackupState';
+import {
+  GMAIL_BACKGROUND_INTERVAL_MINUTES,
+  isGmailSyncDue,
+  synchronizeGmailTransactions,
+} from '../gmail/gmailSyncCoordinator';
+import { getGmailSyncState, saveGmailSyncState } from '../gmail/gmailSyncState';
 
 export const DRIVE_BACKUP_TASK_NAME = 'khisafe-google-drive-monthly-backup';
+const SCHEDULED_INTERVAL_KEY = 'google_background_task_interval';
 
 TaskManager.defineTask(DRIVE_BACKUP_TASK_NAME, async () => {
+  let shouldRetry = false;
+  let config: ReturnType<typeof getGoogleOAuthConfig> = null;
+  try {
+    config = getGoogleOAuthConfig();
+  } catch {
+    console.warn('[google-background] configuration_read_failed');
+  }
+
+  let db: Awaited<ReturnType<typeof getDatabase>> | null = null;
+  try {
+    const gmailState = await getGmailSyncState();
+    if (config && isGmailSyncDue(gmailState)) {
+      db = await getDatabase();
+      await synchronizeGmailTransactions(db, config);
+    } else if (gmailState.account && !config && gmailState.status !== 'reconnect_required') {
+      await saveGmailSyncState({
+        ...gmailState,
+        status: 'failed',
+        lastErrorCategory: 'configuration',
+      });
+    }
+  } catch (cause) {
+    if (cause instanceof GoogleApiError && cause.retryable) shouldRetry = true;
+    console.warn('[gmail-sync] background_task_failed');
+    try {
+      await syncGoogleBackgroundScheduler();
+    } catch {
+      console.warn('[google-background] scheduler_update_failed');
+    }
+  }
+
   try {
     let metadata = await getDriveBackupMetadata();
     if (!metadata.automaticBackupEnabled || !metadata.account) {
-      return BackgroundTask.BackgroundTaskResult.Success;
+      return shouldRetry
+        ? BackgroundTask.BackgroundTaskResult.Failed
+        : BackgroundTask.BackgroundTaskResult.Success;
     }
-    let db: Awaited<ReturnType<typeof getDatabase>> | null = null;
     if (metadata.status === 'running') {
       db = await getDatabase();
       metadata = await recoverAbandonedDriveBackup(db);
     }
     if (!isBackupDue(metadata.nextScheduledAt, new Date())) {
-      return BackgroundTask.BackgroundTaskResult.Success;
+      return shouldRetry
+        ? BackgroundTask.BackgroundTaskResult.Failed
+        : BackgroundTask.BackgroundTaskResult.Success;
     }
 
-    const config = getGoogleOAuthConfig();
     if (!config) {
       const failedMetadata = {
         ...metadata,
@@ -37,12 +79,27 @@ TaskManager.defineTask(DRIVE_BACKUP_TASK_NAME, async () => {
         pendingPeriod: metadata.pendingPeriod,
       };
       await saveDriveBackupMetadata(failedMetadata);
-      return BackgroundTask.BackgroundTaskResult.Success;
+      return shouldRetry
+        ? BackgroundTask.BackgroundTaskResult.Failed
+        : BackgroundTask.BackgroundTaskResult.Success;
     }
 
     db = db ?? (await getDatabase());
-    await executeDriveBackup(db, config, 'automatic');
-    return BackgroundTask.BackgroundTaskResult.Success;
+    try {
+      await executeDriveBackup(db, config, 'automatic');
+    } catch (cause) {
+      if (
+        (cause instanceof DriveBackupOperationError && cause.retryable) ||
+        cause instanceof DriveBackupBusyError
+      ) {
+        shouldRetry = true;
+      } else {
+        console.warn('[drive-backup] background_task_failed');
+      }
+    }
+    return shouldRetry
+      ? BackgroundTask.BackgroundTaskResult.Failed
+      : BackgroundTask.BackgroundTaskResult.Success;
   } catch (cause) {
     if (cause instanceof DriveBackupOperationError && cause.retryable) {
       return BackgroundTask.BackgroundTaskResult.Failed;
@@ -55,21 +112,47 @@ TaskManager.defineTask(DRIVE_BACKUP_TASK_NAME, async () => {
   }
 });
 
-export async function syncDriveBackupScheduler(enabled: boolean): Promise<void> {
+export async function syncGoogleBackgroundScheduler(): Promise<void> {
+  const [drive, gmail] = await Promise.all([getDriveBackupMetadata(), getGmailSyncState()]);
+  const driveEnabled = drive.automaticBackupEnabled && Boolean(drive.account);
+  const gmailEnabled = Boolean(gmail.account) && gmail.status !== 'reconnect_required';
+  const shouldSchedule = driveEnabled || gmailEnabled;
   const isRegistered = await TaskManager.isTaskRegisteredAsync(DRIVE_BACKUP_TASK_NAME);
 
-  if (!enabled) {
+  if (!shouldSchedule) {
     if (isRegistered) await BackgroundTask.unregisterTaskAsync(DRIVE_BACKUP_TASK_NAME);
+    await SecureStore.deleteItemAsync(SCHEDULED_INTERVAL_KEY);
     return;
   }
 
-  const status = await BackgroundTask.getStatusAsync();
-  if (status !== BackgroundTask.BackgroundTaskStatus.Available) {
-    throw new Error('Android background scheduling is unavailable on this device.');
-  }
-  if (!isRegistered) {
-    await BackgroundTask.registerTaskAsync(DRIVE_BACKUP_TASK_NAME, {
-      minimumInterval: MONTHLY_BACKUP_WORK_INTERVAL_MINUTES,
-    });
+  const desiredInterval = gmailEnabled
+    ? GMAIL_BACKGROUND_INTERVAL_MINUTES
+    : MONTHLY_BACKUP_WORK_INTERVAL_MINUTES;
+  const registeredInterval = await SecureStore.getItemAsync(SCHEDULED_INTERVAL_KEY);
+  if (!isRegistered || registeredInterval !== String(desiredInterval)) {
+    const status = await BackgroundTask.getStatusAsync();
+    if (status !== BackgroundTask.BackgroundTaskStatus.Available) {
+      throw new Error('Android background scheduling is unavailable on this device.');
+    }
+
+    if (isRegistered) await BackgroundTask.unregisterTaskAsync(DRIVE_BACKUP_TASK_NAME);
+    try {
+      await BackgroundTask.registerTaskAsync(DRIVE_BACKUP_TASK_NAME, {
+        minimumInterval: desiredInterval,
+      });
+    } catch (cause) {
+      const previousInterval = Number(registeredInterval);
+      if (isRegistered && Number.isInteger(previousInterval) && previousInterval > 0) {
+        try {
+          await BackgroundTask.registerTaskAsync(DRIVE_BACKUP_TASK_NAME, {
+            minimumInterval: previousInterval,
+          });
+        } catch {
+          console.warn('[google-background] previous_schedule_restore_failed');
+        }
+      }
+      throw cause;
+    }
+    await SecureStore.setItemAsync(SCHEDULED_INTERVAL_KEY, String(desiredInterval));
   }
 }

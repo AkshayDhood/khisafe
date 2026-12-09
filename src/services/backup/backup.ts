@@ -279,8 +279,8 @@ function isRuntimeNotificationSetting(key: string): boolean {
   return RUNTIME_NOTIFICATION_SETTING_PREFIXES.some((prefix) => key.startsWith(prefix));
 }
 
-function isDriveBackupRuntimeSetting(key: string): boolean {
-  return key === 'drive_backup_runtime_lock';
+function isGoogleIntegrationRuntimeSetting(key: string): boolean {
+  return key === 'drive_backup_runtime_lock' || key === 'gmail_sync_runtime_lock';
 }
 
 function isFinancialBudgetSettingKey(key: string): boolean {
@@ -416,7 +416,7 @@ export async function createBackup(db: DbClient): Promise<BackupPayload> {
     if (
       isExcludedSmsDeviceSetting(key) ||
       isRuntimeNotificationSetting(key) ||
-      isDriveBackupRuntimeSetting(key)
+      isGoogleIntegrationRuntimeSetting(key)
     ) {
       delete settings[key];
     }
@@ -1965,7 +1965,11 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
       const restoredKeys = new Set<string>();
       for (const row of backup.data.app_settings) {
         const key = LEGACY_SETTING_KEYS[row.key] ?? row.key;
-        if (isExcludedSmsDeviceSetting(key) || isRuntimeNotificationSetting(key)) continue;
+        if (
+          isExcludedSmsDeviceSetting(key) ||
+          isRuntimeNotificationSetting(key) ||
+          isGoogleIntegrationRuntimeSetting(key)
+        ) continue;
         if (restoredKeys.has(key)) continue;
         restoredKeys.add(key);
 

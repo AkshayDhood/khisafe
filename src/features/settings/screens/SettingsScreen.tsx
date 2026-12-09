@@ -22,6 +22,8 @@ import { smsFailureMessage, smsStatusMessage } from '../../../shared/presentatio
 import { type Palette, makeStyles } from '../../../shared/theme/makeStyles';
 import GoogleDriveBackupSettingsCard from './GoogleDriveBackupSettingsCard';
 import type { GoogleDriveBackupController } from '../../../providers/GoogleDriveBackupContext';
+import GoogleGmailSettingsCard from './GoogleGmailSettingsCard';
+import type { GoogleGmailController } from '../../../providers/GoogleGmailContext';
 
 type Props = {
   snapshot: KhisafeSnapshot;
@@ -57,6 +59,7 @@ type Props = {
   editVaultCategory?: (category: VaultCategory) => void;
   deleteVaultCategory?: (category: VaultCategory) => void;
   driveBackup?: GoogleDriveBackupController | null;
+  gmail?: GoogleGmailController | null;
   onRequestVaultUnlock?: (resumePendingBackup?: boolean) => Promise<boolean>;
 };
 
@@ -94,6 +97,7 @@ export default function SettingsScreen({
   editVaultCategory,
   deleteVaultCategory,
   driveBackup,
+  gmail,
   onRequestVaultUnlock,
 }: Props) {
   if (module === 'vault') {
@@ -162,7 +166,6 @@ export default function SettingsScreen({
             onRequestVaultUnlock={onRequestVaultUnlock}
           />
         ) : null}
-
         <Card styles={styles}>
           <SectionHeading title="Backup & restore" styles={styles} />
           <Button
@@ -387,6 +390,7 @@ export default function SettingsScreen({
           onRequestVaultUnlock={onRequestVaultUnlock}
         />
       ) : null}
+      {gmail ? <GoogleGmailSettingsCard gmail={gmail} styles={styles} colors={colors} /> : null}
 
       <Card styles={styles}>
         <SectionHeading title="Backup & export" styles={styles} />

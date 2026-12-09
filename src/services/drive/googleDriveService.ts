@@ -268,7 +268,25 @@ export class GoogleDriveService {
     const location = response.headers.get('Location');
     if (!location)
       throw new GoogleApiError('api', 'Google Drive did not start a resumable upload.');
-    return location;
+    let uploadUrl: URL;
+    try {
+      uploadUrl = new URL(location);
+    } catch {
+      throw new GoogleApiError('api', 'Google Drive returned an invalid upload URL.');
+    }
+    if (
+      uploadUrl.protocol !== 'https:' ||
+      uploadUrl.hostname !== 'www.googleapis.com' ||
+      uploadUrl.port !== '' ||
+      !/^\/upload\/drive\/v3\/files(?:\/[^/]+)?$/.test(uploadUrl.pathname) ||
+      uploadUrl.username ||
+      uploadUrl.password ||
+      uploadUrl.hash ||
+      !uploadUrl.searchParams.get('upload_id')
+    ) {
+      throw new GoogleApiError('api', 'Google Drive returned an unsupported upload URL.');
+    }
+    return uploadUrl.toString();
   }
 
   private async metadataFromUploadResponse(
