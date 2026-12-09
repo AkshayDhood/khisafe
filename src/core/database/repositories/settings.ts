@@ -12,6 +12,7 @@ const KEYS = {
   hideAmounts: 'hide_amounts',
   themeMode: 'theme_mode',
   defaultAccountId: 'default_account_id',
+  defaultCreditCardId: 'default_credit_card_id',
   defaultExpenseAccountId: 'default_expense_account_id',
   defaultIncomeAccountId: 'default_income_account_id',
   bankAccountOnboardingCompleted: 'bank_account_onboarding_completed',
@@ -31,6 +32,7 @@ export async function getAppSettings(db: DbClient): Promise<AppSettings> {
     KEYS.hideAmounts,
     KEYS.themeMode,
     KEYS.defaultAccountId,
+    KEYS.defaultCreditCardId,
     KEYS.defaultExpenseAccountId,
     KEYS.defaultIncomeAccountId,
     KEYS.bankAccountOnboardingCompleted,
@@ -53,6 +55,7 @@ export async function getAppSettings(db: DbClient): Promise<AppSettings> {
     hideAmounts: map.get(KEYS.hideAmounts) === '1',
     themeMode: theme === 'light' || theme === 'dark' || theme === 'system' ? theme : 'system',
     defaultAccountId: emptyToNull(map.get(KEYS.defaultAccountId)),
+    defaultCreditCardId: emptyToNull(map.get(KEYS.defaultCreditCardId)),
     defaultExpenseAccountId: emptyToNull(map.get(KEYS.defaultExpenseAccountId)),
     defaultIncomeAccountId: emptyToNull(map.get(KEYS.defaultIncomeAccountId)),
     bankAccountOnboardingCompleted: map.get(KEYS.bankAccountOnboardingCompleted) === '1',
@@ -101,20 +104,57 @@ export async function setDefaultAccount(
 ): Promise<void> {
   const trimmed = accountId?.trim() ?? '';
   if (!trimmed) {
-    await setSetting(db, KEYS.defaultAccountId, '', options);
-    return;
+    throw new ValidationError('Default account is required');
   }
-  const account = await db.get<{ id: string; is_archived: number }>(
-    'SELECT id, is_archived FROM accounts WHERE id = ?',
-    [trimmed],
-  );
-  if (!account) {
-    throw new ValidationError('Default account does not exist');
+  await db.withExclusiveTransaction(async (txDb) => {
+    const account = await txDb.get<{ id: string; type: AccountType; is_archived: number }>(
+      'SELECT id, type, is_archived FROM accounts WHERE id = ?',
+      [trimmed],
+    );
+    if (!account) {
+      throw new ValidationError('Default account does not exist');
+    }
+    if (account.is_archived === 1) {
+      throw new ValidationError('Default account must be active');
+    }
+    if (account.type === 'credit_card') {
+      throw new ValidationError('Default account must be an active cash or bank account');
+    }
+    await setSetting(txDb, KEYS.defaultAccountId, trimmed, { notify: false });
+  });
+  if (options.notify !== false) {
+    await notifyDataChanged('settings');
   }
-  if (account.is_archived === 1) {
-    throw new ValidationError('Default account must be active');
+}
+
+export async function setDefaultCreditCard(
+  db: DbClient,
+  accountId: string | null,
+  options: { notify?: boolean } = {},
+): Promise<void> {
+  const trimmed = accountId?.trim() ?? '';
+  if (!trimmed) {
+    throw new ValidationError('Default credit card is required');
   }
-  await setSetting(db, KEYS.defaultAccountId, trimmed, options);
+  await db.withExclusiveTransaction(async (txDb) => {
+    const account = await txDb.get<{ id: string; type: AccountType; is_archived: number }>(
+      'SELECT id, type, is_archived FROM accounts WHERE id = ?',
+      [trimmed],
+    );
+    if (!account) {
+      throw new ValidationError('Default credit card does not exist');
+    }
+    if (account.is_archived === 1) {
+      throw new ValidationError('Default credit card must be active');
+    }
+    if (account.type !== 'credit_card') {
+      throw new ValidationError('Default credit card must be an active credit card');
+    }
+    await setSetting(txDb, KEYS.defaultCreditCardId, trimmed, { notify: false });
+  });
+  if (options.notify !== false) {
+    await notifyDataChanged('settings');
+  }
 }
 
 export async function setBankAccountOnboardingCompleted(

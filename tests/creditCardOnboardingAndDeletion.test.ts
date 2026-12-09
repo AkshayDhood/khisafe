@@ -233,15 +233,32 @@ describe('atomic account and credit card deletion', () => {
     expect(settings.bankAccountOnboardingCompleted).toBe(true);
   });
 
-  it('deletes the last Card into Cash while preserving purchases, refunds, bill payments, net worth, and history IDs', async () => {
+  it('rejects deleting the default or last Credit Card, and preserves purchases, refunds, bill payments, and net worth when deleting a non-default Card', async () => {
     const db = await freshDb();
     const cash = (await listAccounts(db)).find((account) => account.type === 'cash')!;
     await db.run('UPDATE accounts SET opening_balance_paise = 100000 WHERE id = ?', [cash.id]);
+    const defaultCard = await createAccount(db, {
+      name: 'Default Card',
+      type: 'credit_card',
+      openingBalancePaise: 5_000,
+    });
     const card = await createAccount(db, {
-      name: 'Only Card',
+      name: 'Secondary Card',
       type: 'credit_card',
       openingBalancePaise: 20_000,
     });
+    await setDefaultAccount(db, cash.id);
+    await db.run(
+      `INSERT INTO app_settings (key, value) VALUES ('default_credit_card_id', ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      [defaultCard.id],
+    );
+
+    // Default credit card cannot be deleted
+    await expect(deleteAccount(db, defaultCard.id)).rejects.toThrow(
+      'Default credit card cannot be deleted',
+    );
+
     const expenseCategory = (await listCategories(db)).find(
       (category) => category.kind === 'expense',
     )!;
@@ -271,31 +288,31 @@ describe('atomic account and credit card deletion', () => {
       localDate: toLocalDateString(),
       note: 'Card bill',
     });
-    await setDefaultAccount(db, card.id);
     await setLastUsedAccountForPaymentMethod(db, 'credit_card', card.id);
     const beforeNet = await netWorth(db);
 
+    // Non-default card can be deleted into defaultCard
     await deleteAccount(db, card.id);
 
     expect(await netWorth(db)).toBe(beforeNet);
     expect(await getTransaction(db, purchase.id)).toMatchObject({
       type: 'expense',
-      accountId: cash.id,
+      accountId: defaultCard.id,
       paymentMethod: 'credit_card',
       note: 'Card purchase',
     });
     expect(await getTransaction(db, refund.id)).toMatchObject({
       type: 'refund',
-      accountId: cash.id,
+      accountId: defaultCard.id,
       linkedTransactionId: purchase.id,
     });
     expect(await getTransaction(db, payment.id)).toMatchObject({
       type: 'credit_card_payment',
       accountId: cash.id,
-      counterpartyAccountId: cash.id,
+      counterpartyAccountId: defaultCard.id,
     });
-    expect((await getAppSettings(db)).defaultAccountId).toBe(cash.id);
-    expect((await getAccount(db, cash.id))?.openingBalancePaise).toBe(80_000);
+    expect((await getAppSettings(db)).defaultCreditCardId).toBe(defaultCard.id);
+    expect((await getAccount(db, defaultCard.id))?.openingBalancePaise).toBe(25_000);
   });
 
   it('moves a deleted Card to another Card and preserves the card opening balance', async () => {
@@ -339,7 +356,10 @@ describe('atomic account and credit card deletion', () => {
        ('last_used_account_credit_card', ?),
        ('last_used_account_bank_transfer', ?)
        ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-      Array.from({ length: 8 }, () => oldBank.id),
+      [
+        fallbackBank.id,
+        ...Array.from({ length: 7 }, () => oldBank.id),
+      ],
     );
 
     await deleteAccount(db, oldBank.id);

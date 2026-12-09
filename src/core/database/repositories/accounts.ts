@@ -242,38 +242,175 @@ export async function archiveAccount(db: DbClient, id: string, archived: boolean
     throw new ValidationError('Keep at least one active Cash account');
   }
 
+  if (archived) {
+    const [defaultAccountRow, defaultCardRow] = await Promise.all([
+      db.get<{ value: string }>("SELECT value FROM app_settings WHERE key = 'default_account_id'"),
+      db.get<{ value: string }>(
+        "SELECT value FROM app_settings WHERE key = 'default_credit_card_id'",
+      ),
+    ]);
+    if (defaultAccountRow?.value === id) {
+      throw new ValidationError(
+        'Default account cannot be archived. Select another default account first.',
+      );
+    }
+    if (defaultCardRow?.value === id) {
+      throw new ValidationError(
+        'Default credit card cannot be archived. Select another default credit card first.',
+      );
+    }
+    if (
+      existing?.type === 'credit_card' &&
+      existing.is_archived === 0 &&
+      !(await db.get<{ id: string }>(
+        "SELECT id FROM accounts WHERE type = 'credit_card' AND is_archived = 0 AND id <> ? LIMIT 1",
+        [id],
+      ))
+    ) {
+      throw new ValidationError('At least one active credit card must exist');
+    }
+  }
+
   await db.run('UPDATE accounts SET is_archived = ?, updated_at = ? WHERE id = ?', [
     archived ? 1 : 0,
     nowIso(),
     id,
   ]);
-  if (archived) {
-    const defaultAccountRow = await db.get<{ value: string }>(
-      "SELECT value FROM app_settings WHERE key = 'default_account_id'",
-    );
-    if (defaultAccountRow?.value === id) {
-      const preferredType = existing?.type === 'cash' ? 'cash' : existing?.type;
-      const replacement = preferredType
-        ? await db.get<{ id: string }>(
-            `SELECT id FROM accounts
-             WHERE type = ? AND is_archived = 0 AND id <> ?
-             ORDER BY created_at ASC, id ASC LIMIT 1`,
-            [preferredType, id],
-          )
-        : undefined;
-      const cash = await db.get<{ id: string }>(
-        `SELECT id FROM accounts
-         WHERE type = 'cash' AND is_archived = 0 AND id <> ?
-         ORDER BY created_at ASC, id ASC LIMIT 1`,
-        [id],
-      );
-      await db.run("UPDATE app_settings SET value = ? WHERE key = 'default_account_id'", [
-        replacement?.id ?? cash?.id ?? '',
-      ]);
-      await notifyDataChanged('settings');
-    }
-  }
   await notifyDataChanged('accounts');
+}
+
+export async function repairAccountAndCreditCardDefaults(
+  db: DbClient,
+  options: { createMissingFallbacks?: boolean } = {},
+): Promise<{
+  repairedAccount: boolean;
+  repairedCreditCard: boolean;
+  createdAccount: boolean;
+  createdCreditCard: boolean;
+}> {
+  const outcome = await db.withExclusiveTransaction(async (txDb) => {
+    const [defaultAccRow, defaultCardRow, cardOnboardingRow] = await Promise.all([
+      txDb.get<{ value: string }>("SELECT value FROM app_settings WHERE key = 'default_account_id'"),
+      txDb.get<{ value: string }>(
+        "SELECT value FROM app_settings WHERE key = 'default_credit_card_id'",
+      ),
+      txDb.get<{ value: string }>(
+        "SELECT value FROM app_settings WHERE key = 'credit_card_onboarding_completed'",
+      ),
+    ]);
+
+    let repairedAccount = false;
+    let repairedCreditCard = false;
+    let createdAccount = false;
+    let createdCreditCard = false;
+
+    const currentDefaultAcc = defaultAccRow?.value
+      ? await txDb.get<AccountRow>(
+          "SELECT * FROM accounts WHERE id = ? AND is_archived = 0 AND type IN ('bank', 'cash')",
+          [defaultAccRow.value],
+        )
+      : undefined;
+
+    if (!currentDefaultAcc) {
+      let replacement = await txDb.get<AccountRow>(
+        `SELECT * FROM accounts
+         WHERE is_archived = 0 AND type = 'bank'
+         ORDER BY created_at ASC, id ASC LIMIT 1`,
+      );
+      if (!replacement) {
+        replacement = await txDb.get<AccountRow>(
+          `SELECT * FROM accounts
+           WHERE is_archived = 0 AND type = 'cash'
+           ORDER BY created_at ASC, id ASC LIMIT 1`,
+        );
+      }
+      if (!replacement && options.createMissingFallbacks !== false) {
+        const created = await createAccount(
+          txDb,
+          { name: 'Bank Account', type: 'bank', openingBalancePaise: 0 },
+          { notify: false },
+        );
+        createdAccount = true;
+        replacement = {
+          id: created.id,
+          name: created.name,
+          type: created.type,
+          opening_balance_paise: created.openingBalancePaise,
+          credit_limit_paise: created.creditLimitPaise,
+          institution_code: created.institutionCode,
+          institution_name: created.institutionName,
+          last_four_digits: created.lastFourDigits,
+          is_archived: 0,
+          created_at: created.createdAt,
+          updated_at: created.updatedAt,
+        };
+      }
+      if (replacement) {
+        await txDb.run(
+          `INSERT INTO app_settings (key, value) VALUES ('default_account_id', ?)
+           ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+          [replacement.id],
+        );
+        repairedAccount = true;
+      }
+    }
+
+    const currentDefaultCard = defaultCardRow?.value
+      ? await txDb.get<AccountRow>(
+          "SELECT * FROM accounts WHERE id = ? AND is_archived = 0 AND type = 'credit_card'",
+          [defaultCardRow.value],
+        )
+      : undefined;
+
+    if (!currentDefaultCard) {
+      let replacementCard = await txDb.get<AccountRow>(
+        `SELECT * FROM accounts
+         WHERE is_archived = 0 AND type = 'credit_card'
+         ORDER BY created_at ASC, id ASC LIMIT 1`,
+      );
+      const shouldCreateCardFallback =
+        options.createMissingFallbacks === true || cardOnboardingRow?.value === '1';
+      if (!replacementCard && shouldCreateCardFallback) {
+        const created = await createAccount(
+          txDb,
+          { name: 'Credit Card', type: 'credit_card', openingBalancePaise: 0 },
+          { notify: false },
+        );
+        createdCreditCard = true;
+        replacementCard = {
+          id: created.id,
+          name: created.name,
+          type: created.type,
+          opening_balance_paise: created.openingBalancePaise,
+          credit_limit_paise: created.creditLimitPaise,
+          institution_code: created.institutionCode,
+          institution_name: created.institutionName,
+          last_four_digits: created.lastFourDigits,
+          is_archived: 0,
+          created_at: created.createdAt,
+          updated_at: created.updatedAt,
+        };
+      }
+      if (replacementCard) {
+        await txDb.run(
+          `INSERT INTO app_settings (key, value) VALUES ('default_credit_card_id', ?)
+           ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+          [replacementCard.id],
+        );
+        repairedCreditCard = true;
+      }
+    }
+
+    return { repairedAccount, repairedCreditCard, createdAccount, createdCreditCard };
+  });
+
+  if (outcome.createdAccount || outcome.createdCreditCard) {
+    await notifyDataChanged('accounts');
+  }
+  if (outcome.repairedAccount || outcome.repairedCreditCard) {
+    await notifyDataChanged('settings');
+  }
+  return outcome;
 }
 
 export type AccountDeletionFallback = {
@@ -288,16 +425,51 @@ async function resolveAccountDeletionFallback(
   if (target.type === 'cash') {
     throw new ValidationError('Cash accounts cannot be deleted');
   }
-  const settings = await db.get<{ value: string }>(
-    "SELECT value FROM app_settings WHERE key = 'default_account_id'",
+  const [defaultAccountRow, defaultCardRow] = await Promise.all([
+    db.get<{ value: string }>("SELECT value FROM app_settings WHERE key = 'default_account_id'"),
+    db.get<{ value: string }>(
+      "SELECT value FROM app_settings WHERE key = 'default_credit_card_id'",
+    ),
+  ]);
+  if (target.type === 'credit_card') {
+    if (defaultCardRow?.value === target.id) {
+      throw new ValidationError(
+        'Default credit card cannot be deleted. Select another default credit card first.',
+      );
+    }
+    const otherCards = await db.all<AccountRow>(
+      `SELECT * FROM accounts
+       WHERE type = 'credit_card' AND is_archived = 0 AND id <> ?
+       ORDER BY created_at ASC, id ASC`,
+      [target.id],
+    );
+    if (otherCards.length === 0) {
+      throw new ValidationError('At least one credit card must exist.');
+    }
+    const preferred = otherCards.find((row) => row.id === defaultCardRow?.value);
+    return { account: mapAccount(preferred ?? otherCards[0]!), isCashFallback: false };
+  }
+
+  if (defaultAccountRow?.value === target.id) {
+    throw new ValidationError(
+      'Default account cannot be deleted. Select another default account first.',
+    );
+  }
+  const otherNonCardAccounts = await db.all<{ id: string }>(
+    `SELECT id FROM accounts
+     WHERE type <> 'credit_card' AND is_archived = 0 AND id <> ?`,
+    [target.id],
   );
+  if (otherNonCardAccounts.length === 0) {
+    throw new ValidationError('At least one account must exist.');
+  }
   const sameTypeRows = await db.all<AccountRow>(
     `SELECT * FROM accounts
      WHERE type = ? AND is_archived = 0 AND id <> ?
      ORDER BY created_at ASC, id ASC`,
     [target.type, target.id],
   );
-  const preferred = sameTypeRows.find((row) => row.id === settings?.value);
+  const preferred = sameTypeRows.find((row) => row.id === defaultAccountRow?.value);
   const sameType = preferred ?? sameTypeRows[0];
   if (sameType) {
     return { account: mapAccount(sameType), isCashFallback: false };
@@ -308,7 +480,7 @@ async function resolveAccountDeletionFallback(
      ORDER BY created_at ASC, id ASC`,
   );
   const preferredCash =
-    preferredCashRows.find((row) => row.id === settings?.value) ?? preferredCashRows[0];
+    preferredCashRows.find((row) => row.id === defaultAccountRow?.value) ?? preferredCashRows[0];
   if (!preferredCash) {
     throw new ValidationError('Keep an active Cash account before deleting this account');
   }

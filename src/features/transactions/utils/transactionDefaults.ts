@@ -27,6 +27,7 @@ export function resolveAccountForPaymentMethod(input: {
   transactionType: TransactionType;
   paymentMethod: PaymentMethod | null | undefined;
   defaultAccountId: string | null;
+  defaultCreditCardId?: string | null;
   lastUsedAccountsByPaymentMethod?: Partial<Record<PaymentMethod, string | null>>;
 }): string {
   const activeAccounts = input.accounts.filter((account) => !account.isArchived);
@@ -58,6 +59,22 @@ export function resolveAccountForPaymentMethod(input: {
     }
   }
 
+  if (input.paymentMethod === 'credit_card' && input.defaultCreditCardId) {
+    const defaultCard = activeAccounts.find(
+      (account) =>
+        account.id === input.defaultCreditCardId &&
+        account.type === 'credit_card' &&
+        isAccountCompatibleWithPaymentMethod(
+          account.type,
+          input.paymentMethod,
+          input.transactionType,
+        ),
+    );
+    if (defaultCard) {
+      return defaultCard.id;
+    }
+  }
+
   if (input.defaultAccountId) {
     const defaultAccount = activeAccounts.find(
       (account) =>
@@ -81,6 +98,7 @@ export function getTransactionDefaults(input: {
   categories: Category[];
   accounts: Account[];
   defaultAccountId: string | null;
+  defaultCreditCardId?: string | null;
   lastUsedAccountsByPaymentMethod?: Partial<Record<PaymentMethod, string | null>>;
 }): TransactionDefaults {
   const types = new Set<TransactionType>([
@@ -142,6 +160,7 @@ export function getTransactionDefaults(input: {
     transactionType: type,
     paymentMethod,
     defaultAccountId: input.defaultAccountId,
+    defaultCreditCardId: input.defaultCreditCardId,
     lastUsedAccountsByPaymentMethod: input.lastUsedAccountsByPaymentMethod,
   });
 

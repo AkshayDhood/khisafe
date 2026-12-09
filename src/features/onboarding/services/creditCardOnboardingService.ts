@@ -4,6 +4,7 @@ import { createAccount } from '../../../core/database/repositories/accounts';
 import {
   getAppSettings,
   setCreditCardOnboardingCompleted,
+  setDefaultCreditCard,
 } from '../../../core/database/repositories/settings';
 import type { Account } from '../../../shared/types/domain';
 import type { KhisafeSnapshot } from '../../../shared/types/appTypes';
@@ -62,9 +63,13 @@ export function parseOnboardingCreditCardEntry(input: {
 export async function completeCreditCardOnboarding(
   db: DbClient,
   entries: readonly OnboardingCreditCardEntry[],
+  defaultIndex = 0,
 ): Promise<Account[]> {
   if (entries.length === 0) {
     throw new ValidationError('Add at least one credit card or skip this step');
+  }
+  if (!Number.isInteger(defaultIndex) || defaultIndex < 0 || defaultIndex >= entries.length) {
+    throw new ValidationError('Select a default credit card');
   }
   const normalized = entries.map((entry) => {
     if (!entry.name.trim()) throw new ValidationError('Enter a card name');
@@ -104,6 +109,8 @@ export async function completeCreditCardOnboarding(
         ),
       );
     }
+    const defaultCard = result[defaultIndex] ?? result[0]!;
+    await setDefaultCreditCard(txDb, defaultCard.id, { notify: false });
     await setCreditCardOnboardingCompleted(txDb, true, { notify: false });
     return result;
   });
@@ -126,8 +133,9 @@ export async function skipCreditCardOnboarding(db: DbClient): Promise<void> {
        WHERE type = 'credit_card' AND is_archived = 0
        ORDER BY created_at ASC, id ASC LIMIT 1`,
     );
-    if (!activeCard) {
-      await createAccount(
+    let targetCardId = activeCard?.id;
+    if (!targetCardId) {
+      const genericCard = await createAccount(
         txDb,
         {
           name: 'Credit Card',
@@ -136,7 +144,9 @@ export async function skipCreditCardOnboarding(db: DbClient): Promise<void> {
         },
         { notify: false },
       );
+      targetCardId = genericCard.id;
     }
+    await setDefaultCreditCard(txDb, targetCardId, { notify: false });
     await setCreditCardOnboardingCompleted(txDb, true, { notify: false });
     return { created: !activeCard, completed: true };
   });

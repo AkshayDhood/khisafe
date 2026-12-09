@@ -143,6 +143,7 @@ export default function FormSheet({
           transactionType: (current.type ?? selectedType) as TransactionType,
           paymentMethod: nextMethod,
           defaultAccountId: request.accountSelection.defaultAccountId,
+          defaultCreditCardId: request.accountSelection.defaultCreditCardId,
           lastUsedAccountsByPaymentMethod: request.accountSelection.lastUsedAccountsByPaymentMethod,
         });
         return {
@@ -172,13 +173,20 @@ export default function FormSheet({
             transactionType: nextType,
             paymentMethod: nextPaymentMethod,
             defaultAccountId: request.accountSelection.defaultAccountId,
+            defaultCreditCardId: request.accountSelection.defaultCreditCardId,
             lastUsedAccountsByPaymentMethod:
               request.accountSelection.lastUsedAccountsByPaymentMethod,
           })
         : (firstAsset ?? current.accountId ?? '');
-      const firstCard = request.fields
+      const cardOptions = request.fields
         .find((item) => item.key === 'counterpartyAccountId')
-        ?.options?.find((candidate) => candidate.type === 'credit_card')?.value;
+        ?.options?.filter((candidate) => candidate.type === 'credit_card');
+      const preferredCard =
+        (request.accountSelection?.defaultCreditCardId
+          ? cardOptions?.find(
+              (candidate) => candidate.value === request.accountSelection?.defaultCreditCardId,
+            )?.value
+          : undefined) ?? cardOptions?.[0]?.value;
       return {
         ...current,
         type: option.value,
@@ -189,7 +197,7 @@ export default function FormSheet({
             : '',
         paymentMethod: nextPaymentMethod,
         accountId: resolvedAccountId,
-        counterpartyAccountId: nextType === 'credit_card_payment' ? (firstCard ?? '') : '',
+        counterpartyAccountId: nextType === 'credit_card_payment' ? (preferredCard ?? '') : '',
       };
     });
   };

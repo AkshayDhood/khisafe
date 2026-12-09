@@ -788,6 +788,7 @@ export default function KhisafeMainContent({
       categories: snapshot.categories,
       accounts,
       defaultAccountId: snapshot.defaultAccountId,
+      defaultCreditCardId: snapshot.defaultCreditCardId,
       lastUsedAccountsByPaymentMethod: snapshot.lastUsedAccountsByPaymentMethod,
     });
     let initialRefundExpense: RefundableExpenseItem | null = null;
@@ -917,6 +918,7 @@ export default function KhisafeMainContent({
         accountSelection: {
           accounts,
           defaultAccountId: snapshot.defaultAccountId,
+          defaultCreditCardId: snapshot.defaultCreditCardId,
           lastUsedAccountsByPaymentMethod: snapshot.lastUsedAccountsByPaymentMethod,
         },
         refundPicker: {
@@ -950,7 +952,8 @@ export default function KhisafeMainContent({
                 categoryId: initialCategory,
                 linkedTransactionId: '',
                 accountId: defaults.accountId,
-                counterpartyAccountId: '',
+                counterpartyAccountId:
+                  type === 'credit_card_payment' ? (snapshot.defaultCreditCardId ?? '') : '',
                 paymentMethod: defaults.paymentMethod,
                 localDate: formatDisplayDate(toLocalDateString()),
                 localTime: new Date().toTimeString().slice(0, 5),

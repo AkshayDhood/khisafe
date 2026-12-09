@@ -48,6 +48,7 @@ export type KhisafeSnapshot = {
   themeMode: ThemeMode;
   hideAmounts: boolean;
   defaultAccountId: string | null;
+  defaultCreditCardId?: string | null;
   defaultExpenseAccountId: string | null;
   defaultIncomeAccountId: string | null;
   lastUsedAccountsByPaymentMethod?: Partial<Record<PaymentMethod, string | null>>;
@@ -98,6 +99,7 @@ export type FormRequest = {
   accountSelection?: {
     accounts: Account[];
     defaultAccountId: string | null;
+    defaultCreditCardId?: string | null;
     lastUsedAccountsByPaymentMethod?: Partial<Record<PaymentMethod, string | null>>;
   };
   refundPicker?: RefundPickerConfig;

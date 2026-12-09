@@ -17,9 +17,10 @@ import { notifyDataChanged } from '../../core/database/initialization/notify';
 import {
   normalizeInstitutionCode,
   normalizeInstitutionName,
+  repairAccountAndCreditCardDefaults,
   validateLastFourDigits,
 } from '../../core/database/repositories/accounts';
-import { getAllSettingsMap } from '../../core/database/repositories/settings';
+import { getAllSettingsMap, getAppSettings } from '../../core/database/repositories/settings';
 import { invalidateInvestmentPendingSync } from '../../core/database/repositories/investments';
 import { nowIso } from '../../shared/utils/dates';
 import { ValidationError } from '../../shared/utils/validation';
@@ -262,6 +263,7 @@ const PRESERVED_DEVICE_LOCAL_SETTING_KEYS = new Set<string>([
   'notifications_enabled',
   'notification_time',
   'default_account_id',
+  'default_credit_card_id',
   'default_expense_account_id',
   'default_income_account_id',
   'custom_sms_rules_enabled',
@@ -288,7 +290,8 @@ function isValidBackfillDeviceSettingValue(
   key: string,
   value: string,
   validAccountIds: Set<string>,
-  validActiveAccountIds: Set<string>,
+  validActiveNonCardAccountIds: Set<string>,
+  validActiveCreditCardIds: Set<string>,
 ): boolean {
   switch (key) {
     case 'theme_mode':
@@ -300,7 +303,9 @@ function isValidBackfillDeviceSettingValue(
     case 'notification_time':
       return /^([01]\d|2[0-3]):([0-5]\d)$/.test(value);
     case 'default_account_id':
-      return value === '' || validActiveAccountIds.has(value);
+      return value === '' || validActiveNonCardAccountIds.has(value);
+    case 'default_credit_card_id':
+      return value === '' || validActiveCreditCardIds.has(value);
     case 'default_expense_account_id':
     case 'default_income_account_id':
       return value === '' || validAccountIds.has(value);
@@ -1940,12 +1945,21 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
         }
       }
 
-      const localAccountRows = await transactionDb.all<{ id: string; is_archived: number }>(
-        'SELECT id, is_archived FROM accounts',
-      );
+      const localAccountRows = await transactionDb.all<{
+        id: string;
+        type: string;
+        is_archived: number;
+      }>('SELECT id, type, is_archived FROM accounts');
       const validLocalAccountIds = new Set(localAccountRows.map((a) => a.id));
-      const validActiveLocalAccountIds = new Set(
-        localAccountRows.filter((a) => a.is_archived === 0).map((a) => a.id),
+      const validActiveNonCardAccountIds = new Set(
+        localAccountRows
+          .filter((a) => a.is_archived === 0 && a.type !== 'credit_card')
+          .map((a) => a.id),
+      );
+      const validActiveCreditCardIds = new Set(
+        localAccountRows
+          .filter((a) => a.is_archived === 0 && a.type === 'credit_card')
+          .map((a) => a.id),
       );
       const restoredKeys = new Set<string>();
       for (const row of backup.data.app_settings) {
@@ -1989,14 +2003,17 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
             [key],
           );
           const shouldBackfillDefaultAccount =
-            key === 'default_account_id' && existingLocalSetting?.value === '' && row.value !== '';
+            (key === 'default_account_id' || key === 'default_credit_card_id') &&
+            existingLocalSetting?.value === '' &&
+            row.value !== '';
           if (
             (!existingLocalSetting || shouldBackfillDefaultAccount) &&
             isValidBackfillDeviceSettingValue(
               key,
               row.value,
               validLocalAccountIds,
-              validActiveLocalAccountIds,
+              validActiveNonCardAccountIds,
+              validActiveCreditCardIds,
             )
           ) {
             await transactionDb.run(
@@ -2205,6 +2222,16 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
     resetVaultSessionState('unlocked');
   }
   invalidateInvestmentPendingSync(db);
+
+  const postRestoreSettings = await getAppSettings(db);
+  if (
+    postRestoreSettings.bankAccountOnboardingCompleted &&
+    postRestoreSettings.creditCardOnboardingCompleted
+  ) {
+    await repairAccountAndCreditCardDefaults(db, { createMissingFallbacks: true });
+  } else {
+    await repairAccountAndCreditCardDefaults(db, { createMissingFallbacks: false });
+  }
 
   const cleanupErrors: unknown[] = [];
   try {

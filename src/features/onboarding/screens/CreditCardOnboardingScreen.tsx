@@ -45,6 +45,7 @@ export default function CreditCardOnboardingScreen({
   onComplete: () => Promise<void>;
 }) {
   const [drafts, setDrafts] = useState<Draft[]>([newDraft(1)]);
+  const [defaultDraftKey, setDefaultDraftKey] = useState<number>(1);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
@@ -67,7 +68,15 @@ export default function CreditCardOnboardingScreen({
       if (skip) {
         await skipCreditCardOnboarding(db);
       } else {
-        await completeCreditCardOnboarding(db, drafts.map(parseOnboardingCreditCardEntry));
+        const defaultIdx = Math.max(
+          0,
+          drafts.findIndex((draft) => draft.key === defaultDraftKey),
+        );
+        await completeCreditCardOnboarding(
+          db,
+          drafts.map(parseOnboardingCreditCardEntry),
+          defaultIdx,
+        );
       }
       await onComplete();
     } catch (cause) {
@@ -102,23 +111,63 @@ export default function CreditCardOnboardingScreen({
           </Text>
         </View>
 
-        {drafts.map((draft, index) => (
-          <Card key={draft.key} styles={styles}>
-            <View style={styles.rowBetween}>
-              <Text style={styles.rowTitle}>Credit Card {index + 1}</Text>
-              {drafts.length > 1 ? (
-                <Pressable
-                  style={styles.iconButton}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Remove credit card ${index + 1}`}
-                  onPress={() =>
-                    setDrafts((current) => current.filter((item) => item.key !== draft.key))
-                  }
-                >
-                  <MaterialCommunityIcons name="delete-outline" size={20} color={colors.danger} />
-                </Pressable>
-              ) : null}
-            </View>
+        {drafts.map((draft, index) => {
+          const isDefault = drafts.length === 1 || draft.key === defaultDraftKey;
+          return (
+            <Card key={draft.key} styles={styles}>
+              <View style={styles.rowBetween}>
+                <Text style={styles.rowTitle}>Credit Card {index + 1}</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <Pressable
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected: isDefault }}
+                    accessibilityLabel={`Set credit card ${index + 1} as default`}
+                    onPress={() => setDefaultDraftKey(draft.key)}
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 4,
+                      paddingHorizontal: 10,
+                      paddingVertical: 4,
+                      borderRadius: 12,
+                      backgroundColor: isDefault ? colors.accentSoft : colors.surfaceAlt,
+                    }}
+                  >
+                    <MaterialCommunityIcons
+                      name={isDefault ? 'check-circle' : 'circle-outline'}
+                      size={16}
+                      color={isDefault ? colors.accent : colors.muted}
+                    />
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: '700',
+                        color: isDefault ? colors.accent : colors.muted,
+                      }}
+                    >
+                      {isDefault ? 'Default' : 'Set default'}
+                    </Text>
+                  </Pressable>
+                  {drafts.length > 1 ? (
+                    <Pressable
+                      style={styles.iconButton}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Remove credit card ${index + 1}`}
+                      onPress={() =>
+                        setDrafts((current) => {
+                          const remaining = current.filter((item) => item.key !== draft.key);
+                          if (draft.key === defaultDraftKey && remaining.length > 0) {
+                            setDefaultDraftKey(remaining[0]!.key);
+                          }
+                          return remaining;
+                        })
+                      }
+                    >
+                      <MaterialCommunityIcons name="delete-outline" size={20} color={colors.danger} />
+                    </Pressable>
+                  ) : null}
+                </View>
+              </View>
             <Text style={styles.formLabel}>Card name</Text>
             <TextInput
               style={styles.textInput}
@@ -155,8 +204,9 @@ export default function CreditCardOnboardingScreen({
               keyboardType="numeric"
               maxLength={4}
             />
-          </Card>
-        ))}
+            </Card>
+          );
+        })}
 
         <Button
           label="＋ Add another card"

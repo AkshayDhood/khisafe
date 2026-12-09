@@ -10,6 +10,7 @@ import { MIGRATION_007_LOAN_EMI } from '../migrations/007_loan_emi';
 import { MIGRATION_008_VAULT_REMINDERS } from '../migrations/008_vault_reminders';
 import { MIGRATION_009_REMOVE_SMS_TRANSFER_CANDIDATES } from '../migrations/009_remove_sms_transfer_candidates';
 import { MIGRATION_010_SMS_FINGERPRINT_DEDUP } from '../migrations/010_sms_fingerprint_dedup';
+import { MIGRATION_011_DEFAULT_ACCOUNT_AND_CREDIT_CARD } from '../migrations/011_default_account_and_credit_card';
 
 export const CURRENT_SCHEMA_VERSION = schemaConfig.version;
 
@@ -42,6 +43,11 @@ export const MIGRATIONS: readonly Migration[] = [
     sql: MIGRATION_009_REMOVE_SMS_TRANSFER_CANDIDATES,
   },
   { version: 10, name: '010_sms_fingerprint_dedup', sql: MIGRATION_010_SMS_FINGERPRINT_DEDUP },
+  {
+    version: 11,
+    name: '011_default_account_and_credit_card',
+    sql: MIGRATION_011_DEFAULT_ACCOUNT_AND_CREDIT_CARD,
+  },
 ];
 
 /**

@@ -8,6 +8,7 @@ import {
   getAccountDeletionFallback,
   isProtectedDefaultCategory,
   setDefaultAccount,
+  setDefaultCreditCard,
 } from '../../../core/database/repositories';
 import type { DbClient } from '../../../core/database/connection/adapter';
 import Card from '../../../shared/components/Card/Card';
@@ -56,7 +57,19 @@ export function AccountsSettingsCard({
         snapshot.accounts.map((account) => {
           const balance =
             accountBalances.find((item) => item.account.id === account.id)?.balance ?? 0;
-          const isCurrentDefault = snapshot.defaultAccountId === account.id;
+          const isDefaultAccount = snapshot.defaultAccountId === account.id;
+          const isDefaultCreditCard = snapshot.defaultCreditCardId === account.id;
+          const isCurrentDefault = isDefaultAccount || isDefaultCreditCard;
+          const activeNonCardCount = snapshot.accounts.filter(
+            (item) => !item.isArchived && item.type !== 'credit_card',
+          ).length;
+          const activeCardCount = snapshot.accounts.filter(
+            (item) => !item.isArchived && item.type === 'credit_card',
+          ).length;
+          const isLastOfKind =
+            account.type === 'credit_card' ? activeCardCount <= 1 : activeNonCardCount <= 1;
+          const canDelete = account.type !== 'cash' && !isCurrentDefault && !isLastOfKind;
+          const canArchive = account.isArchived || (!isCurrentDefault && !isLastOfKind);
           const subtitleParts = [account.type.replace('_', ' ')];
           if (account.institutionName && account.institutionName !== account.name) {
             subtitleParts.push(account.institutionName);
@@ -88,43 +101,35 @@ export function AccountsSettingsCard({
               >
                 <MaterialCommunityIcons name="pencil-outline" size={19} color={colors.accent} />
               </Pressable>
-              <Pressable
-                onPress={() =>
-                  Alert.alert(
-                    `${account.isArchived ? 'Restore' : 'Archive'} account?`,
-                    !account.isArchived && isCurrentDefault
-                      ? 'Existing transactions remain unchanged. Another active account of the same type, or Cash when none remains, will become the default.'
-                      : 'Existing transactions remain unchanged.',
-                    [
-                      { text: 'Cancel', style: 'cancel' },
-                      {
-                        text: account.isArchived ? 'Restore' : 'Archive',
-                        onPress: () =>
-                          void (async () => {
-                            const ok = await dbAction((db) =>
+              {canArchive ? (
+                <Pressable
+                  onPress={() =>
+                    Alert.alert(
+                      `${account.isArchived ? 'Restore' : 'Archive'} account?`,
+                      'Existing transactions remain unchanged.',
+                      [
+                        { text: 'Cancel', style: 'cancel' },
+                        {
+                          text: account.isArchived ? 'Restore' : 'Archive',
+                          onPress: () =>
+                            void dbAction((db) =>
                               archiveAccount(db, account.id, !account.isArchived),
-                            );
-                            if (ok && !account.isArchived && isCurrentDefault) {
-                              Alert.alert(
-                                'Default account updated',
-                                'Your archived default was replaced with the available account fallback.',
-                              );
-                            }
-                          })(),
-                      },
-                    ],
-                  )
-                }
-                style={styles.iconButton}
-                accessibilityLabel={`${account.isArchived ? 'Restore' : 'Archive'} ${account.name}`}
-              >
-                <MaterialCommunityIcons
-                  name={account.isArchived ? 'archive-arrow-up-outline' : 'archive-outline'}
-                  size={19}
-                  color={colors.muted}
-                />
-              </Pressable>
-              {account.type !== 'cash' ? (
+                            ),
+                        },
+                      ],
+                    )
+                  }
+                  style={styles.iconButton}
+                  accessibilityLabel={`${account.isArchived ? 'Restore' : 'Archive'} ${account.name}`}
+                >
+                  <MaterialCommunityIcons
+                    name={account.isArchived ? 'archive-arrow-up-outline' : 'archive-outline'}
+                    size={19}
+                    color={colors.muted}
+                  />
+                </Pressable>
+              ) : null}
+              {canDelete ? (
                 <Pressable
                   onPress={() =>
                     void (async () => {
@@ -168,24 +173,65 @@ export function AccountsSettingsCard({
       )}
       <Text style={styles.formLabel}>Default account</Text>
       {(() => {
-        const activeAccounts = snapshot.accounts.filter((item) => !item.isArchived);
-        const currentDefault = activeAccounts.find((item) => item.id === snapshot.defaultAccountId);
+        const activeNonCardAccounts = snapshot.accounts.filter(
+          (item) => !item.isArchived && item.type !== 'credit_card',
+        );
+        const currentDefault = activeNonCardAccounts.find(
+          (item) => item.id === snapshot.defaultAccountId,
+        );
         return (
           <>
             <Text style={styles.smallMuted}>
               {currentDefault
                 ? `Current default: ${currentDefault.name}`
-                : 'No default account set. Select an active account below.'}
+                : 'Select an active default account below.'}
             </Text>
+            {activeNonCardAccounts.length <= 1 ? (
+              <Text style={styles.smallMuted}>
+                At least one account must exist. The default account cannot be deleted.
+              </Text>
+            ) : null}
             <ChoiceRow
-              choices={[
-                { label: 'None (unset)', value: '' },
-                ...activeAccounts.map((item) => ({ label: item.name, value: item.id })),
-              ]}
+              choices={activeNonCardAccounts.map((item) => ({ label: item.name, value: item.id }))}
               selected={currentDefault?.id ?? ''}
-              onSelect={(value) =>
-                void dbAction((db) => setDefaultAccount(db, value ? value : null))
-              }
+              onSelect={(value) => {
+                if (value) {
+                  void dbAction((db) => setDefaultAccount(db, value));
+                }
+              }}
+              styles={styles}
+            />
+          </>
+        );
+      })()}
+      <Text style={styles.formLabel}>Default credit card</Text>
+      {(() => {
+        const activeCreditCards = snapshot.accounts.filter(
+          (item) => !item.isArchived && item.type === 'credit_card',
+        );
+        const currentDefaultCard = activeCreditCards.find(
+          (item) => item.id === snapshot.defaultCreditCardId,
+        );
+        return (
+          <>
+            <Text style={styles.smallMuted}>
+              {currentDefaultCard
+                ? `Current default: ${currentDefaultCard.name}`
+                : 'Select an active default credit card below.'}
+            </Text>
+            {activeCreditCards.length <= 1 ? (
+              <Text style={styles.smallMuted}>
+                At least one credit card must exist. The default credit card cannot be deleted.
+              </Text>
+            ) : null}
+            <ChoiceRow
+              choices={activeCreditCards.map((item) => ({ label: item.name, value: item.id }))}
+              selected={currentDefaultCard?.id ?? ''}
+              onSelect={(value) => {
+                if (value) {
+                  void dbAction((db) => setDefaultCreditCard(db, value));
+                }
+              }}
               styles={styles}
             />
           </>

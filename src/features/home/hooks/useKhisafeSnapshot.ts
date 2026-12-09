@@ -13,6 +13,7 @@ import {
   getAppSettings,
   getLastUsedAccountsByPaymentMethod,
   listCategories,
+  repairAccountAndCreditCardDefaults,
   type RememberedPaymentMethod,
 } from '../../../core/database/repositories';
 import { loadDashboardSharedData } from '../../../core/data/financeLoaders';
@@ -52,6 +53,10 @@ export function useKhisafeSnapshot() {
     isFullRefreshRunning.current = true;
     try {
       const db = await openDatabase();
+      const preSettings = await getAppSettings(db);
+      if (preSettings.bankAccountOnboardingCompleted && preSettings.creditCardOnboardingCompleted) {
+        await repairAccountAndCreditCardDefaults(db, { createMissingFallbacks: true });
+      }
       const currentDate = toLocalDateString();
       const currentMonth = yearMonthOf(currentDate);
       const [
@@ -88,6 +93,7 @@ export function useKhisafeSnapshot() {
         themeMode: settings.themeMode,
         hideAmounts: settings.hideAmounts,
         defaultAccountId: settings.defaultAccountId,
+        defaultCreditCardId: settings.defaultCreditCardId,
         defaultExpenseAccountId: settings.defaultExpenseAccountId,
         defaultIncomeAccountId: settings.defaultIncomeAccountId,
         lastUsedAccountsByPaymentMethod,
@@ -295,6 +301,7 @@ export function useKhisafeSnapshot() {
       overallMonthlyBudgetPaise: null,
       recurring: [],
       defaultAccountId: null,
+      defaultCreditCardId: null,
       defaultExpenseAccountId: null,
       defaultIncomeAccountId: null,
       lastUsedAccountsByPaymentMethod: undefined,

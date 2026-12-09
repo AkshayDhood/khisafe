@@ -393,6 +393,7 @@ export type AppSettings = {
   hideAmounts: boolean;
   themeMode: ThemeMode;
   defaultAccountId: string | null;
+  defaultCreditCardId: string | null;
   defaultExpenseAccountId: string | null;
   defaultIncomeAccountId: string | null;
   bankAccountOnboardingCompleted: boolean;
