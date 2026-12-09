@@ -65,7 +65,10 @@ export default function CalendarDateField({
   const today = toLocalDateString();
   const selectedDate = (() => {
     try {
-      const parsed = safeLocalDate(parseDateInput(value), minDate && minDate > today ? minDate : today);
+      const parsed = safeLocalDate(
+        parseDateInput(value),
+        minDate && minDate > today ? minDate : today,
+      );
       return minDate && parsed < minDate ? minDate : parsed;
     } catch {
       return minDate && minDate > today ? minDate : today;

@@ -9,8 +9,7 @@ export function refreshWidgetAfterCommit(): void {
 
   try {
     const maybePromise = refreshWidget.call(widgetModule) as
-      | { catch?: (onRejected: () => void) => unknown }
-      | undefined;
+      { catch?: (onRejected: () => void) => unknown } | undefined;
     if (typeof maybePromise?.catch === 'function') {
       maybePromise.catch(() => undefined);
     }

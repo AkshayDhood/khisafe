@@ -77,7 +77,11 @@ export default function TimePickerField({
         >
           <Text style={textStyle}>{hour}</Text>
         </Pressable>
-        <Text style={compact ? styles.timePickerSeparator : [styles.timePickerSeparator, { fontSize: 14 }]}>
+        <Text
+          style={
+            compact ? styles.timePickerSeparator : [styles.timePickerSeparator, { fontSize: 14 }]
+          }
+        >
           :
         </Text>
         <Pressable
@@ -95,7 +99,11 @@ export default function TimePickerField({
           onPress={() => setSelecting('period')}
         >
           <Text style={textStyle}>{meridiem}</Text>
-          <MaterialCommunityIcons name="chevron-down" size={compact ? 12 : 16} color={colors.muted} />
+          <MaterialCommunityIcons
+            name="chevron-down"
+            size={compact ? 12 : 16}
+            color={colors.muted}
+          />
         </Pressable>
       </View>
       <Modal

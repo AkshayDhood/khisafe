@@ -44,9 +44,7 @@ function validateEnvironment(appEnv) {
   }
   const normalized = appEnv.trim();
   if (!VALID_ENVS.has(normalized)) {
-    throw new Error(
-      `Invalid APP_ENV "${normalized}". Expected one of: production, development.`,
-    );
+    throw new Error(`Invalid APP_ENV "${normalized}". Expected one of: production, development.`);
   }
   return normalized;
 }

@@ -215,9 +215,7 @@ describe('H3 FLAG_SECURE protection (withKhisafeSecurity)', () => {
     expect(addWidgetProvider).not.toContain('FLAG_SECURE');
   });
 
-  it.each([
-    { appEnv: 'production' as const, packageName: 'com.khisafe.app', scheme: 'khisafe' },
-  ])(
+  it.each([{ appEnv: 'production' as const, packageName: 'com.khisafe.app', scheme: 'khisafe' }])(
     'applies FLAG_SECURE early in onCreate for both Activities in $appEnv builds without affecting widgets',
     async ({ appEnv, packageName, scheme }) => {
       const project = createTempAndroidProject(packageName);
