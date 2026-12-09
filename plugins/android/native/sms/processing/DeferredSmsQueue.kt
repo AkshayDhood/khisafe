@@ -3,7 +3,9 @@ package __PACKAGE__.sms.processing
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.security.MessageDigest
+import __PACKAGE__.sms.parser.BankSmsParser
 import __PACKAGE__.sms.parser.ParsedBankTransaction
+import __PACKAGE__.security.ReferenceFingerprint
 
 internal data class DeferredSmsTransaction(
         val receivedAt: Long,
@@ -15,6 +17,9 @@ internal data class DeferredSmsTransaction(
 internal data class DeferredSmsQueueEntry(
         val key: String,
         val transaction: DeferredSmsTransaction?,
+        val blocked: Boolean = false,
+        val fingerprintFailed: Boolean = false,
+        val persistenceFailed: Boolean = false,
 )
 
 internal interface DeferredSmsPersistence {
@@ -47,12 +52,19 @@ internal data class DeferredSmsReplaySummary(
     val retained: Int,
     val removeFailures: Int,
     val malformedRemoveFailures: Int,
+    val fingerprintFailures: Int,
+    val persistenceFailures: Int = 0,
 )
 
 internal fun maskSmsReferenceId(value: String?): String? =
         value?.let { "XXXX${it.takeLast(4)}" }
 
-internal class DeferredSmsQueue(private val persistence: DeferredSmsPersistence) {
+internal class DeferredSmsQueue(
+        private val persistence: DeferredSmsPersistence,
+        private val fingerprintReference: (String?) -> String? = {
+          ReferenceFingerprint.create(it)
+        },
+) {
   fun enqueue(transaction: DeferredSmsTransaction): DeferredSmsEnqueueResult =
     synchronized(LOCK) {
         val key = keyFor(transaction.parsed.fingerprint)
@@ -62,7 +74,7 @@ internal class DeferredSmsQueue(private val persistence: DeferredSmsPersistence)
             if (existing != null) {
                 val decoded = decodeOrNull(existing)
                 if (decoded != null) {
-                    sanitize(key, decoded)
+                    sanitizeAndRewrite(key, decoded)
                     return@synchronized DeferredSmsEnqueueResult.DUPLICATE
                 }
             }
@@ -72,7 +84,7 @@ internal class DeferredSmsQueue(private val persistence: DeferredSmsPersistence)
                 if (decoded == null) {
                     false
                 } else {
-                    sanitize(queueKey, decoded)
+                    sanitizeAndRewrite(queueKey, decoded)
                     true
                 }
             }
@@ -81,9 +93,8 @@ internal class DeferredSmsQueue(private val persistence: DeferredSmsPersistence)
                 return@synchronized DeferredSmsEnqueueResult.QUEUE_FULL
             }
 
-            if (!persistence.put(key, encode(transaction))) {
-                return@synchronized DeferredSmsEnqueueResult.FAILED
-            }
+            val sanitized = sanitizeTransaction(transaction, trustStoredReferenceHmac = false)
+            persistEncryptedRecord(key, sanitized)
 
             DeferredSmsEnqueueResult.ENQUEUED
         } catch (_: RuntimeException) {
@@ -95,10 +106,29 @@ internal class DeferredSmsQueue(private val persistence: DeferredSmsPersistence)
     persistence.keys(KEY_PREFIX)
             .sorted()
             .map { key ->
-              val encoded = persistence.get(key)
+              val encoded =
+                      try {
+                        persistence.get(key)
+                      } catch (_: DeferredSmsPersistenceException) {
+                        return@map DeferredSmsQueueEntry(
+                                key,
+                                null,
+                                blocked = true,
+                                persistenceFailed = true,
+                        )
+                      }
               val transaction = encoded?.let(::decodeOrNull)
-              val sanitized = transaction?.let { sanitize(key, it) }
-              DeferredSmsQueueEntry(key, sanitized)
+              if (transaction == null) {
+                DeferredSmsQueueEntry(key, null)
+              } else {
+                try {
+                  DeferredSmsQueueEntry(key, sanitizeAndRewrite(key, transaction))
+                } catch (_: DeferredSmsReferenceFingerprintException) {
+                  DeferredSmsQueueEntry(key, null, blocked = true, fingerprintFailed = true)
+                } catch (_: DeferredSmsPersistenceException) {
+                  DeferredSmsQueueEntry(key, null, blocked = true, persistenceFailed = true)
+                }
+              }
             }
             .sortedWith(
                     compareBy<DeferredSmsQueueEntry> {
@@ -137,7 +167,13 @@ internal class DeferredSmsQueue(private val persistence: DeferredSmsPersistence)
     var removeFailures = 0
 
     val queuedEntries = entries()
+    val fingerprintFailures = queuedEntries.count { it.fingerprintFailed }
+    val persistenceFailures = queuedEntries.count { it.persistenceFailed }
     for ((index, entry) in queuedEntries.withIndex()) {
+      if (entry.blocked) {
+        retained += 1
+        continue
+      }
       val transaction = entry.transaction
       if (transaction == null) {
           if (!removeSafely(entry)) {
@@ -174,6 +210,8 @@ internal class DeferredSmsQueue(private val persistence: DeferredSmsPersistence)
           retained,
           removeFailures,
           malformedRemoveFailures,
+          fingerprintFailures,
+          persistenceFailures,
       )
   }
 
@@ -187,10 +225,15 @@ internal class DeferredSmsQueue(private val persistence: DeferredSmsPersistence)
                     parsed.amountPaise.toString(),
                     encodeRequired(parsed.localDate),
                     encodeRequired(parsed.localTime),
-                    encodeNullable(parsed.merchant),
+                    encodeNullable(
+                            BankSmsParser.sanitizeMerchantForPersistence(
+                                    parsed.merchant,
+                                    parsed.referenceId,
+                            ),
+                    ),
                     encodeNullable(parsed.paymentMethod),
                     encodeNullable(parsed.maskedAccount),
-                    encodeNullable(maskSmsReferenceId(parsed.referenceId)),
+                    encodeNullable(parsed.referenceId),
                     parsed.confidence.toString(),
                     encodeNullable(parsed.secondaryMaskedAccount),
                     encodeNullable(null),
@@ -201,20 +244,95 @@ internal class DeferredSmsQueue(private val persistence: DeferredSmsPersistence)
             .joinToString(FIELD_SEPARATOR)
   }
 
-  private fun sanitize(
+  private fun sanitizeAndRewrite(
           key: String,
           transaction: DeferredSmsTransaction,
   ): DeferredSmsTransaction {
-    val referenceId = maskSmsReferenceId(transaction.parsed.referenceId)
-    val sanitized = transaction.copy(
-            parsed = transaction.parsed.copy(referenceId = referenceId),
-            matchText = null,
-    )
-    check(persistence.put(key, encode(sanitized))) {
-      "Could not sanitize deferred SMS reference data"
+    val retryRecord = prepareEncryptedRetryRecord(transaction)
+    persistEncryptedRecord(key, retryRecord)
+
+    val sanitized = sanitizeTransaction(retryRecord, trustStoredReferenceHmac = true)
+    if (encode(sanitized) != encode(retryRecord)) {
+      persistEncryptedRecord(key, sanitized)
     }
     return sanitized
   }
+
+  private fun prepareEncryptedRetryRecord(
+          transaction: DeferredSmsTransaction,
+  ): DeferredSmsTransaction {
+    val rawReference = transaction.parsed.referenceId?.trim()?.takeIf { it.isNotEmpty() }
+    return transaction.copy(
+            parsed = transaction.parsed.copy(
+                    merchant =
+                            BankSmsParser.sanitizeMerchantForPersistence(
+                                    transaction.parsed.merchant,
+                                    rawReference,
+                            ),
+                    referenceId = rawReference,
+            ),
+            matchText = null,
+            referenceHmac = transaction.referenceHmac?.takeIf(::isValidReferenceHmac),
+    )
+  }
+
+  private fun persistEncryptedRecord(key: String, transaction: DeferredSmsTransaction) {
+    try {
+      if (!persistence.put(key, encode(transaction))) {
+        throw DeferredSmsPersistenceException("Could not persist protected deferred SMS record")
+      }
+    } catch (error: DeferredSmsPersistenceException) {
+      throw error
+    } catch (error: RuntimeException) {
+      throw DeferredSmsPersistenceException(
+              "Could not encrypt or persist protected deferred SMS record",
+              error,
+      )
+    }
+  }
+
+  private fun sanitizeTransaction(
+          transaction: DeferredSmsTransaction,
+          trustStoredReferenceHmac: Boolean,
+  ): DeferredSmsTransaction {
+    val rawReference = transaction.parsed.referenceId?.trim()?.takeIf { it.isNotEmpty() }
+    val referenceHmac = when {
+      rawReference == null ->
+        if (trustStoredReferenceHmac) transaction.referenceHmac?.takeIf(::isValidReferenceHmac)
+        else null
+      trustStoredReferenceHmac && transaction.referenceHmac?.let(::isValidReferenceHmac) == true ->
+        transaction.referenceHmac
+      MASKED_REFERENCE_PATTERN.matches(rawReference) ->
+        throw DeferredSmsReferenceFingerprintException()
+      else -> {
+        val fingerprint =
+                try {
+                  fingerprintReference(rawReference)
+                } catch (error: Exception) {
+                  throw DeferredSmsReferenceFingerprintException(error)
+                }
+        if (!isValidReferenceHmac(fingerprint)) {
+          throw DeferredSmsReferenceFingerprintException()
+        }
+        fingerprint
+      }
+    }
+    return transaction.copy(
+            parsed = transaction.parsed.copy(
+                    merchant =
+                            BankSmsParser.sanitizeMerchantForPersistence(
+                                    transaction.parsed.merchant,
+                                    rawReference,
+                            ),
+                    referenceId = maskSmsReferenceId(rawReference),
+            ),
+            matchText = null,
+            referenceHmac = referenceHmac,
+    )
+  }
+
+  private fun isValidReferenceHmac(value: String?): Boolean =
+          value != null && REFERENCE_HMAC_PATTERN.matches(value)
 
   private fun decode(encoded: String): DeferredSmsTransaction {
     val fields = encoded.split(FIELD_SEPARATOR)
@@ -314,6 +432,17 @@ internal class DeferredSmsQueue(private val persistence: DeferredSmsPersistence)
     private const val FIELD_COUNT = 17
     private const val UTF_8 = "UTF-8"
     private const val MAX_QUEUE_SIZE = 100
+    private val REFERENCE_HMAC_PATTERN = Regex("""[a-fA-F0-9]{64}""")
+    private val MASKED_REFERENCE_PATTERN = Regex("""(?i)XXXX[A-Z0-9]{4}""")
     private val LOCK = Any()
   }
 }
+
+private class DeferredSmsReferenceFingerprintException(
+        cause: Throwable? = null,
+) : IllegalStateException("Could not securely fingerprint deferred SMS reference", cause)
+
+internal class DeferredSmsPersistenceException(
+        message: String,
+        cause: Throwable? = null,
+) : IllegalStateException(message, cause)

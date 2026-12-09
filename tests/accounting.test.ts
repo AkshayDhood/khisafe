@@ -33,6 +33,7 @@ import {
   updateTransaction,
 } from '../src/core/database/repositories';
 import { parseRupeeInput } from '../src/shared/utils/money';
+import { sanitizeMerchantForPersistence } from '../src/shared/utils/merchantSanitization';
 import { ValidationError } from '../src/shared/utils/validation';
 
 describe('financial accounting', () => {
@@ -62,6 +63,53 @@ describe('financial accounting', () => {
       merchant: null,
     });
     expect(monthlyBalance(await listTransactions(db), '2026-11')).toBe(-34000);
+  });
+
+  it('sanitizes merchants on shared transaction insert and update boundaries', async () => {
+    expect(sanitizeMerchantForPersistence('ABCD.EFGHIJ1')).toBeNull();
+    expect(sanitizeMerchantForPersistence('merchant.ABC12')).toBeNull();
+    const account = (await listAccounts(db)).find((item) => item.type === 'cash')!;
+    const category = (await listCategories(db)).find((item) => item.kind === 'expense')!;
+    const unsafe = await createTransaction(db, {
+      type: 'expense',
+      amountPaise: 1000,
+      categoryId: category.id,
+      accountId: account.id,
+      counterpartyAccountId: null,
+      paymentMethod: 'cash',
+      localDate: '2026-11-05',
+      note: null,
+      merchant: 'merchant.ABC12',
+    });
+    expect(unsafe.merchant).toBeNull();
+
+    const safe = await createTransaction(db, {
+      type: 'expense',
+      amountPaise: 2000,
+      categoryId: category.id,
+      accountId: account.id,
+      counterpartyAccountId: null,
+      paymentMethod: 'cash',
+      localDate: '2026-11-05',
+      note: null,
+      merchant: 'Cafe 99',
+    });
+    expect(safe.merchant).toBe('Cafe 99');
+
+    await updateTransaction(db, safe.id, {
+      type: 'expense',
+      amountPaise: safe.amountPaise,
+      categoryId: safe.categoryId,
+      accountId: safe.accountId,
+      counterpartyAccountId: safe.counterpartyAccountId,
+      paymentMethod: safe.paymentMethod,
+      localDate: safe.localDate,
+      localTime: safe.localTime,
+      note: safe.note,
+      merchant: 'XXXX1234',
+      linkedTransactionId: safe.linkedTransactionId,
+    });
+    expect((await listTransactions(db)).find((item) => item.id === safe.id)?.merchant).toBeNull();
   });
 
   it('keeps transfers, loan principal and card bill payments out of income and expense totals', async () => {

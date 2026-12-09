@@ -14,6 +14,7 @@ import android.database.sqlite.SQLiteException
 import android.net.Uri
 import android.os.Build
 import android.provider.Telephony
+import android.util.Log
 import net.zetetic.database.sqlcipher.SQLiteDatabase
 import __PACKAGE__.sms.bridge.PendingSmsChange
 import __PACKAGE__.sms.parser.BankSmsParser
@@ -460,7 +461,13 @@ class BankSmsReceiver : BroadcastReceiver() {
                               "transaction_datetime",
                               buildTransactionDatetime(parsed.localDate, parsed.localTime),
                             )
-                            put("merchant", parsed.merchant)
+                            put(
+                              "merchant",
+                              BankSmsParser.sanitizeMerchantForPersistence(
+                                      parsed.merchant,
+                                      parsed.referenceId,
+                              ),
+                            )
                             put("payment_method", parsed.paymentMethod)
                             put("confidence", parsed.confidence)
                             put("category_id", categoryId)
@@ -635,10 +642,9 @@ class BankSmsReceiver : BroadcastReceiver() {
       parsed: ParsedBankTransaction,
   ): Boolean {
       return try {
-          val referenceHmac = ReferenceFingerprint.create(parsed.referenceId)
           when (
               SmsDatabaseReadiness.deferredQueue(context)
-                  .enqueue(DeferredSmsTransaction(receivedAt, parsed, referenceHmac = referenceHmac))
+                  .enqueue(DeferredSmsTransaction(receivedAt, parsed))
           ) {
               DeferredSmsEnqueueResult.ENQUEUED -> true
               DeferredSmsEnqueueResult.DUPLICATE -> true
@@ -646,10 +652,12 @@ class BankSmsReceiver : BroadcastReceiver() {
                   false
               }
               DeferredSmsEnqueueResult.FAILED -> {
+                  Log.e(TAG, "Deferred SMS was not saved because secure deferral processing failed")
                   false
               }
           }
       } catch (error: RuntimeException) {
+          Log.e(TAG, "Deferred SMS was not saved because secure deferral processing failed", error)
           false
       }
   }
@@ -936,7 +944,13 @@ class BankSmsReceiver : BroadcastReceiver() {
                         buildTransactionDatetime(parsed.localDate, parsed.localTime),
                 )
                 put("note", null as String?)
-                put("merchant", parsed.merchant)
+                put(
+                        "merchant",
+                        BankSmsParser.sanitizeMerchantForPersistence(
+                                parsed.merchant,
+                                parsed.referenceId,
+                        ),
+                )
                 put("loan_id", null as String?)
                 put("linked_transaction_id", linkedTransactionId)
                 put("source_fingerprint", parsed.fingerprint)
@@ -1242,9 +1256,22 @@ class BankSmsReceiver : BroadcastReceiver() {
                   }
           if (summary.removeFailures > 0) {
           }
+          if (summary.fingerprintFailures > 0) {
+            Log.w(
+                    "KhisafeSms",
+                    "Deferred SMS entries retained because secure reference fingerprinting failed",
+            )
+          }
+          if (summary.persistenceFailures > 0) {
+            Log.e(
+                    "KhisafeSms",
+                    "Deferred SMS entries retained because encrypted persistence failed",
+            )
+          }
           if (summary.retained > 0) {
           }
         } catch (error: RuntimeException) {
+          Log.e(TAG, "Deferred SMS replay stopped because queue persistence failed", error)
         }
       }
     }

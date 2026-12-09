@@ -67,6 +67,29 @@ object BankSmsParser {
                   """\b(?:UTR|RRN|reference|ref|txn(?:\s*id)?|UPI\s*(?:ref|ID))\s*[:#-]?\s*(?=[A-Z0-9-]*\d)([A-Z0-9-]{6,30})\b""",
                   RegexOption.IGNORE_CASE,
           )
+  private val sensitiveMerchantContextPattern =
+          Regex(
+                  """\b(?:a/?c|account|acct|card|utr|rrn|reference|ref|txn(?:\s*id)?|upi\s*(?:ref|id)|otp|one[\s-]?time\s+password|pin|cvv|cvc|password|passcode|credential|token)\b""",
+                  RegexOption.IGNORE_CASE,
+          )
+  private val smsBodyMerchantPattern =
+          Regex(
+                  """(?i)\b(?:debited|credited|spent|purchase|payment|transaction|txn|withdrawn|deposited|available balance|account balance)\b|(?:₹|\b(?:rs\.?|inr)\s*)\d""",
+          )
+  private val numericMerchantIdentifierPattern =
+          Regex("""(?<![A-Za-z0-9])\d{4,}(?![A-Za-z0-9])""")
+  private val groupedMerchantIdentifierPattern =
+          Regex("""(?<!\d)(?:\d[\s-]*){8,19}(?!\d)""")
+  private val maskedMerchantIdentifierPattern =
+          Regex("""(?:[xX*•]{2,}\s*\d{2,6}|\b\d{2,6}\s*[xX*•]{2,})""")
+  private val mixedMerchantIdentifierPattern =
+          Regex("""(?<![A-Za-z0-9])[A-Za-z0-9_-]{6,}(?![A-Za-z0-9])""")
+  private val dottedMerchantIdentifierPattern =
+          Regex("""(?<![A-Za-z0-9_-])[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+(?![A-Za-z0-9_-])""")
+  private val recognizableDigitMerchantPattern =
+          Regex(
+                  """(?i)^(?:shop|store|cafe|restaurant|hotel)\.(?:example|coffee|market|mart|food|online|digital|service)\d\s+(?:pty|pvt\s+ltd|private\s+limited|ltd|limited)$""",
+          )
   private val numericUpiReferencePattern =
           Regex("""\bUPI(?:\s*[:#]\s*|\s+)(\d{6,30})(?![A-Za-z0-9@_-]|\.[A-Za-z0-9])""", RegexOption.IGNORE_CASE)
   private val maskedAccountPattern =
@@ -426,6 +449,51 @@ object BankSmsParser {
             senderMatch?.institutionCode,
             hashSmsReference(referenceId),
     )
+  }
+
+  fun sanitizeMerchantForPersistence(value: String?, referenceId: String? = null): String? {
+    val merchant = value?.trim()?.replace(whitespacePattern, " ") ?: return null
+    if (merchant.isEmpty()) return null
+    if (
+            sensitiveMerchantContextPattern.containsMatchIn(merchant) ||
+                    smsBodyMerchantPattern.containsMatchIn(merchant) ||
+                    numericMerchantIdentifierPattern.containsMatchIn(merchant) ||
+                    groupedMerchantIdentifierPattern.containsMatchIn(merchant) ||
+                    maskedMerchantIdentifierPattern.containsMatchIn(merchant)
+    ) {
+      return null
+    }
+
+    val normalizedReference =
+            referenceId
+                    ?.uppercase(Locale.ROOT)
+                    ?.filter { it in 'A'..'Z' || it in '0'..'9' }
+                    .orEmpty()
+    val normalizedMerchant =
+            merchant.uppercase(Locale.ROOT).filter { it in 'A'..'Z' || it in '0'..'9' }
+    if (normalizedReference.length >= 4 && normalizedMerchant.contains(normalizedReference)) {
+      return null
+    }
+
+    val hasDottedIdentifierLikeToken =
+            dottedMerchantIdentifierPattern.findAll(merchant).any { match ->
+              match.value.any { it.isDigit() }
+            }
+    if (hasDottedIdentifierLikeToken && !recognizableDigitMerchantPattern.matches(merchant)) {
+      return null
+    }
+
+    val hasIdentifierLikeMixedToken =
+            mixedMerchantIdentifierPattern.findAll(merchant).any { match ->
+              val token = match.value
+              val hasLetter = token.any { it.isLetter() }
+              val hasDigit = token.any { it.isDigit() }
+              hasLetter && hasDigit
+            }
+    if (hasIdentifierLikeMixedToken && !recognizableDigitMerchantPattern.matches(merchant)) {
+      return null
+    }
+    return merchant
   }
 
   private fun isValidGrouping(value: String): Boolean {

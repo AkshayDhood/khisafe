@@ -8,6 +8,7 @@ import type {
 } from '../../../shared/types/domain';
 import {
   ValidationError,
+  isAccountCompatibleWithPaymentMethod,
   requireLocalDate,
   requireNotFutureTransactionDate,
   requirePositivePaise,
@@ -15,7 +16,10 @@ import {
 import type { DbClient } from '../connection/adapter';
 import { notifyDataChanged } from '../initialization/notify';
 import { withSqliteBusyRetry } from '../connection/sqliteBusy';
+import { listAccounts } from './accounts';
+import { fingerprintReference } from '../../../services/referenceFingerprint';
 import { insertTransaction, refreshWidgetAfterCommit } from './transactions';
+import { sanitizeMerchantForPersistence } from '../../../shared/utils/merchantSanitization';
 
 export type { PendingTransaction, PendingTransactionSource, PendingTransactionType };
 
@@ -36,8 +40,6 @@ export type CreatePendingTransactionInput = ConfirmPendingTransactionInput & {
   id: string;
   source: PendingTransactionSource;
   fingerprint: string;
-  referenceHmac?: string | null;
-  legacyReferenceHash?: string | null;
   referenceId?: string | null;
   maskedAccount?: string | null;
   confidence?: number;
@@ -79,7 +81,19 @@ type PendingTransactionRow = {
 
 let confirmationQueue: Promise<void> = Promise.resolve();
 const AUTO_ADDED_FINGERPRINT_PREFIX = 'sms_auto_added_fingerprint:';
-
+const SUPPORTED_PAYMENT_METHODS: readonly PaymentMethod[] = [
+  'cash',
+  'upi',
+  'debit_card',
+  'credit_card',
+  'bank_transfer',
+  'other',
+];
+const REQUIRED_PAYMENT_METHOD_TYPES: readonly PendingTransactionType[] = [
+  'income',
+  'expense',
+  'refund',
+];
 const PENDING_TOMBSTONE_ASSIGNMENTS = `
   status = 'dismissed',
   suggested_type = 'expense',
@@ -172,7 +186,7 @@ export async function updatePendingTransaction(
           input.type,
           input.amountPaise,
           input.localDate,
-          input.merchant,
+          sanitizeMerchantForPersistence(input.merchant),
           input.localTime,
           transactionDatetime(input.localDate, input.localTime),
           input.paymentMethod,
@@ -256,6 +270,9 @@ export async function approvePendingTransaction(
         if (!pending) {
           throw new ValidationError('This pending transaction is no longer available');
         }
+        if (pending.source === 'email') {
+          await validateEmailApprovalInput(transactionDb, input);
+        }
         await requireUnprocessedFingerprint(
           transactionDb,
           id,
@@ -312,16 +329,11 @@ export async function createPendingTransaction(
   requireNonEmpty(input.fingerprint, 'Pending transaction fingerprint is required');
   validatePendingInput(input);
 
-  const referenceHmac = input.referenceHmac ?? null;
-  requireValidReferenceHmac(referenceHmac);
-  const normalizedReferenceHmac = referenceHmac?.toLowerCase() ?? null;
   const rawReference = input.referenceId?.trim() ?? '';
-  if (rawReference && !normalizedReferenceHmac) {
-    throw new ValidationError(
-      'Reference fingerprint is required for transactions with a reference',
-    );
-  }
-  const legacyReferenceHash = normalizeLegacyReferenceHash(input.legacyReferenceHash);
+  const referenceFingerprints = await createReferenceFingerprints(rawReference);
+  const merchant = sanitizeMerchantForPersistence(input.merchant, rawReference);
+  const normalizedReferenceHmac = referenceFingerprints.referenceHmac;
+  const legacyReferenceHash = referenceFingerprints.legacyReferenceHash;
   const dedupeKey = normalizedReferenceHmac ? `ref:${normalizedReferenceHmac}` : null;
 
   let result: CreatePendingTransactionResult = { outcome: 'inserted', id: input.id };
@@ -340,7 +352,6 @@ export async function createPendingTransaction(
       }
 
       const possibleDuplicate = await findFallbackDuplicate(transactionDb, input);
-      const maskedReference = maskReferenceId(rawReference || null);
       await transactionDb.run(
         `INSERT INTO pending_transactions (
           id, source, fingerprint, reference_id, masked_account, suggested_type,
@@ -354,14 +365,14 @@ export async function createPendingTransaction(
           input.id,
           input.source,
           input.fingerprint,
-          maskedReference,
+          referenceFingerprints.maskedReference,
           input.maskedAccount ?? null,
           input.type,
           input.amountPaise,
           input.localDate,
           input.localTime,
           transactionDatetime(input.localDate, input.localTime),
-          input.merchant,
+          merchant,
           input.paymentMethod,
           input.confidence ?? 0,
           input.categoryId,
@@ -393,8 +404,7 @@ export async function autoAddSmsTransaction(
   db: DbClient,
   fingerprint: string,
   input: ConfirmPendingTransactionInput,
-  smsReferenceHash: string | null = null,
-  referenceHmac: string | null = null,
+  referenceId: string | null = null,
 ): Promise<LedgerTransaction | null> {
   let created: LedgerTransaction | null = null;
   const operation = confirmationQueue.then(async () => {
@@ -402,8 +412,8 @@ export async function autoAddSmsTransaction(
     requireLocalDate(input.localDate);
     requireNotFutureTransactionDate(input.type, input.localDate);
     requireTransactionTime(input.localTime);
-    requireValidReferenceHmac(referenceHmac);
-    const normalizedReferenceHmac = referenceHmac?.toLowerCase() ?? null;
+    const referenceFingerprints = await createReferenceFingerprints(referenceId);
+    const normalizedReferenceHmac = referenceFingerprints.referenceHmac;
     await withSqliteBusyRetry(() =>
       db.withExclusiveTransaction(async (transactionDb) => {
         const markerKey = `${AUTO_ADDED_FINGERPRINT_PREFIX}${fingerprint}`;
@@ -415,7 +425,7 @@ export async function autoAddSmsTransaction(
           null,
           fingerprint,
           dedupeKey,
-          smsReferenceHash,
+          referenceFingerprints.legacyReferenceHash,
         );
         const legacyMarker = await transactionDb.get<{ marker: number }>(
           'SELECT EXISTS(SELECT 1 FROM app_settings WHERE key = ?) AS marker',
@@ -428,9 +438,10 @@ export async function autoAddSmsTransaction(
           input,
           'sms',
           fingerprint,
-          smsReferenceHash,
+          referenceFingerprints.legacyReferenceHash,
           normalizedReferenceHmac,
           dedupeKey,
+          referenceId,
         );
         await recordProcessedSmsFingerprint(transactionDb, fingerprint, created.id);
       }),
@@ -456,6 +467,7 @@ async function insertFinalizedTransaction(
   smsReferenceHash: string | null,
   referenceHmac: string | null,
   dedupeKey: string | null,
+  referenceId: string | null = null,
 ): Promise<LedgerTransaction> {
   const transaction = await insertTransaction(db, {
     type: input.type,
@@ -467,9 +479,10 @@ async function insertFinalizedTransaction(
     localDate: input.localDate,
     localTime: input.localTime,
     note: null,
-    merchant: input.merchant,
+    merchant: sanitizeMerchantForPersistence(input.merchant, referenceId),
     loanId: null,
     linkedTransactionId: input.linkedTransactionId,
+    preserveNullPaymentMethod: source === 'email',
   });
   await db.run(
     `UPDATE transactions
@@ -607,6 +620,41 @@ function validatePendingInput(input: ConfirmPendingTransactionInput): void {
   requireTransactionTime(input.localTime);
 }
 
+async function validateEmailApprovalInput(
+  db: DbClient,
+  input: ConfirmPendingTransactionInput,
+): Promise<void> {
+  if (!input.accountId?.trim()) {
+    throw new ValidationError('Choose an active account before approving this email transaction');
+  }
+  const account = (await listAccounts(db, true)).find(
+    (candidate) => candidate.id === input.accountId,
+  );
+  if (!account || account.isArchived) {
+    throw new ValidationError('Choose an active account before approving this email transaction');
+  }
+  const paymentMethodRequired = REQUIRED_PAYMENT_METHOD_TYPES.includes(input.type);
+  if (paymentMethodRequired && !input.paymentMethod) {
+    throw new ValidationError(
+      'Select a payment method for this transaction before approving the email',
+    );
+  }
+  if (
+    input.paymentMethod != null &&
+    !SUPPORTED_PAYMENT_METHODS.includes(input.paymentMethod)
+  ) {
+    throw new ValidationError('Select a supported payment method for this email transaction');
+  }
+  if (
+    input.paymentMethod != null &&
+    !isAccountCompatibleWithPaymentMethod(account.type, input.paymentMethod, input.type)
+  ) {
+    throw new ValidationError(
+      'Choose a payment method compatible with the selected account and transaction type',
+    );
+  }
+}
+
 function requireValidPendingSource(source: string): asserts source is PendingTransactionSource {
   if (source !== 'sms' && source !== 'email') {
     throw new ValidationError('Unsupported pending transaction source');
@@ -617,6 +665,30 @@ function requireValidReferenceHmac(value: string | null | undefined): void {
   if (value != null && !/^[a-f0-9]{64}$/i.test(value)) {
     throw new ValidationError('Reference fingerprint is invalid');
   }
+}
+
+async function createReferenceFingerprints(referenceId: string | null | undefined): Promise<{
+  referenceHmac: string | null;
+  legacyReferenceHash: string | null;
+  maskedReference: string | null;
+}> {
+  const rawReference = referenceId?.trim() ?? '';
+  if (!rawReference) {
+    return { referenceHmac: null, legacyReferenceHash: null, maskedReference: null };
+  }
+
+  const fingerprints = await fingerprintReference(rawReference);
+  if (!fingerprints.referenceHmac) {
+    throw new ValidationError(
+      'Secure reference fingerprinting did not return a fingerprint; try again on this device',
+    );
+  }
+  requireValidReferenceHmac(fingerprints.referenceHmac);
+  return {
+    referenceHmac: fingerprints.referenceHmac.toLowerCase(),
+    legacyReferenceHash: normalizeLegacyReferenceHash(fingerprints.legacyReferenceHash),
+    maskedReference: maskReferenceId(rawReference),
+  };
 }
 
 function normalizeLegacyReferenceHash(value: string | null | undefined): string | null {

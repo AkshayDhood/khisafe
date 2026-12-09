@@ -2,6 +2,7 @@ package __PACKAGE__.sms.processing
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import __PACKAGE__.sms.parser.ParsedBankTransaction
@@ -30,7 +31,7 @@ class DeferredSmsQueueTest {
   @Test
   fun masksReferencesBeforePersistenceAndClearsAllDeferredItems() {
     val persistence = InMemoryDeferredSmsPersistence()
-    val queue = DeferredSmsQueue(persistence)
+    val queue = DeferredSmsQueue(persistence) { "a".repeat(64) }
     val transaction =
             deferredSms(2_000L, "fingerprint-reference").copy(
                     parsed =
@@ -194,7 +195,7 @@ class DeferredSmsQueueTest {
   @Test
   fun discardsCustomRuleTextBeforePersistenceAndScrubsLegacyQueueRecords() {
     val persistence = InMemoryDeferredSmsPersistence()
-    val queue = DeferredSmsQueue(persistence)
+    val queue = DeferredSmsQueue(persistence) { "a".repeat(64) }
     val base = deferredSms(4_000L, "fp-v2-rule", merchant = "Merchant")
     val sensitiveMatchText = "Rs 500 spent at SpecialCoffeeKeyword UTR ABC123456 OTP 1234"
     val withMatchText =
@@ -236,6 +237,7 @@ class DeferredSmsQueueTest {
     assertEquals("fp-v2-legacy", decodedLegacy?.parsed?.fingerprint)
     assertEquals("Merchant", decodedLegacy?.parsed?.merchant)
     assertEquals("XXXX4321", decodedLegacy?.parsed?.referenceId)
+    assertEquals("a".repeat(64), decodedLegacy?.referenceHmac)
     assertEquals(null, decodedLegacy?.matchText)
     assertFalse(
         persistence.values["deferred_sms:legacy-v2-sensitive"]!!.contains(legacyV2MatchText),
@@ -266,6 +268,113 @@ class DeferredSmsQueueTest {
     assertEquals("fp-v1-legacy", decodedLegacyV1?.parsed?.fingerprint)
     assertEquals(null, decodedLegacyV1?.matchText)
     assertEquals(null, decodedLegacyV1?.parsed?.institutionCode)
+  }
+
+  @Test
+  fun retainsLegacyReferenceWhenNativeFingerprintingFailsAndContinuesOtherEntries() {
+    val persistence = InMemoryDeferredSmsPersistence()
+    val queue = DeferredSmsQueue(persistence) { "a".repeat(64) }
+    val withoutReference = deferredSms(2_000L, "fp-without-reference")
+    assertEquals(DeferredSmsEnqueueResult.ENQUEUED, queue.enqueue(withoutReference))
+
+    val legacyKey = "deferred_sms:legacy-reference"
+    val legacyMatchText = "Rs 125 spent at Shop UTR ABC123456"
+    val legacyRecord =
+            listOf(
+                            "2",
+                            "1000",
+                            "fp-legacy-reference",
+                            "expense",
+                            "12500",
+                            "2026-03-10",
+                            "10%3A20%3A30",
+                            "0",
+                            "1upi",
+                            "0",
+                            "1ABC123456",
+                            "85",
+                            "0",
+                            "1${java.net.URLEncoder.encode(legacyMatchText, "UTF-8")}",
+                    )
+                    .joinToString("\t")
+    persistence.put(legacyKey, legacyRecord)
+
+    val replayed = mutableListOf<String>()
+    val failingQueue = DeferredSmsQueue(persistence) {
+      throw IllegalStateException("Keystore unavailable")
+    }
+    val summary =
+            failingQueue.replay { transaction ->
+              replayed += transaction.parsed.fingerprint
+              DeferredSmsReplayResult.PROCESSED
+            }
+
+    assertEquals(listOf("fp-without-reference"), replayed)
+    assertEquals(1, summary.retained)
+    assertEquals(1, summary.fingerprintFailures)
+    val protectedRetry = persistence.values[legacyKey]!!.split("\t")
+    assertEquals("7", protectedRetry[0])
+    assertEquals("1ABC123456", protectedRetry[10])
+    assertEquals("0", protectedRetry[13])
+    assertFalse(persistence.values[legacyKey]!!.contains(legacyMatchText))
+
+    val recoveredQueue = DeferredSmsQueue(persistence) { "c".repeat(64) }
+    val recovered =
+            recoveredQueue.entries().single { it.key == legacyKey }.transaction
+    assertEquals("XXXX3456", recovered?.parsed?.referenceId)
+    assertEquals("c".repeat(64), recovered?.referenceHmac)
+    assertEquals(null, recovered?.matchText)
+    assertFalse(persistence.values[legacyKey]!!.contains("ABC123456"))
+  }
+
+  @Test
+  fun doesNotReplayOrDeleteLegacyPlaintextWhenEncryptionPersistenceFails() {
+    val persistence = InMemoryDeferredSmsPersistence()
+    val legacyKey = "deferred_sms:legacy-write-failure"
+    val legacyRecord =
+            listOf(
+                            "2",
+                            "1000",
+                            "fp-legacy-write-failure",
+                            "expense",
+                            "12500",
+                            "2026-03-10",
+                            "10%3A20%3A30",
+                            "1ABCD.EFGHIJ1",
+                            "1upi",
+                            "0",
+                            "1ABC123456",
+                            "85",
+                            "0",
+                            "1${java.net.URLEncoder.encode("SMS body UTR ABC123456", "UTF-8")}",
+                    )
+                    .joinToString("\t")
+    persistence.put(legacyKey, legacyRecord)
+    persistence.failedWrites.add(legacyKey)
+
+    val replayed = mutableListOf<String>()
+    val queue = DeferredSmsQueue(persistence) { "d".repeat(64) }
+    val summary =
+            queue.replay { transaction ->
+              replayed += transaction.parsed.fingerprint
+              DeferredSmsReplayResult.PROCESSED
+            }
+
+    assertTrue(replayed.isEmpty())
+    assertEquals(1, summary.retained)
+    assertEquals(1, summary.persistenceFailures)
+    assertEquals(legacyRecord, persistence.values[legacyKey])
+
+    persistence.failedWrites.remove(legacyKey)
+    val recovered = DeferredSmsQueue(persistence) { "d".repeat(64) }
+            .entries()
+            .single { it.key == legacyKey }
+            .transaction
+    assertEquals("XXXX3456", recovered?.parsed?.referenceId)
+    assertEquals("d".repeat(64), recovered?.referenceHmac)
+    assertEquals(null, recovered?.matchText)
+    assertNull(recovered?.parsed?.merchant)
+    assertFalse(persistence.values[legacyKey]!!.contains("ABC123456"))
   }
 
   @Test
@@ -345,14 +454,27 @@ class DeferredSmsQueueTest {
   @Test
   fun writesV7RecordsWithReferenceHmacAndContinuesReadingLegacyV4Records() {
     val persistence = InMemoryDeferredSmsPersistence()
-    val queue = DeferredSmsQueue(persistence)
-    val current = deferredSms(8_000L, "fp-current").copy(referenceHmac = "a".repeat(64))
+    val queue = DeferredSmsQueue(persistence) { "b".repeat(64) }
+    val current =
+            deferredSms(8_000L, "fp-current").copy(
+                    parsed = deferredSms(8_000L, "fp-current").parsed.copy(
+                            referenceId = "ABC123456",
+                    ),
+                    referenceHmac = "a".repeat(64),
+            )
 
     assertEquals(DeferredSmsEnqueueResult.ENQUEUED, queue.enqueue(current))
     val currentRecord = persistence.values.values.single().split("\t")
     assertEquals("7", currentRecord.first())
     assertEquals(17, currentRecord.size)
-    assertEquals("a".repeat(64), queue.entries().single().transaction?.referenceHmac)
+    assertEquals("b".repeat(64), queue.entries().single().transaction?.referenceHmac)
+    assertEquals("XXXX3456", queue.entries().single().transaction?.parsed?.referenceId)
+    val queueWithoutFingerprinting =
+            DeferredSmsQueue(persistence) { throw IllegalStateException("Should not be called") }
+    assertEquals(
+            "b".repeat(64),
+            queueWithoutFingerprinting.entries().single().transaction?.referenceHmac,
+    )
 
     val legacyV4 =
             listOf(
@@ -406,10 +528,12 @@ class DeferredSmsQueueTest {
   private class InMemoryDeferredSmsPersistence : DeferredSmsPersistence {
     val values = linkedMapOf<String, String>()
     val failedRemovals = mutableSetOf<String>()
+    val failedWrites = mutableSetOf<String>()
 
     override fun get(key: String): String? = values[key]
 
     override fun put(key: String, value: String): Boolean {
+      if (key in failedWrites) return false
       values[key] = value
       return true
     }

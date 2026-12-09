@@ -38,6 +38,7 @@ import {
   createBackup,
   parseAndValidateBackup,
   restoreBackup,
+  type BackupPayload,
 } from '../src/services/backup/backup';
 import { ValidationError } from '../src/shared/utils/validation';
 
@@ -249,6 +250,19 @@ describe('Phase 8: Backup, Restore & Data Integrity Verification', () => {
     );
     expect(await listFixedDeposits(destDb)).toHaveLength(srcFds.length);
     expect((await listFixedDeposits(destDb))[0]?.id).toBe(fd.id);
+
+    expect(destTxs.find((item) => item.id === exp.id)?.merchant).toBe('Cafe');
+    const historicalBackup = JSON.parse(rawBackup) as BackupPayload;
+    const historicalExpense = historicalBackup.data.transactions.find(
+      (item) => item.id === exp.id,
+    );
+    expect(historicalExpense).toBeDefined();
+    historicalExpense!.merchant = 'ABCD.EFGHIJ1';
+    await restoreBackup(
+      destDb,
+      parseAndValidateBackup(JSON.stringify(historicalBackup)),
+    );
+    expect((await listTransactions(destDb)).find((item) => item.id === exp.id)?.merchant).toBeNull();
   });
 
   it('2. Scenario A (Same Installation): preserves local SMS review rows and is idempotent on repeat restore', async () => {

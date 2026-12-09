@@ -27,6 +27,7 @@ import { notifyDataChanged } from '../initialization/notify';
 import { withSqliteBusyRetry } from '../connection/sqliteBusy';
 import { listAccounts } from './accounts';
 import { refreshWidgetAfterCommit } from './widgetRefresh';
+import { sanitizeMerchantForPersistence } from '../../../shared/utils/merchantSanitization';
 
 export { refreshWidgetAfterCommit };
 
@@ -253,6 +254,7 @@ type UpsertTransactionInput = {
   accountId?: string | null;
   counterpartyAccountId?: string | null;
   paymentMethod?: PaymentMethod | null;
+  preserveNullPaymentMethod?: boolean;
   localDate: string;
   localTime?: string | null;
   note?: string | null;
@@ -509,11 +511,13 @@ export async function insertTransaction(
   const account = accounts.find((item) => item.id === input.accountId);
   const paymentMethod =
     input.paymentMethod ??
-    ((input.type === 'expense' || input.type === 'refund') && account?.type === 'credit_card'
-      ? 'credit_card'
-      : account?.type === 'cash'
-        ? 'cash'
-        : 'upi');
+    (input.preserveNullPaymentMethod
+      ? null
+      : (input.type === 'expense' || input.type === 'refund') && account?.type === 'credit_card'
+        ? 'credit_card'
+        : account?.type === 'cash'
+          ? 'cash'
+          : 'upi');
   validateTransactionInput({
     type: input.type,
     amountPaise: input.amountPaise,
@@ -562,7 +566,7 @@ export async function insertTransaction(
       paymentMethod ?? null,
       input.localDate,
       input.note ?? null,
-      input.merchant ?? null,
+      sanitizeMerchantForPersistence(input.merchant),
       input.loanId ?? null,
       input.linkedTransactionId ?? null,
       timestamp,
@@ -684,7 +688,7 @@ export async function updateTransaction(
           paymentMethod ?? null,
           input.localDate,
           input.note ?? null,
-          input.merchant ?? null,
+          sanitizeMerchantForPersistence(input.merchant),
           linkedTransactionId,
           nowIso(),
           input.localTime ?? null,

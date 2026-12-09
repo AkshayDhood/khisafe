@@ -43,6 +43,24 @@ class BankSmsParserTest {
   }
 
   @Test
+  fun sanitizesIdentifierLikeMerchantTextBeforePersistence() {
+    assertNull(BankSmsParser.sanitizeMerchantForPersistence("ABC123456", "ABC123456"))
+    assertNull(BankSmsParser.sanitizeMerchantForPersistence("ABCD.EFGHIJ1"))
+    assertNull(BankSmsParser.sanitizeMerchantForPersistence("merchant.12345678.pending"))
+    assertNull(BankSmsParser.sanitizeMerchantForPersistence("merchant.ABC12"))
+    assertNull(BankSmsParser.sanitizeMerchantForPersistence("ABCD.EFGHIJ1 pty"))
+    assertNull(BankSmsParser.sanitizeMerchantForPersistence("Rs. 500 paid at Example Store"))
+    assertNull(BankSmsParser.sanitizeMerchantForPersistence("Store 4111 1111 1111 1111"))
+    assertNull(BankSmsParser.sanitizeMerchantForPersistence("Store XX 1234"))
+    assertNull(BankSmsParser.sanitizeMerchantForPersistence("Card **** 1234"))
+    assertEquals(
+            "shop.example9 pty",
+            BankSmsParser.sanitizeMerchantForPersistence("shop.example9 pty"),
+    )
+    assertEquals("Amazon", BankSmsParser.sanitizeMerchantForPersistence("Amazon"))
+  }
+
+  @Test
   fun parsesMaskedAccountDebitFollowedByRecipientCredit() {
     val result =
             BankSmsParser.parse(

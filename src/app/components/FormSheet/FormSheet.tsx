@@ -61,6 +61,8 @@ export default function FormSheet({
   const submissionInProgress = useRef(false);
   const swipe = useSheetSwipe(onClose);
   const selectedType = values.type ?? request.initialValues?.type ?? 'expense';
+  const paymentMethodRequired =
+    selectedType === 'income' || selectedType === 'expense' || selectedType === 'refund';
   const validationError = request.validate?.(values) ?? null;
   const secondaryValidationError = request.validateSecondary?.(values) ?? null;
   const updateValue = (key: string, value: string) => {
@@ -88,8 +90,7 @@ export default function FormSheet({
       if (field.key === 'linkedTransactionId') return selectedType === 'refund';
       if (field.key === 'counterpartyAccountId')
         return selectedType === 'transfer' || selectedType === 'credit_card_payment';
-      if (field.key === 'paymentMethod')
-        return selectedType === 'income' || selectedType === 'expense' || selectedType === 'refund';
+      if (field.key === 'paymentMethod') return paymentMethodRequired;
     }
     return true;
   });
@@ -162,10 +163,13 @@ export default function FormSheet({
         ?.options?.find((candidate) => candidate.type === categoryKind)?.value;
       let nextPaymentMethod: PaymentMethod | '';
       if (requireExplicitPendingSelections) {
+        const nextTypeRequiresPaymentMethod =
+          nextType === 'income' || nextType === 'expense' || nextType === 'refund';
         nextPaymentMethod =
-          nextType === 'income' && current.paymentMethod === 'credit_card'
-            ? ''
-            : current.paymentMethod || '';
+          nextTypeRequiresPaymentMethod &&
+          !(nextType === 'income' && current.paymentMethod === 'credit_card')
+            ? current.paymentMethod || ''
+            : '';
       } else if (nextType === 'income' && current.paymentMethod === 'credit_card') {
         nextPaymentMethod = 'upi';
       } else {

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from '@jest/globals';
+import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import type { DbClient } from '../src/core/database/connection/adapter';
 import { migrate } from '../src/core/database/initialization/migrate';
 import { seedIfEmpty } from '../src/core/database/initialization/seed';
@@ -25,6 +25,13 @@ import {
   shouldShowPendingSmsReview,
 } from '../src/features/sms-import/utils/smsReviewNavigation';
 import { getNotificationRoute } from '../src/navigation/notificationRouting';
+
+jest.mock('../src/services/referenceFingerprint', () => ({
+  fingerprintReference: async () => ({
+    referenceHmac: 'd'.repeat(64),
+    legacyReferenceHash: 'e'.repeat(64),
+  }),
+}));
 
 describe('Auto Add SMS transactions', () => {
   let db: DbClient;
@@ -84,7 +91,7 @@ describe('Auto Add SMS transactions', () => {
       db,
       'auto-mode-fingerprint-create',
       input,
-      'reference-hash',
+      'RAW-AUTO-ADD-REFERENCE-123456',
     );
     expect(created).not.toBeNull();
 
@@ -99,13 +106,21 @@ describe('Auto Add SMS transactions', () => {
       },
     ]);
     expect(
-      await db.get<{ sms_fingerprint: string; sms_reference_hash: string | null }>(
-        'SELECT sms_fingerprint, sms_reference_hash FROM transactions WHERE id = ?',
+      await db.get<{
+        sms_fingerprint: string;
+        sms_reference_hash: string | null;
+        reference_hmac: string | null;
+        dedupe_key: string | null;
+      }>(
+        `SELECT sms_fingerprint, sms_reference_hash, reference_hmac, dedupe_key
+         FROM transactions WHERE id = ?`,
         [created!.id],
       ),
     ).toEqual({
       sms_fingerprint: 'auto-mode-fingerprint-create',
-      sms_reference_hash: 'reference-hash',
+      sms_reference_hash: 'e'.repeat(64),
+      reference_hmac: 'd'.repeat(64),
+      dedupe_key: `ref:${'d'.repeat(64)}`,
     });
   });
 

@@ -2187,9 +2187,12 @@ export default function KhisafeMainContent({
           localDate: values.localDate ? parseDateInput(values.localDate) : item.localDate,
           localTime: values.localTime?.trim() || null,
           merchant: values.merchant?.trim() || null,
-          paymentMethod: ['income', 'expense', 'refund'].includes(type)
-            ? (values.paymentMethod as PaymentMethod) || null
-            : null,
+          paymentMethod:
+            item.source === 'email'
+              ? (values.paymentMethod as PaymentMethod) || null
+              : ['income', 'expense', 'refund'].includes(type)
+                ? (values.paymentMethod as PaymentMethod) || null
+                : null,
           categoryId:
             ['income', 'expense'].includes(type) ||
             (type === 'refund' && !values.linkedTransactionId)
@@ -2234,7 +2237,11 @@ export default function KhisafeMainContent({
               : null) ??
             '',
           paymentMethod:
-            item.paymentMethod ?? (item.source === 'sms' ? 'bank_transfer' : ''),
+            item.source === 'sms'
+              ? item.paymentMethod ?? 'bank_transfer'
+              : ['income', 'expense', 'refund'].includes(initialType)
+                ? item.paymentMethod ?? ''
+                : '',
           counterpartyAccountId:
             item.counterpartyAccountId ??
             (item.source === 'sms'
@@ -2300,10 +2307,14 @@ export default function KhisafeMainContent({
       localDate: item.localDate,
       localTime: item.localTime,
       merchant: item.merchant,
-      paymentMethod: ['income', 'expense', 'refund'].includes(item.type)
-        ? (item.paymentMethod ??
-          (item.source === 'sms' ? (account?.type === 'cash' ? 'cash' : 'bank_transfer') : null))
-        : null,
+      paymentMethod:
+        item.source === 'email'
+          ? ['income', 'expense', 'refund'].includes(item.type)
+            ? item.paymentMethod
+            : null
+          : ['income', 'expense', 'refund'].includes(item.type)
+            ? (item.paymentMethod ?? (account?.type === 'cash' ? 'cash' : 'bank_transfer'))
+            : null,
       categoryId:
         ['income', 'expense'].includes(item.type) ||
         (item.type === 'refund' && !linkedTransactionId)

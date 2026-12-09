@@ -23,6 +23,7 @@ import {
 import { getAllSettingsMap, getAppSettings } from '../../core/database/repositories/settings';
 import { invalidateInvestmentPendingSync } from '../../core/database/repositories/investments';
 import { nowIso } from '../../shared/utils/dates';
+import { sanitizeMerchantForPersistence } from '../../shared/utils/merchantSanitization';
 import { ValidationError } from '../../shared/utils/validation';
 import { refreshWidgetAfterCommit } from '../../core/database/repositories/transactions';
 import {
@@ -1803,7 +1804,7 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
             row.payment_method ?? null,
             row.local_date,
             row.note ?? null,
-            row.merchant ?? null,
+            sanitizeMerchantForPersistence(row.merchant),
             row.loan_id ?? null,
             null,
             row.created_at,
