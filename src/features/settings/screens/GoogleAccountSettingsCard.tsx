@@ -70,11 +70,7 @@ export default function GoogleAccountSettingsCard({
           </Text>
           <Text style={styles.smallMuted}>
             • Google Drive backup & restore:{' '}
-            {driveNeedsReconnect
-              ? 'Permission needed'
-              : driveBackup.busy
-                ? 'Busy…'
-                : 'Active'}
+            {driveNeedsReconnect ? 'Permission needed' : driveBackup.busy ? 'Busy…' : 'Active'}
           </Text>
           {needsReconnect ? (
             <Button

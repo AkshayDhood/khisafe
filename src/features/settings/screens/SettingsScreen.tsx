@@ -360,7 +360,13 @@ export default function SettingsScreen({
             colors={colors}
           />
         )}
-        <Button label="Set a monthly budget" secondary onPress={addBudget} styles={styles} colors={colors} />
+        <Button
+          label="Set a monthly budget"
+          secondary
+          onPress={addBudget}
+          styles={styles}
+          colors={colors}
+        />
         <Button
           label="Manage Recurring Reminders"
           secondary

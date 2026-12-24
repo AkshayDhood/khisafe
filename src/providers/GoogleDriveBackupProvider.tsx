@@ -245,10 +245,7 @@ export function GoogleDriveBackupProvider({
   useEffect(() => {
     return onUnifiedInvalidGrant(async () => {
       try {
-        const [drive, gmail] = await Promise.all([
-          getDriveBackupMetadata(),
-          getGmailSyncState(),
-        ]);
+        const [drive, gmail] = await Promise.all([getDriveBackupMetadata(), getGmailSyncState()]);
         setMetadata(drive);
         setGmailState(gmail);
       } catch {
@@ -476,7 +473,14 @@ export function GoogleDriveBackupProvider({
         setGmailUiError(message);
       }
     },
-    [appUnlocked, finishAuthorization, oauthConfig, runAutomaticPendingBackup, runGmailSync, tokenManager],
+    [
+      appUnlocked,
+      finishAuthorization,
+      oauthConfig,
+      runAutomaticPendingBackup,
+      runGmailSync,
+      tokenManager,
+    ],
   );
 
   const disconnectUnified = useCallback(async () => {

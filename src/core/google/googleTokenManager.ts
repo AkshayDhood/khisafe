@@ -354,8 +354,7 @@ export class GoogleTokenManager {
       result = await inFlightUnifiedRefresh.promise;
     } else {
       const generationAtStart = unifiedCredentialGeneration;
-      const scopesToRequest =
-        knownScopes.length > 0 ? [...knownScopes] : googleUnifiedScopes();
+      const scopesToRequest = knownScopes.length > 0 ? [...knownScopes] : googleUnifiedScopes();
       const promise = (async (): Promise<UnifiedRefreshResult> => {
         try {
           const refreshed = await AuthSession.refreshAsync(
@@ -441,21 +440,15 @@ export class GoogleTokenManager {
     unifiedCredentialGeneration += 1;
     inFlightUnifiedRefresh = null;
 
-    const [
-      unifiedAccess,
-      unifiedRefresh,
-      driveAccess,
-      driveRefresh,
-      gmailAccess,
-      gmailRefresh,
-    ] = await Promise.all([
-      SecureStore.getItemAsync(UNIFIED_KEYS.accessToken),
-      SecureStore.getItemAsync(UNIFIED_KEYS.refreshToken),
-      SecureStore.getItemAsync(TOKEN_STORAGE_KEYS.drive.accessToken),
-      SecureStore.getItemAsync(TOKEN_STORAGE_KEYS.drive.refreshToken),
-      SecureStore.getItemAsync(TOKEN_STORAGE_KEYS.gmail.accessToken),
-      SecureStore.getItemAsync(TOKEN_STORAGE_KEYS.gmail.refreshToken),
-    ]);
+    const [unifiedAccess, unifiedRefresh, driveAccess, driveRefresh, gmailAccess, gmailRefresh] =
+      await Promise.all([
+        SecureStore.getItemAsync(UNIFIED_KEYS.accessToken),
+        SecureStore.getItemAsync(UNIFIED_KEYS.refreshToken),
+        SecureStore.getItemAsync(TOKEN_STORAGE_KEYS.drive.accessToken),
+        SecureStore.getItemAsync(TOKEN_STORAGE_KEYS.drive.refreshToken),
+        SecureStore.getItemAsync(TOKEN_STORAGE_KEYS.gmail.accessToken),
+        SecureStore.getItemAsync(TOKEN_STORAGE_KEYS.gmail.refreshToken),
+      ]);
 
     const tokensToRevoke = [
       ...new Set(
