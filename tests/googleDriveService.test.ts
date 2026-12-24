@@ -355,7 +355,10 @@ describe('Google Drive backup upload', () => {
 
   it('rejects a downloaded backup whose MD5 does not match Drive metadata', async () => {
     const file = { ...validBackupFile('checksum-mismatch'), md5Checksum: 'b'.repeat(32) };
-    const { service } = createService({ initialFiles: [file] });
+    const { service } = createService({
+      initialFiles: [file],
+      verifiedFiles: { [file.id]: file },
+    });
 
     await expect(service.downloadBackup(file.id, FOLDER.id)).rejects.toThrow(/checksum/i);
     expect(getMockExistingFileNames()).toEqual([]);

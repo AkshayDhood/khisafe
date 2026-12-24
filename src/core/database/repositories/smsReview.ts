@@ -396,7 +396,9 @@ export async function createPendingTransaction(
     }),
   );
 
-  if (result.outcome !== 'duplicate') await notifyDataChanged('pending');
+  if ((result as CreatePendingTransactionResult).outcome !== 'duplicate') {
+    await notifyDataChanged('pending');
+  }
   return result;
 }
 

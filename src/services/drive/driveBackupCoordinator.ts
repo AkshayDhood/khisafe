@@ -52,6 +52,11 @@ function parseBackupLock(value: string): PersistedBackupLock | null {
   }
 }
 
+async function didChangeRows(transactionDb: DbClient): Promise<boolean> {
+  const row = await transactionDb.get<{ count: number }>('SELECT changes() AS count');
+  return (row?.count ?? 0) > 0;
+}
+
 async function quarantineMalformedLock(
   transactionDb: DbClient,
   existingValue: string,
@@ -61,11 +66,12 @@ async function quarantineMalformedLock(
     owner: BACKUP_LOCK_MALFORMED_OWNER,
     expiresAt: now + BACKUP_LOCK_TTL_MS,
   });
-  const updated = await transactionDb.run(
-    'UPDATE app_settings SET value = ? WHERE key = ? AND value = ?',
-    [quarantine, BACKUP_LOCK_KEY, existingValue],
-  );
-  return updated.changes > 0;
+  await transactionDb.run('UPDATE app_settings SET value = ? WHERE key = ? AND value = ?', [
+    quarantine,
+    BACKUP_LOCK_KEY,
+    existingValue,
+  ]);
+  return didChangeRows(transactionDb);
 }
 
 export type DriveBackupSource = 'manual' | 'automatic';
@@ -109,11 +115,11 @@ export async function recoverAbandonedDriveBackup(db: DbClient): Promise<DriveBa
         recovered = await getDriveBackupMetadata();
         return;
       }
-      const deleted = await transactionDb.run(
-        'DELETE FROM app_settings WHERE key = ? AND value = ?',
-        [BACKUP_LOCK_KEY, lock.value],
-      );
-      if (deleted.changes === 0) {
+      await transactionDb.run('DELETE FROM app_settings WHERE key = ? AND value = ?', [
+        BACKUP_LOCK_KEY,
+        lock.value,
+      ]);
+      if (!(await didChangeRows(transactionDb))) {
         recovered = await getDriveBackupMetadata();
         return;
       }
@@ -408,15 +414,12 @@ async function acquireBackupLock(db: DbClient, owner: string): Promise<boolean> 
         return;
       }
       if (state === 'active') return;
-      const replaced = await transactionDb.run(
-        'UPDATE app_settings SET value = ? WHERE key = ? AND value = ?',
-        [
-          JSON.stringify({ owner, expiresAt: now + BACKUP_LOCK_TTL_MS }),
-          BACKUP_LOCK_KEY,
-          lock.value,
-        ],
-      );
-      acquired = replaced.changes > 0;
+      await transactionDb.run('UPDATE app_settings SET value = ? WHERE key = ? AND value = ?', [
+        JSON.stringify({ owner, expiresAt: now + BACKUP_LOCK_TTL_MS }),
+        BACKUP_LOCK_KEY,
+        lock.value,
+      ]);
+      acquired = await didChangeRows(transactionDb);
       return;
     }
     await transactionDb.run(
@@ -452,11 +455,12 @@ async function renewBackupLock(db: DbClient, owner: string): Promise<boolean> {
     if (typeof parsed.expiresAt !== 'number') return;
     const expiresAt = Math.max(now + BACKUP_LOCK_TTL_MS, parsed.expiresAt + 1);
     if (!Number.isSafeInteger(expiresAt)) return;
-    const updated = await transactionDb.run(
-      'UPDATE app_settings SET value = ? WHERE key = ? AND value = ?',
-      [JSON.stringify({ owner, expiresAt }), BACKUP_LOCK_KEY, lock.value],
-    );
-    renewed = updated.changes > 0;
+    await transactionDb.run('UPDATE app_settings SET value = ? WHERE key = ? AND value = ?', [
+      JSON.stringify({ owner, expiresAt }),
+      BACKUP_LOCK_KEY,
+      lock.value,
+    ]);
+    renewed = await didChangeRows(transactionDb);
   });
   return renewed;
 }

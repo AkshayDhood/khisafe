@@ -147,9 +147,9 @@ describe('Release blocker regressions (P0-3, P0-4)', () => {
     expect(counterpartyBlock).toContain('secondaryMaskedAccount?.filter');
     expect(counterpartyBlock).not.toContain('ORDER BY created_at LIMIT 1');
 
-    // DeferredSmsQueue preserves matchText & secondaryMaskedAccount across v2 serialization
+    // DeferredSmsQueue v7 scrubs matchText on write while retaining the field for legacy decode
     expect(queueKt).toContain('val matchText: String? = null');
-    expect(queueKt).toContain('encodeNullable(transaction.matchText)');
+    expect(queueKt).toContain('matchText = null');
     expect(receiverKt).toContain('deferred.matchText ?: deferred.parsed.merchant.orEmpty()');
 
     // referencePattern requires at least one digit so "reference number" never matches

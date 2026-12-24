@@ -21,7 +21,12 @@ export const Animated = {
     setValue(next: number) {
       this.value = next;
     }
+    interpolate() {
+      return this;
+    }
   },
+  add: (a: unknown) => a,
+  event: () => () => undefined,
   View: 'Animated.View',
   spring: (value: { setValue: (v: number) => void }, config: { toValue: number }) => ({
     start: (cb?: () => void) => {

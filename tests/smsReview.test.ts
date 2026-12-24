@@ -544,6 +544,7 @@ describe('local SMS transaction review', () => {
       }),
     ).resolves.toMatchObject({ outcome: 'possible_duplicate', matchingId: 'first-email' });
     expect(await listPendingSmsTransactions(db)).toHaveLength(2);
+    const approvalCategory = (await listCategories(db)).find((item) => item.kind === 'expense')!;
     const approvalInput = {
       type: shared.type,
       amountPaise: shared.amountPaise,
@@ -551,7 +552,7 @@ describe('local SMS transaction review', () => {
       localTime: shared.localTime,
       merchant: shared.merchant,
       paymentMethod: shared.paymentMethod,
-      categoryId: shared.categoryId,
+      categoryId: shared.categoryId ?? approvalCategory.id,
       accountId: shared.accountId,
       counterpartyAccountId: shared.counterpartyAccountId,
       linkedTransactionId: shared.linkedTransactionId,
@@ -903,7 +904,10 @@ describe('local SMS transaction review', () => {
     const account = accounts.find((item) => item.type === 'bank')!;
     const category = categories.find((item) => item.kind === 'expense')!;
     await insertPendingSmsFixture(db, candidate({ fingerprint: 'contention-first' }));
-    await insertPendingSmsFixture(db, candidate({ fingerprint: 'contention-second' }));
+    await insertPendingSmsFixture(
+      db,
+      candidate({ fingerprint: 'contention-second', amountPaise: 13550 }),
+    );
     const pending = await listPendingSmsTransactions(db);
     const accept = (item: (typeof pending)[number]) =>
       confirmPendingSmsTransaction(db, item.id, {
@@ -1129,9 +1133,9 @@ describe('local SMS transaction review', () => {
         counterpartyAccountId: null,
         linkedTransactionId: null,
       }),
-    ).rejects.toThrow('no longer pending');
+    ).rejects.toThrow('no longer available');
     await expect(deletePendingSmsTransaction(db, 'missing-review-id')).rejects.toThrow(
-      'no longer pending',
+      'no longer available',
     );
   });
 

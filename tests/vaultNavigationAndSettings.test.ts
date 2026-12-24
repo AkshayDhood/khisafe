@@ -413,7 +413,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
       openDatabase: jest.fn(async () => db),
       currentDate: '2026-11-24',
       confirmClearFinancialData: jest.fn(),
-      onOpenSmsReview: jest.fn(),
+      onOpenPendingTransactions: jest.fn(),
       onOpenCustomSmsRules: jest.fn(),
       onOpenRecurringReminders: jest.fn(),
       onOpenTransactions: jest.fn(),
@@ -1952,7 +1952,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     const backupPayload = await createBackup(db);
 
     // Verify both Finance and portable Vault data are in backup without device-bound key material
-    expect(backupPayload.version).toBe(2);
+    expect(backupPayload.version).toBe(3);
     expect(backupPayload.data.accounts).toBeDefined();
     expect(backupPayload.data.transactions).toBeDefined();
     expect(backupPayload.data.vault_categories).toBeDefined();

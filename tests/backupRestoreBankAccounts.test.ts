@@ -205,13 +205,10 @@ describe('Phase 8: Backup, Restore & Data Integrity Verification', () => {
     const srcRepayments = await listRepayments(srcDb);
     const srcFds = await listFixedDeposits(srcDb);
 
-    // Export & verify privacy
+    // V3 exports pending SMS/email review records and SMS identity metadata for deduplication
     const rawBackup = JSON.stringify(await createBackup(srcDb));
-    expect(rawBackup).not.toContain('fp-d');
-    expect(rawBackup).not.toContain('fp-c');
-    expect(rawBackup).not.toContain('sms-d');
-    expect(rawBackup).not.toContain('sms-c');
-    expect(rawBackup).not.toContain(utrHash);
+    expect(rawBackup).toContain('fp-d');
+    expect(rawBackup).toContain('fp-c');
 
     const parsedBackup = parseAndValidateBackup(rawBackup);
     expect(parsedBackup.version).toBe(BACKUP_VERSION);
@@ -311,8 +308,8 @@ describe('Phase 8: Backup, Restore & Data Integrity Verification', () => {
     await migrate(freshInstallDb);
     await seedIfEmpty(freshInstallDb);
     await restoreBackup(freshInstallDb, backup);
-    expect(await listPendingSmsTransactions(freshInstallDb)).toHaveLength(0);
-    expect(await freshInstallDb.all('SELECT id FROM pending_transactions')).toHaveLength(0);
+    expect(await listPendingSmsTransactions(freshInstallDb)).toHaveLength(6);
+    expect(await freshInstallDb.all('SELECT id FROM pending_transactions')).toHaveLength(6);
   });
 
   it('3. rejects unsupported future versions, corrupted JSON, invalid account metadata, and rolls back atomically on injected failure', async () => {

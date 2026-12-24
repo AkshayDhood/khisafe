@@ -644,7 +644,7 @@ describe('C2 Vault Key Invalidation, Security Upgrade & Recovery Flow', () => {
 
     await expect(
       restorePortableBackupWithVaultReset(db, legacyV1Backup, { confirmed: true }),
-    ).rejects.toThrow('portable V2 Vault data');
+    ).rejects.toThrow('portable Vault data');
     expect((await listVaultItems(db, {})).length).toBe(2);
 
     // Unconfirmed V2 reset-restore must reject cleanly
@@ -1120,6 +1120,11 @@ describe('C2 Vault Key Invalidation, Security Upgrade & Recovery Flow', () => {
       merchant: null,
       loan_id: null,
       linked_transaction_id: null,
+      sms_fingerprint: null,
+      sms_reference_hash: null,
+      source_fingerprint: null,
+      reference_hmac: null,
+      dedupe_key: null,
       created_at: '2026-11-25T00:00:00.000Z',
       updated_at: '2026-11-25T00:00:00.000Z',
     });

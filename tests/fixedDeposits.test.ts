@@ -498,7 +498,10 @@ describe('fixed deposit persistence', () => {
 
     const legacyData = { ...backup.data };
     delete legacyData.fixed_deposits;
-    const legacy = parseAndValidateBackup(JSON.stringify({ ...backup, data: legacyData }));
+    delete legacyData.investment_activities;
+    const legacy = parseAndValidateBackup(
+      JSON.stringify({ ...backup, version: 2, data: legacyData }),
+    );
     expect(legacy.data.fixed_deposits).toEqual([]);
   });
 

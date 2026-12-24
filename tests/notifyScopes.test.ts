@@ -137,7 +137,7 @@ describe('Notification Scope Contract & Snapshot Isolation', () => {
     const accountSpy = jest.spyOn(accountRepo, 'listAccounts');
     const categorySpy = jest.spyOn(categoryRepo, 'listCategories');
     const settingsSpy = jest.spyOn(settingsRepo, 'getAppSettings');
-    const pendingSpy = jest.spyOn(smsReviewRepo, 'listPendingSmsTransactions');
+    const pendingSpy = jest.spyOn(smsReviewRepo, 'listPendingTransactions');
     const originalNotify = notifications.notifyDataChanged;
     let reconciled!: () => void;
     const reconciliation = new Promise<void>((resolve) => {
@@ -368,7 +368,7 @@ describe('Notification Scope Contract & Snapshot Isolation', () => {
     const recurringSpy = jest.spyOn(recurringRepo, 'listRecurring');
     const lastUsedAccountsSpy = jest.spyOn(settingsRepo, 'getLastUsedAccountsByPaymentMethod');
     const settingsSpy = jest.spyOn(settingsRepo, 'getAppSettings');
-    const pendingSmsSpy = jest.spyOn(smsReviewRepo, 'listPendingSmsTransactions');
+    const pendingSmsSpy = jest.spyOn(smsReviewRepo, 'listPendingTransactions');
     const harness = createHookHarness(() => useKhisafeSnapshot(), undefined);
     try {
       await harness.current.refresh();

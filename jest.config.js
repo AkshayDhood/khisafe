@@ -8,7 +8,9 @@ module.exports = {
     '^expo-auth-session/providers/google$': '<rootDir>/tests/mocks/expoGoogleAuthProvider.ts',
     '^expo-auth-session$': '<rootDir>/tests/mocks/expoAuthSession.ts',
     '^expo-file-system$': '<rootDir>/tests/mocks/expoFileSystem.ts',
+    '^expo-notifications$': '<rootDir>/tests/mocks/expoNotifications.ts',
     '^expo-secure-store$': '<rootDir>/tests/mocks/expoSecureStore.ts',
+    '^react-native-gesture-handler$': '<rootDir>/tests/mocks/reactNativeGestureHandler.ts',
     '^react-native$': '<rootDir>/tests/mocks/reactNative.ts',
   },
 };

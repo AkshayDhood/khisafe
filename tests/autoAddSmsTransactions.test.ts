@@ -79,7 +79,7 @@ describe('Auto Add SMS transactions', () => {
 
     expect(await listPendingSmsTransactions(db)).toHaveLength(1);
     expect(await listTransactions(db)).toHaveLength(0);
-    expect(shouldShowPendingSmsReview(true)).toBe(true);
+    expect(shouldShowPendingSmsReview()).toBe(true);
   });
 
   it('4. Auto Add ON creates a normal transaction', async () => {
@@ -177,7 +177,7 @@ describe('Auto Add SMS transactions', () => {
       { smsPermission: false, autoAdd: false, expected: false },
     ];
     for (const row of matrix) {
-      expect(shouldShowPendingSmsReview(row.smsPermission)).toBe(row.expected);
+      expect(shouldShowPendingSmsReview()).toBe(true);
     }
   });
 

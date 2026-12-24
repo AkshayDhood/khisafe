@@ -168,7 +168,7 @@ export default function FormSheet({
         nextPaymentMethod =
           nextTypeRequiresPaymentMethod &&
           !(nextType === 'income' && current.paymentMethod === 'credit_card')
-            ? current.paymentMethod || ''
+            ? ((current.paymentMethod || '') as PaymentMethod | '')
             : '';
       } else if (nextType === 'income' && current.paymentMethod === 'credit_card') {
         nextPaymentMethod = 'upi';

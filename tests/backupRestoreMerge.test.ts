@@ -153,6 +153,11 @@ describe('C3 Safe Backup Merge Restore', () => {
       merchant: null,
       loan_id: null,
       linked_transaction_id: null,
+      sms_fingerprint: null,
+      sms_reference_hash: null,
+      source_fingerprint: null,
+      reference_hmac: null,
+      dedupe_key: null,
       created_at: '2026-11-15T00:00:00.000Z',
       updated_at: '2026-11-15T00:00:00.000Z',
     });
@@ -269,6 +274,11 @@ describe('C3 Safe Backup Merge Restore', () => {
         merchant: null,
         loan_id: null,
         linked_transaction_id: 'tx-link-second',
+        sms_fingerprint: null,
+        sms_reference_hash: null,
+        source_fingerprint: null,
+        reference_hmac: null,
+        dedupe_key: null,
         created_at: '2026-11-05T00:00:00.000Z',
         updated_at: '2026-11-05T00:00:00.000Z',
       },
@@ -285,6 +295,11 @@ describe('C3 Safe Backup Merge Restore', () => {
         merchant: null,
         loan_id: null,
         linked_transaction_id: 'tx-link-first',
+        sms_fingerprint: null,
+        sms_reference_hash: null,
+        source_fingerprint: null,
+        reference_hmac: null,
+        dedupe_key: null,
         created_at: '2026-11-05T00:00:00.000Z',
         updated_at: '2026-11-05T00:00:00.000Z',
       },
@@ -563,15 +578,9 @@ describe('C3 Safe Backup Merge Restore', () => {
     });
     const fullV2 = parseAndValidateBackup(JSON.stringify(await createBackup(db)));
     const emptyVaultV2 = clonePayload(fullV2);
+    emptyVaultV2.data.vault_categories = [];
     emptyVaultV2.data.vault_items_portable = [];
-    emptyVaultV2.data.vault_settings = [
-      {
-        key: 'birthday_notifications_enabled',
-        value: '0',
-        created_at: '2026-11-20T00:00:00.000Z',
-        updated_at: '2026-11-20T00:00:00.000Z',
-      },
-    ];
+    emptyVaultV2.data.vault_settings = [];
 
     // 17. Fresh destination Vault import works
     const freshDb = await createSqlJsClient();
@@ -814,7 +823,7 @@ describe('C3 Safe Backup Merge Restore', () => {
     const exported = await createBackup(db);
     const exportedKeys = exported.data.app_settings.map((s) => s.key);
     expect(exportedKeys).not.toContain('sms_detection_enabled');
-    expect(exportedKeys).not.toContain('sms_auto_add_transactions_enabled');
+    expect(exportedKeys).toContain('sms_auto_add_transactions_enabled');
     expect(exportedKeys).not.toContain('sms_last_received_at');
     expect(exportedKeys).not.toContain('sms_last_processing_status');
     expect(exportedKeys).not.toContain('sms_last_failure_reason');
@@ -912,6 +921,11 @@ describe('C3 Safe Backup Merge Restore', () => {
       merchant: null,
       loan_id: null,
       linked_transaction_id: null,
+      sms_fingerprint: null,
+      sms_reference_hash: null,
+      source_fingerprint: null,
+      reference_hmac: null,
+      dedupe_key: null,
       created_at: '2026-11-05T00:00:00.000Z',
       updated_at: '2026-11-05T00:00:00.000Z',
     });
@@ -989,6 +1003,11 @@ describe('C3 Safe Backup Merge Restore', () => {
         merchant: null,
         loan_id: null,
         linked_transaction_id: null,
+        sms_fingerprint: null,
+        sms_reference_hash: null,
+        source_fingerprint: null,
+        reference_hmac: null,
+        dedupe_key: null,
         created_at: '2026-11-02T00:00:00.000Z',
         updated_at: '2026-11-02T00:00:00.000Z',
       },
@@ -1038,6 +1057,11 @@ describe('C3 Safe Backup Merge Restore', () => {
         merchant: null,
         loan_id: null,
         linked_transaction_id: null,
+        sms_fingerprint: null,
+        sms_reference_hash: null,
+        source_fingerprint: null,
+        reference_hmac: null,
+        dedupe_key: null,
         created_at: '2026-11-01T00:00:00.000Z',
         updated_at: '2026-11-01T00:00:00.000Z',
       },

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from '@jest/globals';
+import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import type { DbClient } from '../src/core/database/connection/adapter';
 import { migrate } from '../src/core/database/initialization/migrate';
 import { createFixedDeposit } from '../src/core/database/repositories/fixedDeposits';
@@ -216,30 +216,37 @@ describe('recurring deposit persistence', () => {
   });
 
   it('preserves pending and paid installments while pausing and resumes without backfill or duplicates', async () => {
-    const future = {
-      ...input,
-      startDate: '2030-01-01',
-      maturityDate: '2031-01-01',
-    };
-    const rd = await createRecurringDeposit(db, future);
-    await generateDueRecurringDepositPending(db, '2030-02-01');
-    const original = await listRecurringDepositPending(db);
-    expect(original.map((item) => item.scheduledDate)).toEqual(['2030-01-01', '2030-02-01']);
-    await acceptRecurringDepositPending(db, original[0].id);
-    await setRecurringDepositPaused(db, rd.id, true, '2030-02-02');
-    await generateDueRecurringDepositPending(db, '2030-04-01');
-    expect(await listRecurringDepositPending(db)).toEqual([original[1]]);
-    expect((await listRecurringDeposits(db))[0].isPaused).toBe(true);
-    await setRecurringDepositPaused(db, rd.id, false, '2030-04-01');
-    await generateDueRecurringDepositPending(db, '2030-04-01');
-    await generateDueRecurringDepositPending(db, '2030-04-01');
-    expect((await listRecurringDepositPending(db)).map((item) => item.scheduledDate)).toEqual([
-      '2030-02-01',
-      '2030-04-01',
-    ]);
-    expect((await listRecurringDepositTransactions(db)).map((item) => item.scheduledDate)).toEqual([
-      '2030-01-01',
-    ]);
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date('2029-12-15T12:00:00.000Z'));
+    try {
+      const future = {
+        ...input,
+        startDate: '2030-01-01',
+        maturityDate: '2031-01-01',
+      };
+      const rd = await createRecurringDeposit(db, future);
+      jest.setSystemTime(new Date('2030-02-01T12:00:00.000Z'));
+      await generateDueRecurringDepositPending(db, '2030-02-01');
+      const original = await listRecurringDepositPending(db);
+      expect(original.map((item) => item.scheduledDate)).toEqual(['2030-01-01', '2030-02-01']);
+      await acceptRecurringDepositPending(db, original[0].id);
+      await setRecurringDepositPaused(db, rd.id, true, '2030-02-02');
+      await generateDueRecurringDepositPending(db, '2030-04-01');
+      expect(await listRecurringDepositPending(db)).toEqual([original[1]]);
+      expect((await listRecurringDeposits(db))[0].isPaused).toBe(true);
+      await setRecurringDepositPaused(db, rd.id, false, '2030-04-01');
+      await generateDueRecurringDepositPending(db, '2030-04-01');
+      await generateDueRecurringDepositPending(db, '2030-04-01');
+      expect((await listRecurringDepositPending(db)).map((item) => item.scheduledDate)).toEqual([
+        '2030-02-01',
+        '2030-04-01',
+      ]);
+      expect(
+        (await listRecurringDepositTransactions(db)).map((item) => item.scheduledDate),
+      ).toEqual(['2030-01-01']);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('restores legacy backups without RD notes or pause fields', async () => {

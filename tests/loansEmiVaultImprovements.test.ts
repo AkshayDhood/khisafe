@@ -410,7 +410,7 @@ describe('Loans, EMI & Vault Notification Improvements', () => {
         openDatabase: jest.fn(async () => db),
         currentDate: '2026-12-04',
         confirmClearFinancialData: jest.fn(),
-        onOpenSmsReview: jest.fn(),
+        onOpenPendingTransactions: jest.fn(),
         onOpenCustomSmsRules: jest.fn(),
         onOpenRecurringReminders: jest.fn(),
         onOpenTransactions: jest.fn(),

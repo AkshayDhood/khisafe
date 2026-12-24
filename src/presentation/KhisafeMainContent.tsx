@@ -640,6 +640,7 @@ export default function KhisafeMainContent({
         | 'initialValues'
         | 'transactionForm'
         | 'pendingTransactionForm'
+        | 'requireExplicitPendingSelections'
         | 'accountSelection'
         | 'refundPicker'
         | 'validate'
@@ -2265,13 +2266,13 @@ export default function KhisafeMainContent({
           accountId:
             item.accountId ??
             (item.source === 'sms'
-              ? (suggestSmsAccountId(activeAccounts, {
+              ? suggestSmsAccountId(activeAccounts, {
                   type: item.type,
                   paymentMethod: item.paymentMethod,
                   maskedAccount: item.maskedAccount,
                   defaultAccountId: snapshot.defaultAccountId,
-                }) ?? null)
-              : null) ??
+                })
+              : undefined) ??
             '',
           paymentMethod:
             item.source === 'sms'

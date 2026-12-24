@@ -46,21 +46,38 @@ const config = {
 
 function createDatabase(initialLock: string | null = null): DbClient {
   let lockValue = initialLock;
+  let lastChanges = 0;
   let exclusiveTail = Promise.resolve();
   const transaction = {
-    get: async <T>() => (lockValue === null ? undefined : ({ value: lockValue } as T)),
+    get: async <T>(query: string) => {
+      if (query.includes('changes()')) return { count: lastChanges } as T;
+      return lockValue === null ? undefined : ({ value: lockValue } as T);
+    },
     run: async (query: string, params?: unknown[]) => {
-      if (query.includes('INSERT INTO app_settings')) lockValue = String(params?.[1]);
-      if (query.includes('UPDATE app_settings') && lockValue === params?.[2]) {
+      lastChanges = 0;
+      if (query.includes('INSERT INTO app_settings')) {
+        if (query.includes('DO NOTHING') && lockValue !== null) return;
+        lockValue = String(params?.[1]);
+        lastChanges = 1;
+        return;
+      }
+      if (
+        query.includes('UPDATE app_settings') &&
+        (params?.[2] === undefined || lockValue === params[2])
+      ) {
         lockValue = String(params?.[0]);
+        lastChanges = 1;
+        return;
       }
       if (
         query.includes('DELETE FROM app_settings') &&
         (params?.[1] === undefined || params[1] === lockValue)
       ) {
-        lockValue = null;
+        if (lockValue !== null) {
+          lockValue = null;
+          lastChanges = 1;
+        }
       }
-      return { changes: 1 };
     },
   };
 
@@ -411,6 +428,7 @@ describe('Google Drive backup coordination', () => {
 
     try {
       const inProgress = executeDriveBackup(db, config, 'manual');
+      const rejection = expect(inProgress).rejects.toMatchObject({ category: 'state' });
       await started;
       await db.run(
         'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
@@ -419,7 +437,7 @@ describe('Google Drive backup coordination', () => {
       await jest.advanceTimersByTimeAsync(20 * 60 * 1000);
 
       expect(uploadSignal?.aborted).toBe(true);
-      await expect(inProgress).rejects.toMatchObject({ category: 'state' });
+      await rejection;
       expect(
         await db.get<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', [
           'drive_backup_runtime_lock',
