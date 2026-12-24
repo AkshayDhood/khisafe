@@ -16,7 +16,7 @@ Built with privacy, security, and simplicity in mind, Khisafe keeps your financi
 - Manage loans and repayments.
 - Create and monitor budgets.
 - Set up recurring transactions and reminders.
-- Track investments, including Fixed Deposits, Recurring Deposits, LIC, Mutual Funds, and NPS.
+- Track Fixed Deposits, Recurring Deposits, and Mutual Funds.
 
 ### 📩 SMS Transaction Management
 
@@ -88,9 +88,16 @@ Always maintain a secure backup of important information.
 
 Khisafe can upload the existing full-backup JSON format to a `khisafe` folder in the connected
 Google Drive account. It updates one backup file and verifies the uploaded file before removing
-older duplicates. This feature uploads backups only; it does not restore or download data from
-Google Drive. Disconnecting an account stops future scheduled uploads but does not delete the
-existing Drive backup.
+older duplicates. Settings can list, download, verify, and restore Khisafe backup files from that
+folder. A Drive restore explicitly replaces local finance, investment, SMS review, settings, and
+Vault records; device-local settings and Google integration credentials are retained. The restore
+is committed as one database transaction, so an import failure rolls back the database changes.
+Disconnecting an account stops future scheduled uploads but does not delete existing Drive backups.
+
+Drive restore checks the selected file's size and checksum and validates its backup format before
+asking for confirmation. V1 and V2 backups predate complete SMS review and transaction-deduplication
+coverage. V1 Vault ciphertext is device-bound and may not be recoverable on another device; portable
+Vault data is supported by V2 and newer backups.
 
 **A Drive backup contains readable finance and Vault backup data.** Vault fields are decrypted for
 the existing portable-backup format before upload; they are not additionally encrypted with a
@@ -137,6 +144,9 @@ identifiers, not client secrets.
 - **Back up to Google Drive now** creates the same full backup as Local Backup. The Vault must be
   unlocked. Upload progress and the last verified backup time and size appear in either Settings
   module.
+- **Restore from Google Drive** downloads and verifies a selected Khisafe backup, shows legacy
+  format limitations, then asks before replacing local data. It does not update the last-successful
+  upload timestamp.
 - Automatic backups are optional and run approximately monthly through Android WorkManager.
   WorkManager timing is inexact and depends on Android scheduling and network availability; the
   task can run on Wi-Fi or mobile data. Android's Internet, network-state, and wake-lock

@@ -24,7 +24,51 @@ import { notifyDriveBackupStatus } from './driveBackupNotifications';
 
 const BACKUP_LOCK_KEY = 'drive_backup_runtime_lock';
 const BACKUP_LOCK_TTL_MS = 60 * 60 * 1000;
-const activeBackupLockOwners = new Set<string>();
+const BACKUP_LOCK_RENEWAL_INTERVAL_MS = Math.floor(BACKUP_LOCK_TTL_MS / 3);
+const BACKUP_LOCK_MALFORMED_OWNER = '__malformed_quarantine__';
+
+type PersistedBackupLock = { owner?: unknown; expiresAt?: unknown };
+
+type BackupLockState = 'active' | 'expired' | 'malformed';
+
+function getBackupLockState(lock: PersistedBackupLock, now: number): BackupLockState {
+  if (
+    typeof lock.owner !== 'string' ||
+    lock.owner.length === 0 ||
+    typeof lock.expiresAt !== 'number' ||
+    !Number.isSafeInteger(lock.expiresAt)
+  ) {
+    return 'malformed';
+  }
+  return lock.expiresAt > now ? 'active' : 'expired';
+}
+
+function parseBackupLock(value: string): PersistedBackupLock | null {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return parsed !== null && typeof parsed === 'object'
+      ? (parsed as PersistedBackupLock)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+async function quarantineMalformedLock(
+  transactionDb: DbClient,
+  existingValue: string,
+  now: number,
+): Promise<boolean> {
+  const quarantine = JSON.stringify({
+    owner: BACKUP_LOCK_MALFORMED_OWNER,
+    expiresAt: now + BACKUP_LOCK_TTL_MS,
+  });
+  const updated = await transactionDb.run(
+    'UPDATE app_settings SET value = ? WHERE key = ? AND value = ?',
+    [quarantine, BACKUP_LOCK_KEY, existingValue],
+  );
+  return updated.changes > 0;
+}
 
 export type DriveBackupSource = 'manual' | 'automatic';
 export type DriveBackupProgress = (progress: number) => void;
@@ -55,16 +99,26 @@ export async function recoverAbandonedDriveBackup(db: DbClient): Promise<DriveBa
       [BACKUP_LOCK_KEY],
     );
     if (lock) {
-      try {
-        const parsed = JSON.parse(lock.value) as { owner?: string };
-        if (parsed.owner && activeBackupLockOwners.has(parsed.owner)) {
-          recovered = await getDriveBackupMetadata();
-          return;
-        }
-      } catch {
-        // A malformed lease cannot represent an active backup.
+      const now = Date.now();
+      const parsed = parseBackupLock(lock.value);
+      const state = parsed ? getBackupLockState(parsed, now) : 'malformed';
+      if (state === 'malformed') {
+        await quarantineMalformedLock(transactionDb, lock.value, now);
+        recovered = await getDriveBackupMetadata();
+        return;
       }
-      await transactionDb.run('DELETE FROM app_settings WHERE key = ?', [BACKUP_LOCK_KEY]);
+      if (state === 'active') {
+        recovered = await getDriveBackupMetadata();
+        return;
+      }
+      const deleted = await transactionDb.run('DELETE FROM app_settings WHERE key = ? AND value = ?', [
+        BACKUP_LOCK_KEY,
+        lock.value,
+      ]);
+      if (deleted.changes === 0) {
+        recovered = await getDriveBackupMetadata();
+        return;
+      }
     }
 
     recovered = await getDriveBackupMetadata();
@@ -102,11 +156,44 @@ export async function executeDriveBackup(
   const lockOwner = createId();
   if (!(await acquireBackupLock(db, lockOwner))) throw new DriveBackupBusyError();
 
+  const uploadController = new AbortController();
+  let lockLost = false;
+  let renewalInProgress = false;
+  let renewalPromise = Promise.resolve();
+  const renewLease = async () => {
+    if (lockLost) return;
+    if (renewalInProgress) {
+      await renewalPromise;
+      return;
+    }
+    renewalInProgress = true;
+    renewalPromise = renewBackupLock(db, lockOwner)
+      .then((renewed) => {
+        if (!renewed) throw new DriveBackupLockLostError();
+      })
+      .catch(() => {
+        lockLost = true;
+        uploadController.abort();
+      })
+      .finally(() => {
+        renewalInProgress = false;
+      });
+    await renewalPromise;
+  };
+  const renewalTimer = setInterval(() => {
+    void renewLease();
+  }, BACKUP_LOCK_RENEWAL_INTERVAL_MS);
+  const assertLockOwned = async () => {
+    await renewLease();
+    if (lockLost) throw new DriveBackupLockLostError();
+  };
+
   let metadata = initialMetadata;
   let pendingPeriod: string | null = null;
 
   try {
     metadata = await getDriveBackupMetadata();
+    await assertLockOwned();
     if (!metadata.account) {
       throw new DriveBackupOperationError(
         'authentication',
@@ -130,16 +217,23 @@ export async function executeDriveBackup(
       pendingPeriod: pendingPeriod ?? (source === 'automatic' ? monthlyBackupPeriod(now) : null),
     };
     await saveDriveBackupMetadata(metadata);
+    await assertLockOwned();
 
     const payload = await db.withTransaction((transactionDb) => createBackup(transactionDb));
+    await assertLockOwned();
     const json = JSON.stringify(payload);
+    if (typeof json !== 'string') {
+      throw new GoogleApiError('api', 'The generated backup could not be serialized.');
+    }
     onProgress?.(0);
 
     const tokenManager = new GoogleTokenManager(config);
     const drive = new GoogleDriveService(new GoogleApiClient(tokenManager));
     const upload = await drive.uploadBackup(json, metadata.folderId, metadata.fileId, (progress) =>
       onProgress?.(progress),
+      uploadController.signal,
     );
+    await assertLockOwned();
     const successTime = new Date();
     const shouldAdvanceSchedule =
       metadata.automaticBackupEnabled && (backupIsDue || Boolean(metadata.pendingPeriod));
@@ -168,6 +262,22 @@ export async function executeDriveBackup(
     }
     return success;
   } catch (cause) {
+    if (lockLost || cause instanceof DriveBackupLockLostError) {
+      throw new DriveBackupOperationError(
+        'state',
+        'The Google Drive backup lock was lost before the backup could finish.',
+        true,
+      );
+    }
+    try {
+      await assertLockOwned();
+    } catch {
+      throw new DriveBackupOperationError(
+        'state',
+        'The Google Drive backup lock was lost before the backup could finish.',
+        true,
+      );
+    }
     const failed = await recordBackupFailure(db, metadata, source, pendingPeriod, cause);
     if (
       source === 'automatic' &&
@@ -179,7 +289,16 @@ export async function executeDriveBackup(
     }
     throw new DriveBackupOperationError(failed.category, failed.message, failed.retryable);
   } finally {
+    clearInterval(renewalTimer);
+    await renewalPromise;
     await releaseBackupLock(db, lockOwner);
+  }
+}
+
+class DriveBackupLockLostError extends Error {
+  constructor() {
+    super('The Google Drive backup lease is no longer owned by this runtime.');
+    this.name = 'DriveBackupLockLostError';
   }
 }
 
@@ -281,37 +400,82 @@ async function acquireBackupLock(db: DbClient, owner: string): Promise<boolean> 
       [BACKUP_LOCK_KEY],
     );
     if (lock) {
-      try {
-        const parsed = JSON.parse(lock.value) as { expiresAt?: number };
-        if (typeof parsed.expiresAt === 'number' && parsed.expiresAt > now) return;
-      } catch {
-        // A malformed or abandoned lease is safe to replace under the exclusive transaction.
+      const parsed = parseBackupLock(lock.value);
+      const state = parsed ? getBackupLockState(parsed, now) : 'malformed';
+      if (state === 'malformed') {
+        await quarantineMalformedLock(transactionDb, lock.value, now);
+        return;
       }
+      if (state === 'active') return;
+      const replaced = await transactionDb.run(
+        'UPDATE app_settings SET value = ? WHERE key = ? AND value = ?',
+        [JSON.stringify({ owner, expiresAt: now + BACKUP_LOCK_TTL_MS }), BACKUP_LOCK_KEY, lock.value],
+      );
+      acquired = replaced.changes > 0;
+      return;
     }
     await transactionDb.run(
       `INSERT INTO app_settings (key, value) VALUES (?, ?)
-       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+       ON CONFLICT(key) DO NOTHING`,
       [BACKUP_LOCK_KEY, JSON.stringify({ owner, expiresAt: now + BACKUP_LOCK_TTL_MS })],
     );
-    acquired = true;
+    const inserted = await transactionDb.get<{ value: string }>(
+      'SELECT value FROM app_settings WHERE key = ?',
+      [BACKUP_LOCK_KEY],
+    );
+    if (inserted) {
+      const parsed = parseBackupLock(inserted.value);
+      acquired = parsed?.owner === owner;
+    }
   });
-  if (acquired) activeBackupLockOwners.add(owner);
   return acquired;
+}
+
+async function renewBackupLock(db: DbClient, owner: string): Promise<boolean> {
+  let renewed = false;
+  await db.withExclusiveTransaction(async (transactionDb) => {
+    const lock = await transactionDb.get<{ value: string }>(
+      'SELECT value FROM app_settings WHERE key = ?',
+      [BACKUP_LOCK_KEY],
+    );
+    if (!lock) return;
+    const parsed = parseBackupLock(lock.value);
+    const now = Date.now();
+    if (
+      !parsed ||
+      parsed.owner !== owner ||
+      getBackupLockState(parsed, now) !== 'active'
+    ) {
+      return;
+    }
+    if (typeof parsed.expiresAt !== 'number') return;
+    const expiresAt = Math.max(now + BACKUP_LOCK_TTL_MS, parsed.expiresAt + 1);
+    if (!Number.isSafeInteger(expiresAt)) return;
+    const updated = await transactionDb.run(
+      'UPDATE app_settings SET value = ? WHERE key = ? AND value = ?',
+      [JSON.stringify({ owner, expiresAt }), BACKUP_LOCK_KEY, lock.value],
+    );
+    renewed = updated.changes > 0;
+  });
+  return renewed;
 }
 
 async function releaseBackupLock(db: DbClient, owner: string): Promise<void> {
   try {
-    const lock = await db.get<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', [
-      BACKUP_LOCK_KEY,
-    ]);
-    if (!lock) return;
-    const parsed = JSON.parse(lock.value) as { owner?: string };
-    if (parsed.owner === owner) {
-      await db.run('DELETE FROM app_settings WHERE key = ?', [BACKUP_LOCK_KEY]);
-    }
+    await db.withExclusiveTransaction(async (transactionDb) => {
+      const lock = await transactionDb.get<{ value: string }>(
+        'SELECT value FROM app_settings WHERE key = ?',
+        [BACKUP_LOCK_KEY],
+      );
+      if (!lock) return;
+      const parsed = parseBackupLock(lock.value);
+      if (parsed?.owner !== owner) return;
+      await transactionDb.run('DELETE FROM app_settings WHERE key = ? AND value = ?', [
+        BACKUP_LOCK_KEY,
+        lock.value,
+      ]);
+    });
   } catch {
     console.warn('[drive-backup] backup_lock_release_failed');
-  } finally {
-    activeBackupLockOwners.delete(owner);
   }
 }

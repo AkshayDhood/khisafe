@@ -14,6 +14,7 @@ import type {
   TransactionRow,
 } from '../../core/database/mappers';
 import { notifyDataChanged } from '../../core/database/initialization/notify';
+import { clearVaultDerivedNotifications } from '../../core/notifications/notifications';
 import {
   normalizeInstitutionCode,
   normalizeInstitutionName,
@@ -22,7 +23,7 @@ import {
 } from '../../core/database/repositories/accounts';
 import { getAllSettingsMap, getAppSettings } from '../../core/database/repositories/settings';
 import { invalidateInvestmentPendingSync } from '../../core/database/repositories/investments';
-import { nowIso } from '../../shared/utils/dates';
+import { isLocalDateString, nowIso } from '../../shared/utils/dates';
 import { sanitizeMerchantForPersistence } from '../../shared/utils/merchantSanitization';
 import { ValidationError } from '../../shared/utils/validation';
 import { refreshWidgetAfterCommit } from '../../core/database/repositories/transactions';
@@ -60,10 +61,11 @@ import { createId } from '../../shared/utils/ids';
 
 export const BACKUP_FORMAT = 'khisafe-backup';
 export const BACKUP_VERSION_V1 = 1;
-export const BACKUP_VERSION = 2;
+export const BACKUP_VERSION_V2 = 2;
+export const BACKUP_VERSION = 3;
 
 export class BackupRequiresVaultUnlockError extends Error {
-  constructor(message = 'Vault is locked. Unlock your Vault before creating a full backup.') {
+  constructor(message = 'Vault is locked. Unlock your Vault before continuing.') {
     super(message);
     this.name = 'BackupRequiresVaultUnlockError';
   }
@@ -82,6 +84,55 @@ type PortableVaultItem = {
   fields: Record<string, string>;
 };
 
+type BackupTransactionRow = TransactionRow & {
+  sms_fingerprint?: string | null;
+  sms_reference_hash?: string | null;
+  source_fingerprint?: string | null;
+  reference_hmac?: string | null;
+  dedupe_key?: string | null;
+};
+
+type PendingTransactionRow = {
+  id: string;
+  fingerprint: string;
+  reference_id: string | null;
+  masked_account: string | null;
+  suggested_type: string;
+  amount_paise: number;
+  local_date: string;
+  local_time: string | null;
+  transaction_datetime: string | null;
+  merchant: string | null;
+  payment_method: string | null;
+  confidence: number;
+  category_id: string | null;
+  account_id: string | null;
+  counterparty_account_id: string | null;
+  linked_transaction_id: string | null;
+  status: string;
+  transaction_id: string | null;
+  created_at: string;
+  updated_at: string;
+  institution_code: string | null;
+  sms_reference_hash: string | null;
+  source: string;
+  reference_hmac: string | null;
+  dedupe_key: string | null;
+};
+
+type CustomSmsRuleBackupRow = {
+  id: string;
+  name: string;
+  keyword: string;
+  match_type: string;
+  category_id: string;
+  transaction_type: string | null;
+  priority: number;
+  is_enabled: number;
+  created_at: string;
+  updated_at: string;
+};
+
 export type BackupPayload = {
   format: typeof BACKUP_FORMAT;
   version: number;
@@ -91,7 +142,9 @@ export type BackupPayload = {
     accounts: AccountRow[];
     categories: CategoryRow[];
     loans: LoanRow[];
-    transactions: TransactionRow[];
+    transactions: BackupTransactionRow[];
+    pending_transactions?: PendingTransactionRow[];
+    custom_sms_rules?: CustomSmsRuleBackupRow[];
     loan_repayments: LoanRepaymentRow[];
     loan_activities?: LoanActivityRow[];
     loan_emi_schedules?: LoanEmiScheduleRow[];
@@ -244,7 +297,6 @@ const LEGACY_SETTING_KEYS: Record<string, string> = {
 
 const EXCLUDED_DEVICE_LOCAL_SETTING_KEYS = new Set<string>([
   'sms_detection_enabled',
-  'sms_auto_add_transactions_enabled',
   'sms_last_received_at',
   'sms_last_processing_status',
   'sms_last_failure_reason',
@@ -267,8 +319,28 @@ const PRESERVED_DEVICE_LOCAL_SETTING_KEYS = new Set<string>([
   'default_credit_card_id',
   'default_expense_account_id',
   'default_income_account_id',
+  'sms_auto_add_transactions_enabled',
   'custom_sms_rules_enabled',
 ]);
+
+const REPLACE_PRESERVED_DEVICE_SETTING_KEYS = new Set<string>([
+  'theme_mode',
+  'hide_amounts',
+  'notifications_enabled',
+  'notification_time',
+  'sms_detection_enabled',
+  'sms_last_received_at',
+  'sms_last_processing_status',
+  'sms_last_failure_reason',
+]);
+const REPLACE_PRESERVED_DEVICE_SETTING_PREFIXES = ['sms_auto_added_fingerprint:'] as const;
+
+function isReplacePreservedDeviceSetting(key: string): boolean {
+  return (
+    REPLACE_PRESERVED_DEVICE_SETTING_KEYS.has(key) ||
+    REPLACE_PRESERVED_DEVICE_SETTING_PREFIXES.some((prefix) => key.startsWith(prefix))
+  );
+}
 
 function isExcludedSmsDeviceSetting(key: string): boolean {
   if (EXCLUDED_DEVICE_LOCAL_SETTING_KEYS.has(key)) return true;
@@ -300,6 +372,7 @@ function isValidBackfillDeviceSettingValue(
     case 'hide_amounts':
     case 'notifications_enabled':
     case 'custom_sms_rules_enabled':
+    case 'sms_auto_add_transactions_enabled':
       return value === '0' || value === '1';
     case 'notification_time':
       return /^([01]\d|2[0-3]):([0-5]\d)$/.test(value);
@@ -328,7 +401,9 @@ async function exportPortableVaultItems(db: DbClient): Promise<PortableVaultItem
   }
 
   if (isVaultExplicitlyLocked()) {
-    throw new BackupRequiresVaultUnlockError();
+    throw new BackupRequiresVaultUnlockError(
+      'Vault is locked. Unlock your Vault before creating a full backup.',
+    );
   }
 
   const itemIds = new Set(vaultItems.map((item) => item.id));
@@ -434,12 +509,11 @@ export async function createBackup(db: DbClient): Promise<BackupPayload> {
       accounts: await db.all<AccountRow>('SELECT * FROM accounts'),
       categories: await db.all<CategoryRow>('SELECT * FROM categories'),
       loans: await db.all<LoanRow>('SELECT * FROM loans'),
-      transactions: await db.all<TransactionRow>(
-        `SELECT id, type, amount_paise, category_id, account_id, counterparty_account_id,
-                payment_method, local_date, note, merchant, loan_id, linked_transaction_id,
-                created_at, updated_at, local_time, transaction_datetime
-         FROM transactions`,
+      transactions: await db.all<BackupTransactionRow>('SELECT * FROM transactions'),
+      pending_transactions: await db.all<PendingTransactionRow>(
+        'SELECT * FROM pending_transactions',
       ),
+      custom_sms_rules: await db.all<CustomSmsRuleBackupRow>('SELECT * FROM custom_sms_rules'),
       loan_repayments: await db.all<LoanRepaymentRow>('SELECT * FROM loan_repayments'),
       loan_activities: await db.all<LoanActivityRow>('SELECT * FROM loan_activities'),
       loan_emi_schedules: await db.all<LoanEmiScheduleRow>('SELECT * FROM loan_emi_schedules'),
@@ -601,6 +675,13 @@ const VALID_TRANSACTION_TYPES = new Set([
   'credit_card_payment',
   'refund',
 ]);
+const VALID_PENDING_TRANSACTION_TYPES = new Set([
+  'income',
+  'expense',
+  'refund',
+  'transfer',
+  'credit_card_payment',
+]);
 const VALID_PAYMENT_METHODS = new Set([
   'cash',
   'upi',
@@ -663,6 +744,14 @@ function collectUniqueRecordIds(rows: unknown[], entityLabel: string): Set<strin
   return ids;
 }
 
+function isValidLocalDate(value: unknown): value is string {
+  return typeof value === 'string' && isLocalDateString(value);
+}
+
+function isValidOptionalLocalDate(value: unknown): boolean {
+  return value === null || value === undefined || isValidLocalDate(value);
+}
+
 function validateBackupPayload(backup: BackupPayload): BackupPayload {
   if (!backup || typeof backup !== 'object') {
     throw new ValidationError('Backup file is empty or invalid');
@@ -670,11 +759,29 @@ function validateBackupPayload(backup: BackupPayload): BackupPayload {
   if (backup.format !== BACKUP_FORMAT) {
     throw new ValidationError('This file is not a Khisafe backup');
   }
-  if (backup.version !== BACKUP_VERSION_V1 && backup.version !== BACKUP_VERSION) {
+  if (
+    backup.version !== BACKUP_VERSION_V1 &&
+    backup.version !== BACKUP_VERSION_V2 &&
+    backup.version !== BACKUP_VERSION
+  ) {
     throw new ValidationError(`Unsupported backup version: ${String(backup.version)}`);
+  }
+  if (!Number.isInteger(backup.schemaVersion) || backup.schemaVersion < 1) {
+    throw new ValidationError('Backup is missing a valid schema version');
+  }
+  if (backup.schemaVersion > CURRENT_SCHEMA_VERSION) {
+    throw new ValidationError(
+      `Backup database schema ${backup.schemaVersion} is newer than this app supports (${CURRENT_SCHEMA_VERSION})`,
+    );
+  }
+  if (typeof backup.exportedAt !== 'string' || !backup.exportedAt.trim()) {
+    throw new ValidationError('Backup is missing its export date');
   }
   if (!backup.data) {
     throw new ValidationError('Backup is missing data');
+  }
+  if (typeof backup.data !== 'object' || Array.isArray(backup.data)) {
+    throw new ValidationError('Backup data has an invalid structure');
   }
   const required = [
     'accounts',
@@ -689,6 +796,34 @@ function validateBackupPayload(backup: BackupPayload): BackupPayload {
   for (const key of required) {
     if (!Array.isArray(backup.data[key])) {
       throw new ValidationError(`Backup is missing ${key}`);
+    }
+  }
+  if (backup.version === BACKUP_VERSION) {
+    const requiredV3 = [
+      'pending_transactions',
+      'custom_sms_rules',
+      'loan_activities',
+      'loan_emi_schedules',
+      'loan_emi_entries',
+      'fixed_deposits',
+      'investment_modules',
+      'recurring_deposits',
+      'recurring_deposit_transactions',
+      'recurring_deposit_pending',
+      'investment_activities',
+      'mutual_funds',
+      'mf_transactions',
+      'mf_recurring_schedules',
+      'mf_pending_entries',
+      'mf_valuations',
+      'vault_categories',
+      'vault_items_portable',
+      'vault_settings',
+    ] as const;
+    for (const key of requiredV3) {
+      if (!Array.isArray(backup.data[key])) {
+        throw new ValidationError(`Complete V3 backup is missing ${key}`);
+      }
     }
   }
   if (backup.data.fixed_deposits !== undefined && !Array.isArray(backup.data.fixed_deposits)) {
@@ -707,15 +842,23 @@ function validateBackupPayload(backup: BackupPayload): BackupPayload {
     }
     backup.data[key] ??= [];
   }
+  if (backup.data.pending_transactions !== undefined && !Array.isArray(backup.data.pending_transactions)) {
+    throw new ValidationError('Backup contains invalid pending transactions');
+  }
+  if (backup.data.custom_sms_rules !== undefined && !Array.isArray(backup.data.custom_sms_rules)) {
+    throw new ValidationError('Backup contains invalid custom SMS rules');
+  }
+  backup.data.pending_transactions ??= [];
+  backup.data.custom_sms_rules ??= [];
 
-  if (backup.version === BACKUP_VERSION) {
+  if (backup.version >= BACKUP_VERSION_V2) {
     if (
       backup.data.vault_key_metadata !== undefined ||
       backup.data.vault_item_data !== undefined ||
       backup.data.vault_items !== undefined
     ) {
       throw new ValidationError(
-        'V2 backup must not contain device-bound Vault key metadata or raw ciphertext records',
+        'Portable backup must not contain device-bound Vault key metadata or raw ciphertext records',
       );
     }
     const categoryIds = validateVaultCategoriesPayload(backup.data.vault_categories);
@@ -830,6 +973,9 @@ function validateBackupPayload(backup: BackupPayload): BackupPayload {
   }
 
   const transactionIds = collectUniqueRecordIds(backup.data.transactions, 'transaction');
+  const seenSmsFingerprints = new Set<string>();
+  const seenSourceFingerprints = new Set<string>();
+  const seenTransactionDedupeKeys = new Set<string>();
   for (const tx of backup.data.transactions) {
     if (
       !VALID_TRANSACTION_TYPES.has(tx.type) ||
@@ -866,6 +1012,138 @@ function validateBackupPayload(backup: BackupPayload): BackupPayload {
       throw new ValidationError(
         `Backup transaction references missing linked transaction "${tx.linked_transaction_id}"`,
       );
+    }
+    for (const value of [
+      tx.sms_fingerprint,
+      tx.sms_reference_hash,
+      tx.source_fingerprint,
+      tx.reference_hmac,
+      tx.dedupe_key,
+    ]) {
+      if (value !== null && value !== undefined && typeof value !== 'string') {
+        throw new ValidationError('Backup transaction contains invalid SMS identity data');
+      }
+    }
+    if (
+      backup.version >= BACKUP_VERSION &&
+      [
+        tx.sms_fingerprint,
+        tx.sms_reference_hash,
+        tx.source_fingerprint,
+        tx.reference_hmac,
+        tx.dedupe_key,
+      ].some((value) => value === undefined)
+    ) {
+      throw new ValidationError('V3 transaction is missing SMS identity metadata fields');
+    }
+    if (tx.sms_fingerprint) {
+      if (seenSmsFingerprints.has(tx.sms_fingerprint)) {
+        throw new ValidationError('Backup contains duplicate legacy SMS fingerprints');
+      }
+      seenSmsFingerprints.add(tx.sms_fingerprint);
+    }
+    const sourceFingerprint = tx.source_fingerprint ?? tx.sms_fingerprint;
+    if (sourceFingerprint) {
+      if (seenSourceFingerprints.has(sourceFingerprint)) {
+        throw new ValidationError('Backup contains duplicate transaction source fingerprints');
+      }
+      seenSourceFingerprints.add(sourceFingerprint);
+    }
+    const dedupeKey =
+      tx.dedupe_key ?? (tx.sms_fingerprint ? `legacy:${tx.sms_fingerprint}` : null);
+    if (dedupeKey) {
+      if (seenTransactionDedupeKeys.has(dedupeKey)) {
+        throw new ValidationError('Backup contains duplicate transaction deduplication keys');
+      }
+      seenTransactionDedupeKeys.add(dedupeKey);
+    }
+  }
+
+  collectUniqueRecordIds(backup.data.pending_transactions ?? [], 'pending transaction');
+  const seenPendingFingerprints = new Set<string>();
+  const seenPendingDedupeKeys = new Set<string>();
+  for (const pending of backup.data.pending_transactions ?? []) {
+    if (
+      typeof pending.fingerprint !== 'string' ||
+      !pending.fingerprint.trim() ||
+      !VALID_PENDING_TRANSACTION_TYPES.has(pending.suggested_type) ||
+      !Number.isSafeInteger(pending.amount_paise) ||
+      pending.amount_paise <= 0 ||
+      typeof pending.local_date !== 'string' ||
+      !pending.local_date.trim() ||
+      !Number.isInteger(pending.confidence) ||
+      pending.confidence < 0 ||
+      pending.confidence > 100 ||
+      !['pending', 'dismissed', 'confirmed'].includes(pending.status) ||
+      !['sms', 'email'].includes(pending.source)
+    ) {
+      throw new ValidationError('Backup contains an invalid pending transaction');
+    }
+    if (pending.payment_method && !VALID_PAYMENT_METHODS.has(pending.payment_method)) {
+      throw new ValidationError('Pending transaction has an invalid payment method');
+    }
+    for (const value of [
+      pending.reference_id,
+      pending.masked_account,
+      pending.local_time,
+      pending.transaction_datetime,
+      pending.merchant,
+      pending.institution_code,
+      pending.sms_reference_hash,
+      pending.reference_hmac,
+      pending.dedupe_key,
+    ]) {
+      if (value !== null && value !== undefined && typeof value !== 'string') {
+        throw new ValidationError('Pending transaction contains invalid optional fields');
+      }
+    }
+    if (pending.category_id && !categoryIds.has(pending.category_id)) {
+      throw new ValidationError('Pending transaction references a missing category');
+    }
+    if (pending.account_id && !accountIds.has(pending.account_id)) {
+      throw new ValidationError('Pending transaction references a missing account');
+    }
+    if (pending.counterparty_account_id && !accountIds.has(pending.counterparty_account_id)) {
+      throw new ValidationError('Pending transaction references a missing counterparty account');
+    }
+    if (pending.linked_transaction_id && !transactionIds.has(pending.linked_transaction_id)) {
+      throw new ValidationError('Pending transaction references a missing linked transaction');
+    }
+    if (pending.transaction_id && !transactionIds.has(pending.transaction_id)) {
+      throw new ValidationError('Pending transaction references a missing transaction');
+    }
+    if (seenPendingFingerprints.has(pending.fingerprint)) {
+      throw new ValidationError('Backup contains duplicate pending transaction fingerprints');
+    }
+    seenPendingFingerprints.add(pending.fingerprint);
+    if (pending.dedupe_key) {
+      if (seenPendingDedupeKeys.has(pending.dedupe_key)) {
+        throw new ValidationError('Backup contains duplicate pending transaction deduplication keys');
+      }
+      seenPendingDedupeKeys.add(pending.dedupe_key);
+    }
+  }
+
+  collectUniqueRecordIds(backup.data.custom_sms_rules ?? [], 'custom SMS rule');
+  for (const rule of backup.data.custom_sms_rules ?? []) {
+    if (
+      typeof rule.name !== 'string' ||
+      !rule.name.trim() ||
+      typeof rule.keyword !== 'string' ||
+      !rule.keyword.trim() ||
+      !['contains', 'exact', 'starts_with', 'ends_with'].includes(rule.match_type) ||
+      typeof rule.category_id !== 'string' ||
+      !categoryIds.has(rule.category_id) ||
+      (rule.transaction_type !== null &&
+        !['any', 'expense', 'income'].includes(rule.transaction_type)) ||
+      !Number.isInteger(rule.priority) ||
+      (rule.is_enabled !== 0 && rule.is_enabled !== 1) ||
+      typeof rule.created_at !== 'string' ||
+      !rule.created_at.trim() ||
+      typeof rule.updated_at !== 'string' ||
+      !rule.updated_at.trim()
+    ) {
+      throw new ValidationError('Backup contains an invalid custom SMS rule');
     }
   }
 
@@ -1040,7 +1318,10 @@ function validateBackupPayload(backup: BackupPayload): BackupPayload {
       !VALID_RD_FREQUENCIES.has(String(rd.instalment_frequency)) ||
       typeof rd.interest_rate !== 'number' ||
       rd.interest_rate < 0 ||
-      !VALID_COMPOUNDING_FREQUENCIES.has(String(rd.compounding_frequency))
+      !VALID_COMPOUNDING_FREQUENCIES.has(String(rd.compounding_frequency)) ||
+      !isValidLocalDate(rd.start_date) ||
+      !isValidLocalDate(rd.maturity_date) ||
+      rd.maturity_date <= rd.start_date
     ) {
       throw new ValidationError('Backup contains an invalid recurring deposit');
     }
@@ -1055,7 +1336,9 @@ function validateBackupPayload(backup: BackupPayload): BackupPayload {
       typeof rdt.rd_id !== 'string' ||
       !rdIds.has(rdt.rd_id) ||
       !Number.isInteger(rdt.amount_paise) ||
-      (rdt.amount_paise as number) <= 0
+      (rdt.amount_paise as number) <= 0 ||
+      !isValidLocalDate(rdt.local_date) ||
+      !isValidOptionalLocalDate(rdt.scheduled_date)
     ) {
       throw new ValidationError('Backup contains an invalid recurring deposit transaction');
     }
@@ -1067,7 +1350,8 @@ function validateBackupPayload(backup: BackupPayload): BackupPayload {
       typeof rdp.rd_id !== 'string' ||
       !rdIds.has(rdp.rd_id) ||
       !Number.isInteger(rdp.amount_paise) ||
-      (rdp.amount_paise as number) <= 0
+      (rdp.amount_paise as number) <= 0 ||
+      !isValidLocalDate(rdp.scheduled_date)
     ) {
       throw new ValidationError('Backup contains an invalid recurring deposit pending entry');
     }
@@ -1099,7 +1383,8 @@ function validateBackupPayload(backup: BackupPayload): BackupPayload {
       !mfIds.has(mft.mf_id) ||
       !Number.isInteger(mft.amount_paise) ||
       (mft.amount_paise as number) <= 0 ||
-      !VALID_MF_TX_TYPES.has(String(mft.transaction_type))
+      !VALID_MF_TX_TYPES.has(String(mft.transaction_type)) ||
+      !isValidLocalDate(mft.transaction_date)
     ) {
       throw new ValidationError('Backup contains an invalid mutual fund transaction');
     }
@@ -1118,7 +1403,10 @@ function validateBackupPayload(backup: BackupPayload): BackupPayload {
       !Number.isInteger(mfs.amount_paise) ||
       (mfs.amount_paise as number) <= 0 ||
       frequency !== 'monthly' ||
-      !VALID_MF_STATUSES.has(status)
+      !VALID_MF_STATUSES.has(status) ||
+      !isValidLocalDate(mfs.start_date) ||
+      !isValidOptionalLocalDate(mfs.end_date) ||
+      !isValidLocalDate(mfs.next_due_date)
     ) {
       throw new ValidationError('Backup contains an invalid mutual fund schedule');
     }
@@ -1134,7 +1422,8 @@ function validateBackupPayload(backup: BackupPayload): BackupPayload {
       !mfScheduleIds.has(mfp.recurring_schedule_id) ||
       !Number.isInteger(mfp.amount_paise) ||
       (mfp.amount_paise as number) <= 0 ||
-      !VALID_MF_PENDING_STATUSES.has(status)
+      !VALID_MF_PENDING_STATUSES.has(status) ||
+      !isValidLocalDate(mfp.scheduled_date)
     ) {
       throw new ValidationError('Backup contains an invalid mutual fund pending entry');
     }
@@ -1148,7 +1437,8 @@ function validateBackupPayload(backup: BackupPayload): BackupPayload {
       !Number.isInteger(mfv.current_value_paise) ||
       (mfv.current_value_paise as number) < 0 ||
       !Number.isInteger(mfv.total_invested_paise) ||
-      (mfv.total_invested_paise as number) < 0
+      (mfv.total_invested_paise as number) < 0 ||
+      !isValidLocalDate(mfv.valuation_date)
     ) {
       throw new ValidationError('Backup contains an invalid mutual fund valuation');
     }
@@ -1156,13 +1446,18 @@ function validateBackupPayload(backup: BackupPayload): BackupPayload {
 
   collectUniqueRecordIds(backup.data.investment_activities ?? [], 'investment_activity');
   for (const act of backup.data.investment_activities ?? []) {
+    const investmentIds =
+      act.module === 'fd' ? fdIds : act.module === 'rd' ? rdIds : act.module === 'mf' ? mfIds : null;
     if (
-      !VALID_INVESTMENT_MODULES.has(String(act.module)) ||
+      typeof act.module !== 'string' ||
+      !VALID_INVESTMENT_MODULES.has(act.module) ||
       typeof act.investment_id !== 'string' ||
       !act.investment_id.trim() ||
+      !investmentIds?.has(act.investment_id) ||
       !VALID_INVESTMENT_ACTIONS.has(String(act.action)) ||
       typeof act.title !== 'string' ||
-      !act.title.trim()
+      !act.title.trim() ||
+      !isValidLocalDate(act.activity_date)
     ) {
       throw new ValidationError('Backup contains an invalid investment activity');
     }
@@ -1191,6 +1486,26 @@ export function parseAndValidateBackup(raw: string): BackupPayload {
     throw new ValidationError('Backup file is not valid JSON');
   }
   return validateBackupPayload(parsed as BackupPayload);
+}
+
+export function getBackupCompatibilityWarnings(backup: BackupPayload): string[] {
+  const warnings: string[] = [];
+  if (backup.version < BACKUP_VERSION) {
+    warnings.push(
+      'This older backup does not contain the complete SMS review queue, custom SMS rules, or all transaction deduplication metadata.',
+    );
+  }
+  if (backup.schemaVersion < CURRENT_SCHEMA_VERSION) {
+    warnings.push(
+      `This backup uses database schema ${backup.schemaVersion}; records introduced in newer schemas cannot be restored from it.`,
+    );
+  }
+  if (hasLegacyDeviceBoundVaultItems(backup)) {
+    warnings.push(
+      'Vault records in this V1 backup use device-bound encryption and can only be restored if the original device key remains available.',
+    );
+  }
+  return warnings;
 }
 
 type PreparedVaultRestore = {
@@ -1338,11 +1653,17 @@ async function recoverV1PortableVaultItems(
 async function prepareVaultRestore(
   db: DbClient,
   backup: BackupPayload,
+  replaceMode = false,
 ): Promise<PreparedVaultRestore> {
+  const isPortableBackup = backup.version >= BACKUP_VERSION_V2;
   const hasVaultPayload =
-    backup.version === BACKUP_VERSION
-      ? (backup.data.vault_items_portable?.length ?? 0) > 0
-      : (backup.data.vault_items?.length ?? 0) > 0 ||
+    isPortableBackup
+      ? replaceMode ||
+        (backup.data.vault_items_portable?.length ?? 0) > 0 ||
+        (backup.data.vault_categories?.length ?? 0) > 0 ||
+        (backup.data.vault_settings?.length ?? 0) > 0
+      : replaceMode ||
+        (backup.data.vault_items?.length ?? 0) > 0 ||
         (backup.data.vault_item_data?.length ?? 0) > 0;
 
   if (!hasVaultPayload) {
@@ -1377,7 +1698,9 @@ async function prepareVaultRestore(
   }
 
   if (isVaultExplicitlyLocked()) {
-    throw new ValidationError('Vault is locked. Unlock your Vault before restoring Vault data.');
+    throw new BackupRequiresVaultUnlockError(
+      'Vault is locked. Unlock your Vault before restoring Vault data.',
+    );
   }
 
   let wasDestUnlocked = await isVaultUnlocked();
@@ -1405,12 +1728,27 @@ async function prepareVaultRestore(
     wasDestUnlocked = true;
   }
 
-  const portableItems =
-    backup.version === BACKUP_VERSION
+  let portableItems =
+    isPortableBackup
       ? (backup.data.vault_items_portable ?? [])
       : await recoverV1PortableVaultItems(backup, activeKeyMeta, wasDestUnlocked);
 
+  if (
+    portableItems === null &&
+    replaceMode &&
+    backup.version === BACKUP_VERSION_V1 &&
+    (backup.data.vault_items?.length ?? 0) === 0 &&
+    (backup.data.vault_item_data?.length ?? 0) === 0
+  ) {
+    portableItems = [];
+  }
+
   if (portableItems === null) {
+    if (replaceMode) {
+      throw new ValidationError(
+        'The legacy backup Vault data could not be safely converted. Existing Vault data was preserved.',
+      );
+    }
     return {
       shouldRestoreVault: false,
       categories: [],
@@ -1486,12 +1824,80 @@ async function prepareVaultRestore(
   };
 }
 
-export async function restoreBackup(db: DbClient, backup: BackupPayload): Promise<void> {
+const REPLACE_CLEAR_TABLES = [
+  'pending_transactions',
+  'custom_sms_rules',
+  'mf_pending_entries',
+  'mf_recurring_schedules',
+  'mf_transactions',
+  'mf_valuations',
+  'mutual_funds',
+  'recurring_deposit_pending',
+  'recurring_deposit_transactions',
+  'recurring_deposits',
+  'fixed_deposits',
+  'investment_activities',
+  'investment_modules',
+  'loan_emi_entries',
+  'loan_emi_schedules',
+  'loan_activities',
+  'loan_repayments',
+  'transactions',
+  'recurring_transactions',
+  'monthly_budgets',
+  'vault_item_data',
+  'vault_items',
+  'vault_categories',
+  'vault_settings',
+  'loans',
+  'categories',
+  'accounts',
+  'app_settings',
+] as const;
+
+export type BackupRestoreOptions = {
+  mode?: 'merge' | 'replace';
+  confirmed?: boolean;
+};
+
+async function clearApplicationDataForReplacement(db: DbClient): Promise<void> {
+  const localSettings = (await db.all<{ key: string; value: string }>(
+    'SELECT key, value FROM app_settings',
+  )).filter(
+    (setting) =>
+      isReplacePreservedDeviceSetting(setting.key) ||
+      isGoogleIntegrationRuntimeSetting(setting.key),
+  );
+
+  for (const table of REPLACE_CLEAR_TABLES) {
+    await db.run(`DELETE FROM ${table}`);
+  }
+  for (const setting of localSettings) {
+    await db.run('INSERT INTO app_settings (key, value) VALUES (?, ?)', [
+      setting.key,
+      setting.value,
+    ]);
+  }
+}
+
+export async function restoreBackup(
+  db: DbClient,
+  backup: BackupPayload,
+  options: BackupRestoreOptions = {},
+): Promise<void> {
   validateBackupPayload(backup);
-  const preparedVault = await prepareVaultRestore(db, backup);
+  const replaceMode = options.mode === 'replace';
+  if (replaceMode && options.confirmed !== true) {
+    throw new ValidationError('Explicit confirmation is required before replacing local data.');
+  }
+  const preparedVault = await prepareVaultRestore(db, backup, replaceMode);
 
   try {
     await db.withExclusiveTransaction(async (transactionDb) => {
+      if (replaceMode) {
+        await clearApplicationDataForReplacement(transactionDb);
+      }
+
       for (const row of backup.data.accounts) {
         const institutionCode = normalizeInstitutionCode(row.institution_code);
         const institutionName = normalizeInstitutionName(row.institution_name);
@@ -1550,6 +1956,37 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
             row.color,
             row.is_archived ?? 0,
             row.sort_order ?? 0,
+            row.created_at,
+            row.updated_at,
+          ],
+        );
+      }
+
+      for (const row of backup.data.custom_sms_rules ?? []) {
+        await transactionDb.run(
+          `INSERT INTO custom_sms_rules (
+             id, name, keyword, match_type, category_id, transaction_type, priority,
+             is_enabled, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             name = excluded.name,
+             keyword = excluded.keyword,
+             match_type = excluded.match_type,
+             category_id = excluded.category_id,
+             transaction_type = excluded.transaction_type,
+             priority = excluded.priority,
+             is_enabled = excluded.is_enabled,
+             created_at = excluded.created_at,
+             updated_at = excluded.updated_at`,
+          [
+            row.id,
+            row.name,
+            row.keyword,
+            row.match_type,
+            row.category_id,
+            row.transaction_type ?? null,
+            row.priority,
+            row.is_enabled,
             row.created_at,
             row.updated_at,
           ],
@@ -1766,9 +2203,10 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
       }
 
       // Pass 1 for transactions: upsert with linked_transaction_id = NULL because self-FK is non-deferrable.
+      const hasSmsIdentityMetadata = backup.version >= BACKUP_VERSION;
       for (const row of backup.data.transactions) {
         const canonicalDatetime =
-          (row as unknown as { transaction_datetime?: string | null }).transaction_datetime ??
+          row.transaction_datetime ??
           (row.local_date
             ? `${row.local_date}T${row.local_time ? row.local_time.padStart(8, '0') : '00:00:00'}`
             : null);
@@ -1776,8 +2214,9 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
           `INSERT INTO transactions (
             id, type, amount_paise, category_id, account_id, counterparty_account_id, payment_method,
             local_date, note, merchant, loan_id, linked_transaction_id, created_at, updated_at, local_time,
-            transaction_datetime
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            transaction_datetime, sms_fingerprint, sms_reference_hash, source_fingerprint,
+            reference_hmac, dedupe_key
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(id) DO UPDATE SET
             type = excluded.type,
             amount_paise = excluded.amount_paise,
@@ -1793,7 +2232,12 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
             created_at = excluded.created_at,
             updated_at = excluded.updated_at,
             local_time = excluded.local_time,
-            transaction_datetime = excluded.transaction_datetime`,
+            transaction_datetime = excluded.transaction_datetime,
+            sms_fingerprint = CASE WHEN ? THEN excluded.sms_fingerprint ELSE transactions.sms_fingerprint END,
+            sms_reference_hash = CASE WHEN ? THEN excluded.sms_reference_hash ELSE transactions.sms_reference_hash END,
+            source_fingerprint = CASE WHEN ? THEN excluded.source_fingerprint ELSE transactions.source_fingerprint END,
+            reference_hmac = CASE WHEN ? THEN excluded.reference_hmac ELSE transactions.reference_hmac END,
+            dedupe_key = CASE WHEN ? THEN excluded.dedupe_key ELSE transactions.dedupe_key END`,
           [
             row.id,
             row.type,
@@ -1811,6 +2255,16 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
             row.updated_at,
             row.local_time ?? null,
             canonicalDatetime,
+            row.sms_fingerprint ?? null,
+            row.sms_reference_hash ?? null,
+            row.source_fingerprint ?? row.sms_fingerprint ?? null,
+            row.reference_hmac ?? null,
+            row.dedupe_key ?? (row.sms_fingerprint ? `legacy:${row.sms_fingerprint}` : null),
+            hasSmsIdentityMetadata ? 1 : 0,
+            hasSmsIdentityMetadata ? 1 : 0,
+            hasSmsIdentityMetadata ? 1 : 0,
+            hasSmsIdentityMetadata ? 1 : 0,
+            hasSmsIdentityMetadata ? 1 : 0,
           ],
         );
       }
@@ -1821,6 +2275,70 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
           row.linked_transaction_id ?? null,
           row.id,
         ]);
+      }
+
+      for (const row of backup.data.pending_transactions ?? []) {
+        await transactionDb.run(
+          `INSERT INTO pending_transactions (
+             id, fingerprint, reference_id, masked_account, suggested_type, amount_paise,
+             local_date, local_time, transaction_datetime, merchant, payment_method, confidence,
+             category_id, account_id, counterparty_account_id, linked_transaction_id, status,
+             transaction_id, created_at, updated_at, institution_code, sms_reference_hash,
+             source, reference_hmac, dedupe_key
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             fingerprint = excluded.fingerprint,
+             reference_id = excluded.reference_id,
+             masked_account = excluded.masked_account,
+             suggested_type = excluded.suggested_type,
+             amount_paise = excluded.amount_paise,
+             local_date = excluded.local_date,
+             local_time = excluded.local_time,
+             transaction_datetime = excluded.transaction_datetime,
+             merchant = excluded.merchant,
+             payment_method = excluded.payment_method,
+             confidence = excluded.confidence,
+             category_id = excluded.category_id,
+             account_id = excluded.account_id,
+             counterparty_account_id = excluded.counterparty_account_id,
+             linked_transaction_id = excluded.linked_transaction_id,
+             status = excluded.status,
+             transaction_id = excluded.transaction_id,
+             created_at = excluded.created_at,
+             updated_at = excluded.updated_at,
+             institution_code = excluded.institution_code,
+             sms_reference_hash = excluded.sms_reference_hash,
+             source = excluded.source,
+             reference_hmac = excluded.reference_hmac,
+             dedupe_key = excluded.dedupe_key`,
+          [
+            row.id,
+            row.fingerprint,
+            row.reference_id,
+            row.masked_account,
+            row.suggested_type,
+            row.amount_paise,
+            row.local_date,
+            row.local_time,
+            row.transaction_datetime,
+            sanitizeMerchantForPersistence(row.merchant),
+            row.payment_method,
+            row.confidence,
+            row.category_id,
+            row.account_id,
+            row.counterparty_account_id,
+            row.linked_transaction_id,
+            row.status,
+            row.transaction_id,
+            row.created_at,
+            row.updated_at,
+            row.institution_code,
+            row.sms_reference_hash,
+            row.source,
+            row.reference_hmac,
+            row.dedupe_key,
+          ],
+        );
       }
 
       for (const row of backup.data.loan_repayments) {
@@ -2211,7 +2729,7 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
       }
     });
   } catch (cause) {
-    if (preparedVault.freshKeyMetadata) {
+    if (replaceMode || preparedVault.freshKeyMetadata) {
       try {
         await lockVaultCrypto();
       } catch {
@@ -2222,13 +2740,29 @@ export async function restoreBackup(db: DbClient, backup: BackupPayload): Promis
     throw cause;
   }
 
+  const cleanupErrors: unknown[] = [];
   clearDecryptedVaultCache();
-  if (preparedVault.freshKeyMetadata) {
+  if (replaceMode) {
+    try {
+      await lockVaultCrypto();
+    } catch (cleanupErr) {
+      cleanupErrors.push(cleanupErr);
+    } finally {
+      resetVaultSessionState('auth_required');
+    }
+  } else if (preparedVault.freshKeyMetadata) {
     resetVaultSessionState('unlocked');
   }
   invalidateInvestmentPendingSync(db);
 
-  const cleanupErrors: unknown[] = [];
+  if (replaceMode) {
+    try {
+      await clearVaultDerivedNotifications();
+    } catch (cleanupErr) {
+      cleanupErrors.push(cleanupErr);
+    }
+  }
+
   try {
     const postRestoreSettings = await getAppSettings(db);
     if (
@@ -2279,12 +2813,14 @@ export function isRecoveryRestoreInProgress(): boolean {
 }
 
 export function hasPortableVaultItems(backup: BackupPayload): boolean {
-  return backup.version === BACKUP_VERSION && Array.isArray(backup.data.vault_items_portable);
+  return (
+    backup.version >= BACKUP_VERSION_V2 && Array.isArray(backup.data.vault_items_portable)
+  );
 }
 
 export function hasLegacyDeviceBoundVaultItems(backup: BackupPayload): boolean {
   return (
-    backup.version !== BACKUP_VERSION &&
+    backup.version === BACKUP_VERSION_V1 &&
     ((backup.data.vault_items?.length ?? 0) > 0 ||
       (backup.data.vault_item_data?.length ?? 0) > 0 ||
       (backup.data.vault_key_metadata?.length ?? 0) > 0)
@@ -2292,7 +2828,7 @@ export function hasLegacyDeviceBoundVaultItems(backup: BackupPayload): boolean {
 }
 
 /**
- * Explicitly resets an unrecoverable destination Vault and restores the validated portable V2
+ * Explicitly resets an unrecoverable destination Vault and restores the validated portable
  * backup onto a fresh Keystore KEK/DEK. Full backup schema & field validation run before any
  * destructive reset; finance tables remain untouched until the final atomic SQLite commit.
  */
@@ -2315,7 +2851,7 @@ export async function restorePortableBackupWithVaultReset(
   validateBackupPayload(backup);
   if (!hasPortableVaultItems(backup)) {
     throw new ValidationError(
-      'Selected backup does not contain portable V2 Vault data. Existing Vault data was preserved.',
+      'Selected backup does not contain portable Vault data. Existing Vault data was preserved.',
     );
   }
   if (isVaultExplicitlyLocked()) {

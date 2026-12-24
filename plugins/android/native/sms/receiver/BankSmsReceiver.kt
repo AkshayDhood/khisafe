@@ -831,7 +831,6 @@ class BankSmsReceiver : BroadcastReceiver() {
     val scopedCards =
             if (normalizedCode != null) {
               cards.filter { SmsAccountMatcher.normalizeInstitutionCode(it.institutionCode) == normalizedCode }
-                      .ifEmpty { cards }
             } else {
               cards
             }

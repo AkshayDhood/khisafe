@@ -1,5 +1,7 @@
 import { createContext, useContext } from 'react';
 import type { DriveBackupMetadata } from '../services/drive/driveBackupState';
+import type { DriveBackupFile } from '../services/drive/googleDriveService';
+import type { BackupPayload } from '../services/backup/backup';
 
 export type GoogleDriveBackupController = {
   configured: boolean;
@@ -8,11 +10,15 @@ export type GoogleDriveBackupController = {
   loading: boolean;
   connecting: boolean;
   busy: boolean;
+  operationType: 'backup' | 'restore' | null;
+  listingBackups: boolean;
   progress: number | null;
   uiError: string | null;
   connect: () => Promise<void>;
   disconnect: () => Promise<void>;
   runManualBackup: () => Promise<void>;
+  listBackups: () => Promise<DriveBackupFile[]>;
+  downloadBackup: (fileId: string) => Promise<{ backup: BackupPayload; file: DriveBackupFile }>;
   resumePendingAutomaticBackup: () => Promise<void>;
   setAutomaticBackupEnabled: (enabled: boolean) => Promise<void>;
   refresh: () => Promise<void>;

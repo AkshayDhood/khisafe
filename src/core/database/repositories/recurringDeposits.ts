@@ -323,6 +323,12 @@ export async function acceptRecurringDepositPending(
   await db.withExclusiveTransaction(async (tx) => {
     const pending = await getPending(tx, pendingId);
     const rd = await getRd(tx, pending.rdId);
+    const error = validateRecurringDepositInstalment(
+      rd,
+      { amountPaise: pending.amountPaise, localDate: pending.scheduledDate },
+      toLocalDateString(),
+    );
+    if (error) throw new ValidationError(error);
     await insertInstalment(
       tx,
       rd,
@@ -343,13 +349,8 @@ export async function updateRecurringDepositPending(
   await db.withExclusiveTransaction(async (tx) => {
     const pending = await getPending(tx, pendingId);
     const rd = await getRd(tx, pending.rdId);
-    if (!Number.isSafeInteger(input.amountPaise) || input.amountPaise <= 0) {
-      throw new ValidationError('Instalment amount must be greater than zero.');
-    }
-    if (!isLocalDateString(input.localDate) || input.localDate < rd.startDate) {
-      throw new ValidationError('Enter a valid date on or after the RD start date.');
-    }
-    if (input.localDate > today) throw new ValidationError('Date cannot be in the future.');
+    const error = validateRecurringDepositInstalment(rd, input, today);
+    if (error) throw new ValidationError(error);
     await tx.run(
       'UPDATE recurring_deposit_pending SET scheduled_date = ?, amount_paise = ? WHERE id = ?',
       [input.localDate, input.amountPaise, pendingId],

@@ -36,6 +36,39 @@ let syncQueue: Promise<void> = Promise.resolve();
 
 export class LegacyNotificationCleanupError extends Error {}
 
+function recordNotificationFailure(
+  failures: string[],
+  operation: string,
+  key: string,
+  cause: unknown,
+): void {
+  const message = cause instanceof Error ? cause.message : 'Unknown notification error';
+  console.warn(`[notifications] ${operation}_failed`, { key, message });
+  failures.push(`${operation}:${key}`);
+}
+
+async function cancelScheduledNotification(
+  identifier: string,
+  operation: string,
+  failures: string[],
+): Promise<boolean> {
+  try {
+    await Notifications.cancelScheduledNotificationAsync(identifier);
+    return true;
+  } catch (cause) {
+    recordNotificationFailure(failures, operation, identifier, cause);
+    return false;
+  }
+}
+
+function throwNotificationFailures(failures: string[]): void {
+  if (failures.length > 0) {
+    throw new Error(
+      `Notification operation completed with ${failures.length} individual failure(s).`,
+    );
+  }
+}
+
 type NativeBirthdayAlarmRecord = {
   id: string;
   birthdayId: string;
@@ -219,28 +252,52 @@ async function clearLegacyRuntimeMarkers(db: DbClient): Promise<void> {
   );
 }
 
+async function ensureAndroidNotificationChannels(failures: string[]): Promise<void> {
+  if (Platform.OS !== 'android') return;
+  for (const [channelId, channel] of [
+    [
+      CHANNEL_ID,
+      {
+        name: 'Loan due reminders',
+        description: 'Reminders on the due date of active loans',
+        importance: AndroidImportance.DEFAULT,
+      },
+    ],
+    [
+      BIRTHDAY_CHANNEL_ID,
+      {
+        name: 'Birthday reminders',
+        description: 'Reminders for upcoming birthdays',
+        importance: AndroidImportance.DEFAULT,
+      },
+    ],
+    [
+      VAULT_REMINDER_CHANNEL_ID,
+      {
+        name: 'Vault reminders',
+        description: 'Private one-time Vault reminders',
+        importance: AndroidImportance.DEFAULT,
+        lockscreenVisibility: AndroidNotificationVisibility.PUBLIC,
+      },
+    ],
+  ] as const) {
+    try {
+      await Notifications.setNotificationChannelAsync(channelId, channel);
+    } catch (cause) {
+      recordNotificationFailure(failures, 'channel_setup', channelId, cause);
+    }
+  }
+}
+
 export async function requestNotificationPermission(): Promise<boolean> {
+  const failures: string[] = [];
   if (Platform.OS === 'android') {
-    await Notifications.setNotificationChannelAsync(CHANNEL_ID, {
-      name: 'Loan due reminders',
-      description: 'Reminders on the due date of active loans',
-      importance: AndroidImportance.DEFAULT,
-    });
-    await Notifications.setNotificationChannelAsync(BIRTHDAY_CHANNEL_ID, {
-      name: 'Birthday reminders',
-      description: 'Reminders for upcoming birthdays',
-      importance: AndroidImportance.DEFAULT,
-    });
-    await Notifications.setNotificationChannelAsync(VAULT_REMINDER_CHANNEL_ID, {
-      name: 'Vault reminders',
-      description: 'Private one-time Vault reminders',
-      importance: AndroidImportance.DEFAULT,
-      lockscreenVisibility: AndroidNotificationVisibility.PUBLIC,
-    });
+    await ensureAndroidNotificationChannels(failures);
   }
   const current = await Notifications.getPermissionsAsync();
   const permission =
     current.status === 'granted' ? current : await Notifications.requestPermissionsAsync();
+  throwNotificationFailures(failures);
   return permission.status === 'granted';
 }
 
@@ -256,6 +313,7 @@ function normalizeVaultReminderReconciliation(
 
 async function removeGenericSchedules(
   scheduled: Notifications.NotificationRequest[],
+  failures: string[],
 ): Promise<boolean> {
   let removed = false;
   for (const notification of scheduled) {
@@ -267,12 +325,13 @@ async function removeGenericSchedules(
       notification.content.body !== 'Open your Vault to view this birthday reminder.'
     )
       continue;
-    try {
-      await Notifications.cancelScheduledNotificationAsync(notification.identifier);
-      removed = true;
-    } catch {
-      throw new LegacyNotificationCleanupError('Could not remove generic reminder schedules');
-    }
+    if (
+      await cancelScheduledNotification(
+        notification.identifier,
+        'legacy_schedule_cancel',
+        failures,
+      )
+    ) removed = true;
   }
   return removed;
 }
@@ -280,7 +339,56 @@ async function removeGenericSchedules(
 export function removeLegacyGenericNotifications(): Promise<void> {
   const operation = syncQueue.then(async () => {
     const scheduled = await Notifications.getAllScheduledNotificationsAsync();
-    await removeGenericSchedules(scheduled);
+    const failures: string[] = [];
+    await removeGenericSchedules(scheduled, failures);
+    if (failures.length > 0) {
+      throw new LegacyNotificationCleanupError('Could not remove all generic reminder schedules');
+    }
+  });
+  syncQueue = operation.catch(() => undefined);
+  return operation;
+}
+
+export function clearVaultDerivedNotifications(): Promise<void> {
+  const operation = syncQueue.then(async () => {
+    const failures: string[] = [];
+    let scheduled: Notifications.NotificationRequest[] = [];
+    try {
+      scheduled = await Notifications.getAllScheduledNotificationsAsync();
+    } catch (cause) {
+      recordNotificationFailure(failures, 'scheduled_list', 'vault_restore_cleanup', cause);
+    }
+
+    const nativeBirthday = getNativeBirthdayModule();
+    if (nativeBirthday) {
+      try {
+        await nativeBirthday.syncBirthdaySchedules([]);
+      } catch (cause) {
+        recordNotificationFailure(
+          failures,
+          'birthday_schedule_cancel',
+          'vault_restore_cleanup',
+          cause,
+        );
+      }
+    }
+
+    for (const notification of scheduled) {
+      const data = notification.content.data;
+      if (
+        data?.reminderType !== 'vault_reminder' &&
+        data?.reminderType !== 'birthday' &&
+        !notification.identifier.startsWith('birthday:')
+      ) {
+        continue;
+      }
+      await cancelScheduledNotification(
+        notification.identifier,
+        'vault_schedule_cancel',
+        failures,
+      );
+    }
+    throwNotificationFailures(failures);
   });
   syncQueue = operation.catch(() => undefined);
   return operation;
@@ -305,6 +413,7 @@ async function reconcileVaultReminderNotifications(
   input: VaultReminderSyncInput,
   canSchedule: boolean,
   isVaultContentCurrent: () => boolean,
+  failures: string[],
 ): Promise<void> {
   if (!isVaultContentCurrent()) return;
   const reconciliation = normalizeVaultReminderReconciliation(input);
@@ -332,7 +441,17 @@ async function reconcileVaultReminderNotifications(
     const key = typeof data?.planKey === 'string' ? data.planKey : null;
     const plan = key ? desired.get(key) : undefined;
     if (!plan || !key || retained.has(key)) {
-      await Notifications.cancelScheduledNotificationAsync(notification.identifier);
+      if (
+        !(await cancelScheduledNotification(
+          notification.identifier,
+          'vault_schedule_cancel',
+          failures,
+        )) &&
+        plan &&
+        key
+      ) {
+        retained.set(key, notification);
+      }
       continue;
     }
 
@@ -342,7 +461,15 @@ async function reconcileVaultReminderNotifications(
       notification.content.body !==
         formatVaultReminderMessage(plan.title, plan.kind, plan.daysUntilDue)
     ) {
-      await Notifications.cancelScheduledNotificationAsync(notification.identifier);
+      if (
+        !(await cancelScheduledNotification(
+          notification.identifier,
+          'vault_schedule_cancel',
+          failures,
+        ))
+      ) {
+        retained.set(key, notification);
+      }
       continue;
     }
     retained.set(key, notification);
@@ -352,20 +479,24 @@ async function reconcileVaultReminderNotifications(
   for (const plan of plans) {
     if (!isVaultContentCurrent()) return;
     if (retained.has(plan.key)) continue;
-    await Notifications.scheduleNotificationAsync({
-      content: {
-        title: plan.title,
-        body: formatVaultReminderMessage(plan.title, plan.kind, plan.daysUntilDue),
-        data: {
-          reminderType: 'vault_reminder',
-          reminderId: plan.reminderId,
-          planKey: plan.key,
-          planSignature: vaultReminderPlanSignature(plan),
+    try {
+      await Notifications.scheduleNotificationAsync({
+        content: {
+          title: plan.title,
+          body: formatVaultReminderMessage(plan.title, plan.kind, plan.daysUntilDue),
+          data: {
+            reminderType: 'vault_reminder',
+            reminderId: plan.reminderId,
+            planKey: plan.key,
+            planSignature: vaultReminderPlanSignature(plan),
+          },
+          ...(Platform.OS === 'android' ? { channelId: VAULT_REMINDER_CHANNEL_ID } : {}),
         },
-        ...(Platform.OS === 'android' ? { channelId: VAULT_REMINDER_CHANNEL_ID } : {}),
-      },
-      trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: plan.triggerDate },
-    });
+        trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: plan.triggerDate },
+      });
+    } catch (cause) {
+      recordNotificationFailure(failures, 'vault_schedule', plan.key, cause);
+    }
   }
 }
 
@@ -423,19 +554,52 @@ async function syncNotificationsNow(
   vaultReminders: VaultReminderSyncInput = null,
   isVaultContentCurrent: () => boolean = () => true,
 ): Promise<void> {
+  const failures: string[] = [];
   let scheduled = await Notifications.getAllScheduledNotificationsAsync();
-  let cleanupError: unknown = null;
+  if (enabled) {
+    let permissionGranted = false;
+    let permissionCheckFailed = false;
+    try {
+      permissionGranted = (await Notifications.getPermissionsAsync()).status === 'granted';
+    } catch (cause) {
+      permissionCheckFailed = true;
+      recordNotificationFailure(failures, 'permission_check', 'notifications', cause);
+    }
+    if (permissionCheckFailed) {
+      throw new Error(
+        'Notification permission could not be verified; scheduled reminders were left unchanged.',
+      );
+    }
+    if (!permissionGranted) {
+      for (const notification of scheduled) {
+        if (notification.content.data?.reminderType !== 'vault_reminder') continue;
+        await cancelScheduledNotification(
+          notification.identifier,
+          'vault_permission_cancel',
+          failures,
+        );
+      }
+      if (failures.length > 0) {
+        throw new Error(
+          `Allow notifications in device settings to receive reminders. ${failures.length} reconciliation step(s) also failed.`,
+        );
+      }
+      throw new Error('Allow notifications in device settings to receive reminders');
+    }
+  }
+
+  const legacyCleanupFailures: string[] = [];
   let removed = false;
-  try {
-    removed = await removeGenericSchedules(scheduled);
-  } catch (cause) {
-    cleanupError = cause;
-    removed = true;
-  }
+  removed = await removeGenericSchedules(scheduled, legacyCleanupFailures);
+  failures.push(...legacyCleanupFailures);
   if (removed) {
-    scheduled = await Notifications.getAllScheduledNotificationsAsync();
+    try {
+      scheduled = await Notifications.getAllScheduledNotificationsAsync();
+    } catch (cause) {
+      recordNotificationFailure(failures, 'scheduled_list', 'after_legacy_cleanup', cause);
+    }
   }
-  const canSyncVault = () => !cleanupError && isVaultContentCurrent();
+  const canSyncVault = () => legacyCleanupFailures.length === 0 && isVaultContentCurrent();
   const existing = scheduled.filter(
     (notification) =>
       typeof notification.content.data?.loanDueKey === 'string' ||
@@ -444,16 +608,37 @@ async function syncNotificationsNow(
       typeof notification.content.data?.reminderType === 'string' ||
       notification.identifier.startsWith('birthday:'),
   );
+  const existingFinance = existing.filter(
+    (n) =>
+      n.content.data?.reminderType !== 'birthday' &&
+      n.content.data?.reminderType !== 'vault_reminder' &&
+      !n.identifier.startsWith('birthday:'),
+  );
+  const existingBirthdayNotifications = existing.filter(
+    (n) => n.content.data?.reminderType === 'birthday' || n.identifier.startsWith('birthday:'),
+  );
   if (!enabled) {
     const nativeBirthday = getNativeBirthdayModule();
     if (nativeBirthday) {
-      await nativeBirthday.syncBirthdaySchedules([]);
+      try {
+        await nativeBirthday.syncBirthdaySchedules([]);
+      } catch (cause) {
+        recordNotificationFailure(failures, 'birthday_schedule_cancel', 'all', cause);
+      }
     }
     for (const notification of existing) {
-      await Notifications.cancelScheduledNotificationAsync(notification.identifier);
+      await cancelScheduledNotification(
+        notification.identifier,
+        'schedule_cancel',
+        failures,
+      );
     }
-    await clearLegacyRuntimeMarkers(db);
-    if (cleanupError) throw cleanupError;
+    try {
+      await clearLegacyRuntimeMarkers(db);
+    } catch (cause) {
+      recordNotificationFailure(failures, 'runtime_marker_cleanup', 'all', cause);
+    }
+    throwNotificationFailures(failures);
     return;
   }
 
@@ -463,38 +648,18 @@ async function syncNotificationsNow(
     canSyncVault() &&
     (birthdayReminders !== null || !birthdayNotificationsEnabled)
   ) {
-    await nativeBirthday.syncBirthdaySchedules(
-      birthdayNotificationsEnabled && birthdayReminders !== null
-        ? nativeBirthdayRecords(birthdayReminders, time)
-        : [],
-    );
+    try {
+      await nativeBirthday.syncBirthdaySchedules(
+        birthdayNotificationsEnabled && birthdayReminders !== null
+          ? nativeBirthdayRecords(birthdayReminders, time)
+          : [],
+      );
+    } catch (cause) {
+      recordNotificationFailure(failures, 'birthday_schedule_sync', 'all', cause);
+    }
   }
 
-  const permission = await Notifications.getPermissionsAsync();
-  if (permission.status !== 'granted') {
-    await reconcileVaultReminderNotifications(existing, vaultReminders, false, canSyncVault);
-    await clearLegacyRuntimeMarkers(db);
-    throw new Error('Allow notifications in device settings to receive reminders');
-  }
-
-  if (Platform.OS === 'android') {
-    await Notifications.setNotificationChannelAsync(CHANNEL_ID, {
-      name: 'Loan due reminders',
-      description: 'Reminders on the due date of active loans',
-      importance: AndroidImportance.DEFAULT,
-    });
-    await Notifications.setNotificationChannelAsync(BIRTHDAY_CHANNEL_ID, {
-      name: 'Birthday reminders',
-      description: 'Reminders for upcoming birthdays',
-      importance: AndroidImportance.DEFAULT,
-    });
-    await Notifications.setNotificationChannelAsync(VAULT_REMINDER_CHANNEL_ID, {
-      name: 'Vault reminders',
-      description: 'Private one-time Vault reminders',
-      importance: AndroidImportance.DEFAULT,
-      lockscreenVisibility: AndroidNotificationVisibility.PUBLIC,
-    });
-  }
+  await ensureAndroidNotificationChannels(failures);
   const plans = buildReminderWindowSchedules({
     loans,
     repayments,
@@ -509,12 +674,6 @@ async function syncNotificationsNow(
   });
   const planned = new Map(plans.map((plan) => [notificationKey(plan.type, plan.key), plan]));
   const scheduledByPlan = new Map<string, Notifications.NotificationRequest>();
-  const existingFinance = existing.filter(
-    (n) =>
-      n.content.data?.reminderType !== 'birthday' &&
-      n.content.data?.reminderType !== 'vault_reminder' &&
-      !n.identifier.startsWith('birthday:'),
-  );
   for (const notification of existingFinance) {
     const data = notification.content.data;
     const type = typeof data?.reminderType === 'string' ? data.reminderType : null;
@@ -522,7 +681,14 @@ async function syncNotificationsNow(
     const key = type && date ? notificationKey(type, date) : null;
     const plan = key ? planned.get(key) : undefined;
     if (!plan || !key || scheduledByPlan.has(key)) {
-      await Notifications.cancelScheduledNotificationAsync(notification.identifier);
+      const cancelled = await cancelScheduledNotification(
+        notification.identifier,
+        'finance_schedule_cancel',
+        failures,
+      );
+      if (!cancelled && plan && key && !scheduledByPlan.has(key)) {
+        scheduledByPlan.set(key, notification);
+      }
       continue;
     }
     const reminderIds = planReminderIds(plan);
@@ -533,7 +699,12 @@ async function syncNotificationsNow(
       data?.planKey !== key ||
       data?.planSignature !== signature
     ) {
-      await Notifications.cancelScheduledNotificationAsync(notification.identifier);
+      const cancelled = await cancelScheduledNotification(
+        notification.identifier,
+        'finance_schedule_cancel',
+        failures,
+      );
+      if (!cancelled) scheduledByPlan.set(key, notification);
       continue;
     }
     scheduledByPlan.set(key, notification);
@@ -545,51 +716,59 @@ async function syncNotificationsNow(
     const content = financeNotificationContent(plan, loans, recurring);
     const signature = financePlanSignature(plan, loans, recurring, time);
 
-    await Notifications.scheduleNotificationAsync({
-      content: {
-        ...content,
-        data: {
-          reminderType: plan.type,
-          planKey: key,
-          planSignature: signature,
-          reminderWindowKey: plan.key,
-          reminderIds: planReminderIds(plan),
-          ...(plan.type === 'loan_emi' && plan.loanEmiIds.length === 1
-            ? { loanId: plan.loanEmiIds[0], emiKind: plan.loanEmiKinds[0] }
-            : {}),
-          ...(plan.type === 'rd_instalment' && plan.rdIds.length === 1
-            ? { rdId: plan.rdIds[0] }
-            : {}),
-          ...(plan.type === 'mf_sip' && plan.mfIds.length === 1 ? { mfId: plan.mfIds[0] } : {}),
-          time,
+    try {
+      await Notifications.scheduleNotificationAsync({
+        content: {
+          ...content,
+          data: {
+            reminderType: plan.type,
+            planKey: key,
+            planSignature: signature,
+            reminderWindowKey: plan.key,
+            reminderIds: planReminderIds(plan),
+            ...(plan.type === 'loan_emi' && plan.loanEmiIds.length === 1
+              ? { loanId: plan.loanEmiIds[0], emiKind: plan.loanEmiKinds[0] }
+              : {}),
+            ...(plan.type === 'rd_instalment' && plan.rdIds.length === 1
+              ? { rdId: plan.rdIds[0] }
+              : {}),
+            ...(plan.type === 'mf_sip' && plan.mfIds.length === 1
+              ? { mfId: plan.mfIds[0] }
+              : {}),
+            time,
+          },
+          ...(Platform.OS === 'android' ? { channelId: CHANNEL_ID } : {}),
         },
-        ...(Platform.OS === 'android' ? { channelId: CHANNEL_ID } : {}),
-      },
-      trigger: {
-        type: Notifications.SchedulableTriggerInputTypes.DATE,
-        date: plan.triggerDate,
-      },
-    });
+        trigger: {
+          type: Notifications.SchedulableTriggerInputTypes.DATE,
+          date: plan.triggerDate,
+        },
+      });
+    } catch (cause) {
+      recordNotificationFailure(failures, 'finance_schedule', key, cause);
+    }
   }
-
-  const existingBirthdayNotifications = existing.filter(
-    (n) => n.content.data?.reminderType === 'birthday' || n.identifier.startsWith('birthday:'),
-  );
 
   if (!birthdayNotificationsEnabled && canSyncVault()) {
     for (const notification of existingBirthdayNotifications) {
       if (!canSyncVault()) break;
-      await Notifications.cancelScheduledNotificationAsync(notification.identifier);
+      await cancelScheduledNotification(
+        notification.identifier,
+        'birthday_schedule_cancel',
+        failures,
+      );
     }
-    await clearLegacyRuntimeMarkers(db);
   }
 
   if (birthdayReminders !== null && nativeBirthday && canSyncVault()) {
     for (const notification of existingBirthdayNotifications) {
       if (!canSyncVault()) break;
-      await Notifications.cancelScheduledNotificationAsync(notification.identifier);
+      await cancelScheduledNotification(
+        notification.identifier,
+        'birthday_schedule_cancel',
+        failures,
+      );
     }
-    await clearLegacyRuntimeMarkers(db);
   } else if (birthdayReminders !== null && !nativeBirthday && canSyncVault()) {
     const birthdayPlans = buildBirthdayReminderSchedules({
       birthdays: birthdayReminders,
@@ -614,7 +793,14 @@ async function syncNotificationsNow(
             : null;
       const plan = key ? plannedBirthdays.get(key) : undefined;
       if (!plan || !key || scheduledBirthdayByKey.has(key)) {
-        await Notifications.cancelScheduledNotificationAsync(notification.identifier);
+        const cancelled = await cancelScheduledNotification(
+          notification.identifier,
+          'birthday_schedule_cancel',
+          failures,
+        );
+        if (!cancelled && plan && key && !scheduledBirthdayByKey.has(key)) {
+          scheduledBirthdayByKey.set(key, notification);
+        }
         continue;
       }
       const signature = JSON.stringify({
@@ -628,7 +814,12 @@ async function syncNotificationsNow(
         triggerAt: plan.triggerDate.toISOString(),
       });
       if (data?.time !== time || data?.planSignature !== signature) {
-        await Notifications.cancelScheduledNotificationAsync(notification.identifier);
+        const cancelled = await cancelScheduledNotification(
+          notification.identifier,
+          'birthday_schedule_cancel',
+          failures,
+        );
+        if (!cancelled) scheduledBirthdayByKey.set(key, notification);
         continue;
       }
       scheduledBirthdayByKey.set(key, notification);
@@ -647,33 +838,50 @@ async function syncNotificationsNow(
         time,
         triggerAt: plan.triggerDate.toISOString(),
       });
-      await Notifications.scheduleNotificationAsync({
-        content: {
-          title: plan.kind === 'birthday_day' ? 'Birthday today' : 'Birthday reminder',
-          body:
-            plan.kind === 'birthday_day'
-              ? `Today is ${plan.name}'s birthday!`
-              : plan.daysBefore === 1
-                ? `Tomorrow is ${plan.name}'s birthday!`
-                : `${plan.name}'s birthday is in ${plan.daysBefore} days!`,
-          data: {
-            reminderType: 'birthday',
-            birthdayId: plan.birthdayId,
-            birthdayKind: plan.kind,
-            planKey: plan.key,
-            planSignature: signature,
-            reminderWindowKey: plan.key,
-            time,
+      try {
+        await Notifications.scheduleNotificationAsync({
+          content: {
+            title: plan.kind === 'birthday_day' ? 'Birthday today' : 'Birthday reminder',
+            body:
+              plan.kind === 'birthday_day'
+                ? `Today is ${plan.name}'s birthday!`
+                : plan.daysBefore === 1
+                  ? `Tomorrow is ${plan.name}'s birthday!`
+                  : `${plan.name}'s birthday is in ${plan.daysBefore} days!`,
+            data: {
+              reminderType: 'birthday',
+              birthdayId: plan.birthdayId,
+              birthdayKind: plan.kind,
+              planKey: plan.key,
+              planSignature: signature,
+              reminderWindowKey: plan.key,
+              time,
+            },
+            ...(Platform.OS === 'android' ? { channelId: BIRTHDAY_CHANNEL_ID } : {}),
           },
-          ...(Platform.OS === 'android' ? { channelId: BIRTHDAY_CHANNEL_ID } : {}),
-        },
-        trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: plan.triggerDate },
-      });
+          trigger: {
+            type: Notifications.SchedulableTriggerInputTypes.DATE,
+            date: plan.triggerDate,
+          },
+        });
+      } catch (cause) {
+        recordNotificationFailure(failures, 'birthday_schedule', plan.key, cause);
+      }
     }
   }
 
-  await reconcileVaultReminderNotifications(existing, vaultReminders, true, canSyncVault);
+  await reconcileVaultReminderNotifications(
+    existing,
+    vaultReminders,
+    true,
+    canSyncVault,
+    failures,
+  );
 
-  await clearLegacyRuntimeMarkers(db);
-  if (cleanupError) throw cleanupError;
+  try {
+    await clearLegacyRuntimeMarkers(db);
+  } catch (cause) {
+    recordNotificationFailure(failures, 'runtime_marker_cleanup', 'all', cause);
+  }
+  throwNotificationFailures(failures);
 }

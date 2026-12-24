@@ -132,6 +132,7 @@ interface ScheduledNotificationMock {
 
 let mockScheduledNotifications: ScheduledNotificationMock[] = [];
 let mockNotificationPermissionStatus = 'granted';
+let mockNotificationPermissionError: Error | null = null;
 const mockAppStateChangeListeners: ((state: string) => void)[] = [];
 const birthdayNotificationsFor = (birthdayId: string) =>
   mockScheduledNotifications.filter(
@@ -159,7 +160,10 @@ jest.mock('expo-notifications', () => ({
       return id;
     },
   ),
-  getPermissionsAsync: jest.fn(async () => ({ status: mockNotificationPermissionStatus })),
+  getPermissionsAsync: jest.fn(async () => {
+    if (mockNotificationPermissionError) throw mockNotificationPermissionError;
+    return { status: mockNotificationPermissionStatus };
+  }),
   setNotificationChannelAsync: jest.fn(async () => {}),
   AndroidImportance: { DEFAULT: 3 },
   AndroidNotificationVisibility: { PUBLIC: 1 },
@@ -278,6 +282,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     resetVaultSessionState('auth_required');
     mockScheduledNotifications = [];
     mockNotificationPermissionStatus = 'granted';
+    mockNotificationPermissionError = null;
     mockRouteName = 'index';
     mockRouter.canGoBack.mockReturnValue(true);
 
@@ -1416,7 +1421,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     ).toHaveLength(1);
   });
 
-  it('13k. cancels obsolete Vault requests but preserves valid Finance and Birthday requests without permission', async () => {
+  it('13k. cancels only Vault requests without permission and reschedules them after restoration', async () => {
     const makeReminder = (reminderId: string, title = reminderId) => ({
       reminderId,
       title,
@@ -1463,6 +1468,14 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
         },
         trigger: null,
       },
+      {
+        identifier: 'legacy-birthday-denied',
+        content: {
+          body: 'Open your Vault to view this birthday reminder.',
+          data: { reminderType: 'birthday', birthdayId: 'birthday-legacy', privacyVersion: 2 },
+        },
+        trigger: null,
+      },
     );
 
     mockNotificationPermissionStatus = 'denied';
@@ -1488,7 +1501,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
       mockScheduledNotifications.filter(
         (notification) => notification.content.data?.reminderId === first.reminderId,
       ),
-    ).toHaveLength(1);
+    ).toHaveLength(0);
     expect(
       mockScheduledNotifications.some(
         (notification) => notification.content.data?.reminderId === obsolete.reminderId,
@@ -1499,9 +1512,170 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
         (notification) => notification.content.data?.reminderId === 'permission-new',
       ),
     ).toBe(false);
-    expect(mockScheduledNotifications.map((notification) => notification.identifier)).toEqual(
-      expect.arrayContaining(['finance-valid', 'birthday-valid']),
+    expect(
+      mockScheduledNotifications.some(
+        (notification) => notification.identifier === 'finance-valid',
+      ),
+    ).toBe(true);
+    expect(
+      mockScheduledNotifications.some(
+        (notification) => notification.identifier === 'birthday-valid',
+      ),
+    ).toBe(true);
+    expect(
+      mockScheduledNotifications.some(
+        (notification) => notification.identifier === 'legacy-birthday-denied',
+      ),
+    ).toBe(true);
+
+    mockNotificationPermissionStatus = 'granted';
+    await syncNotifications(
+      db,
+      [],
+      [],
+      [],
+      new Map(),
+      true,
+      '09:00',
+      [],
+      [],
+      null,
+      true,
+      [],
+      [first, makeReminder('permission-new')],
     );
+    expect(
+      mockScheduledNotifications.filter(
+        (notification) => notification.content.data?.reminderId === first.reminderId,
+      ),
+    ).toHaveLength(1);
+    expect(
+      mockScheduledNotifications.filter(
+        (notification) => notification.content.data?.reminderId === 'permission-new',
+      ),
+    ).toHaveLength(1);
+    expect(
+      mockScheduledNotifications.some(
+        (notification) => notification.identifier === 'birthday-valid',
+      ),
+    ).toBe(true);
+  });
+
+  it('13k. leaves every scheduled reminder unchanged when permission status is unknown', async () => {
+    const reminder = {
+      reminderId: 'permission-unknown',
+      title: 'Unknown permission',
+      reminderDate: '2099-12-20',
+      reminderTime: '09:00',
+      notificationEnabled: true,
+      advanceNotificationEnabled: false,
+      advanceDays: 1,
+      completedAt: null,
+    };
+
+    await syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], null, true, [], [
+      reminder,
+    ]);
+    mockScheduledNotifications.push(
+      {
+        identifier: 'legacy-birthday-unknown-permission',
+        content: {
+          body: 'Open your Vault to view this birthday reminder.',
+          data: {
+            reminderType: 'birthday',
+            birthdayId: 'birthday-legacy-unknown',
+            privacyVersion: 2,
+          },
+        },
+        trigger: null,
+      },
+      {
+        identifier: 'legacy-vault-unknown-permission',
+        content: {
+          body: 'Open your Vault to view this reminder.',
+          data: { reminderType: 'vault_reminder', privacyVersion: 2 },
+        },
+        trigger: null,
+      },
+      {
+        identifier: 'finance-unknown-permission',
+        content: { data: { reminderType: 'loan_due', planKey: 'loan_due:2099-12-20' } },
+        trigger: null,
+      },
+      {
+        identifier: 'birthday-unknown-permission',
+        content: { data: { reminderType: 'birthday', birthdayId: 'birthday-unknown' } },
+        trigger: null,
+      },
+    );
+    mockNotificationPermissionError = new Error('Permission query unavailable');
+
+    await expect(
+      syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], null, true, [], [
+        reminder,
+      ]),
+    ).rejects.toThrow(/permission could not be verified/i);
+
+    expect(mockScheduledNotifications.map((notification) => notification.identifier)).toEqual(
+      expect.arrayContaining([
+        'finance-unknown-permission',
+        'birthday-unknown-permission',
+        'legacy-birthday-unknown-permission',
+        'legacy-vault-unknown-permission',
+      ]),
+    );
+    expect(
+      mockScheduledNotifications.filter(
+        (notification) => notification.content.data?.reminderId === reminder.reminderId,
+      ),
+    ).toHaveLength(1);
+  });
+
+  it('migrates a preserved legacy birthday schedule once permission is restored', async () => {
+    const birthday: BirthdayReminderInput = {
+      birthdayId: 'birthday-restored-permission',
+      name: 'Restored',
+      birthDate: '1990-12-20',
+      reminderEnabled: true,
+      reminderDaysBefore: 1,
+    };
+    mockScheduledNotifications.push({
+      identifier: 'legacy-birthday-restored-permission',
+      content: {
+        body: 'Open your Vault to view this birthday reminder.',
+        data: {
+          reminderType: 'birthday',
+          birthdayId: birthday.birthdayId,
+          privacyVersion: 2,
+        },
+      },
+      trigger: null,
+    });
+    mockNotificationPermissionError = new Error('Permission query unavailable');
+
+    await expect(
+      syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], [birthday]),
+    ).rejects.toThrow(/permission could not be verified/i);
+    expect(
+      mockScheduledNotifications.some(
+        (notification) => notification.identifier === 'legacy-birthday-restored-permission',
+      ),
+    ).toBe(true);
+
+    mockNotificationPermissionError = null;
+    mockNotificationPermissionStatus = 'granted';
+    await syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], [birthday]);
+
+    expect(
+      mockScheduledNotifications.some(
+        (notification) => notification.identifier === 'legacy-birthday-restored-permission',
+      ),
+    ).toBe(false);
+    expect(birthdayNotificationsFor(birthday.birthdayId).length).toBeGreaterThan(0);
+    const birthdayPlanKeys = birthdayNotificationsFor(birthday.birthdayId)
+      .map((notification) => notification.content.data?.planKey)
+      .filter((key): key is string => typeof key === 'string');
+    expect(new Set(birthdayPlanKeys).size).toBe(birthdayPlanKeys.length);
   });
 
   it('13l. preserves unreadable Reminder requests while reconciling readable and deleted items', async () => {

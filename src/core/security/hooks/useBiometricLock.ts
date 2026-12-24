@@ -10,7 +10,12 @@ import {
   type ReactNode,
 } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
-import { authenticateUnlock, isDevelopmentEnv, isDeviceAuthenticationRequired } from '../biometric';
+import {
+  authenticateUnlock,
+  isDevelopmentEnv,
+  isDeviceAuthenticationRequired,
+  type DeviceAuthenticationRequirement,
+} from '../biometric';
 import { classifyVaultError } from '../../vault/services/vaultErrors';
 import { getVaultRecoveryInfo, lockVault, unlockVault } from '../../vault/services/vaultKeyService';
 import type { VaultRecoveryInfo } from '../../vault/types';
@@ -72,7 +77,9 @@ export function useBiometricLock(onError: (message: string) => void) {
   const [vaultFailure, setVaultFailure] = useState<VaultRecoveryInfo | null>(() =>
     getVaultRecoveryInfo(),
   );
-  const authRequiredRef = useRef(!isDevelopmentEnv());
+  const authRequiredRef = useRef<DeviceAuthenticationRequirement>(
+    isDevelopmentEnv() ? 'not_required' : 'unknown',
+  );
 
   const setLocked = useCallback((isLocked: boolean) => {
     setLockedState(isLocked);
@@ -140,7 +147,17 @@ export function useBiometricLock(onError: (message: string) => void) {
       .then(async (required) => {
         if (!active) return;
         authRequiredRef.current = required;
-        if (required) {
+        if (required === 'unknown') {
+          sharedUnlocked = false;
+          setLockedState(true);
+          clearDecryptedVaultCache();
+          activeLockPromise = lockVault().catch((err) => {
+            console.warn('[vault] startup lock error', classifyVaultError(err).code);
+          });
+          onError('Could not verify device security. Khisafe remains locked; try again.');
+          return;
+        }
+        if (required === 'required') {
           sharedUnlocked = false;
           setLockedState(true);
           clearDecryptedVaultCache();
@@ -175,7 +192,10 @@ export function useBiometricLock(onError: (message: string) => void) {
       // On Android, transient alerts, keyboards, and dialogs can trigger 'inactive'.
       // Only treat actual 'background' state as application backgrounding.
       if (state === 'background') {
-        if (!isAuthenticating && authRequiredRef.current) {
+        if (
+          !isAuthenticating &&
+          authRequiredRef.current !== 'not_required'
+        ) {
           wasBackgrounded = true;
           sharedUnlocked = false;
           setLocked(true);
@@ -185,7 +205,12 @@ export function useBiometricLock(onError: (message: string) => void) {
         if (!isAuthenticating) {
           const required = await isDeviceAuthenticationRequired();
           authRequiredRef.current = required;
-          if (required) {
+          if (required === 'unknown') {
+            setLocked(true);
+            onError('Could not verify device security. Khisafe remains locked; try again.');
+            return;
+          }
+          if (required === 'required') {
             sharedUnlocked = false;
             setLocked(true);
             void unlock();

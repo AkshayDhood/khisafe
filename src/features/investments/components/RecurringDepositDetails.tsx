@@ -206,6 +206,7 @@ export default function RecurringDepositDetails({
                   onPress={onAddPremium}
                   styles={styles}
                   colors={colors}
+                  disabled={calculation.status === 'matured'}
                 />
               </View>
               <View style={featureStyles.flex}>

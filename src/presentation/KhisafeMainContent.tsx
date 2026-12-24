@@ -167,6 +167,7 @@ import {
   parseAndValidateBackup,
   restoreBackup,
   restorePortableBackupWithVaultReset,
+  type BackupPayload,
 } from '../services/backup/backup';
 import { saveExport } from '../services/export/saveExport';
 import { requestNotificationPermission } from '../core/notifications/notifications';
@@ -1191,7 +1192,9 @@ export default function KhisafeMainContent({
             void (async () => {
               try {
                 const db = await openDatabase();
-                const payload = await createBackup(db);
+                const payload = await db.withTransaction((transactionDb) =>
+                  createBackup(transactionDb),
+                );
                 await exportFile(
                   `khisafe-${currentDate}.json`,
                   JSON.stringify(payload, null, 2),
@@ -1282,6 +1285,40 @@ export default function KhisafeMainContent({
     }
   }
 
+  async function restoreDriveBackup(backup: BackupPayload): Promise<void> {
+    if (restoringBackupRef.current) {
+      throw new Error('Another restore operation is already in progress.');
+    }
+    restoringBackupRef.current = true;
+    setRestoringBackup(true);
+    try {
+      await updateTheme((db) =>
+        restoreBackup(db, backup, { mode: 'replace', confirmed: true }),
+      );
+      setVaultFailure(null);
+      setVaultRecoveryInfo(null);
+      setVaultDecryptErrorCount(0);
+      await refresh();
+      await refreshVaultData();
+    } catch (cause) {
+      if (cause instanceof PostCommitCleanupError) {
+        setVaultFailure(null);
+        setVaultRecoveryInfo(null);
+        setVaultDecryptErrorCount(0);
+        await refresh();
+        await refreshVaultData();
+        throw cause;
+      }
+      setVaultRecoveryInfo(getVaultRecoveryInfo());
+      await refresh();
+      await refreshVaultData();
+      throw cause;
+    } finally {
+      restoringBackupRef.current = false;
+      setRestoringBackup(false);
+    }
+  }
+
   async function retryVaultUnlock(resumePendingBackup = true): Promise<boolean> {
     if (vaultRecoveryBusyRef.current) return false;
     vaultRecoveryBusyRef.current = true;
@@ -1339,7 +1376,7 @@ export default function KhisafeMainContent({
         if (hasLegacyDeviceBoundVaultItems(backup)) {
           Alert.alert(
             'Legacy backup cannot recover Vault',
-            'This legacy backup does not include portable Vault records and is bound to the old device key. Existing Vault records were preserved. Choose a portable V2 backup, or use Reset Vault.',
+            'This legacy backup does not include portable Vault records and is bound to the old device key. Existing Vault records were preserved. Choose a portable V2-or-newer backup, or use Reset Vault.',
           );
           return;
         }
@@ -5238,6 +5275,7 @@ export default function KhisafeMainContent({
                 driveBackup={driveBackup}
                 gmail={gmail}
                 onRequestVaultUnlock={retryVaultUnlock}
+                restoreDriveBackup={restoreDriveBackup}
                 restoringBackup={restoringBackup}
                 exportFile={exportFile}
                 openDatabase={openDatabase}

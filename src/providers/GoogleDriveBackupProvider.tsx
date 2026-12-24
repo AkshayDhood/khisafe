@@ -18,7 +18,11 @@ import {
   DriveBackupBusyError,
   recoverAbandonedDriveBackup,
 } from '../services/drive/driveBackupCoordinator';
-import { GoogleDriveService } from '../services/drive/googleDriveService';
+import {
+  cleanupStaleDriveBackupTempFiles,
+  GoogleDriveService,
+} from '../services/drive/googleDriveService';
+import { parseAndValidateBackup } from '../services/backup/backup';
 import {
   clearDriveBackupMetadata,
   DEFAULT_DRIVE_BACKUP_METADATA,
@@ -68,6 +72,8 @@ export function GoogleDriveBackupProvider({
   const [loading, setLoading] = useState(true);
   const [connecting, setConnecting] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [operationType, setOperationType] = useState<'backup' | 'restore' | null>(null);
+  const [listingBackups, setListingBackups] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
   const [uiError, setUiError] = useState<string | null>(null);
   const [gmailState, setGmailState] = useState<GmailSyncState>(DEFAULT_GMAIL_SYNC_STATE);
@@ -120,6 +126,7 @@ export function GoogleDriveBackupProvider({
     pendingAutoAttempt.current = attemptKey;
     operationInProgress.current = true;
     setBusy(true);
+    setOperationType('backup');
     try {
       const db = await getDatabase();
       const updated = await executeDriveBackup(db, oauthConfig, 'automatic');
@@ -134,6 +141,7 @@ export function GoogleDriveBackupProvider({
     } finally {
       operationInProgress.current = false;
       setBusy(false);
+      setOperationType(null);
     }
   }, [appUnlocked, oauthConfig]);
 
@@ -242,6 +250,10 @@ export function GoogleDriveBackupProvider({
     setPendingAuthService((current) => (current === service ? null : current));
     if (service === 'drive') setConnecting(false);
     else setGmailConnecting(false);
+  }, []);
+
+  useEffect(() => {
+    cleanupStaleDriveBackupTempFiles();
   }, []);
 
   useEffect(() => {
@@ -515,6 +527,7 @@ export function GoogleDriveBackupProvider({
     if (operationInProgress.current) throw new DriveBackupBusyError();
     operationInProgress.current = true;
     setBusy(true);
+    setOperationType('backup');
     setProgress(0);
     setUiError(null);
     try {
@@ -529,9 +542,76 @@ export function GoogleDriveBackupProvider({
     } finally {
       operationInProgress.current = false;
       setBusy(false);
+      setOperationType(null);
       setProgress(null);
     }
   }, [configurationError, oauthConfig]);
+
+  const listBackups = useCallback(async () => {
+    if (!appUnlocked) throw new Error('Unlock Khisafe before browsing Drive backups.');
+    if (!oauthConfig) {
+      const message = configurationError ?? 'Google OAuth is not configured for this build.';
+      setUiError(message);
+      throw new Error(message);
+    }
+    const stored = await getDriveBackupMetadata();
+    if (!stored.account) throw new Error('Connect a Google account before browsing Drive backups.');
+
+    setListingBackups(true);
+    setUiError(null);
+    try {
+      const service = new GoogleDriveService(
+        new GoogleApiClient(new GoogleTokenManager(oauthConfig)),
+      );
+      const result = await service.listBackups(stored.folderId);
+      return result.backups;
+    } catch (cause) {
+      setUiError(cause instanceof Error ? cause.message : 'Could not list Drive backups.');
+      throw cause;
+    } finally {
+      setListingBackups(false);
+    }
+  }, [appUnlocked, configurationError, oauthConfig]);
+
+  const downloadBackup = useCallback(
+    async (fileId: string) => {
+      if (!appUnlocked) throw new Error('Unlock Khisafe before downloading a Drive backup.');
+      if (!oauthConfig) {
+        const message = configurationError ?? 'Google OAuth is not configured for this build.';
+        setUiError(message);
+        throw new Error(message);
+      }
+      if (operationInProgress.current) throw new DriveBackupBusyError();
+      const stored = await getDriveBackupMetadata();
+      if (!stored.account) {
+        throw new Error('Connect a Google account before downloading a Drive backup.');
+      }
+
+      operationInProgress.current = true;
+      setBusy(true);
+      setOperationType('restore');
+      setProgress(null);
+      setUiError(null);
+      try {
+        const service = new GoogleDriveService(
+          new GoogleApiClient(new GoogleTokenManager(oauthConfig)),
+        );
+        const downloaded = await service.downloadBackup(fileId, stored.folderId);
+        return {
+          backup: parseAndValidateBackup(downloaded.content),
+          file: downloaded.backup,
+        };
+      } catch (cause) {
+        setUiError(cause instanceof Error ? cause.message : 'Could not download the Drive backup.');
+        throw cause;
+      } finally {
+        operationInProgress.current = false;
+        setBusy(false);
+        setOperationType(null);
+      }
+    },
+    [appUnlocked, configurationError, oauthConfig],
+  );
 
   const setAutomaticBackupEnabled = useCallback(
     async (enabled: boolean) => {
@@ -611,11 +691,15 @@ export function GoogleDriveBackupProvider({
       loading,
       connecting,
       busy,
+      operationType,
+      listingBackups,
       progress,
       uiError,
       connect,
       disconnect,
       runManualBackup,
+      listBackups,
+      downloadBackup,
       resumePendingAutomaticBackup,
       setAutomaticBackupEnabled,
       refresh,
@@ -627,11 +711,15 @@ export function GoogleDriveBackupProvider({
       loading,
       connecting,
       busy,
+      operationType,
+      listingBackups,
       progress,
       uiError,
       connect,
       disconnect,
       runManualBackup,
+      listBackups,
+      downloadBackup,
       resumePendingAutomaticBackup,
       setAutomaticBackupEnabled,
       refresh,

@@ -24,6 +24,7 @@ import GoogleDriveBackupSettingsCard from './GoogleDriveBackupSettingsCard';
 import type { GoogleDriveBackupController } from '../../../providers/GoogleDriveBackupContext';
 import GoogleGmailSettingsCard from './GoogleGmailSettingsCard';
 import type { GoogleGmailController } from '../../../providers/GoogleGmailContext';
+import type { BackupPayload } from '../../../services/backup/backup';
 
 type Props = {
   snapshot: KhisafeSnapshot;
@@ -45,6 +46,7 @@ type Props = {
   exportBackup: () => Promise<void>;
   importBackup: () => Promise<void>;
   restoringBackup?: boolean;
+  restoreDriveBackup?: (backup: BackupPayload) => Promise<void>;
   exportFile: (filename: string, content: string, mimeType: string) => Promise<void>;
   openDatabase: () => Promise<DbClient>;
   currentDate: string;
@@ -83,6 +85,7 @@ export default function SettingsScreen({
   exportBackup,
   importBackup,
   restoringBackup = false,
+  restoreDriveBackup,
   exportFile,
   openDatabase,
   currentDate,
@@ -164,6 +167,8 @@ export default function SettingsScreen({
             styles={styles}
             colors={colors}
             onRequestVaultUnlock={onRequestVaultUnlock}
+            onRestoreDriveBackup={restoreDriveBackup}
+            restoringBackup={restoringBackup}
           />
         ) : null}
         <Card styles={styles}>
@@ -388,6 +393,8 @@ export default function SettingsScreen({
           styles={styles}
           colors={colors}
           onRequestVaultUnlock={onRequestVaultUnlock}
+          onRestoreDriveBackup={restoreDriveBackup}
+          restoringBackup={restoringBackup}
         />
       ) : null}
       {gmail ? <GoogleGmailSettingsCard gmail={gmail} styles={styles} colors={colors} /> : null}

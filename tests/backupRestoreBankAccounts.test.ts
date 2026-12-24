@@ -755,4 +755,89 @@ describe('Phase 8: Backup, Restore & Data Integrity Verification', () => {
       ),
     ).toEqual({ investment_id: 'mf-1' });
   });
+
+  it('rejects malformed recurring-deposit and investment transaction dates', async () => {
+    const db = await createSqlJsClient();
+    await migrate(db);
+    await seedIfEmpty(db);
+
+    const base = await createBackup(db);
+    const rd = {
+      id: 'rd-validation',
+      bank_name: 'SBI',
+      instalment_paise: 500_000,
+      instalment_frequency: 'monthly',
+      interest_rate: 6.8,
+      start_date: '2026-11-01',
+      maturity_date: '2027-11-01',
+      compounding_frequency: 'quarterly',
+    };
+    base.data.recurring_deposits!.push(rd);
+    base.data.recurring_deposit_transactions!.push({
+      id: 'rd-tx-validation',
+      rd_id: rd.id,
+      amount_paise: 500_000,
+      local_date: '2026-11-01',
+      scheduled_date: '2026-11-01',
+    });
+    base.data.mutual_funds!.push({
+      id: 'mf-validation',
+      name: 'Validation Fund',
+      category: 'index_fund',
+      investment_type: 'sip',
+      current_value_paise: 0,
+    });
+    base.data.mf_transactions!.push({
+      id: 'mf-tx-validation',
+      mf_id: 'mf-validation',
+      amount_paise: 500_000,
+      transaction_type: 'sip',
+      transaction_date: '2026-11-01',
+    });
+
+    const badRdStart = JSON.parse(JSON.stringify(base)) as BackupPayload;
+    badRdStart.data.recurring_deposits![0]!.start_date = '2026-02-30';
+    expect(() => parseAndValidateBackup(JSON.stringify(badRdStart))).toThrow(ValidationError);
+
+    const badRdMaturity = JSON.parse(JSON.stringify(base)) as BackupPayload;
+    badRdMaturity.data.recurring_deposits![0]!.maturity_date = '2026-10-01';
+    expect(() => parseAndValidateBackup(JSON.stringify(badRdMaturity))).toThrow(ValidationError);
+
+    const badRdTransaction = JSON.parse(JSON.stringify(base)) as BackupPayload;
+    badRdTransaction.data.recurring_deposit_transactions![0]!.local_date = 'not-a-date';
+    expect(() => parseAndValidateBackup(JSON.stringify(badRdTransaction))).toThrow(
+      ValidationError,
+    );
+
+    const badMfTransaction = JSON.parse(JSON.stringify(base)) as BackupPayload;
+    badMfTransaction.data.mf_transactions![0]!.transaction_date = '2026-13-01';
+    expect(() => parseAndValidateBackup(JSON.stringify(badMfTransaction))).toThrow(
+      ValidationError,
+    );
+  });
+
+  it('rejects investment activities that point to an investment in another module', async () => {
+    const db = await createSqlJsClient();
+    await migrate(db);
+    await seedIfEmpty(db);
+
+    const backup = await createBackup(db);
+    backup.data.mutual_funds!.push({
+      id: 'mf-activity-validation',
+      name: 'Validation Fund',
+      category: 'index_fund',
+      investment_type: 'sip',
+      current_value_paise: 0,
+    });
+    backup.data.investment_activities!.push({
+      id: 'activity-validation',
+      module: 'fd',
+      investment_id: 'mf-activity-validation',
+      action: 'investment',
+      title: 'Orphaned module activity',
+      activity_date: '2026-11-01',
+    });
+
+    expect(() => parseAndValidateBackup(JSON.stringify(backup))).toThrow(ValidationError);
+  });
 });

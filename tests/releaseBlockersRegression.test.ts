@@ -61,9 +61,11 @@ describe('Release blocker regressions (P0-3, P0-4)', () => {
     expect(mainContent).toContain('readable (plaintext) form');
     const exportIdx = mainContent.indexOf('async function exportBackup()');
     const alertIdx = mainContent.indexOf("'Export unencrypted backup?'", exportIdx);
-    const createBackupIdx = mainContent.indexOf('createBackup(db)', exportIdx);
+    const snapshotTransactionIdx = mainContent.indexOf('db.withTransaction(', exportIdx);
+    const snapshotBackupIdx = mainContent.indexOf('createBackup(transactionDb)', exportIdx);
     expect(alertIdx).toBeGreaterThan(exportIdx);
-    expect(createBackupIdx).toBeGreaterThan(alertIdx);
+    expect(snapshotTransactionIdx).toBeGreaterThan(alertIdx);
+    expect(snapshotBackupIdx).toBeGreaterThan(snapshotTransactionIdx);
   });
 
   it('P0-4A: credit card sender registry has no duplicate bank/card headers and Kotlin card matching never guesses mismatched cards', () => {

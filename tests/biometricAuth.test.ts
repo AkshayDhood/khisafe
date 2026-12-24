@@ -1,5 +1,6 @@
 import { describe, expect, it, jest, beforeEach, afterAll } from '@jest/globals';
 import {
+  AuthenticationStatusUnavailableError,
   authenticateUnlock,
   isDeviceAuthenticationRequired,
   isDevelopmentEnv,
@@ -50,19 +51,21 @@ describe('Biometric Authentication and Error Handling', () => {
 
     it('does not require device authentication in dev mode', async () => {
       const required = await isDeviceAuthenticationRequired();
-      expect(required).toBe(false);
+      expect(required).toBe('not_required');
     });
 
-    it('successfully unlocks without requiring biometric prompt in dev mode', async () => {
+    it('unlocks without requesting authentication in dev mode', async () => {
       const authMock = jest.fn<() => Promise<boolean>>().mockResolvedValue(true);
       (NativeModules as any).KhisafeAuthModule = {
-        isAuthenticationRequired: jest.fn<() => Promise<boolean>>().mockResolvedValue(false),
+        isAuthenticationRequired: jest
+          .fn<() => Promise<string>>()
+          .mockResolvedValue('not_required'),
         authenticate: authMock,
       };
 
       const result = await authenticateUnlock();
       expect(result).toBe(true);
-      expect(authMock).toHaveBeenCalled();
+      expect(authMock).not.toHaveBeenCalled();
     });
 
     it('still succeeds if native module is absent in dev mode', async () => {
@@ -71,9 +74,11 @@ describe('Biometric Authentication and Error Handling', () => {
       expect(result).toBe(true);
     });
 
-    it('tolerates native authenticate error in dev mode without crashing', async () => {
+    it('does not invoke a failing native authenticator in dev mode', async () => {
       (NativeModules as any).KhisafeAuthModule = {
-        isAuthenticationRequired: jest.fn<() => Promise<boolean>>().mockResolvedValue(false),
+        isAuthenticationRequired: jest
+          .fn<() => Promise<string>>()
+          .mockResolvedValue('not_required'),
         authenticate: jest
           .fn<() => Promise<boolean>>()
           .mockRejectedValue(new Error('Dev simulated error')),
@@ -81,6 +86,7 @@ describe('Biometric Authentication and Error Handling', () => {
 
       const result = await authenticateUnlock();
       expect(result).toBe(true);
+      expect(NativeModules.KhisafeAuthModule.authenticate).not.toHaveBeenCalled();
     });
   });
 
@@ -95,16 +101,16 @@ describe('Biometric Authentication and Error Handling', () => {
 
     it('reports auth required when native module indicates secure device', async () => {
       (NativeModules as any).KhisafeAuthModule = {
-        isAuthenticationRequired: jest.fn<() => Promise<boolean>>().mockResolvedValue(true),
+        isAuthenticationRequired: jest.fn<() => Promise<string>>().mockResolvedValue('required'),
       };
 
       const required = await isDeviceAuthenticationRequired();
-      expect(required).toBe(true);
+      expect(required).toBe('required');
     });
 
     it('returns true when native authentication succeeds in production', async () => {
       (NativeModules as any).KhisafeAuthModule = {
-        isAuthenticationRequired: jest.fn<() => Promise<boolean>>().mockResolvedValue(true),
+        isAuthenticationRequired: jest.fn<() => Promise<string>>().mockResolvedValue('required'),
         authenticate: jest.fn<() => Promise<boolean>>().mockResolvedValue(true),
       };
 
@@ -114,7 +120,7 @@ describe('Biometric Authentication and Error Handling', () => {
 
     it('never converts native authentication cancellation into success', async () => {
       (NativeModules as any).KhisafeAuthModule = {
-        isAuthenticationRequired: jest.fn<() => Promise<boolean>>().mockResolvedValue(true),
+        isAuthenticationRequired: jest.fn<() => Promise<string>>().mockResolvedValue('required'),
         authenticate: jest.fn<() => Promise<boolean>>().mockResolvedValue(false),
       };
 
@@ -124,7 +130,7 @@ describe('Biometric Authentication and Error Handling', () => {
 
     it('never converts native authentication error into success', async () => {
       (NativeModules as any).KhisafeAuthModule = {
-        isAuthenticationRequired: jest.fn<() => Promise<boolean>>().mockResolvedValue(true),
+        isAuthenticationRequired: jest.fn<() => Promise<string>>().mockResolvedValue('required'),
         authenticate: jest
           .fn<() => Promise<boolean>>()
           .mockRejectedValue(new Error('AUTH_FAILED_LOCKOUT')),
@@ -135,41 +141,45 @@ describe('Biometric Authentication and Error Handling', () => {
     });
   });
 
-  describe('Production Mode - Device Auth Not Required (Unsecure Device)', () => {
+  describe('Production Mode - Device Auth Not Required or Unavailable', () => {
     beforeEach(() => {
       (Constants.expoConfig!.extra as any).appEnv = 'production';
     });
 
-    it('succeeds when native module confirms unsecure device unlock', async () => {
+    it('unlocks without prompting when native confirms authentication is not required', async () => {
+      const authenticate = jest.fn<() => Promise<boolean>>().mockResolvedValue(false);
       (NativeModules as any).KhisafeAuthModule = {
-        isAuthenticationRequired: jest.fn<() => Promise<boolean>>().mockResolvedValue(false),
-        authenticate: jest.fn<() => Promise<boolean>>().mockResolvedValue(true),
+        isAuthenticationRequired: jest
+          .fn<() => Promise<string>>()
+          .mockResolvedValue('not_required'),
+        authenticate,
       };
 
       const result = await authenticateUnlock();
       expect(result).toBe(true);
+      expect(authenticate).not.toHaveBeenCalled();
     });
 
-    it('never converts user cancellation into success even when not required', async () => {
+    it('fails closed without prompting when authentication status is unknown', async () => {
+      const authenticate = jest.fn<() => Promise<boolean>>().mockResolvedValue(true);
       (NativeModules as any).KhisafeAuthModule = {
-        isAuthenticationRequired: jest.fn<() => Promise<boolean>>().mockResolvedValue(false),
-        authenticate: jest.fn<() => Promise<boolean>>().mockResolvedValue(false),
+        isAuthenticationRequired: jest
+          .fn<() => Promise<string>>()
+          .mockResolvedValue('unknown'),
+        authenticate,
       };
 
-      const result = await authenticateUnlock();
-      expect(result).toBe(false);
+      await expect(authenticateUnlock()).rejects.toBeInstanceOf(
+        AuthenticationStatusUnavailableError,
+      );
+      expect(authenticate).not.toHaveBeenCalled();
     });
 
-    it('never swallows unexpected native error into success in production', async () => {
-      (NativeModules as any).KhisafeAuthModule = {
-        isAuthenticationRequired: jest.fn<() => Promise<boolean>>().mockResolvedValue(false),
-        authenticate: jest
-          .fn<() => Promise<boolean>>()
-          .mockRejectedValue(new Error('AUTH_ACTIVITY_UNAVAILABLE')),
-      };
-
-      const result = await authenticateUnlock();
-      expect(result).toBe(false);
+    it('fails closed when the native authentication status method is unavailable', async () => {
+      expect(await isDeviceAuthenticationRequired()).toBe('unknown');
+      await expect(authenticateUnlock()).rejects.toBeInstanceOf(
+        AuthenticationStatusUnavailableError,
+      );
     });
   });
 });
