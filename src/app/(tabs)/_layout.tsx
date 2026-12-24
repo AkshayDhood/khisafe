@@ -123,9 +123,11 @@ export default function TabsLayout() {
   const currentTabRef = useRef(currentTab);
   const swipeEnabledRef = useRef(swipeEnabled);
   const onSelectTabRef = useRef(handleSwipeSelectTab);
-  currentTabRef.current = currentTab;
-  swipeEnabledRef.current = swipeEnabled;
-  onSelectTabRef.current = handleSwipeSelectTab;
+  useEffect(() => {
+    currentTabRef.current = currentTab;
+    swipeEnabledRef.current = swipeEnabled;
+    onSelectTabRef.current = handleSwipeSelectTab;
+  }, [currentTab, swipeEnabled, handleSwipeSelectTab]);
 
   useEffect(() => {
     if (!swipeEnabled) {

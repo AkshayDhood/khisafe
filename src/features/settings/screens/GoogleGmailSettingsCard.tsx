@@ -46,7 +46,7 @@ export default function GoogleGmailSettingsCard({
           styles={styles}
           colors={colors}
         />
-      )}
+      ) : null}
       {connected && gmail.state.status !== 'reconnect_required' ? (
         <Button
           label={gmail.syncing ? 'Syncing Gmail…' : 'Sync Gmail now'}
@@ -70,14 +70,16 @@ export default function GoogleGmailSettingsCard({
                   text: 'Disconnect',
                   style: 'destructive',
                   onPress: () =>
-                    void gmail.disconnect().catch((cause: unknown) =>
-                      Alert.alert(
-                        'Disconnected with a warning',
-                        cause instanceof Error
-                          ? cause.message
-                          : 'Gmail could not be fully disconnected.',
+                    void gmail
+                      .disconnect()
+                      .catch((cause: unknown) =>
+                        Alert.alert(
+                          'Disconnected with a warning',
+                          cause instanceof Error
+                            ? cause.message
+                            : 'Gmail could not be fully disconnected.',
+                        ),
                       ),
-                    ),
                 },
               ],
             )
@@ -119,7 +121,8 @@ export default function GoogleGmailSettingsCard({
 }
 
 function statusDetail(gmail: GoogleGmailController): string {
-  if (gmail.syncing) return 'Scanning recent Inbox and Trash alerts. Khisafe will not change messages.';
+  if (gmail.syncing)
+    return 'Scanning recent Inbox and Trash alerts. Khisafe will not change messages.';
   switch (gmail.state.status) {
     case 'syncing':
       return 'Gmail synchronization is in progress.';

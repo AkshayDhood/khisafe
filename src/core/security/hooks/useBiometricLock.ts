@@ -226,7 +226,7 @@ export function useBiometricLock(onError: (message: string) => void) {
       }
     });
     return () => subscription.remove();
-  }, [unlock, setLocked]);
+  }, [unlock, setLocked, onError]);
 
   return {
     locked,

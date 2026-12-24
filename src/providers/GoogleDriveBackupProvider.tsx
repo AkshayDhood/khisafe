@@ -787,7 +787,9 @@ function GoogleAuthFlow({
   const [request, response, promptAsync] = Google.useAuthRequest(requestConfig);
   const processedResponse = useRef<string | null>(null);
   const promptAsyncRef = useRef(promptAsync);
-  promptAsyncRef.current = promptAsync;
+  useEffect(() => {
+    promptAsyncRef.current = promptAsync;
+  }, [promptAsync]);
   const stablePrompt = useCallback(() => promptAsyncRef.current(), []);
 
   useEffect(() => {
