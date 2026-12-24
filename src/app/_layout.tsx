@@ -1,5 +1,6 @@
 import { Stack, useRouter } from 'expo-router';
 import * as Notifications from 'expo-notifications';
+import * as WebBrowser from 'expo-web-browser';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect } from 'react';
 import { initialWindowMetrics, SafeAreaProvider } from 'react-native-safe-area-context';
@@ -15,6 +16,8 @@ import {
   useSharedBiometricLock,
   useSharedKhisafeSnapshot,
 } from '../providers/AppProviders';
+
+WebBrowser.maybeCompleteAuthSession();
 
 export default function RootLayout() {
   return (

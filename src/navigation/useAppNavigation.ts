@@ -55,6 +55,8 @@ export function useAppNavigation() {
     openPendingTransactions: () => router.push('/pending-transactions'),
     showAllPendingTransactions: () => router.replace('/pending-transactions'),
     openRecurringReminders: () => router.push('/recurring-reminders'),
+    openAccounts: () => router.push('/accounts'),
+    openCategories: () => router.push('/categories'),
     openCustomSmsRules: () => router.push('/custom-sms-rules'),
     openTransactionPreset: (preset: 'today-spending' | 'credit-card-dues', date: string) =>
       router.push({ pathname: '/transactions', params: homeTransactionRouteParams(preset, date) }),

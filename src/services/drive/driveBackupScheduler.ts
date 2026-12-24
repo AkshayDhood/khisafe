@@ -4,6 +4,7 @@ import * as SecureStore from 'expo-secure-store';
 import { getDatabase } from '../../core/database/connection/expoClient';
 import { getGoogleOAuthConfig } from '../../core/google/googleOAuthConfig';
 import { GoogleApiError } from '../../core/google/googleApiClient';
+import { onUnifiedInvalidGrant } from '../../core/google/googleTokenManager';
 import {
   DriveBackupBusyError,
   DriveBackupOperationError,
@@ -21,6 +22,33 @@ import { getGmailSyncState, saveGmailSyncState } from '../gmail/gmailSyncState';
 
 export const DRIVE_BACKUP_TASK_NAME = 'khisafe-google-drive-monthly-backup';
 const SCHEDULED_INTERVAL_KEY = 'google_background_task_interval';
+
+async function markGoogleServicesReconnectRequired(): Promise<void> {
+  const [drive, gmail] = await Promise.all([getDriveBackupMetadata(), getGmailSyncState()]);
+  const updates: Promise<void>[] = [];
+  if (drive.account && drive.status !== 'reconnect_required') {
+    updates.push(
+      saveDriveBackupMetadata({
+        ...drive,
+        status: 'reconnect_required',
+        lastErrorCategory: 'authentication',
+      }),
+    );
+  }
+  if (gmail.account && gmail.status !== 'reconnect_required') {
+    updates.push(
+      saveGmailSyncState({
+        ...gmail,
+        status: 'reconnect_required',
+        lastErrorCategory: 'authentication',
+      }),
+    );
+  }
+  if (updates.length > 0) await Promise.all(updates);
+  await syncGoogleBackgroundScheduler();
+}
+
+onUnifiedInvalidGrant(markGoogleServicesReconnectRequired);
 
 TaskManager.defineTask(DRIVE_BACKUP_TASK_NAME, async () => {
   let shouldRetry = false;
@@ -112,7 +140,21 @@ TaskManager.defineTask(DRIVE_BACKUP_TASK_NAME, async () => {
   }
 });
 
-export async function syncGoogleBackgroundScheduler(): Promise<void> {
+let schedulerSyncQueue: Promise<void> = Promise.resolve();
+
+export function syncGoogleBackgroundScheduler(): Promise<void> {
+  const run = schedulerSyncQueue.then(
+    () => syncGoogleBackgroundSchedulerNow(),
+    () => syncGoogleBackgroundSchedulerNow(),
+  );
+  schedulerSyncQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+async function syncGoogleBackgroundSchedulerNow(): Promise<void> {
   const [drive, gmail] = await Promise.all([getDriveBackupMetadata(), getGmailSyncState()]);
   const driveEnabled = drive.automaticBackupEnabled && Boolean(drive.account);
   const gmailEnabled = Boolean(gmail.account) && gmail.status !== 'reconnect_required';

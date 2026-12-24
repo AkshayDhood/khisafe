@@ -49,56 +49,11 @@ export default function GoogleDriveBackupSettingsCard({
         if the import fails.
       </Text>
       {connected ? (
-        <Text style={styles.bodyText}>Connected as {state.account?.email}</Text>
+        <Text style={styles.smallMuted}>Using Google Account: {state.account?.email}</Text>
       ) : (
-        <Text style={styles.smallMuted}>Google Drive backup is optional.</Text>
-      )}
-      {!connected || state.status === 'reconnect_required' ? (
-        <Button
-          label={
-            connecting
-              ? 'Connecting Google Account…'
-              : state.status === 'reconnect_required'
-                ? 'Reconnect Google Account'
-                : 'Connect Google Account'
-          }
-          onPress={() => void backup.connect()}
-          disabled={!configured || backup.loading || connecting || busy}
-          styles={styles}
-          colors={colors}
-        />
-      ) : (
-        <Button
-          label="Disconnect Google Account"
-          secondary
-          disabled={backup.loading || connecting || busy}
-          onPress={() =>
-            Alert.alert(
-              'Disconnect Google Account?',
-              'Automatic Drive backups will stop. The existing backup in Google Drive will not be deleted, and your local Khisafe data will not change.',
-              [
-                { text: 'Cancel', style: 'cancel' },
-                {
-                  text: 'Disconnect',
-                  style: 'destructive',
-                  onPress: () =>
-                    void backup
-                      .disconnect()
-                      .catch((cause: unknown) =>
-                        Alert.alert(
-                          'Disconnected with a warning',
-                          cause instanceof Error
-                            ? cause.message
-                            : 'Google token revocation needs attention.',
-                        ),
-                      ),
-                },
-              ],
-            )
-          }
-          styles={styles}
-          colors={colors}
-        />
+        <Text style={styles.smallMuted}>
+          Connect Google above to enable Drive backup and restore.
+        </Text>
       )}
 
       <Button

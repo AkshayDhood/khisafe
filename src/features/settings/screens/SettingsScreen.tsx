@@ -20,9 +20,9 @@ import type { Account, Category, ThemeMode } from '../../../shared/types/domain'
 import type { VaultCategory } from '../../../core/vault/types';
 import { smsFailureMessage, smsStatusMessage } from '../../../shared/presentation';
 import { type Palette, makeStyles } from '../../../shared/theme/makeStyles';
+import GoogleAccountSettingsCard from './GoogleAccountSettingsCard';
 import GoogleDriveBackupSettingsCard from './GoogleDriveBackupSettingsCard';
 import type { GoogleDriveBackupController } from '../../../providers/GoogleDriveBackupContext';
-import GoogleGmailSettingsCard from './GoogleGmailSettingsCard';
 import type { GoogleGmailController } from '../../../providers/GoogleGmailContext';
 import type { BackupPayload } from '../../../services/backup/backup';
 
@@ -55,6 +55,8 @@ type Props = {
   onOpenCustomSmsRules: () => void;
   onOpenRecurringReminders: () => void;
   onOpenTransactions: () => void;
+  onOpenAccounts?: () => void;
+  onOpenCategories?: () => void;
   module?: 'finance' | 'vault';
   vaultCategories?: VaultCategory[];
   addVaultCategory?: () => void;
@@ -94,6 +96,8 @@ export default function SettingsScreen({
   onOpenCustomSmsRules,
   onOpenRecurringReminders,
   onOpenTransactions,
+  onOpenAccounts,
+  onOpenCategories,
   module = 'finance',
   vaultCategories,
   addVaultCategory,
@@ -162,6 +166,14 @@ export default function SettingsScreen({
         </Card>
 
         {driveBackup ? (
+          <GoogleAccountSettingsCard
+            driveBackup={driveBackup}
+            gmail={gmail}
+            styles={styles}
+            colors={colors}
+          />
+        ) : null}
+        {driveBackup ? (
           <GoogleDriveBackupSettingsCard
             backup={driveBackup}
             styles={styles}
@@ -222,35 +234,66 @@ export default function SettingsScreen({
         </View>
       </View>
       <Card styles={styles}>
-        <SectionHeading title="Privacy & appearance" styles={styles} />
-        <SettingRow
-          label="Hide monetary amounts"
-          detail="Mask balances across the app"
-          styles={styles}
-        >
-          <Switch
-            value={snapshot.hideAmounts}
-            onValueChange={(value) => void dbAction((db) => setHideAmounts(db, value))}
-            trackColor={{ true: colors.accent }}
+        <SectionHeading title="Accounts & Categories" styles={styles} />
+        {onOpenAccounts ? (
+          <Button
+            label={`Accounts (${snapshot.accounts.filter((a) => !a.isArchived).length})`}
+            secondary
+            onPress={onOpenAccounts}
+            styles={styles}
+            colors={colors}
           />
-        </SettingRow>
-        <Text style={styles.formLabel}>Theme</Text>
-        <ChoiceRow
-          choices={['system', 'light', 'dark'].map((value) => ({
-            label: value[0].toUpperCase() + value.slice(1),
-            value,
-          }))}
-          selected={themeMode}
-          onSelect={(value) => onThemeChange(value as ThemeMode)}
-          styles={styles}
-        />
+        ) : null}
+        {onOpenCategories ? (
+          <Button
+            label={`Categories (${snapshot.categories.filter((c) => !c.isArchived).length})`}
+            secondary
+            onPress={onOpenCategories}
+            styles={styles}
+            colors={colors}
+          />
+        ) : null}
       </Card>
 
+      {!onOpenAccounts ? (
+        <AccountsSettingsCard
+          snapshot={snapshot}
+          styles={styles}
+          colors={colors}
+          accountBalances={accountBalances}
+          dbAction={dbAction}
+          addAccount={addAccount}
+          editAccount={editAccount}
+          onOpenTransactions={onOpenTransactions}
+          openDatabase={openDatabase}
+        />
+      ) : null}
+
+      {!onOpenCategories ? (
+        <CategoriesSettingsCard
+          snapshot={snapshot}
+          styles={styles}
+          colors={colors}
+          dbAction={dbAction}
+          addCategory={addCategory}
+          editCategory={editCategory}
+        />
+      ) : null}
+
+      {driveBackup ? (
+        <GoogleAccountSettingsCard
+          driveBackup={driveBackup}
+          gmail={gmail}
+          styles={styles}
+          colors={colors}
+        />
+      ) : null}
+
       <Card styles={styles}>
-        <SectionHeading title="Bank transaction SMS" styles={styles} />
+        <SectionHeading title="Transactions" styles={styles} />
         <Text style={styles.bodyText}>
-          Detection runs only on this Android phone. Khisafe parses incoming transaction alerts
-          locally, never reads your inbox, and does not save SMS text, OTPs, or sender numbers.
+          SMS detection runs locally on this Android phone. Khisafe never reads your SMS inbox and
+          does not save message text, OTPs, or sender numbers.
         </Text>
         <SettingRow
           label="Detect transaction alerts"
@@ -285,10 +328,6 @@ export default function SettingsScreen({
         </SettingRow>
         <Text style={styles.formLabel}>SMS Detection Status</Text>
         <Text style={styles.smallMuted}>
-          Receiver: Declared for SMS_RECEIVED in the Android manifest; delivery requires
-          installed-build verification.
-        </Text>
-        <Text style={styles.smallMuted}>
           Permission: {smsPermissionGranted ? 'Granted' : 'Missing'}
         </Text>
         <Text style={styles.smallMuted}>
@@ -304,11 +343,6 @@ export default function SettingsScreen({
         {!smsPermissionGranted ? (
           <Text style={styles.errorText}>
             Grant Android SMS permission to receive transaction alerts.
-          </Text>
-        ) : snapshot.smsDetectionEnabled && !snapshot.smsLastReceivedAt ? (
-          <Text style={styles.smallMuted}>
-            If SMS Detection Status remains unchanged after a bank alert, verify that Android
-            delivered SMS_RECEIVED to Khisafe.
           </Text>
         ) : null}
         <Button
@@ -326,37 +360,7 @@ export default function SettingsScreen({
             colors={colors}
           />
         )}
-      </Card>
-
-      <Card styles={styles}>
-        <SectionHeading title="Notifications" styles={styles} />
-        <SettingRow
-          label="Enable notifications"
-          detail={
-            snapshot.notificationsEnabled
-              ? 'Loan, recurring and deposit reminders are scheduled at the selected time'
-              : 'Notifications are off'
-          }
-          styles={styles}
-        >
-          <Switch
-            value={snapshot.notificationsEnabled}
-            onValueChange={toggleNotifications}
-            trackColor={{ true: colors.accent }}
-          />
-        </SettingRow>
-        <Button
-          label={`Daily reminder time · ${snapshot.notificationTime}`}
-          secondary
-          onPress={editNotificationTime}
-          styles={styles}
-          colors={colors}
-        />
-      </Card>
-
-      <Card styles={styles}>
-        <SectionHeading title="Budgets & Recurring Reminders" styles={styles} />
-        <Button label="Set a monthly budget" onPress={addBudget} styles={styles} colors={colors} />
+        <Button label="Set a monthly budget" secondary onPress={addBudget} styles={styles} colors={colors} />
         <Button
           label="Manage Recurring Reminders"
           secondary
@@ -365,27 +369,6 @@ export default function SettingsScreen({
           colors={colors}
         />
       </Card>
-
-      <AccountsSettingsCard
-        snapshot={snapshot}
-        styles={styles}
-        colors={colors}
-        accountBalances={accountBalances}
-        dbAction={dbAction}
-        addAccount={addAccount}
-        editAccount={editAccount}
-        onOpenTransactions={onOpenTransactions}
-        openDatabase={openDatabase}
-      />
-
-      <CategoriesSettingsCard
-        snapshot={snapshot}
-        styles={styles}
-        colors={colors}
-        dbAction={dbAction}
-        addCategory={addCategory}
-        editCategory={editCategory}
-      />
 
       {driveBackup ? (
         <GoogleDriveBackupSettingsCard
@@ -397,10 +380,9 @@ export default function SettingsScreen({
           restoringBackup={restoringBackup}
         />
       ) : null}
-      {gmail ? <GoogleGmailSettingsCard gmail={gmail} styles={styles} colors={colors} /> : null}
 
       <Card styles={styles}>
-        <SectionHeading title="Backup & export" styles={styles} />
+        <SectionHeading title="Backup & data" styles={styles} />
         <Button
           label="Create full backup"
           onPress={() => void exportBackup()}
@@ -454,6 +436,57 @@ export default function SettingsScreen({
           permanently delete your locally stored financial and Vault data. Export a backup before
           doing so.
         </Text>
+      </Card>
+
+      <Card styles={styles}>
+        <SectionHeading title="Notifications" styles={styles} />
+        <SettingRow
+          label="Enable notifications"
+          detail={
+            snapshot.notificationsEnabled
+              ? 'Loan, recurring and deposit reminders are scheduled at the selected time'
+              : 'Notifications are off'
+          }
+          styles={styles}
+        >
+          <Switch
+            value={snapshot.notificationsEnabled}
+            onValueChange={toggleNotifications}
+            trackColor={{ true: colors.accent }}
+          />
+        </SettingRow>
+        <Button
+          label={`Daily reminder time · ${snapshot.notificationTime}`}
+          secondary
+          onPress={editNotificationTime}
+          styles={styles}
+          colors={colors}
+        />
+      </Card>
+
+      <Card styles={styles}>
+        <SectionHeading title="Privacy & appearance" styles={styles} />
+        <SettingRow
+          label="Hide monetary amounts"
+          detail="Mask balances across the app"
+          styles={styles}
+        >
+          <Switch
+            value={snapshot.hideAmounts}
+            onValueChange={(value) => void dbAction((db) => setHideAmounts(db, value))}
+            trackColor={{ true: colors.accent }}
+          />
+        </SettingRow>
+        <Text style={styles.formLabel}>Theme</Text>
+        <ChoiceRow
+          choices={['system', 'light', 'dark'].map((value) => ({
+            label: value[0].toUpperCase() + value.slice(1),
+            value,
+          }))}
+          selected={themeMode}
+          onSelect={(value) => onThemeChange(value as ThemeMode)}
+          styles={styles}
+        />
       </Card>
     </ScrollView>
   );

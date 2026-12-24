@@ -20,6 +20,8 @@ type AppRouteState = {
   showRecurringReminders: boolean;
   showRdPending: boolean;
   showInvestmentActivity: boolean;
+  showAccounts: boolean;
+  showCategories: boolean;
   isWidgetAddRoute: boolean;
   showVault: boolean;
   tab: AppTab;
@@ -44,6 +46,8 @@ export function getAppRouteState(pathname: string): AppRouteState {
   const showRecurringReminders = pathname === '/recurring-reminders';
   const showRdPending = pathname === '/rd-pending';
   const showInvestmentActivity = pathname === '/investment-activity';
+  const showAccounts = pathname === '/accounts';
+  const showCategories = pathname === '/categories';
   const isWidgetAddRoute = pathname === '/add';
   const showVault = pathname === '/vault';
   const tab: AppTab =
@@ -53,7 +57,11 @@ export function getAppRouteState(pathname: string): AppRouteState {
         ? 'loans'
         : pathname === '/investments' || showRdPending || showInvestmentActivity
           ? 'investments'
-          : pathname === '/settings' || showPendingTransactions || showRecurringReminders
+          : pathname === '/settings' ||
+              showPendingTransactions ||
+              showRecurringReminders ||
+              showAccounts ||
+              showCategories
             ? 'settings'
             : 'home';
 
@@ -65,6 +73,8 @@ export function getAppRouteState(pathname: string): AppRouteState {
     showRecurringReminders,
     showRdPending,
     showInvestmentActivity,
+    showAccounts,
+    showCategories,
     isWidgetAddRoute,
     showVault,
     tab,

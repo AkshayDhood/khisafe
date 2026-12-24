@@ -213,6 +213,10 @@ import InvestmentActivityScreen from '../features/investments/screens/Investment
 import { makeInvestmentStyles } from '../features/investments/utils/investmentStyles';
 import ReportsScreen from '../features/reports/screens/ReportsScreen';
 import SettingsScreen from '../features/settings/screens/SettingsScreen';
+import {
+  AccountsSettingsCard,
+  CategoriesSettingsCard,
+} from '../features/settings/screens/SettingsManagementCards';
 import VaultHomeScreen, {
   type VaultItemWithDetails,
 } from '../features/vault/screens/VaultHomeScreen';
@@ -356,6 +360,8 @@ export default function KhisafeMainContent({
     showRecurringReminders,
     showRdPending,
     showInvestmentActivity,
+    showAccounts,
+    showCategories,
     isWidgetAddRoute,
     showVault,
     tab,
@@ -2482,6 +2488,96 @@ export default function KhisafeMainContent({
     const target = resolvePendingTransactionTarget(pendingList, routeItemId);
     const pendingItems = routeItemId && target ? [target] : pendingList;
     const targetWasRemoved = Boolean(routeItemId && !pendingTransactionsData.loading && !target);
+    const smsPendingItems = pendingItems.filter((item) => item.source === 'sms');
+    const emailPendingItems = pendingItems.filter((item) => item.source === 'email');
+
+    const renderPendingItemCard = (item: (typeof pendingItems)[number]) => {
+      const input = pendingTransactionInput(item);
+      const duplicate =
+        (homeData.data?.recentTransactions ?? snapshot.transactions).some(
+          (transaction) =>
+            transaction.type === input.type &&
+            transaction.amountPaise === input.amountPaise &&
+            transaction.localDate === input.localDate &&
+            (!input.accountId || transaction.accountId === input.accountId),
+        ) ||
+        pendingList.some(
+          (pending) =>
+            pending.id !== item.id &&
+            pending.type === input.type &&
+            pending.amountPaise === input.amountPaise &&
+            pending.localDate === input.localDate &&
+            Boolean(input.accountId && pending.accountId === input.accountId),
+        );
+      const account = snapshot.accounts.find((candidate) => candidate.id === input.accountId);
+      const category = input.categoryId
+        ? snapshot.categories.find((candidate) => candidate.id === input.categoryId)
+        : undefined;
+      const isProcessing = processingPendingIds.has(item.id);
+      return (
+        <Card key={item.id} styles={styles}>
+          <View style={styles.rowBetween}>
+            <MoneyAmount
+              amountPaise={item.amountPaise}
+              hideAmounts={snapshot.hideAmounts}
+              style={styles.sectionTitle}
+            />
+            <Text style={styles.smallMuted}>
+              {formatDisplayDate(item.localDate)}
+              {item.localTime ? ` · ${item.localTime}` : ''}
+            </Text>
+          </View>
+          <Text style={styles.smallMuted}>{item.source === 'sms' ? 'SMS' : 'Email'}</Text>
+          <Text style={styles.bodyText}>{item.merchant ?? labelForType(item.type)}</Text>
+          <Text style={styles.smallMuted}>
+            Suggested: {labelForType(item.type)} · {account?.name ?? 'Choose an account'} ·
+            Confidence {item.confidence}%
+            {item.maskedAccount ? ` · Account ${item.maskedAccount}` : ''}
+            {item.referenceId ? ` · Ref ${item.referenceId}` : ''}
+            {duplicate ? ' · Possible duplicate' : ''}
+          </Text>
+          <Text style={styles.smallMuted}>
+            {category ? `${category.name} · ` : ''}
+            {input.paymentMethod?.replace('_', ' ') ?? 'Choose payment method'}
+          </Text>
+          {item.confidence < 75 ? (
+            <Text style={styles.smallMuted}>
+              Low confidence — verify the details before confirming.
+            </Text>
+          ) : null}
+          <View style={styles.loanActions}>
+            <Button
+              label="Accept"
+              // This handler runs on user interaction; the ref prevents duplicate processing.
+              // eslint-disable-next-line react-hooks/refs
+              onPress={() => confirmPendingTransaction(item)}
+              disabled={isProcessing}
+              styles={styles}
+              colors={colors}
+            />
+            <Button
+              label="Edit"
+              secondary
+              onPress={() => editPendingTransaction(item)}
+              disabled={isProcessing}
+              styles={styles}
+              colors={colors}
+            />
+            <Button
+              label="Delete"
+              secondary
+              onPress={() =>
+                runPendingTransactionAction(item.id, (db) => rejectPendingTransaction(db, item.id))
+              }
+              disabled={isProcessing}
+              styles={styles}
+              colors={colors}
+            />
+          </View>
+        </Card>
+      );
+    };
+
     return (
       <View style={styles.flex}>
         <SmsPageHeader
@@ -2501,105 +2597,64 @@ export default function KhisafeMainContent({
             </Text>
           ) : null}
           {pendingItems.length === 0 ? (
-            <EmptyState
-              title={targetWasRemoved ? 'Review item unavailable' : 'No transactions to review'}
-              body={
-                targetWasRemoved
-                  ? 'It is no longer in the pending review queue.'
-                  : 'New detected transactions will appear here for review.'
-              }
-            />
+            <>
+              <Text style={styles.smallMuted}>
+                SMS status: {smsStatusMessage(snapshot.smsLastProcessingStatus)}
+              </Text>
+              <Text style={styles.smallMuted}>
+                Email status:{' '}
+                {gmail?.state.account
+                  ? gmail.syncing
+                    ? 'Syncing…'
+                    : gmail.state.lastSuccessfulAt
+                      ? `Last synced ${new Date(gmail.state.lastSuccessfulAt).toLocaleString()}`
+                      : 'Connected (read-only)'
+                  : 'Google account not connected'}
+              </Text>
+              <EmptyState
+                title={targetWasRemoved ? 'Review item unavailable' : 'No transactions to review'}
+                body={
+                  targetWasRemoved
+                    ? 'It is no longer in the pending review queue.'
+                    : 'New detected transactions will appear here for review.'
+                }
+              />
+            </>
           ) : (
-            pendingItems.map((item) => {
-              const input = pendingTransactionInput(item);
-              const duplicate =
-                (homeData.data?.recentTransactions ?? snapshot.transactions).some(
-                  (transaction) =>
-                    transaction.type === input.type &&
-                    transaction.amountPaise === input.amountPaise &&
-                    transaction.localDate === input.localDate &&
-                    (!input.accountId || transaction.accountId === input.accountId),
-                ) ||
-                pendingList.some(
-                  (pending) =>
-                    pending.id !== item.id &&
-                    pending.type === input.type &&
-                    pending.amountPaise === input.amountPaise &&
-                    pending.localDate === input.localDate &&
-                    Boolean(input.accountId && pending.accountId === input.accountId),
-                );
-              const account = snapshot.accounts.find(
-                (candidate) => candidate.id === input.accountId,
-              );
-              const category = input.categoryId
-                ? snapshot.categories.find((candidate) => candidate.id === input.categoryId)
-                : undefined;
-              const isProcessing = processingPendingIds.has(item.id);
-              return (
-                <Card key={item.id} styles={styles}>
-                  <View style={styles.rowBetween}>
-                    <MoneyAmount
-                      amountPaise={item.amountPaise}
-                      hideAmounts={snapshot.hideAmounts}
-                      style={styles.sectionTitle}
-                    />
-                    <Text style={styles.smallMuted}>
-                      {formatDisplayDate(item.localDate)}
-                      {item.localTime ? ` · ${item.localTime}` : ''}
-                    </Text>
-                  </View>
-                  <Text style={styles.smallMuted}>{item.source === 'sms' ? 'SMS' : 'Email'}</Text>
-                  <Text style={styles.bodyText}>{item.merchant ?? labelForType(item.type)}</Text>
-                  <Text style={styles.smallMuted}>
-                    Suggested: {labelForType(item.type)} · {account?.name ?? 'Choose an account'} ·
-                    Confidence {item.confidence}%
-                    {item.maskedAccount ? ` · Account ${item.maskedAccount}` : ''}
-                    {item.referenceId ? ` · Ref ${item.referenceId}` : ''}
-                    {duplicate ? ' · Possible duplicate' : ''}
-                  </Text>
-                  <Text style={styles.smallMuted}>
-                    {category ? `${category.name} · ` : ''}
-                    {input.paymentMethod?.replace('_', ' ') ?? 'Choose payment method'}
-                  </Text>
-                  {item.confidence < 75 ? (
-                    <Text style={styles.smallMuted}>
-                      Low confidence — verify the details before confirming.
-                    </Text>
-                  ) : null}
-                  <View style={styles.loanActions}>
-                    <Button
-                      label="Accept"
-                      // This handler runs on user interaction; the ref prevents duplicate processing.
-                      // eslint-disable-next-line react-hooks/refs
-                      onPress={() => confirmPendingTransaction(item)}
-                      disabled={isProcessing}
-                      styles={styles}
-                      colors={colors}
-                    />
-                    <Button
-                      label="Edit"
-                      secondary
-                      onPress={() => editPendingTransaction(item)}
-                      disabled={isProcessing}
-                      styles={styles}
-                      colors={colors}
-                    />
-                    <Button
-                      label="Delete"
-                      secondary
-                      onPress={() =>
-                        runPendingTransactionAction(item.id, (db) =>
-                          rejectPendingTransaction(db, item.id),
-                        )
-                      }
-                      disabled={isProcessing}
-                      styles={styles}
-                      colors={colors}
-                    />
-                  </View>
-                </Card>
-              );
-            })
+            <>
+              <SectionHeading
+                title={`SMS Transactions (${smsPendingItems.length})`}
+                styles={styles}
+              />
+              <Text style={styles.smallMuted}>
+                SMS status: {smsStatusMessage(snapshot.smsLastProcessingStatus)}
+              </Text>
+              {smsPendingItems.length === 0 ? (
+                <Text style={styles.smallMuted}>No pending SMS transactions.</Text>
+              ) : (
+                smsPendingItems.map(renderPendingItemCard)
+              )}
+
+              <SectionHeading
+                title={`Email Transactions (${emailPendingItems.length})`}
+                styles={styles}
+              />
+              <Text style={styles.smallMuted}>
+                Email status:{' '}
+                {gmail?.state.account
+                  ? gmail.syncing
+                    ? 'Syncing…'
+                    : gmail.state.lastSuccessfulAt
+                      ? `Last synced ${new Date(gmail.state.lastSuccessfulAt).toLocaleString()}`
+                      : 'Connected (read-only)'
+                  : 'Google account not connected'}
+              </Text>
+              {emailPendingItems.length === 0 ? (
+                <Text style={styles.smallMuted}>No pending email transactions.</Text>
+              ) : (
+                emailPendingItems.map(renderPendingItemCard)
+              )}
+            </>
           )}
           {targetWasRemoved ? (
             <Button
@@ -4812,6 +4867,47 @@ export default function KhisafeMainContent({
       <View style={styles.screen}>
         {showRecurringReminders ? (
           renderRecurringReminders()
+        ) : showAccounts ? (
+          <View style={styles.flex}>
+            <SmsPageHeader
+              title="Accounts"
+              backLabel="Back to settings"
+              styles={styles}
+              colors={colors}
+            />
+            <ScrollView contentContainerStyle={styles.content}>
+              <AccountsSettingsCard
+                snapshot={snapshot}
+                styles={styles}
+                colors={colors}
+                accountBalances={accountBalances}
+                dbAction={dbAction}
+                addAccount={addAccount}
+                editAccount={editAccount}
+                onOpenTransactions={navigation.openTransactions}
+                openDatabase={openDatabase}
+              />
+            </ScrollView>
+          </View>
+        ) : showCategories ? (
+          <View style={styles.flex}>
+            <SmsPageHeader
+              title="Categories"
+              backLabel="Back to settings"
+              styles={styles}
+              colors={colors}
+            />
+            <ScrollView contentContainerStyle={styles.content}>
+              <CategoriesSettingsCard
+                snapshot={snapshot}
+                styles={styles}
+                colors={colors}
+                dbAction={dbAction}
+                addCategory={addCategory}
+                editCategory={editCategory}
+              />
+            </ScrollView>
+          </View>
         ) : showRdPending ? (
           renderRdPending()
         ) : showInvestmentActivity ? (
@@ -5285,6 +5381,8 @@ export default function KhisafeMainContent({
                 onOpenCustomSmsRules={navigation.openCustomSmsRules}
                 onOpenRecurringReminders={navigation.openRecurringReminders}
                 onOpenTransactions={navigation.openTransactions}
+                onOpenAccounts={navigation.openAccounts}
+                onOpenCategories={navigation.openCategories}
               />
             )}
           </View>
@@ -5296,6 +5394,8 @@ export default function KhisafeMainContent({
         !showLoansDetails &&
         !showPendingTransactions &&
         !showRecurringReminders &&
+        !showAccounts &&
+        !showCategories &&
         !showRdPending &&
         !showInvestmentActivity &&
         !showVault &&

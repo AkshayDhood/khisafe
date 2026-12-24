@@ -18,3 +18,7 @@ export function googleDriveScopes(): string[] {
 export function googleGmailScopes(): string[] {
   return googleScopesForServices([GOOGLE_GMAIL_READONLY_SCOPE]);
 }
+
+export function googleUnifiedScopes(): string[] {
+  return googleScopesForServices([GOOGLE_DRIVE_SCOPE, GOOGLE_GMAIL_READONLY_SCOPE]);
+}

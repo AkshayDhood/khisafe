@@ -45,6 +45,17 @@ module.exports = {
 
     android: {
       package: currentConfig.package,
+      intentFilters: [
+        {
+          action: 'VIEW',
+          data: [
+            {
+              scheme: currentConfig.package,
+            },
+          ],
+          category: ['BROWSABLE', 'DEFAULT'],
+        },
+      ],
       adaptiveIcon: {
         backgroundColor: '#064E3B',
         foregroundImage: './assets/android-icon-foreground.png',
