@@ -21,11 +21,7 @@ export function getMainTabSwipeInterpolateConfig(currentTab: MainTab): {
 } {
   const canSwipeLeft = adjacentMainTab(currentTab, 'left') !== null;
   const canSwipeRight = adjacentMainTab(currentTab, 'right') !== null;
-  const inputRange = [
-    canSwipeLeft ? -MAX_RAW_DRAG_PX : -1,
-    0,
-    canSwipeRight ? MAX_RAW_DRAG_PX : 1,
-  ];
+  const inputRange = [canSwipeLeft ? -MAX_RAW_DRAG_PX : -1, 0, canSwipeRight ? MAX_RAW_DRAG_PX : 1];
   const outputRange = [
     canSwipeLeft ? -MAX_DRAG_OFFSET_PX : 0,
     0,

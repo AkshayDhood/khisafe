@@ -59,7 +59,9 @@ function utf8ByteLength(value: string): number {
 
 function throwIfUploadAborted(signal?: AbortSignal): void {
   if (!signal?.aborted) return;
-  const error = new Error('The Google Drive upload was cancelled because its backup lease was lost.');
+  const error = new Error(
+    'The Google Drive upload was cancelled because its backup lease was lost.',
+  );
   error.name = 'AbortError';
   throw error;
 }
@@ -198,11 +200,7 @@ export class GoogleDriveService {
     try {
       const downloadedFile = await this.downloadMediaToFile(url.toString(), temporaryFile);
       const actualSize = downloadedFile.size;
-      if (
-        actualSize === null ||
-        !Number.isSafeInteger(actualSize) ||
-        actualSize !== expectedSize
-      ) {
+      if (actualSize === null || !Number.isSafeInteger(actualSize) || actualSize !== expectedSize) {
         throw new GoogleApiError(
           'api',
           'The downloaded backup size does not match Google Drive metadata.',
@@ -660,9 +658,5 @@ async function responseToGoogleError(
       true,
     );
   }
-  return new GoogleApiError(
-    'api',
-    `Google Drive could not complete the ${operation}.`,
-    status,
-  );
+  return new GoogleApiError('api', `Google Drive could not complete the ${operation}.`, status);
 }

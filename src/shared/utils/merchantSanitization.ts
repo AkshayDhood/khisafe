@@ -4,8 +4,7 @@ const SMS_BODY_MERCHANT_PATTERN =
   /\b(?:debited|credited|spent|purchase|payment|transaction|txn|withdrawn|deposited|available balance|account balance)\b|(?:₹|\b(?:rs\.?|inr)\s*)\d/i;
 const NUMERIC_MERCHANT_IDENTIFIER_PATTERN = /\d{4,}/;
 const GROUPED_MERCHANT_IDENTIFIER_PATTERN = /(?:\d[\s./-]*){8,19}/;
-const MASKED_MERCHANT_IDENTIFIER_PATTERN =
-  /(?:[xX*•]{2,}\s*\d{2,6}|\b\d{2,6}\s*[xX*•]{2,})/;
+const MASKED_MERCHANT_IDENTIFIER_PATTERN = /(?:[xX*•]{2,}\s*\d{2,6}|\b\d{2,6}\s*[xX*•]{2,})/;
 const DOTTED_MERCHANT_IDENTIFIER_PATTERN = /\b[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+\b/;
 const RECOGNIZABLE_DIGIT_MERCHANT_PATTERN =
   /^(?:shop|store|cafe|restaurant|hotel)\.(?:example|coffee|market|mart|food|online|digital|service)\d\s+(?:pty|pvt\s+ltd|private\s+limited|ltd|limited)$/i;

@@ -26,10 +26,7 @@ type GmailMessageList = {
 export class GmailApi {
   constructor(private readonly api: GoogleApiClient) {}
 
-  async listMessages(
-    afterEpochSeconds: number,
-    pageToken?: string,
-  ): Promise<GmailMessageList> {
+  async listMessages(afterEpochSeconds: number, pageToken?: string): Promise<GmailMessageList> {
     const params = new URLSearchParams({
       q: `after:${afterEpochSeconds} {in:inbox in:trash}`,
       includeSpamTrash: 'true',
@@ -37,9 +34,7 @@ export class GmailApi {
       fields: 'messages(id),nextPageToken',
     });
     if (pageToken) params.set('pageToken', pageToken);
-    return this.api.requestJson<GmailMessageList>(
-      `${GMAIL_API}/messages?${params.toString()}`,
-    );
+    return this.api.requestJson<GmailMessageList>(`${GMAIL_API}/messages?${params.toString()}`);
   }
 
   async getMetadata(messageId: string): Promise<GmailMessage> {
@@ -69,10 +64,7 @@ export function isDeletedGmailMessageError(cause: unknown): boolean {
   return cause instanceof GoogleApiError && cause.category === 'not_found';
 }
 
-export function gmailHeader(
-  message: GmailMessage,
-  name: string,
-): string {
+export function gmailHeader(message: GmailMessage, name: string): string {
   return (
     message.payload?.headers?.find((header) => header.name?.toLowerCase() === name.toLowerCase())
       ?.value ?? ''
@@ -91,7 +83,11 @@ function containsAttachment(part: GmailMessagePart | undefined): boolean {
     (header) => header.name?.toLowerCase() === 'content-disposition',
   )?.value;
   if (disposition?.toLowerCase().includes('attachment')) return true;
-  if (part.mimeType && !part.mimeType.startsWith('text/') && !part.mimeType.startsWith('multipart/')) {
+  if (
+    part.mimeType &&
+    !part.mimeType.startsWith('text/') &&
+    !part.mimeType.startsWith('multipart/')
+  ) {
     return true;
   }
   return (part.parts ?? []).some(containsAttachment);

@@ -9,9 +9,7 @@ export type ReferenceFingerprints = {
   legacyReferenceHash: string | null;
 };
 
-const fingerprintModule = NativeModules.KhisafeFingerprintModule as
-  | FingerprintModule
-  | undefined;
+const fingerprintModule = NativeModules.KhisafeFingerprintModule as FingerprintModule | undefined;
 
 export async function fingerprintReference(reference: string): Promise<ReferenceFingerprints> {
   if (!fingerprintModule) {

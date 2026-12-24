@@ -44,9 +44,9 @@ export default function GoogleDriveBackupSettingsCard({
       <SectionHeading title="Google Drive Backup" styles={styles} />
       {configurationError ? <Text style={styles.errorText}>{configurationError}</Text> : null}
       <Text style={styles.smallMuted}>
-        Google Drive stores the same readable full backup as Local Backup. Restoring replaces
-        local financial, investment, SMS review, and Vault records; your local database is kept
-        unchanged if the import fails.
+        Google Drive stores the same readable full backup as Local Backup. Restoring replaces local
+        financial, investment, SMS review, and Vault records; your local database is kept unchanged
+        if the import fails.
       </Text>
       {connected ? (
         <Text style={styles.bodyText}>Connected as {state.account?.email}</Text>
@@ -189,8 +189,8 @@ export default function GoogleDriveBackupSettingsCard({
               <Text style={styles.smallMuted}>
                 {stagedBackup.backup.data.accounts.length} accounts ·{' '}
                 {stagedBackup.backup.data.transactions.length} transactions ·{' '}
-                {stagedBackup.backup.data.pending_transactions?.length ?? 0} pending SMS/email
-                items ·{' '}
+                {stagedBackup.backup.data.pending_transactions?.length ?? 0} pending SMS/email items
+                ·{' '}
                 {stagedBackup.backup.data.vault_items_portable?.length ??
                   stagedBackup.backup.data.vault_items?.length ??
                   0}{' '}

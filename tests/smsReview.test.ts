@@ -490,10 +490,9 @@ describe('local SMS transaction review', () => {
         accountId,
       }),
     );
-    await db.run(
-      "UPDATE pending_transactions SET status = 'dismissed' WHERE id = ?",
-      ['pending-legacy-sms-reference'],
-    );
+    await db.run("UPDATE pending_transactions SET status = 'dismissed' WHERE id = ?", [
+      'pending-legacy-sms-reference',
+    ]);
 
     await expect(
       createPendingTransaction(db, {
@@ -557,13 +556,13 @@ describe('local SMS transaction review', () => {
       counterpartyAccountId: shared.counterpartyAccountId,
       linkedTransactionId: shared.linkedTransactionId,
     };
-    await expect(
-      approvePendingTransaction(db, 'second-email', approvalInput),
-    ).resolves.toBe('possible_duplicate');
+    await expect(approvePendingTransaction(db, 'second-email', approvalInput)).resolves.toBe(
+      'possible_duplicate',
+    );
     expect(await listTransactions(db)).toHaveLength(0);
-    await expect(
-      approvePendingTransaction(db, 'second-email', approvalInput, true),
-    ).resolves.toBe('approved');
+    await expect(approvePendingTransaction(db, 'second-email', approvalInput, true)).resolves.toBe(
+      'approved',
+    );
     expect(await listTransactions(db)).toHaveLength(1);
   });
 
@@ -667,9 +666,7 @@ describe('local SMS transaction review', () => {
       candidate({ referenceId: 'XXXX6789', maskedAccount: 'XXXX1234' }),
     );
     const [pending] = await listPendingSmsTransactions(db);
-    await db.run("UPDATE pending_transactions SET status = 'dismissed' WHERE id = ?", [
-      pending.id,
-    ]);
+    await db.run("UPDATE pending_transactions SET status = 'dismissed' WHERE id = ?", [pending.id]);
 
     await scrubSmsReviewData(db);
 

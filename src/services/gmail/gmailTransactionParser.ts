@@ -46,7 +46,11 @@ const INSTITUTIONS = [
   { code: 'PNB', names: ['Punjab National Bank', 'PNB'], domains: ['pnbindia.in'] },
   { code: 'BOB', names: ['Bank of Baroda', 'BOB'], domains: ['bankofbaroda.in'] },
   { code: 'CANARA', names: ['Canara Bank'], domains: ['canarabank.com'] },
-  { code: 'UNION', names: ['Union Bank of India', 'Union Bank'], domains: ['unionbankofindia.co.in'] },
+  {
+    code: 'UNION',
+    names: ['Union Bank of India', 'Union Bank'],
+    domains: ['unionbankofindia.co.in'],
+  },
   { code: 'RBL', names: ['RBL Bank'], domains: ['rblbank.com'] },
   { code: 'AU', names: ['AU Small Finance Bank', 'AU Bank'], domains: ['aubank.in'] },
   { code: 'AMEX', names: ['American Express', 'Amex'], domains: ['americanexpress.com'] },
@@ -124,11 +128,7 @@ export function identifyGmailInstitution(sender: string): string | null {
   return null;
 }
 
-export function isLikelyGmailTransactionEmail(
-  sender: string,
-  subject: string,
-  body = '',
-): boolean {
+export function isLikelyGmailTransactionEmail(sender: string, subject: string, body = ''): boolean {
   const senderInstitution = identifyGmailInstitution(sender);
   if (!senderInstitution || NON_TRANSACTION_SUBJECT_PATTERN.test(subject)) return false;
   if (NON_TRANSACTION_BODY_PATTERN.test(body)) return false;
@@ -157,7 +157,11 @@ export function parseGmailTransactions(
 
   for (let index = 0; index < normalized.length; index += 1) {
     const line = normalized[index];
-    if (/\b(?:available|closing|opening|current|minimum|total)\s+balance\b|\bcredit\s+limit\b/i.test(line)) {
+    if (
+      /\b(?:available|closing|opening|current|minimum|total)\s+balance\b|\bcredit\s+limit\b/i.test(
+        line,
+      )
+    ) {
       continue;
     }
     const amounts = findAmounts(line);
@@ -208,10 +212,7 @@ function findAmounts(line: string): string[] {
 function isValidAmountGrouping(value: string): boolean {
   const whole = value.split('.')[0];
   if (!whole.includes(',')) return true;
-  return (
-    /^\d{1,3}(?:,\d{3})+$/.test(whole) ||
-    /^\d{1,2}(?:,\d{2})+,\d{3}$/.test(whole)
-  );
+  return /^\d{1,3}(?:,\d{3})+$/.test(whole) || /^\d{1,2}(?:,\d{2})+,\d{3}$/.test(whole);
 }
 
 function toPaise(value: string): number | null {
@@ -239,10 +240,7 @@ function resolveTransactionType(context: string): PendingTransactionType | null 
   return null;
 }
 
-function resolvePaymentMethod(
-  context: string,
-  type: PendingTransactionType,
-): PaymentMethod | null {
+function resolvePaymentMethod(context: string, type: PendingTransactionType): PaymentMethod | null {
   if (type === 'transfer' || type === 'credit_card_payment') return null;
   if (/\bcredit\s+card\b/i.test(context)) return 'credit_card';
   if (/\bdebit\s+card\b/i.test(context)) return 'debit_card';
@@ -301,8 +299,7 @@ function extractMaskedAccounts(context: string): GmailMaskedAccount[] {
   return result.filter(
     (account, index) =>
       result.findIndex(
-        (candidate) =>
-          candidate.lastFour === account.lastFour && candidate.kind === account.kind,
+        (candidate) => candidate.lastFour === account.lastFour && candidate.kind === account.kind,
       ) === index,
   );
 }
@@ -311,7 +308,7 @@ function extractReference(lines: string[], amountLine: number): string | null {
   const candidates = [-1, 0, 1]
     .map((offset) => {
       const line = lines[amountLine + offset];
-      const value = line ? REFERENCE_PATTERN.exec(line)?.[1] ?? null : null;
+      const value = line ? (REFERENCE_PATTERN.exec(line)?.[1] ?? null) : null;
       return value ? { distance: Math.abs(offset), value } : null;
     })
     .filter((candidate): candidate is { distance: number; value: string } => candidate !== null);
@@ -332,5 +329,3 @@ function extractMerchant(context: string): string | null {
     );
   return match?.[1]?.trim() ?? null;
 }
-
-

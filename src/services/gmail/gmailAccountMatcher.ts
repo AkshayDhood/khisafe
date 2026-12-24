@@ -36,27 +36,16 @@ export function matchGmailTransactionAccounts(
   }
 
   if (transaction.type === 'credit_card_payment') {
-    const cardReference = transaction.maskedAccounts.find(
-      (reference) => reference.kind === 'card',
-    );
-    const bankReference = transaction.maskedAccounts.find(
-      (reference) => reference.kind === 'bank',
-    );
+    const cardReference = transaction.maskedAccounts.find((reference) => reference.kind === 'card');
+    const bankReference = transaction.maskedAccounts.find((reference) => reference.kind === 'bank');
     return {
-      accountId: matchAccount(
-        active,
-        search,
-        bankReference?.lastFour ?? null,
-        null,
-        ['bank', 'cash'],
-      ),
-      counterpartyAccountId: matchAccount(
-        active,
-        search,
-        cardReference?.lastFour ?? null,
-        code,
-        ['credit_card'],
-      ),
+      accountId: matchAccount(active, search, bankReference?.lastFour ?? null, null, [
+        'bank',
+        'cash',
+      ]),
+      counterpartyAccountId: matchAccount(active, search, cardReference?.lastFour ?? null, code, [
+        'credit_card',
+      ]),
     };
   }
 
@@ -111,8 +100,7 @@ function matchAccount(
 
   const nameMatches = candidates.filter(
     (account) =>
-      account.name.trim().length >= 3 &&
-      containsPhrase(searchableText, account.name.trim()),
+      account.name.trim().length >= 3 && containsPhrase(searchableText, account.name.trim()),
   );
   if (nameMatches.length > 0) {
     candidates = candidates.filter((account) => nameMatches.includes(account));

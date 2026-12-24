@@ -134,9 +134,7 @@ async function performGmailSync(
     const afterEpochSeconds = Math.max(0, Math.floor(startTime / 1000) - 1);
     let renewLockAfter = startedAt + GMAIL_SYNC_LOCK_TTL_MS / 2;
     let pageToken: string | undefined;
-    const api = new GmailApi(
-      new GoogleApiClient(new GoogleTokenManager(config, 'gmail'), 'gmail'),
-    );
+    const api = new GmailApi(new GoogleApiClient(new GoogleTokenManager(config, 'gmail'), 'gmail'));
     const accounts = await listAccounts(db, false);
     do {
       const page = await api.listMessages(afterEpochSeconds, pageToken);
@@ -178,7 +176,10 @@ async function performGmailSync(
           await ensureGmailSyncStillOwned(connectionId, ownerId);
           result.parsedTransactions += 1;
           const accountMatch = matchGmailTransactionAccounts(accounts, transaction, searchableText);
-          const fingerprint = await fingerprintEmailOccurrence(reference.id, transaction.occurrence);
+          const fingerprint = await fingerprintEmailOccurrence(
+            reference.id,
+            transaction.occurrence,
+          );
           const insertion: CreatePendingTransactionResult = await createPendingTransaction(db, {
             id: `gmail-${fingerprint.slice(6, 30)}`,
             source: GMAIL_PENDING_SOURCE,
@@ -208,10 +209,7 @@ async function performGmailSync(
     } while (pageToken);
 
     const currentState = await getGmailSyncState();
-    if (
-      currentState.connectionId !== connectionId ||
-      currentState.activeSyncId !== ownerId
-    ) {
+    if (currentState.connectionId !== connectionId || currentState.activeSyncId !== ownerId) {
       throw new Error('Gmail was disconnected during synchronization; no checkpoint was saved.');
     }
     const completedAt = new Date().toISOString();
@@ -228,10 +226,7 @@ async function performGmailSync(
   } catch (cause) {
     const errorCategory = classifySyncError(cause);
     const currentState = await getGmailSyncState();
-    if (
-      currentState.connectionId === connectionId &&
-      currentState.activeSyncId === ownerId
-    ) {
+    if (currentState.connectionId === connectionId && currentState.activeSyncId === ownerId) {
       await saveGmailSyncState({
         ...currentState,
         lastAttemptAt: startedAtIso,
@@ -290,10 +285,10 @@ async function renewGmailSyncLock(db: DbClient, owner: string): Promise<boolean>
     } catch {
       return;
     }
-    await transactionDb.run(
-      'UPDATE app_settings SET value = ? WHERE key = ?',
-      [JSON.stringify({ owner, expiresAt: now + GMAIL_SYNC_LOCK_TTL_MS }), GMAIL_SYNC_LOCK_KEY],
-    );
+    await transactionDb.run('UPDATE app_settings SET value = ? WHERE key = ?', [
+      JSON.stringify({ owner, expiresAt: now + GMAIL_SYNC_LOCK_TTL_MS }),
+      GMAIL_SYNC_LOCK_KEY,
+    ]);
     renewed = true;
   });
   return renewed;
@@ -323,7 +318,9 @@ function getSyncStartTime(state: GmailSyncState, now: number): number {
   const checkpointTime = Date.parse(checkpoint);
   const elapsed = now - checkpointTime;
   if (!Number.isFinite(checkpointTime) || elapsed < 0) {
-    throw new Error('Gmail synchronization checkpoint is invalid; reconnect Gmail to retry safely.');
+    throw new Error(
+      'Gmail synchronization checkpoint is invalid; reconnect Gmail to retry safely.',
+    );
   }
   return now - Math.min(elapsed, GMAIL_MAX_LOOKBACK_MS);
 }
@@ -337,7 +334,10 @@ async function loadMetadataOrSkip(api: GmailApi, messageId: string): Promise<Gma
   }
 }
 
-async function loadFullMessageOrSkip(api: GmailApi, messageId: string): Promise<GmailMessage | null> {
+async function loadFullMessageOrSkip(
+  api: GmailApi,
+  messageId: string,
+): Promise<GmailMessage | null> {
   try {
     return await api.getFullMessage(messageId);
   } catch (cause) {
@@ -352,11 +352,7 @@ function isInScope(message: GmailMessage, startTime: number, endTime: number): b
     return false;
   }
   const internalDate = Number(message.internalDate);
-  return (
-    Number.isFinite(internalDate) &&
-    internalDate >= startTime &&
-    internalDate <= endTime
-  );
+  return Number.isFinite(internalDate) && internalDate >= startTime && internalDate <= endTime;
 }
 
 function hasUnboundedOrOversizedText(message: GmailMessage): boolean {
@@ -383,10 +379,7 @@ function hasUnboundedOrOversizedText(message: GmailMessage): boolean {
   return !hasTextPart || unsafeSize;
 }
 
-async function ensureGmailSyncStillOwned(
-  connectionId: string,
-  ownerId: string,
-): Promise<void> {
+async function ensureGmailSyncStillOwned(connectionId: string, ownerId: string): Promise<void> {
   const state = await getGmailSyncState();
   if (state.connectionId !== connectionId || state.activeSyncId !== ownerId) {
     throw new Error('Gmail was disconnected during synchronization; no checkpoint was saved.');
@@ -487,4 +480,3 @@ function classifySyncError(cause: unknown): GmailSyncErrorCategory {
   }
   return 'api';
 }
-

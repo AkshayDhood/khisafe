@@ -57,11 +57,7 @@ describe('Gmail transaction integration boundaries', () => {
       referenceId: 'REF123456789',
     });
     expect(
-      parseGmailTransactions(
-        'Your card payment of INR 150.00 was declined.',
-        receivedAt,
-        'HDFC',
-      ),
+      parseGmailTransactions('Your card payment of INR 150.00 was declined.', receivedAt, 'HDFC'),
     ).toEqual([]);
     expect(
       parseGmailTransactions(
@@ -71,11 +67,7 @@ describe('Gmail transaction integration boundaries', () => {
       )[0],
     ).toMatchObject({ type: 'refund', amountPaise: 15000 });
     expect(
-      parseGmailTransactions(
-        'Credit card payment of INR 150.00 is due.',
-        receivedAt,
-        'HDFC',
-      ),
+      parseGmailTransactions('Credit card payment of INR 150.00 is due.', receivedAt, 'HDFC'),
     ).toEqual([]);
     expect(
       parseGmailTransactions(

@@ -192,10 +192,7 @@ export function useBiometricLock(onError: (message: string) => void) {
       // On Android, transient alerts, keyboards, and dialogs can trigger 'inactive'.
       // Only treat actual 'background' state as application backgrounding.
       if (state === 'background') {
-        if (
-          !isAuthenticating &&
-          authRequiredRef.current !== 'not_required'
-        ) {
+        if (!isAuthenticating && authRequiredRef.current !== 'not_required') {
           wasBackgrounded = true;
           sharedUnlocked = false;
           setLocked(true);

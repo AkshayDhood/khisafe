@@ -46,9 +46,7 @@ function getBackupLockState(lock: PersistedBackupLock, now: number): BackupLockS
 function parseBackupLock(value: string): PersistedBackupLock | null {
   try {
     const parsed: unknown = JSON.parse(value);
-    return parsed !== null && typeof parsed === 'object'
-      ? (parsed as PersistedBackupLock)
-      : null;
+    return parsed !== null && typeof parsed === 'object' ? (parsed as PersistedBackupLock) : null;
   } catch {
     return null;
   }
@@ -111,10 +109,10 @@ export async function recoverAbandonedDriveBackup(db: DbClient): Promise<DriveBa
         recovered = await getDriveBackupMetadata();
         return;
       }
-      const deleted = await transactionDb.run('DELETE FROM app_settings WHERE key = ? AND value = ?', [
-        BACKUP_LOCK_KEY,
-        lock.value,
-      ]);
+      const deleted = await transactionDb.run(
+        'DELETE FROM app_settings WHERE key = ? AND value = ?',
+        [BACKUP_LOCK_KEY, lock.value],
+      );
       if (deleted.changes === 0) {
         recovered = await getDriveBackupMetadata();
         return;
@@ -229,8 +227,11 @@ export async function executeDriveBackup(
 
     const tokenManager = new GoogleTokenManager(config);
     const drive = new GoogleDriveService(new GoogleApiClient(tokenManager));
-    const upload = await drive.uploadBackup(json, metadata.folderId, metadata.fileId, (progress) =>
-      onProgress?.(progress),
+    const upload = await drive.uploadBackup(
+      json,
+      metadata.folderId,
+      metadata.fileId,
+      (progress) => onProgress?.(progress),
       uploadController.signal,
     );
     await assertLockOwned();
@@ -409,7 +410,11 @@ async function acquireBackupLock(db: DbClient, owner: string): Promise<boolean> 
       if (state === 'active') return;
       const replaced = await transactionDb.run(
         'UPDATE app_settings SET value = ? WHERE key = ? AND value = ?',
-        [JSON.stringify({ owner, expiresAt: now + BACKUP_LOCK_TTL_MS }), BACKUP_LOCK_KEY, lock.value],
+        [
+          JSON.stringify({ owner, expiresAt: now + BACKUP_LOCK_TTL_MS }),
+          BACKUP_LOCK_KEY,
+          lock.value,
+        ],
       );
       acquired = replaced.changes > 0;
       return;
@@ -441,11 +446,7 @@ async function renewBackupLock(db: DbClient, owner: string): Promise<boolean> {
     if (!lock) return;
     const parsed = parseBackupLock(lock.value);
     const now = Date.now();
-    if (
-      !parsed ||
-      parsed.owner !== owner ||
-      getBackupLockState(parsed, now) !== 'active'
-    ) {
+    if (!parsed || parsed.owner !== owner || getBackupLockState(parsed, now) !== 'active') {
       return;
     }
     if (typeof parsed.expiresAt !== 'number') return;

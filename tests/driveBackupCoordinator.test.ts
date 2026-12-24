@@ -145,9 +145,9 @@ describe('Google Drive backup coordination', () => {
     expect(recovered.status).toBe('pending');
     expect(recovered.pendingPeriod).toBe('2026-04');
     expect(recovered.lastErrorCategory).toBe('network');
-    expect(await db.get('SELECT value FROM app_settings WHERE key = ?', [
-      'drive_backup_runtime_lock',
-    ])).toBeUndefined();
+    expect(
+      await db.get('SELECT value FROM app_settings WHERE key = ?', ['drive_backup_runtime_lock']),
+    ).toBeUndefined();
   });
 
   it('leaves a still-active backup lease untouched during recovery', async () => {
@@ -374,20 +374,18 @@ describe('Google Drive backup coordination', () => {
       uploadStarted = resolve;
     });
     let uploadSignal: AbortSignal | undefined;
-    const uploadSpy = jest
-      .spyOn(GoogleDriveService.prototype, 'uploadBackup')
-      .mockImplementation(
-        (_content, _folderId, _fileId, _onProgress, signal) =>
-          new Promise((_, reject) => {
-            uploadSignal = signal;
-            signal?.addEventListener(
-              'abort',
-              () => reject(new Error('Upload aborted after lock ownership changed.')),
-              { once: true },
-            );
-            uploadStarted();
-          }),
-      );
+    const uploadSpy = jest.spyOn(GoogleDriveService.prototype, 'uploadBackup').mockImplementation(
+      (_content, _folderId, _fileId, _onProgress, signal) =>
+        new Promise((_, reject) => {
+          uploadSignal = signal;
+          signal?.addEventListener(
+            'abort',
+            () => reject(new Error('Upload aborted after lock ownership changed.')),
+            { once: true },
+          );
+          uploadStarted();
+        }),
+    );
     const payload: BackupPayload = {
       format: 'khisafe-backup',
       version: 3,

@@ -163,9 +163,7 @@ describe('Biometric Authentication and Error Handling', () => {
     it('fails closed without prompting when authentication status is unknown', async () => {
       const authenticate = jest.fn<() => Promise<boolean>>().mockResolvedValue(true);
       (NativeModules as any).KhisafeAuthModule = {
-        isAuthenticationRequired: jest
-          .fn<() => Promise<string>>()
-          .mockResolvedValue('unknown'),
+        isAuthenticationRequired: jest.fn<() => Promise<string>>().mockResolvedValue('unknown'),
         authenticate,
       };
 

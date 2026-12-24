@@ -10,8 +10,8 @@ export function usePendingTransactions(enabled: boolean) {
   const [pendingTransactions, setPendingTransactions] = useState<PendingTransaction[]>(
     () => store?.pendingTransactionsData?.pendingTransactions ?? [],
   );
-  const [loading, setLoading] = useState(
-    () => (store ? store.pendingTransactionsData === null : true),
+  const [loading, setLoading] = useState(() =>
+    store ? store.pendingTransactionsData === null : true,
   );
   const versionRef = useRef(0);
   const staleRef = useRef(

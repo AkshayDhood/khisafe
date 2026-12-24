@@ -326,12 +326,9 @@ async function removeGenericSchedules(
     )
       continue;
     if (
-      await cancelScheduledNotification(
-        notification.identifier,
-        'legacy_schedule_cancel',
-        failures,
-      )
-    ) removed = true;
+      await cancelScheduledNotification(notification.identifier, 'legacy_schedule_cancel', failures)
+    )
+      removed = true;
   }
   return removed;
 }
@@ -382,11 +379,7 @@ export function clearVaultDerivedNotifications(): Promise<void> {
       ) {
         continue;
       }
-      await cancelScheduledNotification(
-        notification.identifier,
-        'vault_schedule_cancel',
-        failures,
-      );
+      await cancelScheduledNotification(notification.identifier, 'vault_schedule_cancel', failures);
     }
     throwNotificationFailures(failures);
   });
@@ -627,11 +620,7 @@ async function syncNotificationsNow(
       }
     }
     for (const notification of existing) {
-      await cancelScheduledNotification(
-        notification.identifier,
-        'schedule_cancel',
-        failures,
-      );
+      await cancelScheduledNotification(notification.identifier, 'schedule_cancel', failures);
     }
     try {
       await clearLegacyRuntimeMarkers(db);
@@ -732,9 +721,7 @@ async function syncNotificationsNow(
             ...(plan.type === 'rd_instalment' && plan.rdIds.length === 1
               ? { rdId: plan.rdIds[0] }
               : {}),
-            ...(plan.type === 'mf_sip' && plan.mfIds.length === 1
-              ? { mfId: plan.mfIds[0] }
-              : {}),
+            ...(plan.type === 'mf_sip' && plan.mfIds.length === 1 ? { mfId: plan.mfIds[0] } : {}),
             time,
           },
           ...(Platform.OS === 'android' ? { channelId: CHANNEL_ID } : {}),
@@ -870,13 +857,7 @@ async function syncNotificationsNow(
     }
   }
 
-  await reconcileVaultReminderNotifications(
-    existing,
-    vaultReminders,
-    true,
-    canSyncVault,
-    failures,
-  );
+  await reconcileVaultReminderNotifications(existing, vaultReminders, true, canSyncVault, failures);
 
   try {
     await clearLegacyRuntimeMarkers(db);

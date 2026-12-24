@@ -520,12 +520,13 @@ async function requireUnprocessedFingerprint(
     dedupeKey,
     legacyReferenceHash,
   );
-  const marker = source === 'sms'
-    ? await db.get<{ processed: number }>(
-        'SELECT EXISTS(SELECT 1 FROM app_settings WHERE key = ?) AS processed',
-        [`${AUTO_ADDED_FINGERPRINT_PREFIX}${fingerprint}`],
-      )
-    : undefined;
+  const marker =
+    source === 'sms'
+      ? await db.get<{ processed: number }>(
+          'SELECT EXISTS(SELECT 1 FROM app_settings WHERE key = ?) AS processed',
+          [`${AUTO_ADDED_FINGERPRINT_PREFIX}${fingerprint}`],
+        )
+      : undefined;
   if (exact || marker?.processed) {
     throw new ValidationError('This pending transaction has already been processed');
   }
@@ -639,10 +640,7 @@ async function validateEmailApprovalInput(
       'Select a payment method for this transaction before approving the email',
     );
   }
-  if (
-    input.paymentMethod != null &&
-    !SUPPORTED_PAYMENT_METHODS.includes(input.paymentMethod)
-  ) {
+  if (input.paymentMethod != null && !SUPPORTED_PAYMENT_METHODS.includes(input.paymentMethod)) {
     throw new ValidationError('Select a supported payment method for this email transaction');
   }
   if (

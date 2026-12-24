@@ -1292,9 +1292,7 @@ export default function KhisafeMainContent({
     restoringBackupRef.current = true;
     setRestoringBackup(true);
     try {
-      await updateTheme((db) =>
-        restoreBackup(db, backup, { mode: 'replace', confirmed: true }),
-      );
+      await updateTheme((db) => restoreBackup(db, backup, { mode: 'replace', confirmed: true }));
       setVaultFailure(null);
       setVaultRecoveryInfo(null);
       setVaultDecryptErrorCount(0);
@@ -2267,19 +2265,19 @@ export default function KhisafeMainContent({
           accountId:
             item.accountId ??
             (item.source === 'sms'
-              ? suggestSmsAccountId(activeAccounts, {
+              ? (suggestSmsAccountId(activeAccounts, {
                   type: item.type,
                   paymentMethod: item.paymentMethod,
                   maskedAccount: item.maskedAccount,
                   defaultAccountId: snapshot.defaultAccountId,
-                }) ?? null
+                }) ?? null)
               : null) ??
             '',
           paymentMethod:
             item.source === 'sms'
-              ? item.paymentMethod ?? 'bank_transfer'
+              ? (item.paymentMethod ?? 'bank_transfer')
               : ['income', 'expense', 'refund'].includes(initialType)
-                ? item.paymentMethod ?? ''
+                ? (item.paymentMethod ?? '')
                 : '',
           counterpartyAccountId:
             item.counterpartyAccountId ??
@@ -2444,7 +2442,12 @@ export default function KhisafeMainContent({
     const save = (allowPossibleDuplicate = false) => {
       let approvalResult: 'approved' | 'possible_duplicate' = 'approved';
       void runPendingTransactionAction(item.id, async (db) => {
-        approvalResult = await approvePendingTransaction(db, item.id, input, allowPossibleDuplicate);
+        approvalResult = await approvePendingTransaction(
+          db,
+          item.id,
+          input,
+          allowPossibleDuplicate,
+        );
       }).then((succeeded) => {
         if (succeeded && approvalResult === 'possible_duplicate') {
           Alert.alert(
@@ -2477,9 +2480,7 @@ export default function KhisafeMainContent({
     const pendingList = pendingTransactionsData.pendingTransactions;
     const target = resolvePendingTransactionTarget(pendingList, routeItemId);
     const pendingItems = routeItemId && target ? [target] : pendingList;
-    const targetWasRemoved = Boolean(
-      routeItemId && !pendingTransactionsData.loading && !target,
-    );
+    const targetWasRemoved = Boolean(routeItemId && !pendingTransactionsData.loading && !target);
     return (
       <View style={styles.flex}>
         <SmsPageHeader
@@ -2512,11 +2513,11 @@ export default function KhisafeMainContent({
               const input = pendingTransactionInput(item);
               const duplicate =
                 (homeData.data?.recentTransactions ?? snapshot.transactions).some(
-                (transaction) =>
-                  transaction.type === input.type &&
-                  transaction.amountPaise === input.amountPaise &&
-                  transaction.localDate === input.localDate &&
-                  (!input.accountId || transaction.accountId === input.accountId),
+                  (transaction) =>
+                    transaction.type === input.type &&
+                    transaction.amountPaise === input.amountPaise &&
+                    transaction.localDate === input.localDate &&
+                    (!input.accountId || transaction.accountId === input.accountId),
                 ) ||
                 pendingList.some(
                   (pending) =>
@@ -3761,9 +3762,7 @@ export default function KhisafeMainContent({
               ) : (
                 <SmsPageHeader
                   title={title}
-                  backLabel={
-                    showPendingTransactions ? 'Back to settings' : 'Back to investments'
-                  }
+                  backLabel={showPendingTransactions ? 'Back to settings' : 'Back to investments'}
                   styles={styles}
                   colors={colors}
                 />

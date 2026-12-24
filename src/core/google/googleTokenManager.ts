@@ -65,10 +65,7 @@ export class GoogleTokenManager {
     this.keys = TOKEN_STORAGE_KEYS[service];
   }
 
-  async saveSignInTokens(
-    tokens: GoogleSignInTokens,
-    preserveRefreshToken: boolean,
-  ): Promise<void> {
+  async saveSignInTokens(tokens: GoogleSignInTokens, preserveRefreshToken: boolean): Promise<void> {
     const grantedScopes = tokens.scope?.trim()?.split(/\s+/).filter(Boolean);
     if (grantedScopes && !grantedScopes.includes(this.keys.scope)) {
       throw new GoogleReauthorizationRequiredError(

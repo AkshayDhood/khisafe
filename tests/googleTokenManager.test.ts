@@ -2,7 +2,10 @@ import * as AuthSession from 'expo-auth-session';
 import * as SecureStore from 'expo-secure-store';
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import type { GoogleOAuthConfig } from '../src/core/google/googleOAuthConfig';
-import { GOOGLE_DRIVE_SCOPE, GOOGLE_GMAIL_READONLY_SCOPE } from '../src/core/google/googlePermissions';
+import {
+  GOOGLE_DRIVE_SCOPE,
+  GOOGLE_GMAIL_READONLY_SCOPE,
+} from '../src/core/google/googlePermissions';
 import {
   GoogleReauthorizationRequiredError,
   GoogleTokenManager,
@@ -111,7 +114,9 @@ describe('Google token scope isolation', () => {
     expect(await SecureStore.getItemAsync('google_gmail_access_token')).toBeNull();
     expect(await SecureStore.getItemAsync('google_gmail_refresh_token')).toBeNull();
     expect(await SecureStore.getItemAsync('google_drive_access_token')).toBe('drive-access-token');
-    expect(await SecureStore.getItemAsync('google_drive_refresh_token')).toBe('drive-refresh-token');
+    expect(await SecureStore.getItemAsync('google_drive_refresh_token')).toBe(
+      'drive-refresh-token',
+    );
   });
 
   it('preserves a Gmail refresh token after a temporary refresh error', async () => {
@@ -145,6 +150,8 @@ describe('Google token scope isolation', () => {
     );
     expect(await SecureStore.getItemAsync('google_gmail_refresh_token')).toBeNull();
     expect(await SecureStore.getItemAsync('google_drive_access_token')).toBe('drive-access-token');
-    expect(await SecureStore.getItemAsync('google_drive_refresh_token')).toBe('drive-refresh-token');
+    expect(await SecureStore.getItemAsync('google_drive_refresh_token')).toBe(
+      'drive-refresh-token',
+    );
   });
 });

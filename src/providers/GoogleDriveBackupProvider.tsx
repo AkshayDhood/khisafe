@@ -261,15 +261,17 @@ export function GoogleDriveBackupProvider({
   }, [refresh]);
 
   useEffect(() => {
-    void refreshGmail().then(async () => {
-      if (!appUnlocked) return;
-      const stored = await getGmailSyncState();
-      if (oauthConfig && isGmailSyncDue(stored)) {
-        await runGmailSync();
-      }
-    }).catch((cause: unknown) => {
-      setGmailUiError(cause instanceof Error ? cause.message : 'Gmail synchronization failed.');
-    });
+    void refreshGmail()
+      .then(async () => {
+        if (!appUnlocked) return;
+        const stored = await getGmailSyncState();
+        if (oauthConfig && isGmailSyncDue(stored)) {
+          await runGmailSync();
+        }
+      })
+      .catch((cause: unknown) => {
+        setGmailUiError(cause instanceof Error ? cause.message : 'Gmail synchronization failed.');
+      });
   }, [appUnlocked, oauthConfig, refreshGmail, runGmailSync]);
 
   useEffect(() => {
@@ -285,16 +287,20 @@ export function GoogleDriveBackupProvider({
     if (promptStartedFor.current === pendingAuthService) return;
     const service = pendingAuthService;
     promptStartedFor.current = service;
-    void authPrompt.prompt().then((result) => {
-      if (result.type === 'cancel' || result.type === 'dismiss') {
+    void authPrompt
+      .prompt()
+      .then((result) => {
+        if (result.type === 'cancel' || result.type === 'dismiss') {
+          finishAuthorization(service);
+        }
+      })
+      .catch((cause: unknown) => {
         finishAuthorization(service);
-      }
-    }).catch((cause: unknown) => {
-      finishAuthorization(service);
-      const message = cause instanceof Error ? cause.message : 'Google sign-in could not be started.';
-      if (service === 'drive') setUiError(message);
-      else setGmailUiError(message);
-    });
+        const message =
+          cause instanceof Error ? cause.message : 'Google sign-in could not be started.';
+        if (service === 'drive') setUiError(message);
+        else setGmailUiError(message);
+      });
   }, [authPrompt, finishAuthorization, pendingAuthService]);
 
   useEffect(() => {
@@ -309,9 +315,7 @@ export function GoogleDriveBackupProvider({
           if (oauthConfig && isGmailSyncDue(stored)) await runGmailSync();
         })
         .catch((cause: unknown) => {
-          setGmailUiError(
-            cause instanceof Error ? cause.message : 'Gmail synchronization failed.',
-          );
+          setGmailUiError(cause instanceof Error ? cause.message : 'Gmail synchronization failed.');
         });
     });
     return () => subscription.remove();
@@ -427,12 +431,11 @@ export function GoogleDriveBackupProvider({
         setGmailState(updated);
         finishAuthorization('gmail');
         if (appUnlocked) {
-          void runGmailSync()
-            .catch((cause: unknown) => {
-              setGmailUiError(
-                cause instanceof Error ? cause.message : 'Gmail synchronization failed.',
-              );
-            });
+          void runGmailSync().catch((cause: unknown) => {
+            setGmailUiError(
+              cause instanceof Error ? cause.message : 'Gmail synchronization failed.',
+            );
+          });
         } else {
           try {
             await syncGoogleBackgroundScheduler();
@@ -454,9 +457,7 @@ export function GoogleDriveBackupProvider({
             stateCause instanceof Error ? stateCause.message : 'unknown state error'
           }`;
         }
-        setGmailUiError(
-          message,
-        );
+        setGmailUiError(message);
       }
     },
     [appUnlocked, finishAuthorization, oauthConfig, runGmailSync],

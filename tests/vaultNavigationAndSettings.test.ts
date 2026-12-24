@@ -1573,9 +1573,21 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
       completedAt: null,
     };
 
-    await syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], null, true, [], [
-      reminder,
-    ]);
+    await syncNotifications(
+      db,
+      [],
+      [],
+      [],
+      new Map(),
+      true,
+      '09:00',
+      [],
+      [],
+      null,
+      true,
+      [],
+      [reminder],
+    );
     mockScheduledNotifications.push(
       {
         identifier: 'legacy-birthday-unknown-permission',
@@ -1611,9 +1623,21 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     mockNotificationPermissionError = new Error('Permission query unavailable');
 
     await expect(
-      syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], null, true, [], [
-        reminder,
-      ]),
+      syncNotifications(
+        db,
+        [],
+        [],
+        [],
+        new Map(),
+        true,
+        '09:00',
+        [],
+        [],
+        null,
+        true,
+        [],
+        [reminder],
+      ),
     ).rejects.toThrow(/permission could not be verified/i);
 
     expect(mockScheduledNotifications.map((notification) => notification.identifier)).toEqual(

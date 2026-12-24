@@ -253,16 +253,13 @@ describe('Phase 8: Backup, Restore & Data Integrity Verification', () => {
 
     expect(destTxs.find((item) => item.id === exp.id)?.merchant).toBe('Cafe');
     const historicalBackup = JSON.parse(rawBackup) as BackupPayload;
-    const historicalExpense = historicalBackup.data.transactions.find(
-      (item) => item.id === exp.id,
-    );
+    const historicalExpense = historicalBackup.data.transactions.find((item) => item.id === exp.id);
     expect(historicalExpense).toBeDefined();
     historicalExpense!.merchant = 'ABCD.EFGHIJ1';
-    await restoreBackup(
-      destDb,
-      parseAndValidateBackup(JSON.stringify(historicalBackup)),
-    );
-    expect((await listTransactions(destDb)).find((item) => item.id === exp.id)?.merchant).toBeNull();
+    await restoreBackup(destDb, parseAndValidateBackup(JSON.stringify(historicalBackup)));
+    expect(
+      (await listTransactions(destDb)).find((item) => item.id === exp.id)?.merchant,
+    ).toBeNull();
   });
 
   it('2. Scenario A (Same Installation): preserves local SMS review rows and is idempotent on repeat restore', async () => {
@@ -805,15 +802,11 @@ describe('Phase 8: Backup, Restore & Data Integrity Verification', () => {
 
     const badRdTransaction = JSON.parse(JSON.stringify(base)) as BackupPayload;
     badRdTransaction.data.recurring_deposit_transactions![0]!.local_date = 'not-a-date';
-    expect(() => parseAndValidateBackup(JSON.stringify(badRdTransaction))).toThrow(
-      ValidationError,
-    );
+    expect(() => parseAndValidateBackup(JSON.stringify(badRdTransaction))).toThrow(ValidationError);
 
     const badMfTransaction = JSON.parse(JSON.stringify(base)) as BackupPayload;
     badMfTransaction.data.mf_transactions![0]!.transaction_date = '2026-13-01';
-    expect(() => parseAndValidateBackup(JSON.stringify(badMfTransaction))).toThrow(
-      ValidationError,
-    );
+    expect(() => parseAndValidateBackup(JSON.stringify(badMfTransaction))).toThrow(ValidationError);
   });
 
   it('rejects investment activities that point to an investment in another module', async () => {

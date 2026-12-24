@@ -842,7 +842,10 @@ function validateBackupPayload(backup: BackupPayload): BackupPayload {
     }
     backup.data[key] ??= [];
   }
-  if (backup.data.pending_transactions !== undefined && !Array.isArray(backup.data.pending_transactions)) {
+  if (
+    backup.data.pending_transactions !== undefined &&
+    !Array.isArray(backup.data.pending_transactions)
+  ) {
     throw new ValidationError('Backup contains invalid pending transactions');
   }
   if (backup.data.custom_sms_rules !== undefined && !Array.isArray(backup.data.custom_sms_rules)) {
@@ -1049,8 +1052,7 @@ function validateBackupPayload(backup: BackupPayload): BackupPayload {
       }
       seenSourceFingerprints.add(sourceFingerprint);
     }
-    const dedupeKey =
-      tx.dedupe_key ?? (tx.sms_fingerprint ? `legacy:${tx.sms_fingerprint}` : null);
+    const dedupeKey = tx.dedupe_key ?? (tx.sms_fingerprint ? `legacy:${tx.sms_fingerprint}` : null);
     if (dedupeKey) {
       if (seenTransactionDedupeKeys.has(dedupeKey)) {
         throw new ValidationError('Backup contains duplicate transaction deduplication keys');
@@ -1118,7 +1120,9 @@ function validateBackupPayload(backup: BackupPayload): BackupPayload {
     seenPendingFingerprints.add(pending.fingerprint);
     if (pending.dedupe_key) {
       if (seenPendingDedupeKeys.has(pending.dedupe_key)) {
-        throw new ValidationError('Backup contains duplicate pending transaction deduplication keys');
+        throw new ValidationError(
+          'Backup contains duplicate pending transaction deduplication keys',
+        );
       }
       seenPendingDedupeKeys.add(pending.dedupe_key);
     }
@@ -1447,7 +1451,13 @@ function validateBackupPayload(backup: BackupPayload): BackupPayload {
   collectUniqueRecordIds(backup.data.investment_activities ?? [], 'investment_activity');
   for (const act of backup.data.investment_activities ?? []) {
     const investmentIds =
-      act.module === 'fd' ? fdIds : act.module === 'rd' ? rdIds : act.module === 'mf' ? mfIds : null;
+      act.module === 'fd'
+        ? fdIds
+        : act.module === 'rd'
+          ? rdIds
+          : act.module === 'mf'
+            ? mfIds
+            : null;
     if (
       typeof act.module !== 'string' ||
       !VALID_INVESTMENT_MODULES.has(act.module) ||
@@ -1656,15 +1666,14 @@ async function prepareVaultRestore(
   replaceMode = false,
 ): Promise<PreparedVaultRestore> {
   const isPortableBackup = backup.version >= BACKUP_VERSION_V2;
-  const hasVaultPayload =
-    isPortableBackup
-      ? replaceMode ||
-        (backup.data.vault_items_portable?.length ?? 0) > 0 ||
-        (backup.data.vault_categories?.length ?? 0) > 0 ||
-        (backup.data.vault_settings?.length ?? 0) > 0
-      : replaceMode ||
-        (backup.data.vault_items?.length ?? 0) > 0 ||
-        (backup.data.vault_item_data?.length ?? 0) > 0;
+  const hasVaultPayload = isPortableBackup
+    ? replaceMode ||
+      (backup.data.vault_items_portable?.length ?? 0) > 0 ||
+      (backup.data.vault_categories?.length ?? 0) > 0 ||
+      (backup.data.vault_settings?.length ?? 0) > 0
+    : replaceMode ||
+      (backup.data.vault_items?.length ?? 0) > 0 ||
+      (backup.data.vault_item_data?.length ?? 0) > 0;
 
   if (!hasVaultPayload) {
     return {
@@ -1728,10 +1737,9 @@ async function prepareVaultRestore(
     wasDestUnlocked = true;
   }
 
-  let portableItems =
-    isPortableBackup
-      ? (backup.data.vault_items_portable ?? [])
-      : await recoverV1PortableVaultItems(backup, activeKeyMeta, wasDestUnlocked);
+  let portableItems = isPortableBackup
+    ? (backup.data.vault_items_portable ?? [])
+    : await recoverV1PortableVaultItems(backup, activeKeyMeta, wasDestUnlocked);
 
   if (
     portableItems === null &&
@@ -1861,9 +1869,9 @@ export type BackupRestoreOptions = {
 };
 
 async function clearApplicationDataForReplacement(db: DbClient): Promise<void> {
-  const localSettings = (await db.all<{ key: string; value: string }>(
-    'SELECT key, value FROM app_settings',
-  )).filter(
+  const localSettings = (
+    await db.all<{ key: string; value: string }>('SELECT key, value FROM app_settings')
+  ).filter(
     (setting) =>
       isReplacePreservedDeviceSetting(setting.key) ||
       isGoogleIntegrationRuntimeSetting(setting.key),
@@ -2487,7 +2495,8 @@ export async function restoreBackup(
           isExcludedSmsDeviceSetting(key) ||
           isRuntimeNotificationSetting(key) ||
           isGoogleIntegrationRuntimeSetting(key)
-        ) continue;
+        )
+          continue;
         if (restoredKeys.has(key)) continue;
         restoredKeys.add(key);
 
@@ -2813,9 +2822,7 @@ export function isRecoveryRestoreInProgress(): boolean {
 }
 
 export function hasPortableVaultItems(backup: BackupPayload): boolean {
-  return (
-    backup.version >= BACKUP_VERSION_V2 && Array.isArray(backup.data.vault_items_portable)
-  );
+  return backup.version >= BACKUP_VERSION_V2 && Array.isArray(backup.data.vault_items_portable);
 }
 
 export function hasLegacyDeviceBoundVaultItems(backup: BackupPayload): boolean {

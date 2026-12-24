@@ -56,9 +56,7 @@ export async function getGmailSyncState(): Promise<GmailSyncState> {
     const value = JSON.parse(raw) as Partial<GmailSyncState>;
     if (!isStatus(value.status)) throw new Error('Invalid Gmail sync status');
     const account = isAccount(value.account) ? value.account : null;
-    const connectionId = account
-      ? nonEmptyString(value.connectionId) ?? createId()
-      : null;
+    const connectionId = account ? (nonEmptyString(value.connectionId) ?? createId()) : null;
     const activeSyncId =
       account && value.status === 'syncing' ? nonEmptyString(value.activeSyncId) : null;
     const checkpointAt = nullableTimestamp(value.checkpointAt);
@@ -73,14 +71,9 @@ export async function getGmailSyncState(): Promise<GmailSyncState> {
       checkpointAt,
       lastSuccessfulAt,
       lastAttemptAt,
-      lastErrorCategory: isErrorCategory(value.lastErrorCategory)
-        ? value.lastErrorCategory
-        : null,
+      lastErrorCategory: isErrorCategory(value.lastErrorCategory) ? value.lastErrorCategory : null,
     };
-    if (
-      value.connectionId !== connectionId ||
-      value.activeSyncId !== activeSyncId
-    ) {
+    if (value.connectionId !== connectionId || value.activeSyncId !== activeSyncId) {
       await SecureStore.setItemAsync(STATE_KEY, JSON.stringify(state));
     }
     return state;

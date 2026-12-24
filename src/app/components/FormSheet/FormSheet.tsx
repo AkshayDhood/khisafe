@@ -198,11 +198,11 @@ export default function FormSheet({
         ?.options?.filter((candidate) => candidate.type === 'credit_card');
       const preferredCard = requireExplicitPendingSelections
         ? undefined
-        : (request.accountSelection?.defaultCreditCardId
+        : ((request.accountSelection?.defaultCreditCardId
             ? cardOptions?.find(
                 (candidate) => candidate.value === request.accountSelection?.defaultCreditCardId,
               )?.value
-            : undefined) ?? cardOptions?.[0]?.value;
+            : undefined) ?? cardOptions?.[0]?.value);
       return {
         ...current,
         type: option.value,
