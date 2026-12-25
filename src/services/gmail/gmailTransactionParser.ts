@@ -1,6 +1,7 @@
 import { sanitizeMerchantForPersistence } from '../../shared/utils/merchantSanitization';
 import { parseDateInput, toLocalDateString } from '../../shared/utils/dates';
 import type { PaymentMethod, PendingTransactionType } from '../../shared/types/domain';
+import { identifyGmailSender } from './gmailBankRegistry';
 
 export type GmailMaskedAccount = {
   lastFour: string;
@@ -19,135 +20,92 @@ export type ParsedGmailTransaction = {
   maskedAccount: string | null;
   maskedAccounts: GmailMaskedAccount[];
   institutionCode: string | null;
+  cardProductHint?: string | null;
+  templateId?: string;
 };
-
-const INSTITUTIONS = [
-  {
-    code: 'SBI',
-    names: ['State Bank of India', 'SBI Card', 'SBI'],
-    domains: ['sbi.co.in', 'sbicard.com'],
-  },
-  { code: 'HDFC', names: ['HDFC Bank', 'HDFC'], domains: ['hdfcbank.com', 'hdfcbank.net'] },
-  { code: 'ICICI', names: ['ICICI Bank', 'ICICI'], domains: ['icicibank.com'] },
-  { code: 'AXIS', names: ['Axis Bank', 'Axis'], domains: ['axisbank.com'] },
-  {
-    code: 'KOTAK',
-    names: ['Kotak Mahindra Bank', 'Kotak Bank', 'Kotak'],
-    domains: ['kotak.com', 'kotakbank.com'],
-  },
-  {
-    code: 'IDFC_FIRST',
-    names: ['IDFC FIRST Bank', 'IDFC First'],
-    domains: ['idfcfirstbank.com'],
-  },
-  { code: 'INDUSIND', names: ['IndusInd Bank', 'IndusInd'], domains: ['indusind.com'] },
-  { code: 'YES', names: ['YES Bank', 'Yes Bank'], domains: ['yesbank.in'] },
-  { code: 'FEDERAL', names: ['Federal Bank'], domains: ['federalbank.co.in'] },
-  { code: 'PNB', names: ['Punjab National Bank', 'PNB'], domains: ['pnbindia.in'] },
-  { code: 'BOB', names: ['Bank of Baroda', 'BOB'], domains: ['bankofbaroda.in'] },
-  { code: 'CANARA', names: ['Canara Bank'], domains: ['canarabank.com'] },
-  {
-    code: 'UNION',
-    names: ['Union Bank of India', 'Union Bank'],
-    domains: ['unionbankofindia.co.in'],
-  },
-  { code: 'RBL', names: ['RBL Bank'], domains: ['rblbank.com'] },
-  { code: 'AU', names: ['AU Small Finance Bank', 'AU Bank'], domains: ['aubank.in'] },
-  { code: 'AMEX', names: ['American Express', 'Amex'], domains: ['americanexpress.com'] },
-  {
-    code: 'SCB',
-    names: ['Standard Chartered Bank', 'Standard Chartered'],
-    domains: ['sc.com'],
-  },
-  { code: 'HSBC', names: ['HSBC Bank', 'HSBC'], domains: ['hsbc.co.in'] },
-  { code: 'ONECARD', names: ['OneCard'], domains: ['getonecard.app'] },
-  { code: 'SLICE', names: ['Slice'], domains: ['sliceit.com'] },
-  { code: 'UNI', names: ['Uni Cards', 'Uni Card'], domains: ['uni.cards'] },
-  { code: 'JUPITER', names: ['Jupiter Money', 'Jupiter'], domains: ['jupiter.money'] },
-  { code: 'SCAPIA', names: ['Scapia'], domains: ['scapia.com'] },
-  { code: 'KIWI', names: ['Kiwi'], domains: ['gokiwi.in'] },
-  { code: 'NIYO', names: ['Niyo'], domains: ['goniyo.com'] },
-  { code: 'CRED', names: ['CRED'], domains: ['cred.club'] },
-  {
-    code: 'BAJAJ',
-    names: ['Bajaj Finserv', 'Bajaj Finance'],
-    domains: ['bajajfinserv.in', 'bajajfinance.com'],
-  },
-  { code: 'TATA', names: ['Tata Neu', 'Tata Capital'], domains: ['tatadigital.com'] },
-] as const;
 
 const CURRENCY_AMOUNT_PATTERN =
   /(?:₹|\bINR\b|\bRs\.?)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?![\d.,])/gi;
 const BALANCE_CLAUSE_PATTERN =
-  /\b(?:available|avl\.?|closing|opening|current|ledger|total|minimum|min\.?)\s+(?:bal(?:ance)?|due|limit)\b[^.;,\n]{0,40}?(?:₹|\bINR\b|\bRs\.?)\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?/gi;
+  /\b(?:available|avl\.?|closing|opening|current|ledger|total|minimum|min\.?|remaining)\s+(?:credit\s+)?(?:bal(?:ance)?|due|limit)\b[^.;,\n]{0,45}?(?:₹|\bINR\b|\bRs\.?)\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?/gi;
 const ACTION_PATTERN =
-  /\b(?:debited|credited|spent|purchase|purchased|payment|paid|transaction|txn|withdrawn|withdrawal|deposited|received|refund|refunded|reversal|reversed|transferred|transfer|neft|imps|rtgs|sent|deducted|charged)\b/i;
+  /\b(?:debited|debit|credited|credit|spent|spend|purchase|purchased|payment|paid|transaction|txn|withdrawn|withdrawal|deposited|deposit|received|refund|refunded|reversal|reversed|transferred|transfer|neft|imps|rtgs|sent|deducted|charged|charge|fee|fees|emi|cheque|interest|used\s+for\s+a\s+transaction|noticed\s+a\s+transaction)\b/i;
 const FAILURE_PATTERN =
-  /\b(?:failed|declined|unsuccessful|not successful|rejected|cancelled|canceled|pending|in process|processing)\b/i;
+  /\b(?:failed|declined|unsuccessful|not\s+successful|rejected|cancelled|canceled|could\s+not\s+be\s+processed|was\s+not\s+processed|pending\s+approval|in\s+process)\b/i;
 const SECURITY_DISCLAIMER_PATTERN =
-  /\b(?:if\s+(?:you\s+)?(?:have\s+)?not\s+(?:initiated|done|made|authorized|authorised)|did\s+not\s+(?:initiate|make|authorize|authorise)|not\s+done\s+by\s+you|unauthorized\s+transaction|unauthorised\s+transaction)\b[^.\n]*/gi;
+  /\b(?:if\s+(?:you\s+)?(?:have\s+)?not\s+(?:initiated|done|made|authorized|authorised)|did\s+not\s+(?:initiate|make|authorize|authorise)|not\s+done\s+by\s+you|unauthorized\s+transaction|unauthorised\s+transaction|in\s+case\s+you\s+have\s+not|for\s+any\s+(?:failed|declined|disputed|cancelled|canceled|pending)|please\s+call|report\s+(?:it|this|fraud))\b[^.\n]*/gi;
 const COMPLETED_TRANSACTION_PATTERN =
-  /\b(?:debited|credited|spent|purchase(?:d)?|charged|withdrawn|deposited|received|refund(?:ed)?|reversal|reversed|completed|successfully|payment\s+successful|transaction\s+successful)\b/i;
+  /\b(?:debited|credited|spent|purchase(?:d)?|charged|withdrawn|deposited|received|refund(?:ed)?|reversal|reversed|completed|successfully|payment\s+successful|transaction\s+successful|has\s+been\s+used\s+for|noticed\s+a\s+transaction|thank\s+you\s+for\s+using|towards\s+vpa|emi\s+(?:debit|charge|conversion|converted))\b/i;
 const NON_TRANSACTION_SUBJECT_PATTERN =
-  /\b(?:offer|coupon|discount|promotion|promo|otp|one[- ]time password|verification code|monthly statement|e-statement|account statement|payment reminder|bill reminder|payment due|bill due|minimum due|total due)\b/i;
-const OTP_PATTERN = /\b(?:otp|one[- ]time password|verification code)\b/i;
-const BALANCE_PATTERN = /\b(?:available balance|account balance|balance alert)\b/i;
+  /\b(?:offer|offers|coupon|discount|promotion|promo|marketing|cashback\s+offer|pre[- ]?approved|loan\s+offer|upgrade\s+your\s+(?:credit\s+)?card|apply\s+now|otp|one[- ]time\s+password|verification\s+code|login\s+alert|new\s+login|security\s+alert|password\s+(?:changed|reset)|kyc\s+(?:reminder|update|pending|expired)|monthly\s+statement|e-?statement|account\s+statement|credit\s+card\s+statement|payment\s+reminder|bill\s+reminder|payment\s+due|bill\s+due|minimum\s+due|total\s+due|webinar|survey|feedback)\b/i;
+const OTP_PATTERN = /\b(?:otp|one[- ]time\s+password|verification\s+code)\b/i;
+const BALANCE_ONLY_PATTERN = /\b(?:available\s+balance|account\s+balance|balance\s+alert)\b/i;
+const SUBJECT_TRANSACTION_HINT_PATTERN =
+  /\b(?:transaction|txn|debit(?:ed)?|credit(?:ed)?|payment|paid|purchase|spent|spend|withdrawn|withdrawal|deposit(?:ed)?|refund|reversal|transfer|instaalert|instant\s*alert|e-?alert|usage|used|sent|received|money|upi|neft|imps|rtgs|a\/c|emi|charge(?:d)?|fees?|interest|cheque|inr|rs\.?|₹|pixel\s+play|coral|(?:credit|debit|card|account|bank)\s+alert|card\s+(?:used|usage|transaction|spend)|account\s+(?:debit|credit|transaction|activity|update))\b/i;
+
 const REFUND_PATTERN = /\b(?:refund(?:ed)?|reversal|reversed|chargeback)\b/i;
 const REFUND_COMPLETION_PATTERN =
-  /\b(?:refund|reversal|chargeback)\b.{0,30}\b(?:processed|completed|successful|reversed)\b/i;
+  /\b(?:refund|reversal|chargeback)\b.{0,35}\b(?:processed|completed|successful|reversed|credited|initiated)\b/i;
 const CARD_PAYMENT_PATTERN =
-  /\b(?:credit\s+card\s+(?:bill|payment|due)|payment\s+(?:for|towards|to|of)\s+(?:your\s+)?credit\s+card|paid\s+(?:your\s+)?credit\s+card)\b/i;
+  /\b(?:credit\s+card\s+(?:bill|payment|due)|payment\s+(?:for|towards|to|of|received\s+(?:for|towards|on))\s+(?:your\s+)?(?:[\w\s]{0,25})?credit\s+card|paid\s+(?:your\s+)?credit\s+card|bill\s+payment\s+received)\b/i;
 const CARD_PAYMENT_COMPLETION_PATTERN =
-  /\b(?:paid|made|debited|charged|completed|processed|successful|received|settled)\b/i;
+  /\b(?:paid|made|debited|charged|completed|processed|successful|received|settled|credited)\b/i;
+const CARD_USAGE_EXPENSE_PATTERN =
+  /\b(?:thank\s+you\s+for\s+using\s+your\s+[\w\s]{0,35}?(?:credit\s+|debit\s+)?card|noticed\s+a\s+transaction\s+of|has\s+been\s+used\s+for\s+a\s+transaction|used\s+at|transaction\s+of\s+(?:₹|\binr\b|\brs\.?))\b/i;
 const TRANSFER_PATTERN = /\b(?:transferred|transfer|neft|imps|rtgs)\b/i;
-const CREDIT_PATTERN = /\b(?:credited|deposited|received)\b/i;
+const CREDIT_PATTERN = /\b(?:credited|credit\s+of|deposited|received|interest\s+credit(?:ed)?)\b/i;
 const DEBIT_PATTERN =
-  /\b(?:debited|spent|purchase|purchased|paid|withdrawn|withdrawal|deducted|charged)\b/i;
+  /\b(?:debited|debit\s+of|spent|purchase|purchased|paid|withdrawn|withdrawal|deducted|charged|charge|fee|fees|emi\s+debit|emi\s+charge|amount\s+deducted|payment\s+successful)\b/i;
 const DATE_PATTERN =
-  /\b(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{1,2}[- ](?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[- ]\d{2,4})\b/i;
-const TIME_PATTERN = /\b(?:at|time)?\s*(\d{1,2}):([0-5]\d)\s*(am|pm)?\b/i;
+  /\b(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{1,2}[- ](?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[- ]\d{2,4}|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2},?\s+\d{2,4})\b/i;
+const TIME_PATTERN = /\b(?:at|time)?\s*(\d{1,2}):([0-5]\d)(?::([0-5]\d))?\s*(am|pm)?\b/i;
 const REFERENCE_PATTERN =
-  /\b(?:UTR|RRN|(?:transaction\s+)?reference(?:\s*(?:number|no\.?))?|ref(?:\s*(?:number|no\.?))?|txn(?:\s*(?:id|number|no\.?))|transaction\s*(?:id|number|no\.?))\s*[:#=-]?\s*([A-Z0-9-]{4,30})\b/i;
+  /\b(?:UPI\s+(?:transaction\s+)?reference(?:\s*(?:number|no\.?))?|UTR|RRN|(?:transaction\s+)?reference(?:\s*(?:number|no\.?))?|ref(?:\s*(?:number|no\.?))?|txn(?:\s*(?:id|number|no\.?))|transaction\s*(?:id|number|no\.?))\s*\.?\s*[:#=-]?\s*([A-Z0-9-]{4,30})\b/i;
 const MASKED_CARD_PATTERN =
-  /\b(?:credit\s+)?card\b.{0,30}?(?:ending(?:\s+in)?\s+|no\.?\s*)?(?:[xX*•-]{1,12})?(\d{4})\b/gi;
+  /\b(?:credit\s+|debit\s+)?card\b.{0,45}?(?:ending(?:\s+(?:with|in))?\s+|no\.?\s*|number\s+)?(?:[xX*•-]{1,12}\s*)?(\d{4})\b/gi;
 const MASKED_BANK_PATTERN =
-  /\b(?:account|a\/c|acct|ac)\b.{0,30}?(?:ending(?:\s+in)?\s+|no\.?\s*)?(?:[xX*•-]{1,12})?(\d{4})\b/gi;
-const ENDING_PATTERN = /\bending(?:\s+in)?\s*(\d{4})\b/gi;
+  /\b(?:account|a\/c|acct|ac)\b.{0,40}?(?:ending(?:\s+(?:with|in))?\s+|no\.?\s*|number\s+)?(?:[xX*•-]{1,12}\s*)?(\d{4})\b/gi;
+const ENDING_PATTERN = /\bending(?:\s+(?:with|in))?\s+(?:[xX*•-]{1,12}\s*)?(\d{4})\b/gi;
+
+// Confirmed bank-specific templates (run first for maximum precision)
+const HDFC_UPI_DEBIT_TEMPLATE =
+  /(?:₹|\bINR\b|\bRs\.?)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s+is\s+debited\s+from\s+your\s+(?:hdfc\s+bank\s+)?account\s+ending(?:\s+(?:with|in))?\s+(?:[xX*•-]{1,12}\s*)?(\d{4})\s+towards\s+VPA\s+([^\s(]+)(?:\s*\(([^)]{2,80})\))?\s+on\s+(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})(?:\s+at\s+(\d{1,2}:[0-5]\d(?::[0-5]\d)?\s*(?:am|pm)?))?/i;
+
+const HDFC_PIXEL_PLAY_CARD_TEMPLATE =
+  /thank\s+you\s+for\s+using\s+your\s+hdfc\s+bank\s+([A-Za-z0-9 ]{2,30}?)\s+credit\s+card\s+ending(?:\s+(?:with|in))?\s+(?:[xX*•-]{1,12}\s*)?(\d{4})[.\s\S]{0,120}?noticed\s+a\s+transaction\s+of\s+(?:₹|\bINR\b|\bRs\.?)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s+at\s+([^\s,;\n]+(?:\s+[A-Za-z0-9&.'-]+){0,4}?)\s+on\s+(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})(?:\s+at\s+(\d{1,2}:[0-5]\d(?::[0-5]\d)?\s*(?:am|pm)?))?/i;
+
+const ICICI_CREDIT_CARD_TEMPLATE =
+  /icici\s+bank\s+credit\s+card\s+(?:[xX*•-]{1,12}\s*)?(\d{4})\s+has\s+been\s+used\s+for\s+a\s+transaction\s+of\s+(?:₹|\bINR\b|\bRs\.?)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s+on\s+([A-Za-z]{3,9}\s+\d{1,2},?\s+\d{2,4}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4})\s+at\s+(\d{1,2}:[0-5]\d(?::[0-5]\d)?\s*(?:am|pm)?)/i;
 
 export function identifyGmailInstitution(sender: string): string | null {
-  const trimmed = sender.trim();
-  if (!trimmed) return null;
-  const angleMatch = /<([^<>]+)>\s*$/.exec(trimmed);
-  const candidateAddress = (angleMatch ? angleMatch[1] : trimmed).trim();
-  const addressMatch = /^([A-Z0-9._%+-]+)@([A-Z0-9.-]+\.[A-Z]{2,})$/i.exec(candidateAddress);
-  if (!addressMatch) return null;
-  const domain = addressMatch[2].toLowerCase();
-  for (const institution of INSTITUTIONS) {
-    if (
-      institution.domains.some(
-        (knownDomain) => domain === knownDomain || domain.endsWith(`.${knownDomain}`),
-      )
-    ) {
-      return institution.code;
-    }
-  }
-  return null;
+  return identifyGmailSender(sender)?.institutionCode ?? null;
 }
 
 export function isLikelyGmailTransactionEmail(sender: string, subject: string, body = ''): boolean {
-  const senderInstitution = identifyGmailInstitution(sender);
-  if (!senderInstitution || NON_TRANSACTION_SUBJECT_PATTERN.test(subject)) return false;
+  const senderInfo = identifyGmailSender(sender);
+  if (!senderInfo) return false;
+  if (senderInfo.isPromotionalHint) return false;
+  if (NON_TRANSACTION_SUBJECT_PATTERN.test(subject)) return false;
   if (OTP_PATTERN.test(subject)) return false;
+
   if (body) {
-    if (OTP_PATTERN.test(body) && !COMPLETED_TRANSACTION_PATTERN.test(body)) return false;
-    if (BALANCE_PATTERN.test(body) && !COMPLETED_TRANSACTION_PATTERN.test(body)) {
+    const bodyWithoutDisclaimers = body.replace(SECURITY_DISCLAIMER_PATTERN, ' ');
+    if (OTP_PATTERN.test(bodyWithoutDisclaimers) && !COMPLETED_TRANSACTION_PATTERN.test(bodyWithoutDisclaimers)) {
       return false;
     }
-    return COMPLETED_TRANSACTION_PATTERN.test(body) || ACTION_PATTERN.test(body);
+    if (
+      BALANCE_ONLY_PATTERN.test(bodyWithoutDisclaimers) &&
+      !COMPLETED_TRANSACTION_PATTERN.test(bodyWithoutDisclaimers)
+    ) {
+      return false;
+    }
+    return (
+      COMPLETED_TRANSACTION_PATTERN.test(bodyWithoutDisclaimers) ||
+      ACTION_PATTERN.test(bodyWithoutDisclaimers)
+    );
   }
-  return /\b(?:transaction|txn|debit(?:ed)?|credit(?:ed)?|payment|paid|purchase|spent|spend|withdrawn|withdrawal|refund|reversal|transfer|alert|instaalert|instant\s*alert|e-?alert|usage|sent|received|money|notification|update|upi|neft|imps|rtgs|a\/c|account|card)\b/i.test(
-    subject,
-  );
+
+  return SUBJECT_TRANSACTION_HINT_PATTERN.test(subject);
 }
 
 export function parseGmailTransactions(
@@ -155,8 +113,133 @@ export function parseGmailTransactions(
   receivedAt: number,
   institutionCode: string | null,
 ): ParsedGmailTransaction[] {
+  const compactText = text.replace(/\u00a0/g, ' ').replace(/\r\n?/g, '\n');
+
+  // 1. Try bank-specific confirmed templates first for high-accuracy extraction.
+  const bankSpecific = parseBankSpecificTemplates(compactText, receivedAt, institutionCode);
+  if (bankSpecific.length > 0) {
+    return bankSpecific;
+  }
+
+  // 2. Fallback to general line-based transaction parser.
+  return parseGenericTransactions(compactText, receivedAt, institutionCode);
+}
+
+function parseBankSpecificTemplates(
+  text: string,
+  receivedAt: number,
+  institutionCode: string | null,
+): ParsedGmailTransaction[] {
+  const normalizedCode = institutionCode?.trim().toUpperCase() ?? null;
+  const flat = text.replace(/\s+/g, ' ').trim();
+
+  if (normalizedCode === 'HDFC' || normalizedCode === null) {
+    const upiMatch = HDFC_UPI_DEBIT_TEMPLATE.exec(flat);
+    if (upiMatch) {
+      const amountPaise = toPaise(upiMatch[1]);
+      const localDate = parseFlexibleDate(upiMatch[5], receivedAt);
+      if (amountPaise !== null && localDate) {
+        const refMatch = REFERENCE_PATTERN.exec(flat);
+        const referenceId = refMatch?.[1]?.toUpperCase() ?? null;
+        const rawBeneficiary = upiMatch[4]?.trim() ?? '';
+        const merchant =
+          sanitizeMerchantForPersistence(rawBeneficiary || 'VPA', referenceId) ?? 'VPA';
+        const lastFour = upiMatch[2];
+        return [
+          {
+            occurrence: 0,
+            type: 'expense',
+            amountPaise,
+            localDate,
+            localTime: upiMatch[6] ? parseTimeString(upiMatch[6]) : null,
+            merchant,
+            paymentMethod: 'upi',
+            referenceId,
+            maskedAccount: `XXXX${lastFour}`,
+            maskedAccounts: [{ lastFour, kind: 'bank' }],
+            institutionCode: 'HDFC',
+            templateId: 'hdfc_upi_debit',
+          },
+        ];
+      }
+    }
+
+    const pixelMatch = HDFC_PIXEL_PLAY_CARD_TEMPLATE.exec(flat);
+    if (pixelMatch) {
+      const cardProduct = pixelMatch[1].trim();
+      const lastFour = pixelMatch[2];
+      const amountPaise = toPaise(pixelMatch[3]);
+      const rawMerchant = pixelMatch[4].trim().replace(/[.,;]+$/, '');
+      const localDate = parseFlexibleDate(pixelMatch[5], receivedAt);
+      if (amountPaise !== null && localDate) {
+        const refMatch = REFERENCE_PATTERN.exec(flat);
+        const referenceId = refMatch?.[1]?.toUpperCase() ?? null;
+        const merchant = sanitizeMerchantForPersistence(rawMerchant, referenceId, {
+          allowVpaMerchant: true,
+        });
+        return [
+          {
+            occurrence: 0,
+            type: 'expense',
+            amountPaise,
+            localDate,
+            localTime: pixelMatch[6] ? parseTimeString(pixelMatch[6]) : null,
+            merchant,
+            paymentMethod: 'credit_card',
+            referenceId,
+            maskedAccount: `XXXX${lastFour}`,
+            maskedAccounts: [{ lastFour, kind: 'card' }],
+            institutionCode: 'HDFC',
+            cardProductHint: cardProduct,
+            templateId: 'hdfc_credit_card_notice',
+          },
+        ];
+      }
+    }
+  }
+
+  if (normalizedCode === 'ICICI' || normalizedCode === null) {
+    const iciciCardMatch = ICICI_CREDIT_CARD_TEMPLATE.exec(flat);
+    if (iciciCardMatch) {
+      const lastFour = iciciCardMatch[1];
+      const amountPaise = toPaise(iciciCardMatch[2]);
+      const localDate = parseFlexibleDate(iciciCardMatch[3], receivedAt);
+      if (amountPaise !== null && localDate) {
+        const refMatch = REFERENCE_PATTERN.exec(flat);
+        const referenceId = refMatch?.[1]?.toUpperCase() ?? null;
+        const infoMatch = /\bInfo\s*:\s*([^.\n]{2,60})/i.exec(text);
+        const merchant = sanitizeMerchantForPersistence(infoMatch?.[1]?.trim(), referenceId, {
+          allowVpaMerchant: true,
+        });
+        return [
+          {
+            occurrence: 0,
+            type: 'expense',
+            amountPaise,
+            localDate,
+            localTime: parseTimeString(iciciCardMatch[4]),
+            merchant,
+            paymentMethod: 'credit_card',
+            referenceId,
+            maskedAccount: `XXXX${lastFour}`,
+            maskedAccounts: [{ lastFour, kind: 'card' }],
+            institutionCode: 'ICICI',
+            templateId: 'icici_credit_card_usage',
+          },
+        ];
+      }
+    }
+  }
+
+  return [];
+}
+
+function parseGenericTransactions(
+  text: string,
+  receivedAt: number,
+  institutionCode: string | null,
+): ParsedGmailTransaction[] {
   const normalized = text
-    .replace(/\u00a0/g, ' ')
     .replace(/\r/g, '\n')
     .replace(
       /\b(Rs|No|Ref|Dr|Cr|Amt|Avl|Bal)\.\s+|([.!?])\s+/gi,
@@ -172,7 +255,7 @@ export function parseGmailTransactions(
     const line = normalized[index];
     const lineWithoutBalances = line.replace(BALANCE_CLAUSE_PATTERN, ' ');
     if (
-      /\b(?:available|closing|opening|current|minimum|total)\s+balance\b|\bcredit\s+limit\b/i.test(
+      /\b(?:available|closing|opening|current|minimum|total)\s+(?:credit\s+)?(?:balance|limit|due)\b/i.test(
         line,
       ) &&
       !ACTION_PATTERN.test(lineWithoutBalances)
@@ -186,7 +269,10 @@ export function parseGmailTransactions(
       .slice(Math.max(0, index - 1), Math.min(normalized.length, index + 2))
       .join(' ');
     const contextWithoutDisclaimers = context.replace(SECURITY_DISCLAIMER_PATTERN, ' ');
-    if (!ACTION_PATTERN.test(contextWithoutDisclaimers) || FAILURE_PATTERN.test(contextWithoutDisclaimers)) {
+    if (
+      !ACTION_PATTERN.test(contextWithoutDisclaimers) ||
+      FAILURE_PATTERN.test(contextWithoutDisclaimers)
+    ) {
       continue;
     }
     const type = resolveTransactionType(contextWithoutDisclaimers);
@@ -199,8 +285,10 @@ export function parseGmailTransactions(
     if (!localDate) continue;
     const localTime = extractLocalTime(context);
     const maskedAccounts = extractMaskedAccounts(context);
-    const merchant = sanitizeMerchantForPersistence(extractMerchant(context));
     const referenceId = extractReference(normalized, index);
+    const merchant = sanitizeMerchantForPersistence(extractMerchant(context), referenceId, {
+      allowVpaMerchant: true,
+    });
     const method = resolvePaymentMethod(context, type);
 
     parsed.push({
@@ -215,6 +303,7 @@ export function parseGmailTransactions(
       maskedAccount: maskedAccounts[0] ? `XXXX${maskedAccounts[0].lastFour}` : null,
       maskedAccounts,
       institutionCode,
+      templateId: 'generic',
     });
   }
 
@@ -255,6 +344,9 @@ function resolveTransactionType(context: string): PendingTransactionType | null 
   }
   if (CREDIT_PATTERN.test(context) && !DEBIT_PATTERN.test(context)) return 'income';
   if (DEBIT_PATTERN.test(context) && !CREDIT_PATTERN.test(context)) return 'expense';
+  if (CARD_USAGE_EXPENSE_PATTERN.test(context) && !CREDIT_PATTERN.test(context)) {
+    return 'expense';
+  }
   return null;
 }
 
@@ -263,9 +355,21 @@ function resolvePaymentMethod(context: string, type: PendingTransactionType): Pa
   if (/\bcredit\s+card\b/i.test(context)) return 'credit_card';
   if (/\bdebit\s+card\b/i.test(context)) return 'debit_card';
   if (/\bUPI\b/i.test(context)) return 'upi';
-  if (/\b(?:NEFT|IMPS|RTGS|bank\s+transfer)\b/i.test(context)) return 'bank_transfer';
-  if (/\bcash\b/i.test(context)) return 'cash';
+  if (/\b(?:NEFT|IMPS|RTGS|bank\s+transfer|cheque)\b/i.test(context)) return 'bank_transfer';
+  if (/\bcash\b|\bATM\b/i.test(context)) return 'cash';
   return null;
+}
+
+function parseFlexibleDate(raw: string, receivedAt: number): string | null {
+  const monthFirst = /^([A-Za-z]{3,9})\s+(\d{1,2}),?\s+(\d{2,4})$/.exec(raw.trim());
+  const normalizedRaw = monthFirst ? `${monthFirst[2]} ${monthFirst[1]} ${monthFirst[3]}` : raw;
+  try {
+    const date = parseDateInput(normalizedRaw);
+    return date <= toLocalDateString() ? date : null;
+  } catch {
+    const fallback = toLocalDateString(new Date(receivedAt));
+    return fallback <= toLocalDateString() ? fallback : null;
+  }
 }
 
 function extractLocalDate(lines: string[], amountLine: number, receivedAt: number): string | null {
@@ -275,8 +379,10 @@ function extractLocalDate(lines: string[], amountLine: number, receivedAt: numbe
     if (!line) continue;
     const match = DATE_PATTERN.exec(line);
     if (!match) continue;
+    const monthFirst = /^([A-Za-z]{3,9})\s+(\d{1,2}),?\s+(\d{2,4})$/.exec(match[0].trim());
+    const candidate = monthFirst ? `${monthFirst[2]} ${monthFirst[1]} ${monthFirst[3]}` : match[0];
     try {
-      const date = parseDateInput(match[0]);
+      const date = parseDateInput(candidate);
       return date <= toLocalDateString() ? date : null;
     } catch {
       return null;
@@ -286,15 +392,20 @@ function extractLocalDate(lines: string[], amountLine: number, receivedAt: numbe
   return receivedDate <= toLocalDateString() ? receivedDate : null;
 }
 
-function extractLocalTime(context: string): string | null {
-  const match = TIME_PATTERN.exec(context);
+function parseTimeString(raw: string): string | null {
+  const match = TIME_PATTERN.exec(raw);
   if (!match) return null;
   let hours = Number(match[1]);
-  const meridiem = match[3]?.toLowerCase();
+  const meridiem = match[4]?.toLowerCase();
   if (meridiem === 'pm' && hours < 12) hours += 12;
   if (meridiem === 'am' && hours === 12) hours = 0;
   if (hours > 23) return null;
-  return `${String(hours).padStart(2, '0')}:${match[2]}:00`;
+  const seconds = match[3] ?? '00';
+  return `${String(hours).padStart(2, '0')}:${match[2]}:${seconds}`;
+}
+
+function extractLocalTime(context: string): string | null {
+  return parseTimeString(context);
 }
 
 function extractMaskedAccounts(context: string): GmailMaskedAccount[] {
@@ -306,8 +417,8 @@ function extractMaskedAccounts(context: string): GmailMaskedAccount[] {
     result.push({ lastFour: match[1], kind: 'bank' });
   }
   for (const match of context.matchAll(ENDING_PATTERN)) {
-    const prefix = context.slice(Math.max(0, match.index - 35), match.index).toLowerCase();
-    const kind = /\b(?:credit\s+)?card\b/.test(prefix)
+    const prefix = context.slice(Math.max(0, match.index - 45), match.index).toLowerCase();
+    const kind = /\b(?:credit\s+|debit\s+)?card\b/.test(prefix)
       ? 'card'
       : /\b(?:account|a\/c|acct|ac)\b/.test(prefix)
         ? 'bank'
@@ -343,8 +454,10 @@ function extractReference(lines: string[], amountLine: number): string | null {
 function extractMerchant(context: string): string | null {
   const vpaNameMatch = /\btowards\s+VPA\s+[^\s(]+\s*\(([^)]{2,60})\)/i.exec(context);
   if (vpaNameMatch?.[1]?.trim()) return vpaNameMatch[1].trim();
+  const infoMatch = /\bInfo\s*:\s*([A-Za-z0-9@._&' -]{2,50}?)(?=\s+(?:on|avl|available|if|ref)\b|[.,;\n]|$)/i.exec(context);
+  if (infoMatch?.[1]?.trim()) return infoMatch[1].trim();
   const match =
-    /\b(?:merchant(?:\s+name)?\s*[:=-]\s*|purchase\s+at\s+|at\s+)([A-Za-z][A-Za-z0-9&.' -]{1,40}?)(?=\s+(?:on|using|from|ref(?:erence)?|txn|upi|via|date|amount|account|card|utr|rrn)\b|[,;]|\s{2,}|$)/i.exec(
+    /\b(?:merchant(?:\s+name)?\s*[:=-]\s*|purchase\s+at\s+|trf\s+to\s+|at\s+)([A-Za-z0-9][A-Za-z0-9@_.-]{1,50}(?:\s+[A-Za-z0-9&.'-]{1,25}){0,3}?)(?=\s+(?:on|using|from|ref(?:erence)?|txn|upi|via|date|amount|account|card|utr|rrn)\b|[,;.]|\s{2,}|$)/i.exec(
       context,
     );
   return match?.[1]?.trim() ?? null;

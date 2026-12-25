@@ -478,10 +478,23 @@ export default function SettingsScreen({
             void gmail
               .syncNow('manual')
               .then((result) => {
-                Alert.alert(
-                  'Gmail sync complete',
-                  `Checked ${result.checkedMessages} message(s), added ${result.insertedTransactions} pending item(s). Skipped: ${result.nonBankSendersSkipped} non-bank, ${result.attachmentsSkipped} attachment(s), ${result.filterRejectedMessages} filtered, ${result.parserSkippedMessages} unparsed.`,
-                );
+                const eligibleCount =
+                  result.checkedMessages -
+                  result.nonBankSendersSkipped -
+                  result.filterRejectedMessages;
+                let title = 'Gmail sync complete';
+                let summary: string;
+                if (result.partial) {
+                  title = 'Gmail sync partially completed';
+                  summary = `Added ${result.insertedTransactions} pending item(s), skipped ${result.duplicateTransactions} duplicate(s). ${result.failedMessages} email(s) could not be fetched and will be retried on the next sync.`;
+                } else if (result.insertedTransactions > 0 || result.duplicateTransactions > 0) {
+                  summary = `Parsed ${result.parsedTransactions} transaction(s): added ${result.insertedTransactions} pending item(s), skipped ${result.duplicateTransactions} duplicate(s).`;
+                } else if (eligibleCount <= 0) {
+                  summary = `Checked ${result.checkedMessages} message(s). No eligible bank transaction emails were found in the last 6 hours.`;
+                } else {
+                  summary = `Found ${eligibleCount} bank email(s), but none were recognized as transactions (${result.attachmentsSkipped} attachment(s), ${result.parserSkippedMessages} unparsed).`;
+                }
+                Alert.alert(title, summary);
               })
               .catch((cause: unknown) => {
                 Alert.alert(

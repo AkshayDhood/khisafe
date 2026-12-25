@@ -9,9 +9,16 @@ const DOTTED_MERCHANT_IDENTIFIER_PATTERN = /\b[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)
 const RECOGNIZABLE_DIGIT_MERCHANT_PATTERN =
   /^(?:shop|store|cafe|restaurant|hotel)\.(?:example|coffee|market|mart|food|online|digital|service)\d\s+(?:pty|pvt\s+ltd|private\s+limited|ltd|limited)$/i;
 
+// UPI VPA merchant handles use a dot-free PSP handle (e.g. `@rapl`, `@ybl`, `@oksbi`).
+// Rejecting dotted domains blocks standard email addresses such as Gmail, Yahoo, and Outlook.
+const MERCHANT_VPA_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{1,63}@[A-Za-z][A-Za-z0-9]{1,30}$/;
+const PERSONAL_EMAIL_HANDLE_PATTERN =
+  /@(?:gmail|googlemail|yahoo|ymail|rocketmail|outlook|hotmail|live|msn|icloud|me|mac|proton|protonmail|aol|zoho|rediffmail|gmx|mail)(?:\.[a-z]{2,})?$/i;
+
 export function sanitizeMerchantForPersistence(
   value: string | null | undefined,
   referenceId?: string | null,
+  options?: { allowVpaMerchant?: boolean },
 ): string | null {
   const merchant = value?.trim().replace(/\s+/g, ' ') ?? '';
   if (!merchant) return null;
@@ -29,6 +36,14 @@ export function sanitizeMerchantForPersistence(
   const normalizedMerchant = merchant.toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (normalizedReference.length >= 4 && normalizedMerchant.includes(normalizedReference)) {
     return null;
+  }
+
+  if (
+    options?.allowVpaMerchant &&
+    MERCHANT_VPA_PATTERN.test(merchant) &&
+    !PERSONAL_EMAIL_HANDLE_PATTERN.test(merchant)
+  ) {
+    return merchant;
   }
 
   const hasDottedIdentifierLikeToken = (

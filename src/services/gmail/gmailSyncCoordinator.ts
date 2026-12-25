@@ -26,10 +26,12 @@ import {
   type GmailMessage,
   type GmailMessagePart,
 } from './gmailApi';
+import { decodeMimeHeader, extractEmailMessageText } from './gmailEmailExtractor';
 import {
   identifyGmailInstitution,
   isLikelyGmailTransactionEmail,
   parseGmailTransactions,
+  type ParsedGmailTransaction,
 } from './gmailTransactionParser';
 import {
   getEmailDetectionEnabled,
@@ -38,7 +40,12 @@ import {
   type GmailSyncErrorCategory,
   type GmailSyncState,
 } from './gmailSyncState';
-import { notifyGmailSyncFailure } from './gmailSyncNotifications';
+import {
+  dismissGmailSyncNotification,
+  notifyGmailSyncCompleted,
+  notifyGmailSyncFailure,
+  notifyGmailSyncStarted,
+} from './gmailSyncNotifications';
 import { createId } from '../../shared/utils/ids';
 
 export const GMAIL_INITIAL_LOOKBACK_MS = 6 * 60 * 60 * 1000;
@@ -46,9 +53,11 @@ export const GMAIL_MAX_LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000;
 export const GMAIL_BACKGROUND_INTERVAL_MINUTES = 6 * 60;
 
 const GMAIL_PENDING_SOURCE: PendingTransactionSource = 'email';
-const GMAIL_BODY_MAX_BYTES = 512_000;
+const GMAIL_BODY_MAX_BYTES = 1_500_000;
 const GMAIL_SYNC_LOCK_KEY = 'gmail_sync_runtime_lock';
 const GMAIL_SYNC_LOCK_TTL_MS = 60 * 60 * 1000;
+const GMAIL_NETWORK_RETRY_DELAYS_MINUTES = [1, 2, 3] as const;
+const GMAIL_NEXT_CYCLE_HOURS = GMAIL_BACKGROUND_INTERVAL_MINUTES / 60;
 
 export type GmailSyncMode = 'manual' | 'automatic';
 
@@ -60,6 +69,8 @@ export type GmailSyncResult = {
   attachmentsSkipped: number;
   filterRejectedMessages: number;
   parserSkippedMessages: number;
+  failedMessages: number;
+  partial: boolean;
   parsedTransactions: number;
   insertedTransactions: number;
   duplicateTransactions: number;
@@ -88,7 +99,7 @@ function startActiveSync(
   connectionId: string,
   mode: GmailSyncMode,
 ): Promise<GmailSyncResult> {
-  const operation = performGmailSync(db, config, connectionId, mode);
+  const operation = performGmailSyncWithRetries(db, config, connectionId, mode);
   activeSync = { connectionId, mode, promise: operation };
   void operation.then(
     () => {
@@ -99,6 +110,154 @@ function startActiveSync(
     },
   );
   return operation;
+}
+
+async function performGmailSyncWithRetries(
+  db: DbClient,
+  config: GoogleOAuthConfig,
+  connectionId: string,
+  mode: GmailSyncMode,
+): Promise<GmailSyncResult> {
+  const maxRetries = GMAIL_NETWORK_RETRY_DELAYS_MINUTES.length;
+  const isAutomatic = mode === 'automatic';
+  let startedNotificationShown = false;
+
+  if (isAutomatic && (await getEmailDetectionEnabled())) {
+    await notifyGmailSyncStarted(db);
+    startedNotificationShown = true;
+  }
+
+  for (let retryAttempt = 0; ; retryAttempt += 1) {
+    const isFinalAttempt = retryAttempt >= maxRetries;
+    try {
+      const result = await performGmailSync(db, config, connectionId, mode, {
+        suppressFailureNotification: !isFinalAttempt,
+      });
+      if (!result.partial || result.failedMessages <= 0) {
+        if (isAutomatic) {
+          if (await getEmailDetectionEnabled()) {
+            await notifyGmailSyncCompleted(
+              db,
+              `${connectionId}:${result.completedAt}:success`,
+              result.insertedTransactions,
+            );
+          } else if (startedNotificationShown) {
+            await dismissGmailSyncNotification();
+          }
+        }
+        return result;
+      }
+
+      const postAttemptState = await getGmailSyncState();
+      if (postAttemptState.lastErrorCategory !== 'network') {
+        if (isAutomatic && isFinalAttempt) {
+          // Non-network partial sync already notified via performGmailSync if it wasn't suppressed.
+          return result;
+        }
+        if (isAutomatic) {
+          await notifyGmailSyncFailure(
+            db,
+            `${connectionId}:${postAttemptState.lastAttemptAt ?? result.completedAt}:partial:${postAttemptState.lastErrorCategory ?? 'api'}`,
+            { partial: true, failedMessages: result.failedMessages },
+          );
+        }
+        return result;
+      }
+      if (isFinalAttempt) {
+        console.info(
+          `[gmail-sync] retries_exhausted nextCycleHours=${GMAIL_NEXT_CYCLE_HOURS}`,
+        );
+        return result;
+      }
+      const delayMinutes = GMAIL_NETWORK_RETRY_DELAYS_MINUTES[retryAttempt];
+      console.info(
+        `[gmail-sync] network_retry attempt=${retryAttempt + 1} maxRetries=${maxRetries} delayMinutes=${delayMinutes}`,
+      );
+      await waitBeforeRetry(delayMinutes * 60_000);
+      const latestState = await getGmailSyncState();
+      if (
+        !latestState.account ||
+        latestState.connectionId !== connectionId ||
+        !(await getEmailDetectionEnabled())
+      ) {
+        if (startedNotificationShown) await dismissGmailSyncNotification();
+        return result;
+      }
+    } catch (cause) {
+      if (!isRetryableNetworkError(cause)) {
+        if (isAutomatic && startedNotificationShown) {
+          // performGmailSync already replaced the notification when final; if suppressed on
+          // an earlier attempt, post the generic failure notification now.
+          if (!isFinalAttempt) {
+            const errorCategory = classifySyncError(cause);
+            await notifyGmailSyncFailure(
+              db,
+              `${connectionId}:${new Date().toISOString()}:${errorCategory}`,
+            );
+          }
+        }
+        throw cause;
+      }
+      if (isFinalAttempt) {
+        console.info(
+          `[gmail-sync] retries_exhausted nextCycleHours=${GMAIL_NEXT_CYCLE_HOURS}`,
+        );
+        throw cause;
+      }
+      const delayMinutes = GMAIL_NETWORK_RETRY_DELAYS_MINUTES[retryAttempt];
+      console.info(
+        `[gmail-sync] network_retry attempt=${retryAttempt + 1} maxRetries=${maxRetries} delayMinutes=${delayMinutes}`,
+      );
+      await waitBeforeRetry(delayMinutes * 60_000);
+      const latestState = await getGmailSyncState();
+      if (
+        !latestState.account ||
+        latestState.connectionId !== connectionId ||
+        !(await getEmailDetectionEnabled())
+      ) {
+        if (startedNotificationShown) await dismissGmailSyncNotification();
+        throw cause;
+      }
+    }
+  }
+}
+
+function waitBeforeRetry(delayMs: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, delayMs);
+  });
+}
+
+function isRetryableNetworkError(cause: unknown): boolean {
+  if (
+    cause instanceof GoogleReauthorizationRequiredError ||
+    cause instanceof GmailSyncBusyError
+  ) {
+    return false;
+  }
+  if (cause instanceof GoogleApiError) {
+    return cause.category === 'network';
+  }
+  if (!cause || typeof cause !== 'object') return false;
+  const record = cause as { code?: unknown; name?: unknown; message?: unknown };
+  const code = typeof record.code === 'string' ? record.code.toUpperCase() : '';
+  const name = typeof record.name === 'string' ? record.name : '';
+  const message = typeof record.message === 'string' ? record.message : '';
+
+  // Never retry database, SQLite, constraint, or validation errors.
+  if (
+    code.startsWith('SQLITE') ||
+    code.startsWith('DATABASE_') ||
+    name === 'SqlCipherRollbackError' ||
+    name === 'ValidationError' ||
+    /unique\s+constraint|sqlite_|database\s+(?:operation|sql|is\s+locked)/i.test(message)
+  ) {
+    return false;
+  }
+
+  return /network\s+request\s+failed|network\s+error|failed\s+to\s+fetch|timeout|timed\s+out|etimedout|econnreset|econnrefused|enotfound|ehostunreach|dns|connection\s+reset|connection\s+refused|connection\s+aborted|offline|no\s+internet/i.test(
+    `${code} ${message}`,
+  );
 }
 
 export function synchronizeGmailTransactions(
@@ -161,7 +320,22 @@ export function synchronizeGmailTransactions(
 export function isGmailSyncDue(state: GmailSyncState, now = Date.now()): boolean {
   if (!state.account || state.status === 'reconnect_required') return false;
   if (state.detectionEnabled === false) return false;
-  if (state.status === 'syncing' || state.status === 'failed') return true;
+  if (state.status === 'syncing') return true;
+  if (state.status === 'failed') {
+    // After network retries are exhausted, wait for the next 6-hour automatic cycle
+    // instead of immediately restarting another retry loop on foreground resume.
+    if (state.lastErrorCategory === 'network' && state.lastAttemptAt) {
+      const lastAttemptAt = Date.parse(state.lastAttemptAt);
+      if (
+        Number.isFinite(lastAttemptAt) &&
+        lastAttemptAt <= now &&
+        now - lastAttemptAt < GMAIL_BACKGROUND_INTERVAL_MINUTES * 60_000
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
   if (!state.lastSuccessfulAt) return true;
   const lastSuccessfulAt = Date.parse(state.lastSuccessfulAt);
   return (
@@ -204,6 +378,7 @@ async function performGmailSync(
   config: GoogleOAuthConfig,
   connectionId: string,
   mode: GmailSyncMode,
+  options?: { suppressFailureNotification?: boolean },
 ): Promise<GmailSyncResult> {
   const ownerId = createId();
   if (!(await acquireGmailSyncLock(db, ownerId))) throw new GmailSyncBusyError();
@@ -224,6 +399,8 @@ async function performGmailSync(
         attachmentsSkipped: 0,
         filterRejectedMessages: 0,
         parserSkippedMessages: 0,
+        failedMessages: 0,
+        partial: false,
         parsedTransactions: 0,
         insertedTransactions: 0,
         duplicateTransactions: 0,
@@ -247,6 +424,8 @@ async function performGmailSync(
       attachmentsSkipped: 0,
       filterRejectedMessages: 0,
       parserSkippedMessages: 0,
+      failedMessages: 0,
+      partial: false,
       parsedTransactions: 0,
       insertedTransactions: 0,
       duplicateTransactions: 0,
@@ -254,6 +433,7 @@ async function performGmailSync(
     let decodedMessages = 0;
     let outOfScopeMessages = 0;
     let dbInsertFailures = 0;
+    let firstTransientErrorCategory: GmailSyncErrorCategory | null = null;
     const afterEpochSeconds = Math.max(0, Math.floor(startTime / 1000) - 1);
     console.info(
       `[gmail-sync] start mode=${mode} windowHours=${((startedAt - startTime) / 3_600_000).toFixed(1)}`,
@@ -277,15 +457,28 @@ async function performGmailSync(
           if (!(await renewGmailSyncLock(db, ownerId))) throw new GmailSyncBusyError();
           renewLockAfter = Date.now() + GMAIL_SYNC_LOCK_TTL_MS / 2;
         }
-        const metadata = await loadMetadataOrSkip(api, reference.id);
+        let metadata: GmailMessage | null;
+        try {
+          metadata = await loadMetadataOrSkip(api, reference.id);
+        } catch (cause) {
+          if (isPerMessageRetryableError(cause)) {
+            result.failedMessages += 1;
+            firstTransientErrorCategory = firstTransientErrorCategory ?? classifySyncError(cause);
+            console.warn(
+              `[gmail-sync] message_metadata_failed category=${classifySyncError(cause)}`,
+            );
+            continue;
+          }
+          throw cause;
+        }
         if (!metadata || !isInScope(metadata, startTime, startedAt)) {
           outOfScopeMessages += 1;
           continue;
         }
         result.checkedMessages += 1;
 
-        const sender = gmailHeader(metadata, 'From');
-        const subject = gmailHeader(metadata, 'Subject');
+        const sender = decodeMimeHeader(gmailHeader(metadata, 'From'));
+        const subject = decodeMimeHeader(gmailHeader(metadata, 'Subject'));
         // Strictly validate actual sender email domain before fetching full message contents.
         const senderInstitution = identifyGmailInstitution(sender);
         if (!senderInstitution) {
@@ -297,7 +490,18 @@ async function performGmailSync(
           continue;
         }
 
-        const fullMessage = await loadFullMessageOrSkip(api, reference.id);
+        let fullMessage: GmailMessage | null;
+        try {
+          fullMessage = await loadFullMessageOrSkip(api, reference.id);
+        } catch (cause) {
+          if (isPerMessageRetryableError(cause)) {
+            result.failedMessages += 1;
+            firstTransientErrorCategory = firstTransientErrorCategory ?? classifySyncError(cause);
+            console.warn(`[gmail-sync] message_fetch_failed category=${classifySyncError(cause)}`);
+            continue;
+          }
+          throw cause;
+        }
         if (!fullMessage || !isInScope(fullMessage, startTime, startedAt)) {
           outOfScopeMessages += 1;
           continue;
@@ -312,7 +516,7 @@ async function performGmailSync(
           continue;
         }
 
-        const body = extractMessageText(fullMessage.payload);
+        const body = extractEmailMessageText(fullMessage.payload, GMAIL_BODY_MAX_BYTES);
         if (!body) {
           result.parserSkippedMessages += 1;
           continue;
@@ -342,6 +546,13 @@ async function performGmailSync(
             reference.id,
             transaction.occurrence,
           );
+          if (
+            !transaction.referenceId &&
+            (await hasMatchingFallbackTransaction(db, transaction, accountMatch.accountId))
+          ) {
+            result.duplicateTransactions += 1;
+            continue;
+          }
           let insertion: CreatePendingTransactionResult;
           try {
             insertion = await createPendingTransaction(db, {
@@ -369,8 +580,15 @@ async function performGmailSync(
             });
           } catch (insertCause) {
             dbInsertFailures += 1;
+            const errorRecord =
+              insertCause && typeof insertCause === 'object'
+                ? (insertCause as { code?: unknown; name?: unknown })
+                : null;
+            const errorCode = typeof errorRecord?.code === 'string' ? errorRecord.code : 'unknown';
+            const errorName =
+              typeof errorRecord?.name === 'string' ? errorRecord.name : 'unknown';
             console.warn(
-              `[gmail-sync] db_insert_failed mode=${mode} error=${insertCause instanceof Error ? insertCause.name : 'unknown'}`,
+              `[gmail-sync] db_insert_failed mode=${mode} code=${errorCode} name=${errorName}`,
             );
             throw insertCause;
           }
@@ -388,20 +606,35 @@ async function performGmailSync(
     if (currentState.connectionId !== connectionId || currentState.activeSyncId !== ownerId) {
       throw new Error('Gmail was disconnected during synchronization; no checkpoint was saved.');
     }
+    result.partial = result.failedMessages > 0;
     const completedAt = new Date().toISOString();
+    const shouldAdvanceCheckpoint = mode === 'automatic' && !result.partial;
+    const partialErrorCategory = firstTransientErrorCategory ?? 'api';
     await saveGmailSyncState({
       ...currentState,
       // Manual sync always scans only the latest 6 hours and must never advance
-      // or overwrite the automatic recovery checkpoint.
-      checkpointAt: mode === 'automatic' ? startedAtIso : currentState.checkpointAt,
-      lastSuccessfulAt: mode === 'automatic' ? completedAt : currentState.lastSuccessfulAt,
+      // or overwrite the automatic recovery checkpoint. Partial syncs also keep
+      // the previous checkpoint so transient message failures are retried next cycle.
+      checkpointAt: shouldAdvanceCheckpoint ? startedAtIso : currentState.checkpointAt,
+      lastSuccessfulAt: shouldAdvanceCheckpoint ? completedAt : currentState.lastSuccessfulAt,
       lastAttemptAt: startedAtIso,
-      status: 'success',
+      status: result.partial ? 'failed' : 'success',
       activeSyncId: null,
-      lastErrorCategory: null,
+      lastErrorCategory: result.partial ? partialErrorCategory : null,
     });
+    if (mode === 'automatic' && result.partial && !options?.suppressFailureNotification) {
+      await notifyGmailSyncFailure(
+        db,
+        `${connectionId}:${startedAtIso}:partial:${partialErrorCategory}`,
+        {
+          partial: true,
+          failedMessages: result.failedMessages,
+          networkRetriesExhausted: partialErrorCategory === 'network',
+        },
+      );
+    }
     console.info(
-      `[gmail-sync] complete mode=${mode} discovered=${result.discoveredMessages} checked=${result.checkedMessages} outOfScope=${outOfScopeMessages} nonBank=${result.nonBankSendersSkipped} attachments=${result.attachmentsSkipped} filtered=${result.filterRejectedMessages} decoded=${decodedMessages} unparsed=${result.parserSkippedMessages} parsed=${result.parsedTransactions} dup=${result.duplicateTransactions} inserted=${result.insertedTransactions} dbErrors=${dbInsertFailures} checkpoint=${mode === 'automatic' ? 'updated' : 'preserved'}`,
+      `[gmail-sync] complete mode=${mode} partial=${result.partial} discovered=${result.discoveredMessages} checked=${result.checkedMessages} outOfScope=${outOfScopeMessages} nonBank=${result.nonBankSendersSkipped} attachments=${result.attachmentsSkipped} filtered=${result.filterRejectedMessages} decoded=${decodedMessages} unparsed=${result.parserSkippedMessages} failedMsgs=${result.failedMessages} parsed=${result.parsedTransactions} dup=${result.duplicateTransactions} inserted=${result.insertedTransactions} dbErrors=${dbInsertFailures} checkpoint=${shouldAdvanceCheckpoint ? 'updated' : 'preserved'}`,
     );
     return { ...result, completedAt };
   } catch (cause) {
@@ -420,8 +653,10 @@ async function performGmailSync(
         lastErrorCategory: errorCategory,
       });
     }
-    if (mode === 'automatic') {
-      await notifyGmailSyncFailure(db, `${connectionId}:${startedAtIso}:${errorCategory}`);
+    if (mode === 'automatic' && !options?.suppressFailureNotification) {
+      await notifyGmailSyncFailure(db, `${connectionId}:${startedAtIso}:${errorCategory}`, {
+        networkRetriesExhausted: errorCategory === 'network',
+      });
     }
     throw cause;
   } finally {
@@ -557,18 +792,111 @@ function hasUnboundedOrOversizedText(message: GmailMessage): boolean {
     const mimeType = part.mimeType?.toLowerCase();
     if (mimeType === 'text/plain' || mimeType === 'text/html') {
       hasTextPart = true;
-      const size = part.body?.size;
-      if (typeof size !== 'number' || !Number.isFinite(size) || size < 0) {
-        unsafeSize = true;
-      } else {
-        totalSize += size;
-        if (totalSize > GMAIL_BODY_MAX_BYTES) unsafeSize = true;
-      }
+      const declaredSize = part.body?.size;
+      const estimatedSize =
+        typeof declaredSize === 'number' && Number.isFinite(declaredSize) && declaredSize >= 0
+          ? declaredSize
+          : Math.floor(((part.body?.data?.length ?? 0) * 3) / 4);
+      totalSize += estimatedSize;
+      if (totalSize > GMAIL_BODY_MAX_BYTES) unsafeSize = true;
     }
     for (const child of part.parts ?? []) inspect(child);
   };
   inspect(message.payload);
   return !hasTextPart || unsafeSize;
+}
+
+function isPerMessageRetryableError(cause: unknown): boolean {
+  return (
+    cause instanceof GoogleApiError &&
+    (cause.category === 'network' || cause.category === 'rate_limit' || cause.category === 'server')
+  );
+}
+
+/**
+ * Deterministic cross-source fallback deduplication for transactions without a UTR/reference
+ * number (e.g., HDFC Pixel Play Credit Card email alerts).
+ *
+ * Requires matching account identity, type, amount, date AND either matching exact time
+ * (when both carry a time) or matching non-empty merchant, so two legitimate same-amount
+ * transactions on the same day at different times or merchants are NOT merged.
+ */
+function normalizeComparisonTime(value: string | null | undefined): string | null {
+  if (!value?.trim()) return null;
+  const match = /^([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/.exec(value.trim());
+  if (!match) return null;
+  return `${match[1].padStart(2, '0')}:${match[2]}:${match[3] ?? '00'}`;
+}
+
+async function hasMatchingFallbackTransaction(
+  db: DbClient,
+  transaction: ParsedGmailTransaction,
+  matchedAccountId: string | null,
+): Promise<boolean> {
+  if (!matchedAccountId && !transaction.maskedAccount) return false;
+  const normalizedMerchant = (transaction.merchant ?? '').trim().toLowerCase();
+  const normalizedTime = normalizeComparisonTime(transaction.localTime);
+  const hasTime = Boolean(normalizedTime);
+  if (!hasTime && !normalizedMerchant) return false;
+
+  const accountClauses: string[] = [];
+  const pendingParams: (string | number)[] = [
+    transaction.type,
+    transaction.amountPaise,
+    transaction.localDate,
+  ];
+  if (matchedAccountId) {
+    accountClauses.push('account_id = ?');
+    pendingParams.push(matchedAccountId);
+  }
+  if (transaction.maskedAccount) {
+    accountClauses.push('masked_account = ?');
+    pendingParams.push(transaction.maskedAccount);
+  }
+  if (accountClauses.length === 0) return false;
+
+  // Build queries dynamically so no null values are passed to Android SQLCipher rawQuery.
+  const rows = matchedAccountId
+    ? await db.all<{ local_time: string | null; merchant: string | null }>(
+        `SELECT local_time, merchant FROM pending_transactions
+         WHERE status = 'pending'
+           AND suggested_type = ?
+           AND amount_paise = ?
+           AND local_date = ?
+           AND (${accountClauses.join(' OR ')})
+         UNION ALL
+         SELECT local_time, merchant FROM transactions
+         WHERE type = ?
+           AND amount_paise = ?
+           AND local_date = ?
+           AND account_id = ?`,
+        [
+          ...pendingParams,
+          transaction.type,
+          transaction.amountPaise,
+          transaction.localDate,
+          matchedAccountId,
+        ],
+      )
+    : await db.all<{ local_time: string | null; merchant: string | null }>(
+        `SELECT local_time, merchant FROM pending_transactions
+         WHERE status = 'pending'
+           AND suggested_type = ?
+           AND amount_paise = ?
+           AND local_date = ?
+           AND (${accountClauses.join(' OR ')})`,
+        pendingParams,
+      );
+
+  return rows.some((row) => {
+    const existingMerchant = (row.merchant ?? '').trim().toLowerCase();
+    const existingTime = normalizeComparisonTime(row.local_time);
+    const sameTime = Boolean(hasTime && existingTime && existingTime === normalizedTime);
+    const sameMerchant = Boolean(normalizedMerchant && existingMerchant === normalizedMerchant);
+    return sameTime && (sameMerchant || !normalizedMerchant || !existingMerchant)
+      ? true
+      : sameMerchant && (!hasTime || !existingTime);
+  });
 }
 
 async function ensureGmailSyncStillOwned(connectionId: string, ownerId: string): Promise<void> {
@@ -585,80 +913,6 @@ async function fingerprintEmailOccurrence(messageId: string, occurrence: number)
     { encoding: CryptoEncoding.HEX },
   );
   return `gmail:${digest}`;
-}
-
-function extractMessageText(payload: GmailMessagePart | undefined): string {
-  const parts: { plain: string[]; html: string[] } = { plain: [], html: [] };
-  collectTextParts(payload, parts);
-  const plainText = parts.plain.join('\n').trim();
-  return plainText || parts.html.map(stripHtml).join('\n').trim();
-}
-
-function collectTextParts(
-  part: GmailMessagePart | undefined,
-  output: { plain: string[]; html: string[] },
-): void {
-  if (!part || part.filename?.trim() || (part.body?.size ?? 0) > GMAIL_BODY_MAX_BYTES) return;
-  const mimeType = part.mimeType?.toLowerCase();
-  if (mimeType === 'text/plain' || mimeType === 'text/html') {
-    const content = part.body?.data ? decodeBase64Url(part.body.data) : '';
-    if (content) (mimeType === 'text/plain' ? output.plain : output.html).push(content);
-  }
-  for (const child of part.parts ?? []) collectTextParts(child, output);
-}
-
-function decodeBase64Url(value: string): string {
-  const normalized = value.replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/g, '');
-  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-  const bytes: number[] = [];
-  let buffer = 0;
-  let bitCount = 0;
-  for (const character of normalized) {
-    const digit = alphabet.indexOf(character);
-    if (digit < 0) continue;
-    buffer = (buffer << 6) | digit;
-    bitCount += 6;
-    if (bitCount >= 8) {
-      bitCount -= 8;
-      bytes.push((buffer >> bitCount) & 0xff);
-    }
-  }
-  const escaped = bytes.map((byte) => `%${byte.toString(16).padStart(2, '0')}`).join('');
-  try {
-    return decodeURIComponent(escaped);
-  } catch {
-    return bytes.map((byte) => String.fromCharCode(byte)).join('');
-  }
-}
-
-function stripHtml(value: string): string {
-  return decodeHtmlEntities(
-    value
-      .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, ' ')
-      .replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, ' ')
-      .replace(/<(?:br|\/p|\/div|\/tr|\/li)\b[^>]*>/gi, '\n')
-      .replace(/<[^>]*>/g, ' ')
-      .replace(/[ \t]+/g, ' '),
-  );
-}
-
-function decodeHtmlEntities(value: string): string {
-  const named: Record<string, string> = {
-    amp: '&',
-    apos: "'",
-    gt: '>',
-    lt: '<',
-    nbsp: ' ',
-    quot: '"',
-  };
-  return value.replace(/&(#x[\da-f]+|#\d+|[a-z]+);/gi, (entity, code: string) => {
-    if (code[0] !== '#') return named[code.toLowerCase()] ?? entity;
-    const isHex = code[1]?.toLowerCase() === 'x';
-    const number = Number.parseInt(code.slice(isHex ? 2 : 1), isHex ? 16 : 10);
-    return Number.isFinite(number) && number > 0 && number <= 0x10ffff
-      ? String.fromCodePoint(number)
-      : entity;
-  });
 }
 
 function classifySyncError(cause: unknown): GmailSyncErrorCategory {

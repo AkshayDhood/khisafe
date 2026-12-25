@@ -176,6 +176,14 @@ export async function updatePendingTransaction(
   requireTransactionTime(input.localTime);
   await withSqliteBusyRetry(() =>
     db.withExclusiveTransaction(async (transactionDb) => {
+      const existing = await transactionDb.get<{ source: PendingTransactionSource }>(
+        `SELECT source FROM pending_transactions
+         WHERE id = ? AND status = 'pending'`,
+        [id],
+      );
+      if (!existing) {
+        throw new ValidationError('This pending transaction is no longer available');
+      }
       await transactionDb.run(
         `UPDATE pending_transactions SET
         suggested_type = ?, amount_paise = ?, local_date = ?, merchant = ?,
@@ -186,7 +194,9 @@ export async function updatePendingTransaction(
           input.type,
           input.amountPaise,
           input.localDate,
-          sanitizeMerchantForPersistence(input.merchant),
+          sanitizeMerchantForPersistence(input.merchant, null, {
+            allowVpaMerchant: existing.source === 'email',
+          }),
           input.localTime,
           transactionDatetime(input.localDate, input.localTime),
           input.paymentMethod,
@@ -331,61 +341,79 @@ export async function createPendingTransaction(
 
   const rawReference = input.referenceId?.trim() ?? '';
   const referenceFingerprints = await createReferenceFingerprints(rawReference);
-  const merchant = sanitizeMerchantForPersistence(input.merchant, rawReference);
+  const merchant = sanitizeMerchantForPersistence(input.merchant, rawReference, {
+    allowVpaMerchant: input.source === 'email',
+  });
   const normalizedReferenceHmac = referenceFingerprints.referenceHmac;
   const legacyReferenceHash = referenceFingerprints.legacyReferenceHash;
   const dedupeKey = normalizedReferenceHmac ? `ref:${normalizedReferenceHmac}` : null;
 
   let result: CreatePendingTransactionResult = { outcome: 'inserted', id: input.id };
+  let duplicateLookupFound = false;
+  let failingOperation = 'find_strong_duplicate';
   await withSqliteBusyRetry(() =>
     db.withExclusiveTransaction(async (transactionDb) => {
+      failingOperation = 'find_strong_duplicate';
       const exact = await findStrongDuplicate(
         transactionDb,
-        input.id,
+        null,
         input.fingerprint,
         dedupeKey,
         legacyReferenceHash,
+        normalizedReferenceHmac,
+        input.id,
       );
       if (exact) {
+        duplicateLookupFound = true;
         result = { outcome: 'duplicate', id: exact.id };
         return;
       }
 
+      failingOperation = 'find_fallback_duplicate';
       const possibleDuplicate = await findFallbackDuplicate(transactionDb, input);
-      await transactionDb.run(
-        `INSERT INTO pending_transactions (
-          id, source, fingerprint, reference_id, masked_account, suggested_type,
-          amount_paise, local_date, local_time, transaction_datetime, merchant,
-          payment_method, confidence, category_id, account_id, counterparty_account_id,
-          linked_transaction_id, status, transaction_id, institution_code,
-          reference_hmac, dedupe_key, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending',
-          NULL, ?, ?, ?, ?, ?)`,
-        [
-          input.id,
-          input.source,
-          input.fingerprint,
-          referenceFingerprints.maskedReference,
-          input.maskedAccount ?? null,
-          input.type,
-          input.amountPaise,
-          input.localDate,
-          input.localTime,
-          transactionDatetime(input.localDate, input.localTime),
-          merchant,
-          input.paymentMethod,
-          input.confidence ?? 0,
-          input.categoryId,
-          input.accountId,
-          input.counterpartyAccountId,
-          input.linkedTransactionId,
-          input.institutionCode ?? null,
-          normalizedReferenceHmac,
-          dedupeKey,
-          nowIso(),
-          nowIso(),
-        ],
-      );
+      failingOperation = 'insert_pending_transaction';
+      try {
+        await transactionDb.run(
+          `INSERT INTO pending_transactions (
+            id, source, fingerprint, reference_id, masked_account, suggested_type,
+            amount_paise, local_date, local_time, transaction_datetime, merchant,
+            payment_method, confidence, category_id, account_id, counterparty_account_id,
+            linked_transaction_id, status, transaction_id, institution_code,
+            reference_hmac, dedupe_key, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending',
+            NULL, ?, ?, ?, ?, ?)`,
+          [
+            input.id,
+            input.source,
+            input.fingerprint,
+            referenceFingerprints.maskedReference,
+            input.maskedAccount ?? null,
+            input.type,
+            input.amountPaise,
+            input.localDate,
+            input.localTime,
+            transactionDatetime(input.localDate, input.localTime),
+            merchant,
+            input.paymentMethod,
+            input.confidence ?? 0,
+            input.categoryId,
+            input.accountId,
+            input.counterpartyAccountId,
+            input.linkedTransactionId,
+            input.institutionCode ?? null,
+            normalizedReferenceHmac,
+            dedupeKey,
+            nowIso(),
+            nowIso(),
+          ],
+        );
+      } catch (insertError) {
+        if (isDuplicateConstraintError(insertError, 'pending_transactions')) {
+          result = { outcome: 'duplicate', id: input.id };
+          return;
+        }
+        throw insertError;
+      }
       if (possibleDuplicate) {
         result = {
           outcome: 'possible_duplicate',
@@ -394,7 +422,15 @@ export async function createPendingTransaction(
         };
       }
     }),
-  );
+  ).catch((cause: unknown) => {
+    const errorRecord = cause && typeof cause === 'object' ? (cause as { code?: unknown; name?: unknown; message?: unknown }) : null;
+    const errorCode = typeof errorRecord?.code === 'string' ? errorRecord.code : 'unknown';
+    const errorName = typeof errorRecord?.name === 'string' ? errorRecord.name : 'unknown';
+    console.warn(
+      `[pending-tx] create_failed source=${input.source} op=${failingOperation} code=${errorCode} name=${errorName} dupFound=${duplicateLookupFound} hasRef=${Boolean(rawReference)}`,
+    );
+    throw cause;
+  });
 
   if ((result as CreatePendingTransactionResult).outcome !== 'duplicate') {
     await notifyDataChanged('pending');
@@ -416,38 +452,47 @@ export async function autoAddSmsTransaction(
     requireTransactionTime(input.localTime);
     const referenceFingerprints = await createReferenceFingerprints(referenceId);
     const normalizedReferenceHmac = referenceFingerprints.referenceHmac;
-    await withSqliteBusyRetry(() =>
-      db.withExclusiveTransaction(async (transactionDb) => {
-        const markerKey = `${AUTO_ADDED_FINGERPRINT_PREFIX}${fingerprint}`;
-        const dedupeKey = normalizedReferenceHmac
-          ? `ref:${normalizedReferenceHmac}`
-          : `legacy:${fingerprint}`;
-        const duplicate = await findStrongDuplicate(
-          transactionDb,
-          null,
-          fingerprint,
-          dedupeKey,
-          referenceFingerprints.legacyReferenceHash,
-        );
-        const legacyMarker = await transactionDb.get<{ marker: number }>(
-          'SELECT EXISTS(SELECT 1 FROM app_settings WHERE key = ?) AS marker',
-          [markerKey],
-        );
-        if (duplicate || legacyMarker?.marker) return;
+    try {
+      await withSqliteBusyRetry(() =>
+        db.withExclusiveTransaction(async (transactionDb) => {
+          const markerKey = `${AUTO_ADDED_FINGERPRINT_PREFIX}${fingerprint}`;
+          const dedupeKey = normalizedReferenceHmac
+            ? `ref:${normalizedReferenceHmac}`
+            : `legacy:${fingerprint}`;
+          const duplicate = await findStrongDuplicate(
+            transactionDb,
+            null,
+            fingerprint,
+            dedupeKey,
+            referenceFingerprints.legacyReferenceHash,
+            normalizedReferenceHmac,
+          );
+          const legacyMarker = await transactionDb.get<{ marker: number }>(
+            'SELECT EXISTS(SELECT 1 FROM app_settings WHERE key = ?) AS marker',
+            [markerKey],
+          );
+          if (duplicate || legacyMarker?.marker) return;
 
-        created = await insertFinalizedTransaction(
-          transactionDb,
-          input,
-          'sms',
-          fingerprint,
-          referenceFingerprints.legacyReferenceHash,
-          normalizedReferenceHmac,
-          dedupeKey,
-          referenceId,
-        );
-        await recordProcessedSmsFingerprint(transactionDb, fingerprint, created.id);
-      }),
-    );
+          created = await insertFinalizedTransaction(
+            transactionDb,
+            input,
+            'sms',
+            fingerprint,
+            referenceFingerprints.legacyReferenceHash,
+            normalizedReferenceHmac,
+            dedupeKey,
+            referenceId,
+          );
+          await recordProcessedSmsFingerprint(transactionDb, fingerprint, created.id);
+        }),
+      );
+    } catch (insertError) {
+      if (isDuplicateConstraintError(insertError, 'transactions')) {
+        created = null;
+        return;
+      }
+      throw insertError;
+    }
     if (created) {
       refreshWidgetAfterCommit();
       await notifyDataChanged(['sms', 'transactions']);
@@ -540,44 +585,99 @@ async function findStrongDuplicate(
   fingerprint: string,
   dedupeKey: string | null,
   legacyReferenceHash: string | null = null,
+  referenceHmac: string | null = null,
+  candidatePendingId: string | null = null,
 ): Promise<{ id: string } | undefined> {
+  // Build WHERE clauses dynamically so no null values are ever passed to Android
+  // SQLCipher's rawQuery(String, String[]), which rejects null entries in selectionArgs.
+  const pendingMatchClauses: string[] = ['fingerprint = ?'];
+  const pendingParams: string[] = [];
+  let pendingWhere = '';
+  if (excludedPendingId) {
+    pendingWhere = 'id != ? AND ';
+    pendingParams.push(excludedPendingId);
+  }
+  pendingParams.push(fingerprint);
+  if (candidatePendingId) {
+    pendingMatchClauses.push('id = ?');
+    pendingParams.push(candidatePendingId);
+  }
+  if (dedupeKey) {
+    pendingMatchClauses.push('dedupe_key = ?');
+    pendingParams.push(dedupeKey);
+  }
+  if (referenceHmac) {
+    pendingMatchClauses.push('reference_hmac = ?');
+    pendingParams.push(referenceHmac);
+  }
+  if (legacyReferenceHash) {
+    pendingMatchClauses.push('sms_reference_hash = ?');
+    pendingParams.push(legacyReferenceHash);
+  }
   const pending = await db.get<{ id: string }>(
     `SELECT id FROM pending_transactions
-     WHERE (? IS NULL OR id != ?)
-       AND (fingerprint = ? OR
-         (? IS NOT NULL AND dedupe_key = ?) OR
-         (? IS NOT NULL AND sms_reference_hash = ?))
+     WHERE ${pendingWhere}(${pendingMatchClauses.join(' OR ')})
      LIMIT 1`,
-    [
-      excludedPendingId,
-      excludedPendingId,
-      fingerprint,
-      dedupeKey,
-      dedupeKey,
-      legacyReferenceHash,
-      legacyReferenceHash,
-    ],
+    pendingParams,
   );
   if (pending) return pending;
+
+  const ledgerMatchClauses: string[] = ['source_fingerprint = ?', 'sms_fingerprint = ?'];
+  const ledgerParams: string[] = [fingerprint, fingerprint];
+  if (dedupeKey) {
+    ledgerMatchClauses.push('dedupe_key = ?');
+    ledgerParams.push(dedupeKey);
+  }
+  if (referenceHmac) {
+    ledgerMatchClauses.push('reference_hmac = ?');
+    ledgerParams.push(referenceHmac);
+  }
+  if (legacyReferenceHash) {
+    ledgerMatchClauses.push('sms_reference_hash = ?', 'sms_fingerprint = ?');
+    ledgerParams.push(legacyReferenceHash, legacyReferenceHash);
+  }
   return db.get<{ id: string }>(
     `SELECT id FROM transactions
-     WHERE source_fingerprint = ?
-        OR (? IS NOT NULL AND dedupe_key = ?)
-        OR (? IS NOT NULL AND sms_reference_hash = ?)
-        OR (? IS NOT NULL AND sms_fingerprint = ?)
-        OR sms_fingerprint = ?
+     WHERE ${ledgerMatchClauses.join(' OR ')}
      LIMIT 1`,
-    [
-      fingerprint,
-      dedupeKey,
-      dedupeKey,
-      legacyReferenceHash,
-      legacyReferenceHash,
-      legacyReferenceHash,
-      legacyReferenceHash,
-      fingerprint,
-    ],
+    ledgerParams,
   );
+}
+
+const PENDING_DUPLICATE_CONSTRAINT_PATTERN =
+  /\bUNIQUE\s+constraint\s+failed:\s*pending_transactions\.(?:id|fingerprint|dedupe_key)\b/i;
+const LEDGER_DUPLICATE_CONSTRAINT_PATTERN =
+  /\bUNIQUE\s+constraint\s+failed:\s*transactions\.(?:source_fingerprint|dedupe_key|sms_fingerprint)\b/i;
+
+function isDuplicateConstraintError(
+  error: unknown,
+  table: 'pending_transactions' | 'transactions',
+): boolean {
+  const pattern =
+    table === 'pending_transactions'
+      ? PENDING_DUPLICATE_CONSTRAINT_PATTERN
+      : LEDGER_DUPLICATE_CONSTRAINT_PATTERN;
+  let current: unknown = error;
+  for (let depth = 0; depth < 3 && current; depth += 1) {
+    if (typeof current === 'object') {
+      const record = current as { message?: unknown; code?: unknown; cause?: unknown };
+      const code = typeof record.code === 'string' ? record.code.toUpperCase() : '';
+      const message = typeof record.message === 'string' ? record.message : '';
+      if (
+        (code === 'SQLITE_CONSTRAINT_UNIQUE' || code === 'SQLITE_CONSTRAINT_PRIMARYKEY') &&
+        (!message || pattern.test(message))
+      ) {
+        return true;
+      }
+      if (pattern.test(message)) return true;
+      current = record.cause;
+    } else if (typeof current === 'string') {
+      return pattern.test(current);
+    } else {
+      break;
+    }
+  }
+  return false;
 }
 
 async function findFallbackDuplicate(
@@ -586,11 +686,19 @@ async function findFallbackDuplicate(
   excludedPendingId: string | null = null,
 ): Promise<{ id: string } | undefined> {
   if (!input.accountId) return undefined;
+  const pendingExclude = excludedPendingId ? 'AND id != ? ' : '';
+  const pendingParams: (string | number)[] = excludedPendingId ? [excludedPendingId] : [];
+  pendingParams.push(input.accountId, input.type, input.amountPaise, input.localDate);
+  const ledgerParams: (string | number)[] = [
+    input.accountId,
+    input.type,
+    input.amountPaise,
+    input.localDate,
+  ];
   return db.get<{ id: string }>(
     `SELECT id FROM pending_transactions
      WHERE status = 'pending'
-       AND (? IS NULL OR id != ?)
-       AND account_id = ?
+       ${pendingExclude}AND account_id = ?
        AND suggested_type = ?
        AND amount_paise = ?
        AND local_date = ?
@@ -601,18 +709,7 @@ async function findFallbackDuplicate(
        AND amount_paise = ?
        AND local_date = ?
      LIMIT 1`,
-    [
-      excludedPendingId,
-      excludedPendingId,
-      input.accountId,
-      input.type,
-      input.amountPaise,
-      input.localDate,
-      input.accountId,
-      input.type,
-      input.amountPaise,
-      input.localDate,
-    ],
+    [...pendingParams, ...ledgerParams],
   );
 }
 

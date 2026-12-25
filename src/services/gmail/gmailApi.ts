@@ -50,10 +50,11 @@ export class GmailApi {
   }
 
   async getFullMessage(messageId: string): Promise<GmailMessage> {
+    const partLeaf = 'mimeType,filename,headers(name,value),body(data,size,attachmentId)';
+    const partsMask = `parts(${partLeaf},parts(${partLeaf},parts(${partLeaf},parts(${partLeaf},parts(${partLeaf},parts(${partLeaf}))))))`;
     const params = new URLSearchParams({
       format: 'full',
-      fields:
-        'id,labelIds,internalDate,payload(mimeType,filename,headers(name,value),body(data,size),parts(mimeType,filename,headers(name,value),body(data,size),parts(mimeType,filename,headers(name,value),body(data,size),parts(mimeType,filename,headers(name,value),body(data,size)))))',
+      fields: `id,labelIds,internalDate,payload(${partLeaf},${partsMask})`,
     });
     return this.api.requestJson<GmailMessage>(
       `${GMAIL_API}/messages/${encodeURIComponent(messageId)}?${params.toString()}`,
@@ -80,16 +81,16 @@ export function countInlineImages(message: GmailMessage): number {
   let count = 0;
   const walk = (part: GmailMessagePart | undefined): void => {
     if (!part) return;
-    if (isHarmlessInlineImage(part)) count += 1;
+    const mimeType = part.mimeType?.toLowerCase() ?? '';
+    if (mimeType.startsWith('image/') && isHarmlessInlinePart(part)) count += 1;
     for (const child of part.parts ?? []) walk(child);
   };
   walk(message.payload);
   return count;
 }
 
-function isHarmlessInlineImage(part: GmailMessagePart): boolean {
+function isHarmlessInlinePart(part: GmailMessagePart): boolean {
   const mimeType = part.mimeType?.toLowerCase() ?? '';
-  if (!mimeType.startsWith('image/')) return false;
   const disposition = part.headers
     ?.find((header) => header.name?.toLowerCase() === 'content-disposition')
     ?.value?.toLowerCase();
@@ -98,13 +99,17 @@ function isHarmlessInlineImage(part: GmailMessagePart): boolean {
   const hasContentId = Boolean(
     part.headers?.some((header) => header.name?.toLowerCase() === 'content-id'),
   );
-  // Decorative bank logos are typically inline or Content-ID images without an attachment disposition.
-  return hasExplicitInline || hasContentId || !part.filename?.trim();
+  if (mimeType.startsWith('image/')) {
+    // Decorative bank logos and tracking pixels are typically inline or Content-ID images.
+    return hasExplicitInline || hasContentId || !part.filename?.trim();
+  }
+  // Ignore harmless email CSS/signature/calendar-free inline text-like parts without attachment disposition.
+  return mimeType === 'text/css' && !part.filename?.trim();
 }
 
 function containsDisallowedPart(part: GmailMessagePart | undefined): boolean {
   if (!part) return false;
-  if (isHarmlessInlineImage(part)) {
+  if (isHarmlessInlinePart(part)) {
     return (part.parts ?? []).some(containsDisallowedPart);
   }
   const disposition = part.headers?.find(
@@ -114,11 +119,7 @@ function containsDisallowedPart(part: GmailMessagePart | undefined): boolean {
   if (part.filename?.trim()) return true;
   if (part.body?.attachmentId) return true;
   const mimeType = part.mimeType?.toLowerCase();
-  if (
-    mimeType &&
-    !mimeType.startsWith('text/') &&
-    !mimeType.startsWith('multipart/')
-  ) {
+  if (mimeType && !mimeType.startsWith('text/') && !mimeType.startsWith('multipart/')) {
     return true;
   }
   return (part.parts ?? []).some(containsDisallowedPart);

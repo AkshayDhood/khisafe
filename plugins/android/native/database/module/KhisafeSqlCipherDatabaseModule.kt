@@ -192,6 +192,18 @@ class KhisafeSqlCipherDatabaseModule(context: ReactApplicationContext) :
       promise.reject("SQLITE_BUSY", "The database is temporarily busy.")
       return
     }
+    val rawMessage = error.message.orEmpty()
+    val constraintMatch = KNOWN_UNIQUE_CONSTRAINT_PATTERN.find(rawMessage)
+    if (constraintMatch != null) {
+      val code =
+              if (constraintMatch.value.endsWith(".id", ignoreCase = true)) {
+                "SQLITE_CONSTRAINT_PRIMARYKEY"
+              } else {
+                "SQLITE_CONSTRAINT_UNIQUE"
+              }
+      promise.reject(code, "UNIQUE constraint failed: ${constraintMatch.value}")
+      return
+    }
     val code = if (error is SQLiteException) "DATABASE_SQL_FAILED" else "DATABASE_OPERATION_FAILED"
     promise.reject(code, "The database operation failed.")
   }
@@ -200,6 +212,11 @@ class KhisafeSqlCipherDatabaseModule(context: ReactApplicationContext) :
     private const val MODULE_NAME = "KhisafeSqlCipherDatabase"
     private const val MIN_SAFE_INTEGER = -9007199254740991.0
     private const val MAX_SAFE_INTEGER = 9007199254740991.0
+    private val KNOWN_UNIQUE_CONSTRAINT_PATTERN =
+            Regex(
+                    "(?:pending_transactions\\.(?:id|fingerprint|dedupe_key)|transactions\\.(?:source_fingerprint|dedupe_key|sms_fingerprint))",
+                    RegexOption.IGNORE_CASE,
+            )
   }
 }
 

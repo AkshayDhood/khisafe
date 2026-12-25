@@ -2611,9 +2611,11 @@ export default function KhisafeMainContent({
                       ? 'Permission required'
                       : gmail.syncing
                         ? 'Syncing…'
-                        : gmail.state.lastSuccessfulAt
-                          ? `Last synced ${new Date(gmail.state.lastSuccessfulAt).toLocaleString()}`
-                          : 'Active (read-only)'}
+                        : gmail.state.status === 'failed'
+                          ? `Last sync failed${gmail.state.lastErrorCategory ? ` (${gmail.state.lastErrorCategory})` : ''}`
+                          : gmail.state.lastSuccessfulAt
+                            ? `Last synced ${new Date(gmail.state.lastSuccessfulAt).toLocaleString()}`
+                            : 'Active (read-only)'}
               </Text>
               <EmptyState
                 title={targetWasRemoved ? 'Review item unavailable' : 'No transactions to review'}
@@ -2653,9 +2655,11 @@ export default function KhisafeMainContent({
                       ? 'Permission required'
                       : gmail.syncing
                         ? 'Syncing…'
-                        : gmail.state.lastSuccessfulAt
-                          ? `Last synced ${new Date(gmail.state.lastSuccessfulAt).toLocaleString()}`
-                          : 'Active (read-only)'}
+                        : gmail.state.status === 'failed'
+                          ? `Last sync failed${gmail.state.lastErrorCategory ? ` (${gmail.state.lastErrorCategory})` : ''}`
+                          : gmail.state.lastSuccessfulAt
+                            ? `Last synced ${new Date(gmail.state.lastSuccessfulAt).toLocaleString()}`
+                            : 'Active (read-only)'}
               </Text>
               {emailPendingItems.length === 0 ? (
                 <Text style={styles.smallMuted}>No pending email transactions.</Text>
