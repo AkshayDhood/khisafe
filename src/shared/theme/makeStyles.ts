@@ -333,7 +333,6 @@ function createStyles(c: Palette) {
       backgroundColor: c.accentFill,
       alignItems: 'center',
       justifyContent: 'center',
-      marginTop: -18,
       elevation: 4,
       shadowColor: '#000000',
       shadowOpacity: 0.2,
