@@ -11,7 +11,11 @@ import {
   executeDriveBackup,
   recoverAbandonedDriveBackup,
 } from './driveBackupCoordinator';
-import { isBackupDue, MONTHLY_BACKUP_WORK_INTERVAL_MINUTES } from './driveBackupSchedule';
+import {
+  isBackupDue,
+  monthlyBackupPeriod,
+  MONTHLY_BACKUP_WORK_INTERVAL_MINUTES,
+} from './driveBackupSchedule';
 import { getDriveBackupMetadata, saveDriveBackupMetadata } from './driveBackupState';
 import { isGmailSyncDue, synchronizeGmailTransactions } from '../gmail/gmailSyncCoordinator';
 import {
@@ -102,6 +106,21 @@ TaskManager.defineTask(DRIVE_BACKUP_TASK_NAME, async () => {
         : BackgroundTask.BackgroundTaskResult.Success;
     }
 
+    const currentPeriod =
+      metadata.pendingPeriod ??
+      (metadata.nextScheduledAt ? monthlyBackupPeriod(new Date(metadata.nextScheduledAt)) : null);
+    if (currentPeriod && metadata.retriesExhaustedPeriod === currentPeriod) {
+      return shouldRetry
+        ? BackgroundTask.BackgroundTaskResult.Failed
+        : BackgroundTask.BackgroundTaskResult.Success;
+    }
+    if (metadata.retryNextAt) {
+      const nextRetryMs = Date.parse(metadata.retryNextAt);
+      if (Number.isFinite(nextRetryMs) && Date.now() < nextRetryMs) {
+        return BackgroundTask.BackgroundTaskResult.Failed;
+      }
+    }
+
     if (!config) {
       const failedMetadata = {
         ...metadata,
@@ -119,12 +138,16 @@ TaskManager.defineTask(DRIVE_BACKUP_TASK_NAME, async () => {
     try {
       await executeDriveBackup(db, config, 'automatic');
     } catch (cause) {
+      const latest = await getDriveBackupMetadata();
+      const exhaustedNow =
+        currentPeriod !== null && latest.retriesExhaustedPeriod === currentPeriod;
       if (
-        (cause instanceof DriveBackupOperationError && cause.retryable) ||
-        cause instanceof DriveBackupBusyError
+        !exhaustedNow &&
+        ((cause instanceof DriveBackupOperationError && cause.retryable) ||
+          cause instanceof DriveBackupBusyError)
       ) {
         shouldRetry = true;
-      } else {
+      } else if (!exhaustedNow) {
         console.warn('[drive-backup] background_task_failed');
       }
     }

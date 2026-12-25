@@ -131,7 +131,16 @@ export function GoogleDriveBackupProvider({
     if (!shouldResumePendingAutomaticBackup(stored, appUnlocked)) {
       return;
     }
-    const attemptKey = `${stored.pendingPeriod}:${stored.status}`;
+    if (stored.pendingPeriod && stored.retriesExhaustedPeriod === stored.pendingPeriod) {
+      return;
+    }
+    if (stored.retryNextAt) {
+      const nextRetryMs = Date.parse(stored.retryNextAt);
+      if (Number.isFinite(nextRetryMs) && Date.now() < nextRetryMs) {
+        return;
+      }
+    }
+    const attemptKey = `${stored.pendingPeriod}:${stored.status}:${stored.retryCount}`;
     if (pendingAutoAttempt.current === attemptKey) return;
     pendingAutoAttempt.current = attemptKey;
     operationInProgress.current = true;

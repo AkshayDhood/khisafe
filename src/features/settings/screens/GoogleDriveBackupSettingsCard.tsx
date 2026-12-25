@@ -229,15 +229,29 @@ export default function GoogleDriveBackupSettingsCard({
         />
       </SettingRow>
 
+      <Text style={styles.bodyText}>{backupStatusHeading(backup)}</Text>
       <Text style={styles.smallMuted}>{statusDetail(backup)}</Text>
+      {state.lastBackupSource ? (
+        <Text style={styles.smallMuted}>
+          Last backup type: {state.lastBackupSource === 'automatic' ? 'Automatic' : 'Manual'}
+        </Text>
+      ) : null}
       {state.lastSuccessfulAt ? (
         <Text style={styles.smallMuted}>
-          Last successful backup: {new Date(state.lastSuccessfulAt).toLocaleString()}
+          Last successful backup: {formatDriveBackupDate(state.lastSuccessfulAt)}
+        </Text>
+      ) : null}
+      {state.lastAttemptAt &&
+      (state.status === 'failed' ||
+        state.status === 'pending' ||
+        state.lastAttemptAt !== state.lastSuccessfulAt) ? (
+        <Text style={styles.smallMuted}>
+          Last attempt: {formatDriveBackupDate(state.lastAttemptAt)}
         </Text>
       ) : null}
       {state.nextScheduledAt && state.automaticBackupEnabled ? (
         <Text style={styles.smallMuted}>
-          Next scheduled backup: {new Date(state.nextScheduledAt).toLocaleString()} (UTC)
+          Next scheduled backup: {formatDriveBackupDate(state.nextScheduledAt)}
         </Text>
       ) : null}
       {state.lastFileSize !== null ? (
@@ -416,6 +430,32 @@ function showBackupError(cause: unknown): void {
   );
 }
 
+function backupStatusHeading(backup: GoogleDriveBackupController): string {
+  if (backup.busy && backup.operationType !== 'restore') {
+    return 'Backup in progress';
+  }
+  if (backup.state.status === 'running') {
+    return 'Backup in progress';
+  }
+  if (backup.state.status === 'pending' && backup.state.retryCount > 0) {
+    return `Retry ${backup.state.retryCount} of 3`;
+  }
+  if (backup.state.status === 'success') {
+    return 'Last backup successful';
+  }
+  if (
+    backup.state.status === 'failed' ||
+    backup.state.status === 'vault_unlock_required' ||
+    backup.state.status === 'reconnect_required'
+  ) {
+    return 'Last backup failed';
+  }
+  if (!backup.state.lastSuccessfulAt && !backup.state.lastAttemptAt) {
+    return 'Never backed up';
+  }
+  return 'Backup status';
+}
+
 function statusDetail(backup: GoogleDriveBackupController): string {
   if (backup.busy) {
     return backup.operationType === 'restore'
@@ -428,7 +468,9 @@ function statusDetail(backup: GoogleDriveBackupController): string {
     case 'success':
       return 'Last Drive upload was verified successfully.';
     case 'pending':
-      return 'Backup is pending and will retry when internet is available.';
+      return backup.state.retryCount > 0 && backup.state.retryNextAt
+        ? `Automatic backup retry ${backup.state.retryCount} of 3 is scheduled for ${formatDriveBackupDate(backup.state.retryNextAt)}.`
+        : 'Backup is pending and will retry when internet is available.';
     case 'vault_unlock_required':
       return backup.state.pendingPeriod
         ? 'The monthly backup is pending. Unlock your Vault and open Khisafe to continue.'
@@ -436,7 +478,9 @@ function statusDetail(backup: GoogleDriveBackupController): string {
     case 'reconnect_required':
       return 'Google authorization expired. Reconnect to resume backups.';
     case 'failed':
-      return 'The last backup did not complete. Retry after reviewing the error below.';
+      return backup.state.retriesExhaustedPeriod
+        ? 'Automatic backup failed after 3 retry attempts. The next attempt will be during the next monthly cycle.'
+        : 'The last backup did not complete. Retry after reviewing the error below.';
     default:
       return 'Backups use the existing Khisafe backup format.';
   }

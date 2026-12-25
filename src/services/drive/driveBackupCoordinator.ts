@@ -14,13 +14,20 @@ import { BackupRequiresVaultUnlockError, createBackup } from '../backup/backup';
 import { GoogleDriveService } from './googleDriveService';
 import {
   DEFAULT_DRIVE_BACKUP_METADATA,
+  DRIVE_BACKUP_MAX_RETRIES,
+  DRIVE_BACKUP_RETRY_DELAYS_MINUTES,
   getDriveBackupMetadata,
   saveDriveBackupMetadata,
   type DriveBackupErrorCategory,
   type DriveBackupMetadata,
 } from './driveBackupState';
 import { isBackupDue, monthlyBackupPeriod, nextMonthlyBackupDate } from './driveBackupSchedule';
-import { notifyDriveBackupStatus } from './driveBackupNotifications';
+import {
+  notifyDriveBackupFailedExhausted,
+  notifyDriveBackupStarted,
+  notifyDriveBackupStatus,
+  notifyDriveBackupSucceeded,
+} from './driveBackupNotifications';
 
 const BACKUP_LOCK_KEY = 'drive_backup_runtime_lock';
 const BACKUP_LOCK_TTL_MS = 60 * 60 * 1000;
@@ -214,14 +221,42 @@ export async function executeDriveBackup(
       (backupIsDue && metadata.nextScheduledAt
         ? monthlyBackupPeriod(new Date(metadata.nextScheduledAt))
         : null);
+    const activePeriod = pendingPeriod ?? (source === 'automatic' ? monthlyBackupPeriod(now) : null);
+
+    // Do not restart an exhausted automatic retry cycle for the same monthly period.
+    if (
+      source === 'automatic' &&
+      activePeriod !== null &&
+      metadata.retriesExhaustedPeriod === activePeriod
+    ) {
+      return metadata;
+    }
+
+    const isFreshPeriod =
+      source === 'automatic' &&
+      activePeriod !== null &&
+      (metadata.pendingPeriod !== activePeriod ||
+        (metadata.retriesExhaustedPeriod !== null &&
+          metadata.retriesExhaustedPeriod !== activePeriod));
+    const currentRetryCount = source === 'automatic' ? (isFreshPeriod ? 0 : metadata.retryCount) : metadata.retryCount;
+
     metadata = {
       ...metadata,
       status: 'running',
+      lastAttemptAt: now.toISOString(),
+      lastBackupSource: source,
       lastErrorCategory: null,
-      pendingPeriod: pendingPeriod ?? (source === 'automatic' ? monthlyBackupPeriod(now) : null),
+      pendingPeriod: activePeriod,
+      retryCount: currentRetryCount,
+      retryNextAt: source === 'automatic' ? metadata.retryNextAt : null,
+      retriesExhaustedPeriod: isFreshPeriod ? null : metadata.retriesExhaustedPeriod,
     };
     await saveDriveBackupMetadata(metadata);
     await assertLockOwned();
+
+    if (source === 'automatic' && currentRetryCount === 0) {
+      await notifyDriveBackupStarted(db);
+    }
 
     const payload = await db.withTransaction((transactionDb) => createBackup(transactionDb));
     await assertLockOwned();
@@ -250,10 +285,15 @@ export async function executeDriveBackup(
       fileId: upload.fileId,
       lastFileSize: upload.fileSize,
       lastSuccessfulAt: successTime.toISOString(),
+      lastAttemptAt: successTime.toISOString(),
+      lastBackupSource: source,
       nextScheduledAt: shouldAdvanceSchedule
         ? nextMonthlyBackupDate(successTime, metadata.monthlyBackupDay).toISOString()
         : metadata.nextScheduledAt,
       pendingPeriod: null,
+      retryCount: 0,
+      retryNextAt: null,
+      retriesExhaustedPeriod: shouldAdvanceSchedule ? null : metadata.retriesExhaustedPeriod,
       status: 'success',
       lastErrorCategory: null,
       lastNotifiedEvent: null,
@@ -261,11 +301,7 @@ export async function executeDriveBackup(
     await saveDriveBackupMetadata(success);
 
     if (source === 'automatic') {
-      await notifyDriveBackupStatus(
-        db,
-        'Khisafe backup complete',
-        'Your Google Drive backup is up to date.',
-      );
+      await notifyDriveBackupSucceeded(db);
     }
     return success;
   } catch (cause) {
@@ -286,15 +322,16 @@ export async function executeDriveBackup(
       );
     }
     const failed = await recordBackupFailure(db, metadata, source, pendingPeriod, cause);
-    if (
-      source === 'automatic' &&
-      failed.category !== 'network' &&
-      failed.category !== 'rate_limit' &&
-      failed.category !== 'server'
-    ) {
+    if (source === 'automatic' && failed.exhausted) {
+      await notifyBackupExhaustedOnce(db, failed.metadata, failed.cyclePeriod);
+    } else if (source === 'automatic' && !failed.retryScheduled) {
       await notifyBackupFailureOnce(db, failed.metadata, failed.category);
     }
-    throw new DriveBackupOperationError(failed.category, failed.message, failed.retryable);
+    throw new DriveBackupOperationError(
+      failed.category,
+      failed.message,
+      failed.retryable && !failed.exhausted,
+    );
   } finally {
     clearInterval(renewalTimer);
     await renewalPromise;
@@ -319,31 +356,89 @@ async function recordBackupFailure(
   category: DriveBackupErrorCategory;
   message: string;
   retryable: boolean;
+  retryScheduled: boolean;
+  exhausted: boolean;
+  cyclePeriod: string;
   metadata: DriveBackupMetadata;
 }> {
   const failure = classifyBackupFailure(cause);
-  const status =
-    failure.category === 'vault_locked'
-      ? 'vault_unlock_required'
-      : failure.category === 'authentication'
-        ? 'reconnect_required'
-        : source === 'automatic' && failure.retryable
-          ? 'pending'
-          : 'failed';
+  const attemptAt = new Date();
+  const cyclePeriod =
+    pendingPeriod ?? metadata.pendingPeriod ?? monthlyBackupPeriod(attemptAt);
+
+  let retryScheduled = false;
+  let exhausted = false;
+  let nextRetryCount = metadata.retryCount;
+  let nextRetryAt: string | null = null;
+  let nextExhaustedPeriod = metadata.retriesExhaustedPeriod;
+  let nextPendingPeriod =
+    source === 'automatic' || isBackupDue(metadata.nextScheduledAt, attemptAt)
+      ? cyclePeriod
+      : metadata.pendingPeriod;
+  let nextScheduledAt = metadata.nextScheduledAt;
+  let status: DriveBackupMetadata['status'];
+
+  if (failure.category === 'vault_locked') {
+    status = 'vault_unlock_required';
+  } else if (failure.category === 'authentication') {
+    status = 'reconnect_required';
+  } else if (source === 'automatic' && failure.retryable) {
+    if (metadata.retryCount < DRIVE_BACKUP_MAX_RETRIES) {
+      const delayMinutes = DRIVE_BACKUP_RETRY_DELAYS_MINUTES[metadata.retryCount];
+      nextRetryCount = metadata.retryCount + 1;
+      nextRetryAt = new Date(attemptAt.getTime() + delayMinutes * 60_000).toISOString();
+      status = 'pending';
+      retryScheduled = true;
+    } else {
+      status = 'failed';
+      exhausted = true;
+      nextRetryCount = DRIVE_BACKUP_MAX_RETRIES;
+      nextRetryAt = null;
+      nextExhaustedPeriod = cyclePeriod;
+      nextPendingPeriod = null;
+      nextScheduledAt = nextMonthlyBackupDate(
+        attemptAt,
+        metadata.monthlyBackupDay,
+      ).toISOString();
+    }
+  } else {
+    status = 'failed';
+  }
+
   const eventKey = `${pendingPeriod ?? 'manual'}:${failure.category}`;
   const nextMetadata: DriveBackupMetadata = {
     ...metadata,
     status,
+    lastAttemptAt: attemptAt.toISOString(),
+    lastBackupSource: source,
     lastErrorCategory: failure.category,
-    pendingPeriod:
-      source === 'automatic' || isBackupDue(metadata.nextScheduledAt, new Date())
-        ? (pendingPeriod ?? monthlyBackupPeriod(new Date()))
-        : metadata.pendingPeriod,
+    pendingPeriod: nextPendingPeriod,
+    nextScheduledAt,
+    retryCount: source === 'automatic' ? nextRetryCount : metadata.retryCount,
+    retryNextAt: source === 'automatic' ? nextRetryAt : metadata.retryNextAt,
+    retriesExhaustedPeriod: nextExhaustedPeriod,
     lastNotifiedEvent:
       metadata.lastNotifiedEvent === eventKey ? eventKey : metadata.lastNotifiedEvent,
   };
   await saveDriveBackupMetadata(nextMetadata);
-  return { ...failure, metadata: nextMetadata };
+  return {
+    ...failure,
+    retryScheduled,
+    exhausted,
+    cyclePeriod,
+    metadata: nextMetadata,
+  };
+}
+
+async function notifyBackupExhaustedOnce(
+  db: DbClient,
+  metadata: DriveBackupMetadata,
+  cyclePeriod: string,
+): Promise<void> {
+  const eventKey = `${cyclePeriod}:exhausted`;
+  if (metadata.lastNotifiedEvent === eventKey) return;
+  await notifyDriveBackupFailedExhausted(db);
+  await saveDriveBackupMetadata({ ...metadata, lastNotifiedEvent: eventKey });
 }
 
 async function notifyBackupFailureOnce(

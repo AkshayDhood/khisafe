@@ -46,3 +46,23 @@ export async function notifyDriveBackupStatus(
     console.warn('[drive-backup] status_notification_failed');
   }
 }
+
+export async function notifyDriveBackupStarted(db: DbClient): Promise<void> {
+  await notifyDriveBackupStatus(db, 'Khisafe Backup', 'Automatic Google Drive backup started.');
+}
+
+export async function notifyDriveBackupSucceeded(db: DbClient): Promise<void> {
+  await notifyDriveBackupStatus(
+    db,
+    'Khisafe Backup',
+    'Your automatic backup completed successfully.',
+  );
+}
+
+export async function notifyDriveBackupFailedExhausted(db: DbClient): Promise<void> {
+  await notifyDriveBackupStatus(
+    db,
+    'Khisafe Backup Failed',
+    'Automatic backup failed after 3 retry attempts. The next attempt will be during the next monthly cycle.',
+  );
+}

@@ -29,6 +29,11 @@ export type GoogleDriveAccount = {
   email: string;
 };
 
+export const DRIVE_BACKUP_RETRY_DELAYS_MINUTES = [1, 2, 3] as const;
+export const DRIVE_BACKUP_MAX_RETRIES = DRIVE_BACKUP_RETRY_DELAYS_MINUTES.length;
+
+export type DriveBackupSource = 'manual' | 'automatic';
+
 export type DriveBackupMetadata = {
   account: GoogleDriveAccount | null;
   folderId: string | null;
@@ -36,8 +41,13 @@ export type DriveBackupMetadata = {
   automaticBackupEnabled: boolean;
   monthlyBackupDay: 1;
   lastSuccessfulAt: string | null;
+  lastAttemptAt: string | null;
+  lastBackupSource: DriveBackupSource | null;
   nextScheduledAt: string | null;
   pendingPeriod: string | null;
+  retryCount: number;
+  retryNextAt: string | null;
+  retriesExhaustedPeriod: string | null;
   status: DriveBackupStatus;
   lastErrorCategory: DriveBackupErrorCategory | null;
   lastFileSize: number | null;
@@ -53,8 +63,13 @@ export const DEFAULT_DRIVE_BACKUP_METADATA: DriveBackupMetadata = {
   automaticBackupEnabled: false,
   monthlyBackupDay: 1,
   lastSuccessfulAt: null,
+  lastAttemptAt: null,
+  lastBackupSource: null,
   nextScheduledAt: null,
   pendingPeriod: null,
+  retryCount: 0,
+  retryNextAt: null,
+  retriesExhaustedPeriod: null,
   status: 'idle',
   lastErrorCategory: null,
   lastFileSize: null,
@@ -90,8 +105,13 @@ export async function getDriveBackupMetadata(): Promise<DriveBackupMetadata> {
       folderId: typeof value.folderId === 'string' ? value.folderId : null,
       fileId: typeof value.fileId === 'string' ? value.fileId : null,
       lastSuccessfulAt: nullableString(value.lastSuccessfulAt),
+      lastAttemptAt: nullableString(value.lastAttemptAt),
+      lastBackupSource: isDriveBackupSource(value.lastBackupSource) ? value.lastBackupSource : null,
       nextScheduledAt: nullableString(value.nextScheduledAt),
       pendingPeriod: nullableString(value.pendingPeriod),
+      retryCount: normalizeRetryCount(value.retryCount),
+      retryNextAt: nullableString(value.retryNextAt),
+      retriesExhaustedPeriod: nullableString(value.retriesExhaustedPeriod),
       lastErrorCategory: isDriveBackupErrorCategory(value.lastErrorCategory)
         ? value.lastErrorCategory
         : null,
@@ -149,4 +169,13 @@ function isDriveBackupErrorCategory(value: unknown): value is DriveBackupErrorCa
 
 function nullableString(value: unknown): string | null {
   return typeof value === 'string' ? value : null;
+}
+
+function isDriveBackupSource(value: unknown): value is DriveBackupSource {
+  return value === 'manual' || value === 'automatic';
+}
+
+function normalizeRetryCount(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) return 0;
+  return Math.min(value, DRIVE_BACKUP_MAX_RETRIES);
 }
