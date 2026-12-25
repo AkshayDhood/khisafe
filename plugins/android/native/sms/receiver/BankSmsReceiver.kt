@@ -707,9 +707,15 @@ class BankSmsReceiver : BroadcastReceiver() {
   }
 
   private fun readSmsDetectionSetting(context: Context): Boolean? =
-          KhisafeDatabaseManager.get(context).withDatabase { db ->
-            configureSmsDatabase(db)
-            readSmsDetectionSetting(db)
+          try {
+            KhisafeDatabaseManager.get(context).withDatabase { db ->
+              configureSmsDatabase(db)
+              readSmsDetectionSetting(db)
+            }
+          } catch (_: SQLiteException) {
+            null
+          } catch (_: RuntimeException) {
+            null
           }
 
   private fun readSmsDetectionSetting(db: SQLiteDatabase): Boolean =
