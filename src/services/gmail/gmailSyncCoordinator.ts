@@ -431,6 +431,11 @@ async function performGmailSync(
     let pageToken: string | undefined;
     const api = new GmailApi(new GoogleApiClient(new GoogleTokenManager(config, 'gmail'), 'gmail'));
     const accounts = await listAccounts(db, false);
+    const defaultAccountRow = await db.get<{ value: string }>(
+      'SELECT value FROM app_settings WHERE key = ?',
+      ['default_account_id'],
+    );
+    const defaultAccountId = defaultAccountRow?.value?.trim() || null;
     const categories = await listCategories(db, undefined, true);
     const categoriesById = new Map(
       categories.map((category) => [
@@ -529,7 +534,9 @@ async function performGmailSync(
         for (const transaction of transactions) {
           await ensureGmailSyncStillOwned(connectionId, ownerId);
           result.parsedTransactions += 1;
-          const accountMatch = matchGmailTransactionAccounts(accounts, transaction, searchableText);
+          const accountMatch = matchGmailTransactionAccounts(accounts, transaction, searchableText, {
+            defaultAccountId,
+          });
           const fingerprint = await fingerprintEmailOccurrence(
             reference.id,
             transaction.occurrence,

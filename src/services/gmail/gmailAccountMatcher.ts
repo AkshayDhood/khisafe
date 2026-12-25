@@ -9,6 +9,10 @@ export type GmailAccountMatch = {
   counterpartyAccountId: string | null;
 };
 
+export type GmailAccountMatchOptions = {
+  defaultAccountId?: string | null;
+};
+
 /**
  * Matches parsed Gmail transactions against active accounts configured in Khisafe.
  *
@@ -17,25 +21,27 @@ export type GmailAccountMatch = {
  *  2. Exact account/card last four digits
  *  3. Account or card type (`credit_card` is NEVER matched to a `bank` account)
  *  4. Sender and transaction context (card product / account name hints)
+ *  5. Configured default bank account fallback (bank transactions only; never Cash or credit cards)
  */
 export function matchGmailTransactionAccounts(
   accounts: readonly Account[],
   transaction: ParsedGmailTransaction,
   searchableText: string,
+  options: GmailAccountMatchOptions = {},
 ): GmailAccountMatch {
   const active = accounts.filter((account) => !account.isArchived);
   const code = normalizeInstitutionCode(transaction.institutionCode);
   const search = searchableText.toLowerCase();
+  const defaultBankAccountId = resolveDefaultBankAccountId(active, options.defaultAccountId);
 
   if (transaction.type === 'transfer') {
     const bankReferences = transaction.maskedAccounts.filter(
       (reference) => reference.kind === 'bank',
     );
     return {
-      accountId: matchAccount(active, search, bankReferences[0]?.lastFour ?? null, code, [
-        'bank',
-        'cash',
-      ]),
+      accountId:
+        matchAccount(active, search, bankReferences[0]?.lastFour ?? null, code, ['bank', 'cash']) ??
+        defaultBankAccountId,
       counterpartyAccountId: matchAccount(
         active,
         search,
@@ -50,10 +56,9 @@ export function matchGmailTransactionAccounts(
     const cardReference = transaction.maskedAccounts.find((reference) => reference.kind === 'card');
     const bankReference = transaction.maskedAccounts.find((reference) => reference.kind === 'bank');
     return {
-      accountId: matchAccount(active, search, bankReference?.lastFour ?? null, null, [
-        'bank',
-        'cash',
-      ]),
+      accountId:
+        matchAccount(active, search, bankReference?.lastFour ?? null, null, ['bank', 'cash']) ??
+        defaultBankAccountId,
       counterpartyAccountId: matchAccount(
         active,
         search,
@@ -91,17 +96,30 @@ export function matchGmailTransactionAccounts(
     primaryRef?.lastFour ?? transaction.maskedAccount,
   );
 
+  const matchedAccountId = matchAccount(
+    active,
+    search,
+    primaryLastFour,
+    code,
+    allowedTypes,
+    transaction.cardProductHint ?? null,
+  );
+  const canUseDefaultBankFallback = allowedTypes.includes('bank');
+
   return {
-    accountId: matchAccount(
-      active,
-      search,
-      primaryLastFour,
-      code,
-      allowedTypes,
-      transaction.cardProductHint ?? null,
-    ),
+    accountId: matchedAccountId ?? (canUseDefaultBankFallback ? defaultBankAccountId : null),
     counterpartyAccountId: null,
   };
+}
+
+function resolveDefaultBankAccountId(
+  activeAccounts: readonly Account[],
+  defaultAccountId: string | null | undefined,
+): string | null {
+  const id = defaultAccountId?.trim();
+  if (!id) return null;
+  const candidate = activeAccounts.find((account) => account.id === id);
+  return candidate && candidate.type === 'bank' ? candidate.id : null;
 }
 
 function matchAccount(

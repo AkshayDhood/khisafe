@@ -1,3 +1,4 @@
+import * as Notifications from 'expo-notifications';
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import * as SecureStore from 'expo-secure-store';
 import type { DbClient } from '../src/core/database/connection/adapter';
@@ -18,8 +19,6 @@ jest.mock('expo-notifications', () => ({
   scheduleNotificationAsync: jest.fn(),
 }));
 
-import * as Notifications from 'expo-notifications';
-
 function mockDb(notificationsEnabled: string | null): DbClient {
   return {
     get: jest.fn(async () =>
@@ -37,7 +36,9 @@ describe('Google Drive backup notifications (driveBackupNotifications)', () => {
     } as Awaited<ReturnType<typeof Notifications.getPermissionsAsync>>);
     jest
       .mocked(Notifications.setNotificationChannelAsync)
-      .mockResolvedValue(null as Awaited<ReturnType<typeof Notifications.setNotificationChannelAsync>>);
+      .mockResolvedValue(
+        null as Awaited<ReturnType<typeof Notifications.setNotificationChannelAsync>>,
+      );
     jest.mocked(Notifications.dismissNotificationAsync).mockResolvedValue(undefined);
     jest.mocked(Notifications.scheduleNotificationAsync).mockResolvedValue('notif-new');
   });
