@@ -119,20 +119,144 @@ internal object SmsAccountMatcher {
     }
   }
 
+  private val genericCardNameTokens =
+          setOf(
+                  "credit",
+                  "card",
+                  "bank",
+                  "account",
+                  "acct",
+                  "the",
+                  "my",
+                  "hdfc",
+                  "icici",
+                  "sbi",
+                  "axis",
+                  "kotak",
+                  "pnb",
+                  "bob",
+                  "canara",
+                  "union",
+                  "idfc",
+                  "first",
+                  "mahindra",
+                  "india",
+                  "of",
+                  "state",
+                  "ltd",
+                  "limited",
+                  "ending",
+                  "no",
+                  "num",
+                  "xx",
+                  "xxx",
+                  "xxxx",
+          )
+
+  private fun matchesAccountLastFour(account: SmsAccountCandidate, lastFour: String): Boolean {
+    if (account.lastFourDigits == lastFour) return true
+    if (account.lastFourDigits.isNullOrBlank()) {
+      return account.name.filter { ch -> ch.isDigit() }.endsWith(lastFour)
+    }
+    return false
+  }
+
+  private fun tokenizeNormalized(text: String): List<String> =
+          text.lowercase(java.util.Locale.ROOT)
+                  .split(Regex("[^a-z0-9]+"))
+                  .filter { it.isNotEmpty() }
+
+  private fun cardNameTokens(cardName: String): List<String> =
+          tokenizeNormalized(cardName).filter { token ->
+            token.length >= 3 &&
+                    !token.all { it.isDigit() } &&
+                    token !in genericCardNameTokens
+          }
+
+  private fun containsTokenPhrase(normalizedText: String, phrase: String): Boolean {
+    if (phrase.isEmpty()) return false
+    val escaped = Regex.escape(phrase)
+    return Regex("(^|[^a-z0-9])$escaped([^a-z0-9]|$)", RegexOption.IGNORE_CASE)
+            .containsMatchIn(normalizedText)
+  }
+
+  private fun scoreCardNameMatch(cardName: String, matchText: String): Int {
+    val tokens = cardNameTokens(cardName)
+    if (tokens.isEmpty()) return 0
+    val normalizedText = " ${tokenizeNormalized(matchText).joinToString(" ")} "
+    val fullPhrase = tokens.joinToString(" ")
+    val matchedTokens = tokens.count { token -> containsTokenPhrase(normalizedText, token) }
+    if (matchedTokens == 0) return 0
+    val phraseBonus =
+            if (tokens.size > 1 && containsTokenPhrase(normalizedText, fullPhrase)) 10 else 0
+    return matchedTokens + phraseBonus
+  }
+
+  private fun findUniqueCardByName(
+          cards: List<SmsAccountCandidate>,
+          matchText: String?,
+          institutionCode: String?,
+  ): String? {
+    val text = matchText?.trim().orEmpty()
+    if (text.isEmpty()) return null
+    val scored =
+            cards.mapNotNull { card ->
+              val score = scoreCardNameMatch(card.name, text)
+              if (score <= 0) null
+              else {
+                val sameInstitution =
+                        institutionCode != null &&
+                                normalizeInstitutionCode(card.institutionCode) == institutionCode
+                Triple(card, score, sameInstitution)
+              }
+            }
+    if (scored.isEmpty()) return null
+    val topScore = scored.maxOf { it.second }
+    val best = scored.filter { it.second == topScore }
+    if (best.size == 1) return best[0].first.id
+    if (institutionCode != null) {
+      val scopedBest = best.filter { it.third }
+      if (scopedBest.size == 1) return scopedBest[0].first.id
+    }
+    return null
+  }
+
   fun suggestCreditCardAccountId(
           accounts: List<SmsAccountCandidate>,
           maskedAccount: String?,
           institutionCode: String? = null,
+          matchText: String? = null,
   ): String? {
     val activeCards = accounts.filter { !it.isArchived && it.type == "credit_card" }
+    if (activeCards.isEmpty()) return null
     val normalizedCode = normalizeInstitutionCode(institutionCode)
+    val lastFour = normalizeMaskedLastFourDigits(maskedAccount)
     val scopedCards =
             if (normalizedCode != null) {
               activeCards.filter { normalizeInstitutionCode(it.institutionCode) == normalizedCode }
             } else {
               activeCards
             }
-    val lastFour = normalizeMaskedLastFourDigits(maskedAccount)
+
+    // 1. Explicit saved credit card name/product match (e.g., Pixel / Pixel Play / Coral).
+    //    Takes priority over institution/last-four so a conflicting last-four cannot override
+    //    an unambiguous explicit product-name match.
+    if (!matchText.isNullOrBlank()) {
+      val byName = findUniqueCardByName(activeCards, matchText, normalizedCode)
+      if (byName != null) return byName
+    }
+
+    // 2. Institution + last-four match (when product-name matching is absent or ambiguous).
+    if (lastFour != null && normalizedCode != null) {
+      val exactMatches = scopedCards.filter { matchesAccountLastFour(it, lastFour) }
+      if (exactMatches.size == 1) return exactMatches[0].id
+      if (exactMatches.size > 1) {
+        val refined = findUniqueCardByName(exactMatches, matchText, normalizedCode)
+        if (refined != null) return refined
+      }
+    }
+
+    // 3. Last-four match within scoped cards, then all saved cards if institutionCode missed.
     if (lastFour != null) {
       val exactMatches = scopedCards.filter { it.lastFourDigits == lastFour }
       if (exactMatches.isNotEmpty()) {
@@ -143,8 +267,15 @@ internal object SmsAccountMatcher {
                 it.lastFourDigits.isNullOrBlank() &&
                         it.name.filter { ch -> ch.isDigit() }.endsWith(lastFour)
               }
-      return nameMatches.singleOrNull()?.id
+      if (nameMatches.size == 1) return nameMatches[0].id
+      if (normalizedCode != null) {
+        val anyCardMatches = activeCards.filter { matchesAccountLastFour(it, lastFour) }
+        if (anyCardMatches.size == 1) return anyCardMatches[0].id
+      }
+      return null
     }
+
+    // 4. Unique card matching institution code (or sole saved card when unscoped).
     return scopedCards.singleOrNull()?.id
   }
 
@@ -155,9 +286,10 @@ internal object SmsAccountMatcher {
           maskedAccount: String?,
           institutionCode: String?,
           defaultAccountId: String?,
+          matchText: String? = null,
   ): String? {
     if ((type == "expense" || type == "refund") && paymentMethod == "credit_card") {
-      return suggestCreditCardAccountId(accounts, maskedAccount, institutionCode)
+      return suggestCreditCardAccountId(accounts, maskedAccount, institutionCode, matchText)
     }
     val eligible =
             accounts.filter {
@@ -172,9 +304,14 @@ internal object SmsAccountMatcher {
       val bankAccounts =
               eligible.filter { normalizeInstitutionCode(it.institutionCode) == normalizedCode }
       if (lastFour != null) {
-        return bankAccounts.filter { it.lastFourDigits == lastFour }.singleOrNull()?.id
+        return bankAccounts.filter { matchesAccountLastFour(it, lastFour) }.singleOrNull()?.id
       }
       return bankAccounts.singleOrNull()?.id
+    }
+
+    if (lastFour != null) {
+      val bankMatches = eligible.filter { matchesAccountLastFour(it, lastFour) }
+      if (bankMatches.size == 1) return bankMatches[0].id
     }
 
     if (!defaultAccountId.isNullOrBlank()) {
@@ -264,9 +401,10 @@ class BankSmsReceiver : BroadcastReceiver() {
                           body,
                           receivedAt,
                           ReferenceFingerprint.create(parsed.referenceId),
+                          sender,
                   )
                 } catch (error: RuntimeException) {
-                  if (deferParsedSms(context, receivedAt, parsed)) {
+                  if (deferParsedSms(context, receivedAt, parsed, sender)) {
                     stage("database_deferred", true)
                   } else {
                     stage("database_deferred", false, "deferred_storage_failed")
@@ -278,7 +416,7 @@ class BankSmsReceiver : BroadcastReceiver() {
                   stage(if (result.autoAdded) "transaction_added" else "pending_entry_saved", true)
           SmsProcessingDisposition.DUPLICATE -> stage("duplicate", true)
           SmsProcessingDisposition.NOT_READY -> {
-            if (deferParsedSms(context, receivedAt, parsed)) {
+            if (deferParsedSms(context, receivedAt, parsed, sender)) {
               stage("database_deferred", true)
             } else {
               stage("database_deferred", false, "deferred_storage_failed")
@@ -290,7 +428,7 @@ class BankSmsReceiver : BroadcastReceiver() {
                   stage("permission_recheck", false, "permission_denied")
           SmsProcessingDisposition.FAILED -> {
             stage("pending_entry_saved", false, result.failureReason)
-            if (!deferParsedSms(context, receivedAt, parsed)) {
+            if (!deferParsedSms(context, receivedAt, parsed, sender)) {
               stage("database_deferred", false, "deferred_storage_failed")
             }
           }
@@ -321,6 +459,7 @@ class BankSmsReceiver : BroadcastReceiver() {
           matchText: String = parsed.merchant.orEmpty(),
           receivedAt: Long = System.currentTimeMillis(),
           referenceHmac: String? = null,
+          sender: String = "",
   ): SmsProcessingResult {
     val manager = KhisafeDatabaseManager.get(context)
     if (!isDatabaseReady(context, manager)) {
@@ -361,6 +500,8 @@ class BankSmsReceiver : BroadcastReceiver() {
                   }
 
                   val shouldAutoAdd = readAutoAddSetting(writeDb)
+                  val accountMatchText =
+                          listOf(sender, matchText).filter { it.isNotBlank() }.joinToString(" ")
                   val accountId =
                           suggestAccountId(
                                   writeDb,
@@ -368,6 +509,7 @@ class BankSmsReceiver : BroadcastReceiver() {
                                   parsed.paymentMethod,
                                   parsed.maskedAccount,
                                   parsed.institutionCode,
+                                  accountMatchText,
                           )
                   val categoryId =
                           suggestCustomSmsCategoryId(writeDb, parsed.type, matchText)
@@ -380,6 +522,7 @@ class BankSmsReceiver : BroadcastReceiver() {
                                   parsed.maskedAccount,
                                   parsed.secondaryMaskedAccount,
                                   parsed.institutionCode,
+                                  accountMatchText,
                           )
                   if (
                           hasProcessedSmsFingerprint(
@@ -640,11 +783,12 @@ class BankSmsReceiver : BroadcastReceiver() {
       context: Context,
       receivedAt: Long,
       parsed: ParsedBankTransaction,
+      sender: String? = null,
   ): Boolean {
       return try {
           when (
               SmsDatabaseReadiness.deferredQueue(context)
-                  .enqueue(DeferredSmsTransaction(receivedAt, parsed))
+                  .enqueue(DeferredSmsTransaction(receivedAt, parsed, sender = sender))
           ) {
               DeferredSmsEnqueueResult.ENQUEUED -> true
               DeferredSmsEnqueueResult.DUPLICATE -> true
@@ -668,6 +812,7 @@ class BankSmsReceiver : BroadcastReceiver() {
           paymentMethod: String?,
           maskedAccount: String?,
           institutionCode: String?,
+          matchText: String? = null,
   ): String? {
     val candidates = mutableListOf<SmsAccountCandidate>()
     db.rawQuery(
@@ -700,6 +845,7 @@ class BankSmsReceiver : BroadcastReceiver() {
             maskedAccount = maskedAccount,
             institutionCode = institutionCode,
             defaultAccountId = defaultAccountId,
+            matchText = matchText,
     )
   }
 
@@ -780,9 +926,10 @@ class BankSmsReceiver : BroadcastReceiver() {
           maskedAccount: String?,
           secondaryMaskedAccount: String? = null,
           institutionCode: String? = null,
+          matchText: String? = null,
   ): String? {
     if (type == "credit_card_payment") {
-      return suggestCreditCardAccountId(db, maskedAccount, institutionCode)
+      return suggestCreditCardAccountId(db, maskedAccount, institutionCode, matchText)
     }
     if (type == "transfer") {
       val digits = secondaryMaskedAccount?.filter { it.isDigit() }.orEmpty()
@@ -806,9 +953,8 @@ class BankSmsReceiver : BroadcastReceiver() {
           db: SQLiteDatabase,
           maskedAccount: String?,
           institutionCode: String? = null,
+          matchText: String? = null,
   ): String? {
-    val digits = maskedAccount?.filter { it.isDigit() }.orEmpty()
-    if (digits.length < 2) return null
     val cards = mutableListOf<SmsAccountCandidate>()
     db.rawQuery(
                     "SELECT id, name, institution_code, last_four_digits FROM accounts WHERE type = 'credit_card' AND is_archived = 0",
@@ -827,24 +973,12 @@ class BankSmsReceiver : BroadcastReceiver() {
                         )
               }
             }
-    val normalizedCode = SmsAccountMatcher.normalizeInstitutionCode(institutionCode)
-    val scopedCards =
-            if (normalizedCode != null) {
-              cards.filter { SmsAccountMatcher.normalizeInstitutionCode(it.institutionCode) == normalizedCode }
-            } else {
-              cards
-            }
-    val suffix = digits.takeLast(4)
-    val exactMatches =
-            scopedCards.filter { it.lastFourDigits == suffix }.map { it.id to it.name }
-    if (exactMatches.isNotEmpty()) {
-      return exactMatches.singleOrNull()?.first
-    }
-    val matches =
-            scopedCards
-                    .filter { it.lastFourDigits.isNullOrBlank() && it.name.filter { ch -> ch.isDigit() }.endsWith(suffix) }
-                    .map { it.id to it.name }
-    return matches.singleOrNull()?.first
+    return SmsAccountMatcher.suggestCreditCardAccountId(
+            accounts = cards,
+            maskedAccount = maskedAccount,
+            institutionCode = institutionCode,
+            matchText = matchText,
+    )
   }
 
   private fun suggestRefundLinkedTransactionId(
@@ -1219,6 +1353,7 @@ class BankSmsReceiver : BroadcastReceiver() {
                                         deferred.matchText ?: deferred.parsed.merchant.orEmpty(),
                                         deferred.receivedAt,
                                         deferred.referenceHmac,
+                                        deferred.sender.orEmpty(),
                                 )
                         when (result.disposition) {
                           SmsProcessingDisposition.INSERTED -> {

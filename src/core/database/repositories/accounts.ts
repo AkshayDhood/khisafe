@@ -40,21 +40,22 @@ export function deriveCustomInstitutionCode(institutionName: string): string {
 async function assertNoActiveDuplicateInstitution(
   db: DbClient,
   institutionCode: string | null,
+  type: AccountType,
   excludeAccountId?: string,
 ): Promise<void> {
   if (!institutionCode) return;
   const existing = excludeAccountId
     ? await db.get<{ id: string; name: string }>(
         `SELECT id, name FROM accounts
-         WHERE is_archived = 0 AND UPPER(TRIM(institution_code)) = ? AND id <> ?
+         WHERE is_archived = 0 AND type = ? AND UPPER(TRIM(institution_code)) = ? AND id <> ?
          LIMIT 1`,
-        [institutionCode, excludeAccountId],
+        [type, institutionCode, excludeAccountId],
       )
     : await db.get<{ id: string; name: string }>(
         `SELECT id, name FROM accounts
-         WHERE is_archived = 0 AND UPPER(TRIM(institution_code)) = ?
+         WHERE is_archived = 0 AND type = ? AND UPPER(TRIM(institution_code)) = ?
          LIMIT 1`,
-        [institutionCode],
+        [type, institutionCode],
       );
   if (existing) {
     throw new ValidationError(
@@ -117,7 +118,7 @@ export async function createAccount(
   const institutionCode = normalizeInstitutionCode(input.institutionCode);
   const institutionName = normalizeInstitutionName(input.institutionName);
   const lastFourDigits = validateLastFourDigits(input.lastFourDigits);
-  await assertNoActiveDuplicateInstitution(db, institutionCode);
+  await assertNoActiveDuplicateInstitution(db, institutionCode, input.type);
   const timestamp = nowIso();
   const account: Account = {
     id: createId(),
@@ -193,7 +194,12 @@ export async function updateAccount(
       ? validateLastFourDigits(input.lastFourDigits)
       : (existing?.last_four_digits ?? null);
   if (existing && existing.is_archived === 0) {
-    await assertNoActiveDuplicateInstitution(db, normalizeInstitutionCode(institutionCode), id);
+    await assertNoActiveDuplicateInstitution(
+      db,
+      normalizeInstitutionCode(institutionCode),
+      existing.type,
+      id,
+    );
   }
   await db.run(
     `UPDATE accounts
@@ -222,10 +228,11 @@ export async function archiveAccount(db: DbClient, id: string, archived: boolean
     institution_code: string | null;
   }>('SELECT id, type, is_archived, institution_code FROM accounts WHERE id = ?', [id]);
 
-  if (!archived) {
+  if (!archived && existing) {
     await assertNoActiveDuplicateInstitution(
       db,
-      normalizeInstitutionCode(existing?.institution_code),
+      normalizeInstitutionCode(existing.institution_code),
+      existing.type,
       id,
     );
   }

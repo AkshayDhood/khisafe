@@ -36,6 +36,9 @@ jest.mock('../src/services/backup/backup', () => {
 
 jest.mock('../src/services/drive/driveBackupNotifications', () => ({
   notifyDriveBackupStatus: jest.fn(),
+  notifyDriveBackupStarted: jest.fn(),
+  notifyDriveBackupSucceeded: jest.fn(),
+  notifyDriveBackupFailedExhausted: jest.fn(),
 }));
 
 const config = {

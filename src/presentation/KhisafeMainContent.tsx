@@ -2279,6 +2279,8 @@ export default function KhisafeMainContent({
                   type: item.type,
                   paymentMethod: item.paymentMethod,
                   maskedAccount: item.maskedAccount,
+                  institutionCode: item.institutionCode ?? null,
+                  matchText: item.merchant ?? null,
                   defaultAccountId: snapshot.defaultAccountId,
                 })
               : undefined) ??
@@ -2293,7 +2295,12 @@ export default function KhisafeMainContent({
             item.counterpartyAccountId ??
             (item.source === 'sms'
               ? item.type === 'credit_card_payment'
-                ? (suggestCreditCardAccountId(activeAccounts, item.maskedAccount) ?? '')
+                ? (suggestCreditCardAccountId(
+                    activeAccounts,
+                    item.maskedAccount,
+                    item.institutionCode ?? null,
+                    item.merchant ?? null,
+                  ) ?? '')
                 : item.type === 'transfer'
                   ? activeAccounts.find(
                       (account) => account.type !== 'credit_card' && account.id !== item.accountId,
@@ -2320,6 +2327,8 @@ export default function KhisafeMainContent({
             type: item.type,
             paymentMethod: item.paymentMethod,
             maskedAccount: item.maskedAccount,
+            institutionCode: item.institutionCode ?? null,
+            matchText: item.merchant ?? null,
             defaultAccountId: snapshot.defaultAccountId,
           })
         : null);
@@ -2327,7 +2336,12 @@ export default function KhisafeMainContent({
       item.counterpartyAccountId ??
       (item.source === 'sms'
         ? item.type === 'credit_card_payment'
-          ? suggestCreditCardAccountId(snapshot.accounts, item.maskedAccount)
+          ? suggestCreditCardAccountId(
+              snapshot.accounts,
+              item.maskedAccount,
+              item.institutionCode ?? null,
+              item.merchant ?? null,
+            )
           : item.type === 'transfer'
             ? snapshot.accounts.find(
                 (account) =>

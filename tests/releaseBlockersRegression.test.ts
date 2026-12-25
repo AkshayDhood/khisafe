@@ -97,14 +97,20 @@ describe('Release blocker regressions (P0-3, P0-4)', () => {
     expect(parserKt).toContain('cardAccountPattern');
     expect(parserKt).toContain('if (type == "credit_card_payment") cardMaskedDigits');
 
-    // Receiver never falls back to cards.singleOrNull() when card digits mismatch or are missing
+    // Receiver delegates credit card matching to SmsAccountMatcher and never guesses mismatched cards
     const suggestCardBlock = receiverKt.slice(
       receiverKt.indexOf('private fun suggestCreditCardAccountId'),
       receiverKt.indexOf('private fun suggestRefundLinkedTransactionId'),
     );
-    expect(suggestCardBlock).toContain('if (digits.length < 2) return null');
+    expect(suggestCardBlock).toContain('return SmsAccountMatcher.suggestCreditCardAccountId(');
     expect(suggestCardBlock).not.toContain('cards.singleOrNull()');
-    expect(suggestCardBlock).toContain('return matches.singleOrNull()?.first');
+    const matcherCardBlock = receiverKt.slice(
+      receiverKt.indexOf('fun suggestCreditCardAccountId('),
+      receiverKt.indexOf('fun suggestAccountId('),
+    );
+    expect(matcherCardBlock).not.toContain('activeCards.singleOrNull()');
+    expect(matcherCardBlock).toContain('return scopedCards.singleOrNull()?.id');
+    expect(matcherCardBlock).toContain('return null');
 
     // JS suggestion helper enforces the same no-guess rule for mismatched card digits
     const singleCard = [makeAccount({ id: 'cc-1', name: 'HDFC Card 1234', type: 'credit_card' })];

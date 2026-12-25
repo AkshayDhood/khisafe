@@ -313,7 +313,7 @@ class DeferredSmsQueueTest {
     assertEquals(1, summary.retained)
     assertEquals(1, summary.fingerprintFailures)
     val protectedRetry = persistence.values[legacyKey]!!.split("\t")
-    assertEquals("7", protectedRetry[0])
+    assertEquals("8", protectedRetry[0])
     assertEquals("1ABC123456", protectedRetry[10])
     assertEquals("0", protectedRetry[13])
     assertFalse(persistence.values[legacyKey]!!.contains(legacyMatchText))
@@ -465,8 +465,8 @@ class DeferredSmsQueueTest {
 
     assertEquals(DeferredSmsEnqueueResult.ENQUEUED, queue.enqueue(current))
     val currentRecord = persistence.values.values.single().split("\t")
-    assertEquals("7", currentRecord.first())
-    assertEquals(17, currentRecord.size)
+    assertEquals("8", currentRecord.first())
+    assertEquals(18, currentRecord.size)
     assertEquals("b".repeat(64), queue.entries().single().transaction?.referenceHmac)
     assertEquals("XXXX3456", queue.entries().single().transaction?.parsed?.referenceId)
     val queueWithoutFingerprinting =

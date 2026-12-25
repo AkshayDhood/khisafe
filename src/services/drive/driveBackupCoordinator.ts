@@ -221,7 +221,8 @@ export async function executeDriveBackup(
       (backupIsDue && metadata.nextScheduledAt
         ? monthlyBackupPeriod(new Date(metadata.nextScheduledAt))
         : null);
-    const activePeriod = pendingPeriod ?? (source === 'automatic' ? monthlyBackupPeriod(now) : null);
+    const activePeriod =
+      pendingPeriod ?? (source === 'automatic' ? monthlyBackupPeriod(now) : null);
 
     // Do not restart an exhausted automatic retry cycle for the same monthly period.
     if (
@@ -238,7 +239,8 @@ export async function executeDriveBackup(
       (metadata.pendingPeriod !== activePeriod ||
         (metadata.retriesExhaustedPeriod !== null &&
           metadata.retriesExhaustedPeriod !== activePeriod));
-    const currentRetryCount = source === 'automatic' ? (isFreshPeriod ? 0 : metadata.retryCount) : metadata.retryCount;
+    const currentRetryCount =
+      source === 'automatic' ? (isFreshPeriod ? 0 : metadata.retryCount) : metadata.retryCount;
 
     metadata = {
       ...metadata,
@@ -363,8 +365,7 @@ async function recordBackupFailure(
 }> {
   const failure = classifyBackupFailure(cause);
   const attemptAt = new Date();
-  const cyclePeriod =
-    pendingPeriod ?? metadata.pendingPeriod ?? monthlyBackupPeriod(attemptAt);
+  const cyclePeriod = pendingPeriod ?? metadata.pendingPeriod ?? monthlyBackupPeriod(attemptAt);
 
   let retryScheduled = false;
   let exhausted = false;
@@ -396,10 +397,7 @@ async function recordBackupFailure(
       nextRetryAt = null;
       nextExhaustedPeriod = cyclePeriod;
       nextPendingPeriod = null;
-      nextScheduledAt = nextMonthlyBackupDate(
-        attemptAt,
-        metadata.monthlyBackupDay,
-      ).toISOString();
+      nextScheduledAt = nextMonthlyBackupDate(attemptAt, metadata.monthlyBackupDay).toISOString();
     }
   } else {
     status = 'failed';
