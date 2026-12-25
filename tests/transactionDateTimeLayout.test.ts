@@ -11,7 +11,7 @@ describe('shared transaction date and time field layout', () => {
       expect(styles.dateTimeDateField.minWidth).toBe(0);
       expect(styles.dateTimeTimeField.minWidth).toBe(0);
       expect(styles.dateTimeTimeField.justifyContent).toBe('center');
-      expect(styles.dateTimeTimeField.paddingHorizontal).toBe(10);
+      expect(styles.dateTimeTimeField.paddingHorizontal).toBe(8);
       expect(styles.timePickerIcon.marginRight).toBe(5);
 
       for (const screenWidth of [320, 360, 412]) {

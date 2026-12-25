@@ -423,7 +423,10 @@ export async function createPendingTransaction(
       }
     }),
   ).catch((cause: unknown) => {
-    const errorRecord = cause && typeof cause === 'object' ? (cause as { code?: unknown; name?: unknown; message?: unknown }) : null;
+    const errorRecord =
+      cause && typeof cause === 'object'
+        ? (cause as { code?: unknown; name?: unknown; message?: unknown })
+        : null;
     const errorCode = typeof errorRecord?.code === 'string' ? errorRecord.code : 'unknown';
     const errorName = typeof errorRecord?.name === 'string' ? errorRecord.name : 'unknown';
     console.warn(

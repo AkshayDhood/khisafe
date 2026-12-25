@@ -42,7 +42,15 @@ export const GMAIL_INSTITUTION_REGISTRY: readonly GmailInstitutionEntry[] = [
       { domain: 'hdfc.bank.in', verified: true, note: 'Official RBI .bank.in domain' },
     ],
     knownAlertSenders: ['alerts@hdfcbank.bank.in', 'alerts@hdfcbank.net', 'alerts@hdfcbank.com'],
-    cardProductHints: ['pixel play', 'pixel', 'regalia', 'millennia', 'infinia', 'moneyback', 'tata neu'],
+    cardProductHints: [
+      'pixel play',
+      'pixel',
+      'regalia',
+      'millennia',
+      'infinia',
+      'moneyback',
+      'tata neu',
+    ],
   },
   {
     code: 'ICICI',
@@ -52,7 +60,11 @@ export const GMAIL_INSTITUTION_REGISTRY: readonly GmailInstitutionEntry[] = [
       { domain: 'icici.bank.in', verified: true, note: 'Official RBI .bank.in domain' },
       { domain: 'icicibank.bank.in', verified: false, note: 'Potential .bank.in variation' },
     ],
-    knownAlertSenders: ['credit_cards@icicibank.com', 'alert@icicibank.com', 'alerts@icicibank.com'],
+    knownAlertSenders: [
+      'credit_cards@icicibank.com',
+      'alert@icicibank.com',
+      'alerts@icicibank.com',
+    ],
     cardProductHints: ['coral', 'rubyx', 'sapphiro', 'amazon pay', 'platinum', 'emeralde'],
   },
   {
@@ -128,7 +140,11 @@ export const GMAIL_INSTITUTION_REGISTRY: readonly GmailInstitutionEntry[] = [
       { domain: 'bankofbaroda.in', verified: true, note: 'Official corporate domain' },
       { domain: 'bankofbaroda.bank.in', verified: true, note: 'Official RBI .bank.in domain' },
       { domain: 'bankofbaroda.co.in', verified: false, note: 'Legacy variation' },
-      { domain: 'bobfinancial.com', verified: false, note: 'BOBCARD / BOB Financial legacy domain' },
+      {
+        domain: 'bobfinancial.com',
+        verified: false,
+        note: 'BOBCARD / BOB Financial legacy domain',
+      },
     ],
   },
   {
@@ -188,8 +204,16 @@ export const GMAIL_INSTITUTION_REGISTRY: readonly GmailInstitutionEntry[] = [
   },
   { code: 'ONECARD', names: ['OneCard'], domains: [{ domain: 'getonecard.app', verified: false }] },
   { code: 'SLICE', names: ['Slice'], domains: [{ domain: 'sliceit.com', verified: false }] },
-  { code: 'UNI', names: ['Uni Cards', 'Uni Card'], domains: [{ domain: 'uni.cards', verified: false }] },
-  { code: 'JUPITER', names: ['Jupiter Money', 'Jupiter'], domains: [{ domain: 'jupiter.money', verified: false }] },
+  {
+    code: 'UNI',
+    names: ['Uni Cards', 'Uni Card'],
+    domains: [{ domain: 'uni.cards', verified: false }],
+  },
+  {
+    code: 'JUPITER',
+    names: ['Jupiter Money', 'Jupiter'],
+    domains: [{ domain: 'jupiter.money', verified: false }],
+  },
   { code: 'SCAPIA', names: ['Scapia'], domains: [{ domain: 'scapia.com', verified: false }] },
   { code: 'KIWI', names: ['Kiwi'], domains: [{ domain: 'gokiwi.in', verified: false }] },
   { code: 'NIYO', names: ['Niyo'], domains: [{ domain: 'goniyo.com', verified: false }] },
@@ -202,7 +226,11 @@ export const GMAIL_INSTITUTION_REGISTRY: readonly GmailInstitutionEntry[] = [
       { domain: 'bajajfinance.com', verified: false },
     ],
   },
-  { code: 'TATA', names: ['Tata Neu', 'Tata Capital'], domains: [{ domain: 'tatadigital.com', verified: false }] },
+  {
+    code: 'TATA',
+    names: ['Tata Neu', 'Tata Capital'],
+    domains: [{ domain: 'tatadigital.com', verified: false }],
+  },
 ];
 
 const PROMOTIONAL_SENDER_PATTERN =

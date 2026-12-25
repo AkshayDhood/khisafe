@@ -9,6 +9,7 @@ export type GmailSyncErrorCategory =
   | 'rate_limit'
   | 'server'
   | 'api'
+  | 'database'
   | 'configuration'
   | 'state';
 
@@ -167,6 +168,7 @@ function isErrorCategory(value: unknown): value is GmailSyncErrorCategory {
     value === 'rate_limit' ||
     value === 'server' ||
     value === 'api' ||
+    value === 'database' ||
     value === 'configuration' ||
     value === 'state'
   );

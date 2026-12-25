@@ -27,7 +27,9 @@ async function ensureGmailNotificationChannel(): Promise<void> {
   }
 }
 
-async function replaceGmailNotification(content: Notifications.NotificationContentInput): Promise<string> {
+async function replaceGmailNotification(
+  content: Notifications.NotificationContentInput,
+): Promise<string> {
   const previousId = await SecureStore.getItemAsync(NOTIFICATION_ID_KEY);
   if (previousId) {
     try {
@@ -132,7 +134,8 @@ export async function notifyGmailSyncFailure(
       body = 'Unable to connect. Khisafe will try again during the next scheduled sync.';
     } else {
       title = 'Gmail Sync Unsuccessful';
-      body = 'Gmail sync could not be completed. Khisafe will try again during the next scheduled sync.';
+      body =
+        'Gmail sync could not be completed. Khisafe will try again during the next scheduled sync.';
     }
 
     await replaceGmailNotification({

@@ -90,7 +90,10 @@ export function isLikelyGmailTransactionEmail(sender: string, subject: string, b
 
   if (body) {
     const bodyWithoutDisclaimers = body.replace(SECURITY_DISCLAIMER_PATTERN, ' ');
-    if (OTP_PATTERN.test(bodyWithoutDisclaimers) && !COMPLETED_TRANSACTION_PATTERN.test(bodyWithoutDisclaimers)) {
+    if (
+      OTP_PATTERN.test(bodyWithoutDisclaimers) &&
+      !COMPLETED_TRANSACTION_PATTERN.test(bodyWithoutDisclaimers)
+    ) {
       return false;
     }
     if (
@@ -454,7 +457,10 @@ function extractReference(lines: string[], amountLine: number): string | null {
 function extractMerchant(context: string): string | null {
   const vpaNameMatch = /\btowards\s+VPA\s+[^\s(]+\s*\(([^)]{2,60})\)/i.exec(context);
   if (vpaNameMatch?.[1]?.trim()) return vpaNameMatch[1].trim();
-  const infoMatch = /\bInfo\s*:\s*([A-Za-z0-9@._&' -]{2,50}?)(?=\s+(?:on|avl|available|if|ref)\b|[.,;\n]|$)/i.exec(context);
+  const infoMatch =
+    /\bInfo\s*:\s*([A-Za-z0-9@._&' -]{2,50}?)(?=\s+(?:on|avl|available|if|ref)\b|[.,;\n]|$)/i.exec(
+      context,
+    );
   if (infoMatch?.[1]?.trim()) return infoMatch[1].trim();
   const match =
     /\b(?:merchant(?:\s+name)?\s*[:=-]\s*|purchase\s+at\s+|trf\s+to\s+|at\s+)([A-Za-z0-9][A-Za-z0-9@_.-]{1,50}(?:\s+[A-Za-z0-9&.'-]{1,25}){0,3}?)(?=\s+(?:on|using|from|ref(?:erence)?|txn|upi|via|date|amount|account|card|utr|rrn)\b|[,;.]|\s{2,}|$)/i.exec(

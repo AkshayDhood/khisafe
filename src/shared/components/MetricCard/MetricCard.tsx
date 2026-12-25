@@ -23,7 +23,10 @@ function MetricCard({
   const { colors } = useTheme();
   return (
     <Pressable
-      style={styles.metricCard}
+      style={({ pressed }) => [
+        styles.metricCard,
+        pressed && Boolean(onPress) && { opacity: 0.86, transform: [{ scale: 0.99 }] },
+      ]}
       onPress={onPress}
       disabled={!onPress}
       accessibilityRole={onPress ? 'button' : undefined}
@@ -40,6 +43,7 @@ function MetricCard({
         amountPaise={amountPaise}
         hideAmounts={hideAmounts}
         compact
+        align="start"
         style={styles.metricAmount}
       />
     </Pressable>

@@ -224,55 +224,58 @@ export function GoogleDriveBackupProvider({
     await syncGoogleBackgroundScheduler();
   }, []);
 
-  const runGmailSync = useCallback(async (mode: GmailSyncMode = 'automatic'): Promise<GmailSyncResult> => {
-    if (!appUnlocked) {
-      throw new Error('Unlock Khisafe before synchronizing Gmail.');
-    }
-    if (!oauthConfig) {
-      const message = configurationError ?? 'Google OAuth is not configured for this build.';
-      setGmailUiError(message);
-      throw new Error(message);
-    }
-    if (mode !== 'manual' && gmailOperationCount.current > 0) {
-      throw new Error('Gmail synchronization is already running.');
-    }
-    gmailOperationCount.current += 1;
-    setGmailSyncing(true);
-    setGmailUiError(null);
-    try {
-      const result = await synchronizeGmailTransactions(await getDatabase(), oauthConfig, mode);
-      setGmailState(await getGmailSyncState());
-      try {
-        await syncGoogleBackgroundScheduler();
-      } catch (cause) {
-        setGmailUiError(
-          cause instanceof Error
-            ? `Gmail synced, but background synchronization could not be scheduled: ${cause.message}`
-            : 'Gmail synced, but background synchronization could not be scheduled.',
-        );
+  const runGmailSync = useCallback(
+    async (mode: GmailSyncMode = 'automatic'): Promise<GmailSyncResult> => {
+      if (!appUnlocked) {
+        throw new Error('Unlock Khisafe before synchronizing Gmail.');
       }
-      return result;
-    } catch (cause) {
-      let message = cause instanceof Error ? cause.message : 'Gmail synchronization failed.';
+      if (!oauthConfig) {
+        const message = configurationError ?? 'Google OAuth is not configured for this build.';
+        setGmailUiError(message);
+        throw new Error(message);
+      }
+      if (mode !== 'manual' && gmailOperationCount.current > 0) {
+        throw new Error('Gmail synchronization is already running.');
+      }
+      gmailOperationCount.current += 1;
+      setGmailSyncing(true);
+      setGmailUiError(null);
       try {
+        const result = await synchronizeGmailTransactions(await getDatabase(), oauthConfig, mode);
         setGmailState(await getGmailSyncState());
-      } catch (stateCause) {
-        message = `${message} Gmail connection state could not be refreshed: ${
-          stateCause instanceof Error ? stateCause.message : 'unknown state error'
-        }`;
+        try {
+          await syncGoogleBackgroundScheduler();
+        } catch (cause) {
+          setGmailUiError(
+            cause instanceof Error
+              ? `Gmail synced, but background synchronization could not be scheduled: ${cause.message}`
+              : 'Gmail synced, but background synchronization could not be scheduled.',
+          );
+        }
+        return result;
+      } catch (cause) {
+        let message = cause instanceof Error ? cause.message : 'Gmail synchronization failed.';
+        try {
+          setGmailState(await getGmailSyncState());
+        } catch (stateCause) {
+          message = `${message} Gmail connection state could not be refreshed: ${
+            stateCause instanceof Error ? stateCause.message : 'unknown state error'
+          }`;
+        }
+        setGmailUiError(message);
+        try {
+          await syncGoogleBackgroundScheduler();
+        } catch {
+          console.warn('[gmail-sync] scheduler_update_failed');
+        }
+        throw cause;
+      } finally {
+        gmailOperationCount.current = Math.max(0, gmailOperationCount.current - 1);
+        setGmailSyncing(gmailOperationCount.current > 0);
       }
-      setGmailUiError(message);
-      try {
-        await syncGoogleBackgroundScheduler();
-      } catch {
-        console.warn('[gmail-sync] scheduler_update_failed');
-      }
-      throw cause;
-    } finally {
-      gmailOperationCount.current = Math.max(0, gmailOperationCount.current - 1);
-      setGmailSyncing(gmailOperationCount.current > 0);
-    }
-  }, [appUnlocked, configurationError, oauthConfig]);
+    },
+    [appUnlocked, configurationError, oauthConfig],
+  );
 
   const closeAuthFlow = useCallback(() => {
     promptStarted.current = false;

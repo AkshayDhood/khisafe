@@ -3697,7 +3697,19 @@ export default function KhisafeMainContent({
           },
         ]}
       >
-        <MaterialCommunityIcons name="lock-outline" size={48} color={colors.accent} />
+        <View
+          style={{
+            width: 84,
+            height: 84,
+            borderRadius: 28,
+            backgroundColor: colors.accentSoft,
+            alignItems: 'center',
+            justifyContent: 'center',
+            marginBottom: 4,
+          }}
+        >
+          <MaterialCommunityIcons name="shield-lock-outline" size={44} color={colors.accent} />
+        </View>
         <Text style={styles.title}>Khisafe is locked</Text>
         <Text style={styles.muted}>Authenticate to see your financial information.</Text>
         <Button label="Unlock" onPress={() => void unlock()} styles={styles} colors={colors} />
@@ -3823,7 +3835,7 @@ export default function KhisafeMainContent({
                   </Pressable>
                   <Text style={styles.pageTitle}>{title}</Text>
                   {isWidgetAddRoute ? (
-                    <View style={styles.headerIcon} />
+                    <View style={styles.headerIconSpacer} />
                   ) : (
                     <Pressable style={styles.headerIcon} disabled accessibilityLabel="Add">
                       <MaterialCommunityIcons name="plus" size={24} color={colors.accent} />
@@ -3972,7 +3984,11 @@ export default function KhisafeMainContent({
               key={item.id}
               accessibilityRole="button"
               accessibilityLabel={`${labelForType(item.type)}, ${formatPaise(item.amountPaise, snapshot.hideAmounts)}. Tap to edit.`}
-              style={[styles.transactionRow, compact && styles.compactRow]}
+              style={({ pressed }) => [
+                styles.transactionRow,
+                compact && styles.compactRow,
+                pressed && { opacity: 0.78 },
+              ]}
               onPress={() => {
                 if (
                   item.type === 'loan_given' ||
@@ -4192,6 +4208,7 @@ export default function KhisafeMainContent({
                       <MoneyAmount
                         amountPaise={settled ? loan.principalPaise : outstanding}
                         hideAmounts={snapshot.hideAmounts}
+                        align="start"
                         style={styles.loanAmount}
                       />
                     </View>
@@ -5057,14 +5074,33 @@ export default function KhisafeMainContent({
               </Pressable>
             </View>
             <View style={styles.transactionFilters}>
-              <TextInput
-                style={styles.searchInput}
-                value={search}
-                onChangeText={setSearch}
-                placeholder="Search notes, merchants, categories, accounts"
-                placeholderTextColor={colors.muted}
-                accessibilityLabel="Search transactions"
-              />
+              <View style={{ position: 'relative', justifyContent: 'center' }}>
+                <TextInput
+                  style={[styles.searchInput, { paddingRight: search ? 42 : 14 }]}
+                  value={search}
+                  onChangeText={setSearch}
+                  placeholder="Search notes, merchants, categories, accounts"
+                  placeholderTextColor={colors.muted}
+                  accessibilityLabel="Search transactions"
+                />
+                {search ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Clear transaction search"
+                    onPress={() => setSearch('')}
+                    style={{
+                      position: 'absolute',
+                      right: 6,
+                      width: 34,
+                      height: 34,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <MaterialCommunityIcons name="close-circle" size={18} color={colors.muted} />
+                  </Pressable>
+                ) : null}
+              </View>
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}

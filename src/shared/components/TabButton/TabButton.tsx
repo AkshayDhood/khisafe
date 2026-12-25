@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { Pressable, Text } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { makeStyles } from '../../theme/makeStyles';
 import { useTheme } from '../../theme/ThemeProvider';
 
@@ -24,18 +24,22 @@ function TabButton({
     <Pressable
       accessibilityRole="tab"
       accessibilityState={{ selected, disabled }}
-      style={styles.tabButton}
+      style={({ pressed }) => [styles.tabButton, pressed && !disabled && { opacity: 0.78 }]}
       disabled={disabled}
       onPress={() => {
         if (!selected) onPress();
       }}
     >
-      <MaterialCommunityIcons
-        name={icon as never}
-        size={21}
-        color={selected ? colors.accent : colors.muted}
-      />
-      <Text style={[styles.tabLabel, selected && styles.tabSelected]}>{label}</Text>
+      <View style={[styles.tabIconWrap, selected && styles.tabIconWrapSelected]}>
+        <MaterialCommunityIcons
+          name={icon as never}
+          size={21}
+          color={selected ? colors.accent : colors.muted}
+        />
+      </View>
+      <Text numberOfLines={1} style={[styles.tabLabel, selected && styles.tabSelected]}>
+        {label}
+      </Text>
     </Pressable>
   );
 }

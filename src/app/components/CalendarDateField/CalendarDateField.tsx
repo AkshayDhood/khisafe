@@ -86,15 +86,15 @@ export default function CalendarDateField({
     return day > 0 && day <= daysInMonth ? day : null;
   });
 
-  // Generates selectable years covering past and future years (1920 to 2100)
+  // Generates selectable years in descending order from the current year down to 1900 (no future years)
+  const currentYear = new Date().getFullYear();
   const selectableYears = useMemo(() => {
     const years: number[] = [];
-    const maxYear = allowFuture ? 2100 : Math.max(new Date().getFullYear(), year);
-    for (let y = 1920; y <= maxYear; y++) {
+    for (let y = currentYear; y >= 1900; y--) {
       years.push(y);
     }
     return years;
-  }, [allowFuture, year]);
+  }, [currentYear]);
 
   const handleOpen = () => {
     setMonth(selectedDate.slice(0, 7));
@@ -162,8 +162,13 @@ export default function CalendarDateField({
         animationType="fade"
         onRequestClose={() => setVisible(false)}
       >
-        <View style={styles.calendarBackdrop}>
-          <View style={styles.calendarCard}>
+        <Pressable
+          style={styles.calendarBackdrop}
+          onPress={() => setVisible(false)}
+          accessibilityRole="button"
+          accessibilityLabel="Close date picker"
+        >
+          <Pressable style={styles.calendarCard} onPress={(e) => e.stopPropagation()}>
             {/* Header: Chevrons and interactive Month / Year buttons */}
             <View style={styles.rowBetween}>
               <Pressable
@@ -221,7 +226,10 @@ export default function CalendarDateField({
               </View>
 
               <Pressable
-                style={styles.iconButton}
+                style={[
+                  styles.iconButton,
+                  !allowFuture && month >= today.slice(0, 7) && { opacity: 0.35 },
+                ]}
                 accessibilityLabel="Next month"
                 disabled={!allowFuture && month >= today.slice(0, 7)}
                 onPress={handleNextMonth}
@@ -262,7 +270,7 @@ export default function CalendarDateField({
                           justifyContent: 'center',
                           borderRadius: 12,
                           marginVertical: 4,
-                          backgroundColor: isSelected ? colors.accent : colors.surfaceAlt,
+                          backgroundColor: isSelected ? colors.accentFill : colors.surfaceAlt,
                           borderWidth: isSelected ? 0 : 1,
                           borderColor: colors.border,
                         }}
@@ -270,7 +278,7 @@ export default function CalendarDateField({
                       >
                         <Text
                           style={{
-                            color: isSelected ? '#FFFFFF' : colors.text,
+                            color: isSelected ? colors.onAccent : colors.text,
                             fontWeight: isSelected ? '800' : '600',
                             fontSize: 13,
                           }}
@@ -314,7 +322,7 @@ export default function CalendarDateField({
                           justifyContent: 'center',
                           borderRadius: 10,
                           marginVertical: 3,
-                          backgroundColor: isSelected ? colors.accent : colors.surfaceAlt,
+                          backgroundColor: isSelected ? colors.accentFill : colors.surfaceAlt,
                           borderWidth: isSelected ? 0 : 1,
                           borderColor: colors.border,
                         }}
@@ -322,7 +330,7 @@ export default function CalendarDateField({
                       >
                         <Text
                           style={{
-                            color: isSelected ? '#FFFFFF' : colors.text,
+                            color: isSelected ? colors.onAccent : colors.text,
                             fontWeight: isSelected ? '800' : '500',
                             fontSize: 13,
                           }}
@@ -390,8 +398,8 @@ export default function CalendarDateField({
             >
               <Text style={styles.cancelText}>Cancel</Text>
             </Pressable>
-          </View>
-        </View>
+          </Pressable>
+        </Pressable>
       </Modal>
     </>
   );

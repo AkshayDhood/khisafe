@@ -1,5 +1,5 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Animated,
@@ -50,6 +50,7 @@ export default function FormSheet({
   const [values, setValues] = useState<Record<string, string>>(request.initialValues ?? {});
   const [saving, setSaving] = useState(false);
   const [hasEdited, setHasEdited] = useState(false);
+  const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const [selectedRefundExpense, setSelectedRefundExpense] = useState<RefundableExpenseItem | null>(
     () => request.refundPicker?.initialSelectedExpense ?? null,
   );
@@ -59,7 +60,48 @@ export default function FormSheet({
     hasMore: false,
   });
   const submissionInProgress = useRef(false);
-  const swipe = useSheetSwipe(onClose);
+  const discardConfirmOpenRef = useRef(false);
+  const handleRequestClose = useCallback(
+    (source: 'backdrop' | 'swipe' | 'button' = 'button') => {
+      if (saving || submissionInProgress.current) return;
+      if (!hasEdited) {
+        onClose();
+        return;
+      }
+      if (source === 'backdrop') return;
+      if (discardConfirmOpenRef.current) return;
+      discardConfirmOpenRef.current = true;
+      Alert.alert(
+        'Discard changes?',
+        'You have unsaved changes. Are you sure you want to close without saving?',
+        [
+          {
+            text: 'Keep editing',
+            style: 'cancel',
+            onPress: () => {
+              discardConfirmOpenRef.current = false;
+            },
+          },
+          {
+            text: 'Discard',
+            style: 'destructive',
+            onPress: () => {
+              discardConfirmOpenRef.current = false;
+              onClose();
+            },
+          },
+        ],
+        {
+          cancelable: true,
+          onDismiss: () => {
+            discardConfirmOpenRef.current = false;
+          },
+        },
+      );
+    },
+    [hasEdited, onClose, saving],
+  );
+  const swipe = useSheetSwipe(() => handleRequestClose('swipe'));
   const selectedType = values.type ?? request.initialValues?.type ?? 'expense';
   const paymentMethodRequired =
     selectedType === 'income' || selectedType === 'expense' || selectedType === 'refund';
@@ -94,6 +136,11 @@ export default function FormSheet({
     }
     return true;
   });
+  useEffect(() => {
+    if (focusedKey !== null && !visibleFields.some((field) => field.key === focusedKey)) {
+      setFocusedKey(null);
+    }
+  }, [focusedKey, visibleFields]);
   const optionsFor = (field: FormField): Choice[] => {
     const options = field.options ?? [];
     if (request.transactionForm && field.key === 'categoryId') {
@@ -260,11 +307,24 @@ export default function FormSheet({
     }
   };
   return (
-    <Modal visible animationType="slide" transparent onRequestClose={onClose}>
+    <Modal
+      visible
+      animationType="slide"
+      transparent
+      onRequestClose={() => handleRequestClose('button')}
+    >
       <KeyboardAvoidingView
         style={styles.modalBackdrop}
         behavior={Platform.OS === 'android' ? 'height' : 'padding'}
       >
+        <Pressable
+          style={{ flex: 1 }}
+          disabled={hasEdited || saving}
+          accessible={!hasEdited && !saving}
+          accessibilityRole={hasEdited || saving ? undefined : 'button'}
+          accessibilityLabel={hasEdited || saving ? undefined : 'Close dialog'}
+          onPress={() => handleRequestClose('backdrop')}
+        />
         <Animated.View
           style={[styles.formSheet, swipe.sheetStyle, { paddingBottom: insets.bottom }]}
         >
@@ -279,8 +339,10 @@ export default function FormSheet({
               </View>
               <Pressable
                 style={styles.iconButton}
-                onPress={onClose}
+                disabled={saving}
+                onPress={() => handleRequestClose('button')}
                 accessibilityRole="button"
+                accessibilityState={{ disabled: saving }}
                 accessibilityLabel="Close"
                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               >
@@ -381,18 +443,28 @@ export default function FormSheet({
                               accessibilityState={{ selected: values[field.key] === option.value }}
                               onPress={() => chooseOption(field, option)}
                               style={{
-                                padding: 8,
-                                borderRadius: 16,
+                                width: 38,
+                                height: 38,
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                borderRadius: 12,
+                                borderWidth: 1,
+                                borderColor:
+                                  values[field.key] === option.value
+                                    ? colors.accentFill
+                                    : colors.border,
                                 backgroundColor:
                                   values[field.key] === option.value
-                                    ? colors.accent
-                                    : colors.border,
+                                    ? colors.accentFill
+                                    : colors.surfaceAlt,
                               }}
                             >
                               <MaterialCommunityIcons
                                 name={iconForCategory(option.value)}
-                                size={18}
-                                color="#837e7e"
+                                size={19}
+                                color={
+                                  values[field.key] === option.value ? colors.onAccent : colors.text
+                                }
                               />
                             </Pressable>
                           ) : (
@@ -452,11 +524,26 @@ export default function FormSheet({
                       />
                     ) : (
                       <TextInput
-                        style={[styles.textInput, field.multiline && styles.multilineInput]}
+                        style={[
+                          styles.textInput,
+                          request.transactionForm &&
+                            field.key === 'amount' && {
+                              minHeight: 54,
+                              fontSize: 22,
+                              fontWeight: '800',
+                              letterSpacing: -0.3,
+                            },
+                          field.multiline && styles.multilineInput,
+                          focusedKey === field.key && { borderColor: colors.accent },
+                        ]}
                         placeholder={field.placeholder}
                         placeholderTextColor={colors.muted}
                         value={values[field.key] ?? ''}
                         onChangeText={(text) => updateValue(field.key, text)}
+                        onFocus={() => setFocusedKey(field.key)}
+                        onBlur={() =>
+                          setFocusedKey((current) => (current === field.key ? null : current))
+                        }
                         keyboardType={
                           field.keyboardType ??
                           (/amount|rate|paise|price|rupee|limit|balance/i.test(field.key)
@@ -477,7 +564,27 @@ export default function FormSheet({
               </View>
             ))}
             {hasEdited && validationError ? (
-              <Text style={[styles.smallMuted, { color: colors.danger }]}>{validationError}</Text>
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 6,
+                  paddingHorizontal: 12,
+                  paddingVertical: 8,
+                  borderRadius: 10,
+                  backgroundColor: colors.dangerSoft,
+                  marginTop: 4,
+                }}
+              >
+                <MaterialCommunityIcons
+                  name="alert-circle-outline"
+                  size={16}
+                  color={colors.danger}
+                />
+                <Text style={[styles.smallMuted, { color: colors.danger, marginTop: 0, flex: 1 }]}>
+                  {validationError}
+                </Text>
+              </View>
             ) : null}
             <Button
               label={saving ? 'Saving…' : (request.submitLabel ?? 'Save')}
@@ -489,9 +596,29 @@ export default function FormSheet({
             {request.secondaryActionLabel && request.onSecondaryAction ? (
               <>
                 {hasEdited && secondaryValidationError ? (
-                  <Text style={[styles.smallMuted, { color: colors.danger }]}>
-                    {secondaryValidationError}
-                  </Text>
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 6,
+                      paddingHorizontal: 12,
+                      paddingVertical: 8,
+                      borderRadius: 10,
+                      backgroundColor: colors.dangerSoft,
+                      marginTop: 4,
+                    }}
+                  >
+                    <MaterialCommunityIcons
+                      name="alert-circle-outline"
+                      size={16}
+                      color={colors.danger}
+                    />
+                    <Text
+                      style={[styles.smallMuted, { color: colors.danger, marginTop: 0, flex: 1 }]}
+                    >
+                      {secondaryValidationError}
+                    </Text>
+                  </View>
                 ) : null}
                 <Button
                   label={request.secondaryActionLabel}
@@ -504,9 +631,11 @@ export default function FormSheet({
               </>
             ) : null}
             <Pressable
-              style={styles.cancelButton}
-              onPress={onClose}
+              style={[styles.cancelButton, saving && { opacity: 0.55 }]}
+              disabled={saving}
+              onPress={() => handleRequestClose('button')}
               accessibilityRole="button"
+              accessibilityState={{ disabled: saving }}
               accessibilityLabel="Cancel"
               hitSlop={{ top: 6, bottom: 6, left: 12, right: 12 }}
             >

@@ -3,7 +3,8 @@ import type { GmailMessagePart } from './gmailApi';
 const STUB_PLAIN_TEXT_PATTERN =
   /^(?:please\s+)?(?:view\s+this\s+(?:email|message)\s+in\s+(?:your\s+)?browser|this\s+(?:email|message)\s+requires\s+(?:an\s+)?html|enable\s+html|click\s+here\s+to\s+view)/i;
 const TRACKING_URL_PATTERN = /https?:\/\/[^\s<>"{}|\\^`[\]]{40,}/gi;
-const SHORT_URL_PATTERN = /https?:\/\/(?:click|track|links?|u\d+|t|go|email)\.[A-Za-z0-9.-]+\/[^\s<>"{}|\\^`[\]]+/gi;
+const SHORT_URL_PATTERN =
+  /https?:\/\/(?:click|track|links?|u\d+|t|go|email)\.[A-Za-z0-9.-]+\/[^\s<>"{}|\\^`[\]]+/gi;
 const FOOTER_CUTOFF_PATTERN =
   /^\s*(?:please\s+do\s+not\s+reply\s+to\s+this\s+(?:auto-?generated\s+)?(?:email|mail|message)|this\s+is\s+an?\s+auto-?generated\s+(?:email|mail|message)|unsubscribe|to\s+unsubscribe|privacy\s+policy|terms\s+(?:and|&)\s+conditions|disclaimer\s*:|confidentiality\s+notice)\b/i;
 
@@ -145,7 +146,10 @@ function decodeUtf8Bytes(bytes: number[]): string {
 export function stripHtmlToText(value: string): string {
   const cleaned = value
     .replace(/<!--[\s\S]*?-->/g, ' ')
-    .replace(/<(?:head|script|style|noscript|svg|title)\b[^>]*>[\s\S]*?<\/(?:head|script|style|noscript|svg|title)\s*>/gi, ' ')
+    .replace(
+      /<(?:head|script|style|noscript|svg|title)\b[^>]*>[\s\S]*?<\/(?:head|script|style|noscript|svg|title)\s*>/gi,
+      ' ',
+    )
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/(?:p|div|tr|li|h[1-6]|table|section|article|header|footer|blockquote)\s*>/gi, '\n')
     .replace(/<(?:p|div|tr|li|h[1-6]|hr)\b[^>]*>/gi, '\n')

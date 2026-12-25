@@ -13,10 +13,7 @@ import {
 } from './driveBackupCoordinator';
 import { isBackupDue, MONTHLY_BACKUP_WORK_INTERVAL_MINUTES } from './driveBackupSchedule';
 import { getDriveBackupMetadata, saveDriveBackupMetadata } from './driveBackupState';
-import {
-  isGmailSyncDue,
-  synchronizeGmailTransactions,
-} from '../gmail/gmailSyncCoordinator';
+import { isGmailSyncDue, synchronizeGmailTransactions } from '../gmail/gmailSyncCoordinator';
 import {
   getGmailSyncIntervalHours,
   getGmailSyncState,
@@ -178,9 +175,7 @@ async function syncGoogleBackgroundSchedulerNow(): Promise<void> {
 
   const gmailIntervalHours = gmailEnabled ? await getGmailSyncIntervalHours() : null;
   const desiredInterval =
-    gmailIntervalHours !== null
-      ? gmailIntervalHours * 60
-      : MONTHLY_BACKUP_WORK_INTERVAL_MINUTES;
+    gmailIntervalHours !== null ? gmailIntervalHours * 60 : MONTHLY_BACKUP_WORK_INTERVAL_MINUTES;
   const registeredInterval = await SecureStore.getItemAsync(SCHEDULED_INTERVAL_KEY);
   if (!isRegistered || registeredInterval !== String(desiredInterval)) {
     const status = await BackgroundTask.getStatusAsync();

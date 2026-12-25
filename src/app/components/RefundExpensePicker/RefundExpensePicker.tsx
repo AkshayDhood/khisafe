@@ -1,6 +1,15 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Modal, Pressable, Text, TextInput, View } from 'react-native';
+import {
+  ActivityIndicator,
+  FlatList,
+  Modal,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { RefundableExpenseItem } from '../../../core/database/repositories/transactions';
 import type { Palette } from '../../../shared/theme/makeStyles';
@@ -223,14 +232,16 @@ export default function RefundExpensePicker({
               </Pressable>
             </View>
 
-            <TextInput
-              style={styles.textInput}
-              placeholder="Search by merchant, note, or category"
-              placeholderTextColor={colors.muted}
-              value={search}
-              onChangeText={handleSearchChange}
-              accessibilityLabel="Search refundable expenses"
-            />
+            <View style={{ paddingHorizontal: 18, paddingBottom: 10 }}>
+              <TextInput
+                style={styles.textInput}
+                placeholder="Search by merchant, note, or category"
+                placeholderTextColor={colors.muted}
+                value={search}
+                onChangeText={handleSearchChange}
+                accessibilityLabel="Search refundable expenses"
+              />
+            </View>
 
             {loading && items.length === 0 ? (
               <View style={{ paddingVertical: 32, alignItems: 'center' }}>
@@ -252,6 +263,7 @@ export default function RefundExpensePicker({
                 data={items}
                 keyExtractor={(item) => item.id}
                 keyboardShouldPersistTaps="handled"
+                contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: 16 }}
                 onEndReached={handleLoadMore}
                 onEndReachedThreshold={0.4}
                 ListEmptyComponent={
@@ -283,11 +295,11 @@ export default function RefundExpensePicker({
                         styles.rowBetween,
                         {
                           paddingVertical: 12,
-                          paddingHorizontal: 10,
-                          borderBottomWidth: 1,
+                          paddingHorizontal: 12,
+                          borderBottomWidth: StyleSheet.hairlineWidth,
                           borderColor: colors.border,
-                          backgroundColor: isSelected ? colors.surfaceAlt : 'transparent',
-                          borderRadius: 8,
+                          backgroundColor: isSelected ? colors.accentSoft : 'transparent',
+                          borderRadius: 12,
                         },
                       ]}
                     >

@@ -141,7 +141,7 @@ export default function ReportsScreen({
   const effectiveDues = reportData?.dues ?? dues;
 
   return (
-    <ScrollView contentContainerStyle={styles.content}>
+    <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
       <View style={styles.header}>
         <View>
           <Text style={styles.eyebrow}>INSIGHTS</Text>
@@ -324,12 +324,14 @@ export default function ReportsScreen({
           />
           <Card styles={styles}>
             <SectionHeading title="Loans and cards" divider styles={styles} />
-            <ReportRow
-              label="Outstanding lent"
-              amountPaise={effectiveLentAndBorrowed.lentPaise}
-              hideAmounts={hideAmounts}
-              styles={styles}
-            />
+            <View style={[styles.reportRow, { borderTopWidth: 0 }]}>
+              <Text style={styles.rowTitle}>Outstanding lent</Text>
+              <MoneyAmount
+                amountPaise={effectiveLentAndBorrowed.lentPaise}
+                hideAmounts={hideAmounts}
+                style={styles.amount}
+              />
+            </View>
             <ReportRow
               label="Outstanding borrowed"
               amountPaise={effectiveLentAndBorrowed.borrowedPaise}

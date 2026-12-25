@@ -11,10 +11,8 @@ import {
   type CreatePendingTransactionResult,
 } from '../../core/database/repositories/smsReview';
 import { listAccounts } from '../../core/database/repositories/accounts';
-import {
-  listCustomSmsRules,
-  type CustomSmsRule,
-} from '../../core/database/repositories/smsRules';
+import { listCategories } from '../../core/database/repositories/categories';
+import { listCustomSmsRules, type CustomSmsRule } from '../../core/database/repositories/smsRules';
 import type { PendingTransactionSource } from '../../shared/types/domain';
 import { matchGmailTransactionAccounts } from './gmailAccountMatcher';
 import {
@@ -229,10 +227,7 @@ function waitBeforeRetry(delayMs: number): Promise<void> {
 }
 
 function isRetryableNetworkError(cause: unknown): boolean {
-  if (
-    cause instanceof GoogleReauthorizationRequiredError ||
-    cause instanceof GmailSyncBusyError
-  ) {
+  if (cause instanceof GoogleReauthorizationRequiredError || cause instanceof GmailSyncBusyError) {
     return false;
   }
   if (cause instanceof GoogleApiError) {
@@ -348,19 +343,29 @@ export function isGmailSyncDue(state: GmailSyncState, now = Date.now()): boolean
 
 function matchSharedCustomRule(
   rules: readonly CustomSmsRule[],
+  categoriesById: ReadonlyMap<string, { kind: string; isArchived: boolean }>,
   transactionType: string,
   merchant: string | null,
   searchableText: string,
 ): string | null {
-  if (transactionType !== 'expense' && transactionType !== 'income') return null;
+  const categoryKind =
+    transactionType === 'income'
+      ? 'income'
+      : transactionType === 'expense' || transactionType === 'refund'
+        ? 'expense'
+        : null;
+  if (!categoryKind) return null;
   const normalizedMerchant = (merchant ?? '').trim().toLowerCase();
   const normalizedText = searchableText.toLowerCase();
   for (const rule of rules) {
     if (!rule.isEnabled) continue;
     if (rule.transactionType !== 'any' && rule.transactionType !== transactionType) continue;
+    const category = categoriesById.get(rule.categoryId);
+    if (!category || category.isArchived || category.kind !== categoryKind) continue;
     const keyword = rule.keyword.trim().toLowerCase();
     if (!keyword) continue;
-    const target = rule.matchType === 'contains' ? normalizedText : normalizedMerchant || normalizedText;
+    const target =
+      rule.matchType === 'contains' ? normalizedText : normalizedMerchant || normalizedText;
     const matched =
       rule.matchType === 'exact'
         ? target === keyword
@@ -408,7 +413,8 @@ async function performGmailSync(
         completedAt: new Date().toISOString(),
       };
     }
-    const startTime = getSyncStartTime(state, startedAt, mode);
+    const syncIntervalHours = await getGmailSyncIntervalHours();
+    const startTime = getSyncStartTime(state, startedAt, mode, syncIntervalHours);
     await saveGmailSyncState({
       ...state,
       status: 'syncing',
@@ -443,12 +449,18 @@ async function performGmailSync(
     let pageToken: string | undefined;
     const api = new GmailApi(new GoogleApiClient(new GoogleTokenManager(config, 'gmail'), 'gmail'));
     const accounts = await listAccounts(db, false);
+    const categories = await listCategories(db, undefined, true);
+    const categoriesById = new Map(
+      categories.map((category) => [
+        category.id,
+        { kind: category.kind, isArchived: category.isArchived },
+      ]),
+    );
     const rulesEnabledRow = await db.get<{ value: string }>(
       'SELECT value FROM app_settings WHERE key = ?',
       ['custom_sms_rules_enabled'],
     );
-    const customRules =
-      rulesEnabledRow?.value === '1' ? await listCustomSmsRules(db) : [];
+    const customRules = rulesEnabledRow?.value === '1' ? await listCustomSmsRules(db) : [];
     do {
       const page = await api.listMessages(afterEpochSeconds, pageToken);
       for (const reference of page.messages ?? []) {
@@ -568,6 +580,7 @@ async function performGmailSync(
               paymentMethod: transaction.paymentMethod,
               categoryId: matchSharedCustomRule(
                 customRules,
+                categoriesById,
                 transaction.type,
                 transaction.merchant,
                 searchableText,
@@ -586,8 +599,7 @@ async function performGmailSync(
                 ? (insertCause as { code?: unknown; name?: unknown })
                 : null;
             const errorCode = typeof errorRecord?.code === 'string' ? errorRecord.code : 'unknown';
-            const errorName =
-              typeof errorRecord?.name === 'string' ? errorRecord.name : 'unknown';
+            const errorName = typeof errorRecord?.name === 'string' ? errorRecord.name : 'unknown';
             console.warn(
               `[gmail-sync] db_insert_failed mode=${mode} code=${errorCode} name=${errorName}`,
             );
@@ -613,8 +625,9 @@ async function performGmailSync(
     const partialErrorCategory = firstTransientErrorCategory ?? 'api';
     await saveGmailSyncState({
       ...currentState,
-      // Manual sync always scans only the latest 6 hours and must never advance
-      // or overwrite the automatic recovery checkpoint. Partial syncs also keep
+      // Manual sync scans at most the configured interval (reusing a more recent
+      // valid checkpoint to avoid redundant overlap) and must never advance or
+      // overwrite the automatic recovery checkpoint. Partial syncs also keep
       // the previous checkpoint so transient message failures are retried next cycle.
       checkpointAt: shouldAdvanceCheckpoint ? startedAtIso : currentState.checkpointAt,
       lastSuccessfulAt: shouldAdvanceCheckpoint ? completedAt : currentState.lastSuccessfulAt,
@@ -640,7 +653,24 @@ async function performGmailSync(
     return { ...result, completedAt };
   } catch (cause) {
     const errorCategory = classifySyncError(cause);
-    console.warn(`[gmail-sync] failed mode=${mode} category=${errorCategory}`);
+    const errorRecord =
+      cause && typeof cause === 'object'
+        ? (cause as { code?: unknown; name?: unknown; message?: unknown; stack?: unknown })
+        : null;
+    const errorCode = typeof errorRecord?.code === 'string' ? errorRecord.code : undefined;
+    const errorName = typeof errorRecord?.name === 'string' ? errorRecord.name : undefined;
+    const errorMessage =
+      cause instanceof Error
+        ? cause.message
+        : typeof errorRecord?.message === 'string'
+          ? errorRecord.message
+          : String(cause);
+    console.warn(`[gmail-sync] failed mode=${mode} category=${errorCategory}`, {
+      name: errorName,
+      code: errorCode,
+      message: errorMessage,
+      stack: typeof errorRecord?.stack === 'string' ? errorRecord.stack : undefined,
+    });
     const currentState = await getGmailSyncState();
     if (currentState.connectionId === connectionId && currentState.activeSyncId === ownerId) {
       await saveGmailSyncState({
@@ -737,11 +767,23 @@ function getSyncStartTime(
   state: GmailSyncState,
   now: number,
   mode: GmailSyncMode = 'automatic',
+  syncIntervalHours: number = DEFAULT_GMAIL_SYNC_INTERVAL_HOURS,
 ): number {
-  if (mode === 'manual') {
-    return now - GMAIL_INITIAL_LOOKBACK_MS;
-  }
   const checkpoint = state.checkpointAt ?? state.lastSuccessfulAt;
+  if (mode === 'manual') {
+    const intervalLookbackMs = Math.min(
+      normalizeGmailSyncIntervalHours(syncIntervalHours) * 60 * 60 * 1000,
+      GMAIL_MAX_LOOKBACK_MS,
+    );
+    if (checkpoint) {
+      const checkpointTime = Date.parse(checkpoint);
+      const elapsed = now - checkpointTime;
+      if (Number.isFinite(checkpointTime) && elapsed >= 0 && elapsed < intervalLookbackMs) {
+        return checkpointTime;
+      }
+    }
+    return now - intervalLookbackMs;
+  }
   if (!checkpoint) return now - GMAIL_INITIAL_LOOKBACK_MS;
   const checkpointTime = Date.parse(checkpoint);
   const elapsed = now - checkpointTime;
@@ -916,6 +958,20 @@ async function fingerprintEmailOccurrence(messageId: string, occurrence: number)
   return `gmail:${digest}`;
 }
 
+function isDatabaseError(cause: unknown): boolean {
+  if (!cause || typeof cause !== 'object') return false;
+  const record = cause as { code?: unknown; name?: unknown; message?: unknown };
+  const code = typeof record.code === 'string' ? record.code.toUpperCase() : '';
+  const name = typeof record.name === 'string' ? record.name : '';
+  const message = typeof record.message === 'string' ? record.message : '';
+  return (
+    code.startsWith('SQLITE') ||
+    code.startsWith('DATABASE_') ||
+    name === 'SqlCipherRollbackError' ||
+    /unique\s+constraint|sqlite_|database\s+(?:operation|sql|is\s+locked)/i.test(message)
+  );
+}
+
 function classifySyncError(cause: unknown): GmailSyncErrorCategory {
   if (cause instanceof GoogleReauthorizationRequiredError) return 'authentication';
   if (cause instanceof GoogleApiError) {
@@ -925,5 +981,6 @@ function classifySyncError(cause: unknown): GmailSyncErrorCategory {
     if (cause.category === 'rate_limit') return 'rate_limit';
     if (cause.category === 'server') return 'server';
   }
+  if (isDatabaseError(cause)) return 'database';
   return 'api';
 }

@@ -9,12 +9,14 @@ function MoneyAmount({
   amountPaise,
   hideAmounts,
   compact = false,
+  align = 'end',
   style,
   prefix = '',
 }: {
   amountPaise: number;
   hideAmounts: boolean;
   compact?: boolean;
+  align?: 'start' | 'end';
   style?: StyleProp<TextStyle>;
   prefix?: string;
 }) {
@@ -31,7 +33,7 @@ function MoneyAmount({
     ? formatPaiseCompact(amountPaise, hidden)
     : formatPaise(amountPaise, hidden);
   return (
-    <View style={styles.moneyAmountRow}>
+    <View style={[styles.moneyAmountRow, align === 'start' && styles.moneyAmountRowStart]}>
       <Text numberOfLines={1} style={style}>
         {prefix}
         {value}
@@ -41,6 +43,7 @@ function MoneyAmount({
           accessibilityRole="button"
           accessibilityLabel={revealed ? 'Hide amount' : 'Reveal this amount for five seconds'}
           style={styles.revealAmountButton}
+          hitSlop={6}
           onPress={(event) => {
             event.stopPropagation();
             setRevealed((current) => !current);

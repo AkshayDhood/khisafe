@@ -112,7 +112,8 @@ function matchAccount(
     account.lastFourDigits === lastFour ||
     (lastFour !== null && account.name.replace(/\D/g, '').endsWith(lastFour));
   const matchesInstitution = (account: Account) =>
-    institutionCode !== null && normalizeInstitutionCode(account.institutionCode) === institutionCode;
+    institutionCode !== null &&
+    normalizeInstitutionCode(account.institutionCode) === institutionCode;
 
   // Priority 1 + 2: exact institution + exact last four digits within allowed account type.
   if (lastFour && institutionCode) {
@@ -121,7 +122,12 @@ function matchAccount(
     );
     if (exactMatches.length === 1) return exactMatches[0].id;
     if (exactMatches.length > 1) {
-      const refined = refineByContext(exactMatches, searchableText, cardProductHint, institutionCode);
+      const refined = refineByContext(
+        exactMatches,
+        searchableText,
+        cardProductHint,
+        institutionCode,
+      );
       return refined.length === 1 ? refined[0].id : null;
     }
   }
@@ -151,7 +157,12 @@ function matchAccount(
   }
 
   // Priority 4: context match (explicit account name or card product hint).
-  const contextMatches = refineByContext(candidates, searchableText, cardProductHint, institutionCode);
+  const contextMatches = refineByContext(
+    candidates,
+    searchableText,
+    cardProductHint,
+    institutionCode,
+  );
   if (contextMatches.length > 0 && contextMatches.length < candidates.length) {
     candidates = [...contextMatches];
     hasEvidence = true;

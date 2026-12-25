@@ -1,6 +1,6 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useState } from 'react';
-import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Alert, AppState, Pressable, ScrollView, Text, View } from 'react-native';
 import Card from '../../../shared/components/Card/Card';
 import type { Palette, makeStyles } from '../../../shared/theme/makeStyles';
 import type { makeInvestmentStyles } from '../../investments/utils/investmentStyles';
@@ -114,8 +114,26 @@ export default function VaultItemDetailScreen({
   onCompleteReminder,
   onRescheduleReminder,
 }: Props) {
-  // Passwords must remain masked by default for security
+  // Passwords must remain masked by default and re-mask automatically on item change, backgrounding, or timeout
   const [showPassword, setShowPassword] = useState(false);
+
+  useEffect(() => {
+    setShowPassword(false);
+  }, [item.id]);
+
+  useEffect(() => {
+    if (!showPassword) return;
+    const timer = setTimeout(() => setShowPassword(false), 30_000);
+    const subscription = AppState?.addEventListener?.('change', (state) => {
+      if (state !== 'active') {
+        setShowPassword(false);
+      }
+    });
+    return () => {
+      clearTimeout(timer);
+      subscription?.remove();
+    };
+  }, [showPassword]);
 
   // System back button closes details and returns to Vault list
   useLocalBackHandler(true, 2, onBack);
@@ -172,7 +190,7 @@ export default function VaultItemDetailScreen({
   return (
     <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
       {/* Header matching Investment Details reference pattern */}
-      <View style={styles.header}>
+      <View style={[styles.header, { gap: 10 }]}>
         <Pressable
           style={styles.headerIcon}
           accessibilityRole="button"
@@ -181,7 +199,12 @@ export default function VaultItemDetailScreen({
         >
           <MaterialCommunityIcons name="arrow-left" size={22} color={colors.text} />
         </Pressable>
-        <Text style={styles.pageTitle}>{meta.headerTitle}</Text>
+        <Text
+          numberOfLines={1}
+          style={[styles.pageTitle, { fontSize: 20, flex: 1, textAlign: 'center' }]}
+        >
+          {meta.headerTitle}
+        </Text>
         <View style={featureStyles.headerActions}>
           <Pressable
             style={styles.headerIcon}
@@ -444,7 +467,14 @@ export default function VaultItemDetailScreen({
               <View style={featureStyles.detailValueItem}>
                 <Text style={featureStyles.depositMetricLabel}>STATUS</Text>
                 <Text style={[featureStyles.depositValue, { fontSize: 16, marginTop: 2 }]}>
-                  {reminderStatus(item.reminderDate, item.reminderTime, item.completedAt ?? null)}
+                  {(() => {
+                    const status = reminderStatus(
+                      item.reminderDate,
+                      item.reminderTime,
+                      item.completedAt ?? null,
+                    );
+                    return status.charAt(0).toUpperCase() + status.slice(1);
+                  })()}
                 </Text>
               </View>
               <View style={featureStyles.detailValueItem}>

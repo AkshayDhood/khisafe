@@ -19,32 +19,32 @@ export default function HeaderActions({
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
       {onSearch ? (
         <Pressable
-          style={styles.headerIcon}
+          style={({ pressed }) => [styles.headerIcon, pressed && { opacity: 0.72 }]}
           onPress={onSearch}
           accessibilityRole="button"
           accessibilityLabel="Search"
           hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
         >
-          <MaterialCommunityIcons name="magnify" size={23} color={colors.text} />
+          <MaterialCommunityIcons name="magnify" size={22} color={colors.text} />
         </Pressable>
       ) : null}
       <Pressable
-        style={styles.headerIcon}
+        style={({ pressed }) => [styles.headerIcon, pressed && { opacity: 0.72 }]}
         onPress={onOpenVault}
         accessibilityRole="button"
         accessibilityLabel="Vault"
         hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
       >
-        <MaterialCommunityIcons name="shield-lock-outline" size={22} color={colors.text} />
+        <MaterialCommunityIcons name="shield-lock-outline" size={21} color={colors.text} />
       </Pressable>
       <Pressable
-        style={styles.headerIcon}
+        style={({ pressed }) => [styles.headerIcon, pressed && { opacity: 0.72 }]}
         onPress={onOpenSettings}
         accessibilityRole="button"
         accessibilityLabel="Settings"
         hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
       >
-        <MaterialCommunityIcons name="cog-outline" size={22} color={colors.text} />
+        <MaterialCommunityIcons name="cog-outline" size={21} color={colors.text} />
       </Pressable>
     </View>
   );

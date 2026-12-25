@@ -1,4 +1,4 @@
-import { Alert, ScrollView, Switch, Text, View } from 'react-native';
+import { Alert, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import {
   setHideAmounts,
   setSmsAutoAddTransactionsEnabled,
@@ -110,7 +110,7 @@ export default function SettingsScreen({
 }: Props) {
   if (module === 'vault') {
     return (
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.header}>
           <View>
             <Text style={styles.eyebrow}>PREFERENCES</Text>
@@ -227,7 +227,7 @@ export default function SettingsScreen({
   }
 
   return (
-    <ScrollView contentContainerStyle={styles.content}>
+    <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
       <View style={styles.header}>
         <View>
           <Text style={styles.eyebrow}>PREFERENCES</Text>
@@ -376,45 +376,40 @@ export default function SettingsScreen({
           styles={styles}
         >
           <Switch
-            value={
-              Boolean(
-                gmail?.state.account &&
-                  gmail.state.status !== 'reconnect_required' &&
-                  gmail.detectionEnabled,
-              )
-            }
-            disabled={
-              !gmail || !gmail.state.account || gmail.state.status === 'reconnect_required'
-            }
+            value={Boolean(
+              gmail?.state.account &&
+              gmail.state.status !== 'reconnect_required' &&
+              gmail.detectionEnabled,
+            )}
+            disabled={!gmail || !gmail.state.account || gmail.state.status === 'reconnect_required'}
             onValueChange={(enabled) => {
               if (!gmail) return;
-              void gmail.setDetectionEnabled(enabled).catch((cause: unknown) =>
-                Alert.alert(
-                  'Email setting update failed',
-                  cause instanceof Error
-                    ? cause.message
-                    : 'Could not update email transaction detection.',
-                ),
-              );
+              void gmail
+                .setDetectionEnabled(enabled)
+                .catch((cause: unknown) =>
+                  Alert.alert(
+                    'Email setting update failed',
+                    cause instanceof Error
+                      ? cause.message
+                      : 'Could not update email transaction detection.',
+                  ),
+                );
             }}
             trackColor={{ true: colors.accent }}
           />
         </SettingRow>
         <SettingRow
           label="Auto Add Transactions"
-          detail="Automatically add eligible detected SMS and email transactions"
+          detail={
+            snapshot.smsDetectionEnabled && smsPermissionGranted
+              ? 'Automatically add eligible detected SMS transactions to your ledger'
+              : 'Enable Detect SMS Transactions to use Auto Add (email transactions always require review)'
+          }
           styles={styles}
         >
           <Switch
             value={snapshot.smsAutoAddTransactionsEnabled}
-            disabled={
-              !(snapshot.smsDetectionEnabled && smsPermissionGranted) &&
-              !(
-                gmail?.state.account &&
-                gmail.state.status !== 'reconnect_required' &&
-                gmail.detectionEnabled
-              )
-            }
+            disabled={!(snapshot.smsDetectionEnabled && smsPermissionGranted)}
             onValueChange={(enabled) =>
               void dbAction((db) => setSmsAutoAddTransactionsEnabled(db, enabled))
             }
@@ -442,14 +437,16 @@ export default function SettingsScreen({
               disabled={gmail.connecting}
               onSelect={(value) => {
                 const hours = Number(value);
-                void gmail.setSyncIntervalHours(hours).catch((cause: unknown) =>
-                  Alert.alert(
-                    'Gmail interval update failed',
-                    cause instanceof Error
-                      ? cause.message
-                      : 'Could not update the automatic Gmail sync interval.',
-                  ),
-                );
+                void gmail
+                  .setSyncIntervalHours(hours)
+                  .catch((cause: unknown) =>
+                    Alert.alert(
+                      'Gmail interval update failed',
+                      cause instanceof Error
+                        ? cause.message
+                        : 'Could not update the automatic Gmail sync interval.',
+                    ),
+                  );
               }}
               styles={styles}
             />
@@ -468,8 +465,8 @@ export default function SettingsScreen({
           </Text>
         ) : null}
         <Text style={styles.smallMuted}>
-          • Auto Add: Automatically adds eligible SMS and email transactions; otherwise, they appear
-          in Pending Transactions for review.
+          • Auto Add: Automatically adds eligible SMS transactions to your ledger; email
+          transactions always appear in Pending Transactions for review.
         </Text>
         <Text style={styles.smallMuted}>
           SMS status: {smsPermissionGranted ? 'Permission granted' : 'Permission missing'} ·{' '}
@@ -530,7 +527,8 @@ export default function SettingsScreen({
                 } else if (result.insertedTransactions > 0 || result.duplicateTransactions > 0) {
                   summary = `Parsed ${result.parsedTransactions} transaction(s): added ${result.insertedTransactions} pending item(s), skipped ${result.duplicateTransactions} duplicate(s).`;
                 } else if (eligibleCount <= 0) {
-                  summary = `Checked ${result.checkedMessages} message(s). No eligible bank transaction emails were found in the last 6 hours.`;
+                  const hours = gmail.syncIntervalHours;
+                  summary = `Checked ${result.checkedMessages} message(s). No eligible bank transaction emails were found in the last ${hours} ${hours === 1 ? 'hour' : 'hours'}.`;
                 } else {
                   summary = `Found ${eligibleCount} bank email(s), but none were recognized as transactions (${result.attachmentsSkipped} attachment(s), ${result.parserSkippedMessages} unparsed).`;
                 }
@@ -547,17 +545,13 @@ export default function SettingsScreen({
           colors={colors}
         />
         {!gmail?.state.account ? (
-          <Text style={styles.smallMuted}>
-            Connect Google Account above to enable Gmail sync.
-          </Text>
+          <Text style={styles.smallMuted}>Connect Google Account above to enable Gmail sync.</Text>
         ) : gmail.state.status === 'reconnect_required' ? (
           <Text style={styles.smallMuted}>
             Reconnect Google Account with Gmail read-only permission to sync.
           </Text>
         ) : !gmail.detectionEnabled ? (
-          <Text style={styles.smallMuted}>
-            Turn on Detect Email Transactions to sync Gmail.
-          </Text>
+          <Text style={styles.smallMuted}>Turn on Detect Email Transactions to sync Gmail.</Text>
         ) : null}
         <Button
           label="Custom Rules"
@@ -572,7 +566,13 @@ export default function SettingsScreen({
       <Card styles={styles}>
         <SectionHeading title="Financial Management" styles={styles} />
         <Button label="Set Monthly Budget" onPress={addBudget} styles={styles} colors={colors} />
-        <View style={{ height: 1, backgroundColor: colors.border, marginVertical: 8 }} />
+        <View
+          style={{
+            borderTopWidth: StyleSheet.hairlineWidth,
+            borderColor: colors.border,
+            marginVertical: 8,
+          }}
+        />
         <Button
           label="Manage Recurring Reminders"
           secondary

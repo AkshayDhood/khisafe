@@ -238,6 +238,7 @@ export default function HomeScreen({
               amountPaise={availableBalance}
               hideAmounts={snapshot.hideAmounts}
               compact={!showFullBalance}
+              align="start"
               style={styles.balanceValue}
             />
           </Pressable>
@@ -296,14 +297,27 @@ export default function HomeScreen({
           accessibilityRole="button"
           accessibilityLabel={`Pending Transactions, ${pendingCount} pending`}
           onPress={() => onOpenPendingTransactions()}
+          style={({ pressed }) => [pressed && { opacity: 0.85, transform: [{ scale: 0.99 }] }]}
         >
           <View style={[styles.card, styles.pendingTransactionsHomeCard]}>
+            <View style={styles.pendingIconBadge}>
+              <MaterialCommunityIcons
+                name="inbox-arrow-down-outline"
+                size={20}
+                color={colors.accent}
+              />
+            </View>
             <View style={styles.transactionDescription}>
               <Text style={styles.rowTitle}>Pending Transactions</Text>
               <Text style={styles.smallMuted}>
                 {pendingCount} {pendingCount === 1 ? 'transaction' : 'transactions'} to review
               </Text>
             </View>
+            {pendingCount > 0 ? (
+              <View style={styles.pendingCountPill}>
+                <Text style={styles.pendingCountPillText}>{pendingCount}</Text>
+              </View>
+            ) : null}
             <MaterialCommunityIcons name="chevron-right" size={22} color={colors.accent} />
           </View>
         </Pressable>
@@ -414,7 +428,11 @@ export default function HomeScreen({
               })
             : null}
           {budgetPreview.hasMoreBudgets && (
-            <Pressable onPress={toggleShowAllBudgets} accessibilityRole="button">
+            <Pressable
+              onPress={toggleShowAllBudgets}
+              accessibilityRole="button"
+              style={{ paddingTop: 12, alignSelf: 'flex-start' }}
+            >
               <Text style={styles.sectionAction}>
                 {showAllBudgets ? 'Show less' : 'See all budgets'}
               </Text>

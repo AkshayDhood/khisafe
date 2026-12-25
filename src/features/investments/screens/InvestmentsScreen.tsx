@@ -290,7 +290,7 @@ export default function InvestmentsScreen(props: Props) {
                 key={item.type}
                 accessibilityRole="button"
                 accessibilityLabel={`${item.title}. Tap for details.`}
-                style={featureStyles.depositCard}
+                style={({ pressed }) => [featureStyles.depositCard, pressed && { opacity: 0.78 }]}
                 onPress={() => setTarget(item.type)}
               >
                 <View style={featureStyles.depositHeader}>
@@ -337,13 +337,19 @@ export default function InvestmentsScreen(props: Props) {
         onRequestClose={() => setTypeModal(false)}
       >
         <Pressable style={styles.modalBackdrop} onPress={() => setTypeModal(false)}>
-          <View style={[styles.formSheet, { paddingBottom: insets.bottom }]}>
-            <Text style={{ ...styles.modalTitle, textAlign: 'center' }}>Add investment</Text>
+          <Pressable
+            style={[styles.formSheet, { paddingBottom: insets.bottom + 8, paddingHorizontal: 18 }]}
+            onPress={(e) => e.stopPropagation()}
+          >
+            <View style={styles.modalHandle} />
+            <Text style={{ ...styles.modalTitle, textAlign: 'center', marginBottom: 10 }}>
+              Add investment
+            </Text>
             {available.map((item) => (
               <Pressable
                 key={item.type}
                 accessibilityRole="button"
-                style={{ ...featureStyles.depositCard, paddingLeft: 16 }}
+                style={({ pressed }) => [featureStyles.depositCard, pressed && { opacity: 0.78 }]}
                 onPress={() => chooseModule(item.type)}
               >
                 <View style={featureStyles.depositHeader}>
@@ -357,7 +363,7 @@ export default function InvestmentsScreen(props: Props) {
             <Pressable style={styles.cancelButton} onPress={() => setTypeModal(false)}>
               <Text style={styles.cancelText}>Cancel</Text>
             </Pressable>
-          </View>
+          </Pressable>
         </Pressable>
       </Modal>
     </>

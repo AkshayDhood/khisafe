@@ -373,15 +373,32 @@ export default function VaultHomeScreen({
         />
 
         {showSearch && !recoveryRequired && !authPromptRequired && (
-          <View style={{ marginBottom: 12 }}>
+          <View style={{ marginBottom: 4, position: 'relative', justifyContent: 'center' }}>
             <TextInput
               value={searchQuery}
               onChangeText={setSearchQuery}
               placeholder="Search vault items…"
               placeholderTextColor={colors.muted}
-              style={[styles.searchInput, { height: 42 }]}
+              style={[styles.searchInput, { paddingRight: searchQuery ? 42 : 14 }]}
               autoFocus
             />
+            {searchQuery ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Clear vault search"
+                onPress={() => setSearchQuery('')}
+                style={{
+                  position: 'absolute',
+                  right: 6,
+                  width: 34,
+                  height: 34,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <MaterialCommunityIcons name="close-circle" size={18} color={colors.muted} />
+              </Pressable>
+            ) : null}
           </View>
         )}
 
@@ -502,7 +519,11 @@ export default function VaultHomeScreen({
         ) : (
           <>
             {/* Type filter chips */}
-            <View style={{ flexDirection: 'row', gap: 6, marginBottom: 8 }}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ flexDirection: 'row', gap: 6, paddingVertical: 2 }}
+            >
               <Chip
                 label="All"
                 selected={selectedType === 'ALL'}
@@ -533,9 +554,13 @@ export default function VaultHomeScreen({
                 onPress={() => setSelectedType('REMINDER')}
                 styles={styles}
               />
-            </View>
+            </ScrollView>
             {selectedType === 'REMINDER' ? (
-              <View style={{ flexDirection: 'row', gap: 6, marginBottom: 8 }}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ flexDirection: 'row', gap: 6, paddingVertical: 2 }}
+              >
                 {(['ALL', 'UPCOMING', 'OVERDUE', 'COMPLETED'] as const).map((filter) => (
                   <Chip
                     key={filter}
@@ -545,32 +570,30 @@ export default function VaultHomeScreen({
                     styles={styles}
                   />
                 ))}
-              </View>
+              </ScrollView>
             ) : null}
 
             {/* Category filter chips */}
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
-              style={{ marginBottom: 16 }}
+              contentContainerStyle={{ flexDirection: 'row', gap: 6, paddingVertical: 2 }}
             >
-              <View style={{ flexDirection: 'row', gap: 6 }}>
+              <Chip
+                label="All Categories"
+                selected={selectedCategoryId === 'ALL'}
+                onPress={() => setSelectedCategoryId('ALL')}
+                styles={styles}
+              />
+              {categories.map((cat) => (
                 <Chip
-                  label="All Categories"
-                  selected={selectedCategoryId === 'ALL'}
-                  onPress={() => setSelectedCategoryId('ALL')}
+                  key={cat.id}
+                  label={cat.name}
+                  selected={selectedCategoryId === cat.id}
+                  onPress={() => setSelectedCategoryId(cat.id)}
                   styles={styles}
                 />
-                {categories.map((cat) => (
-                  <Chip
-                    key={cat.id}
-                    label={cat.name}
-                    selected={selectedCategoryId === cat.id}
-                    onPress={() => setSelectedCategoryId(cat.id)}
-                    styles={styles}
-                  />
-                ))}
-              </View>
+              ))}
             </ScrollView>
 
             <Card styles={styles}>
@@ -584,19 +607,30 @@ export default function VaultHomeScreen({
               {decryptFailureCount > 0 ? (
                 <View
                   style={{
-                    backgroundColor: colors.surfaceAlt,
+                    flexDirection: 'row',
+                    alignItems: 'flex-start',
+                    gap: 10,
+                    backgroundColor: colors.dangerSoft,
                     borderRadius: 12,
                     padding: 12,
                     marginBottom: 12,
                   }}
                 >
-                  <Text style={[styles.rowTitle, { color: colors.danger }]}>
-                    {decryptFailureCount} item{decryptFailureCount === 1 ? '' : 's'} could not be
-                    decrypted
-                  </Text>
-                  <Text style={styles.smallMuted}>
-                    Affected encrypted data was preserved and was not deleted.
-                  </Text>
+                  <MaterialCommunityIcons
+                    name="alert-circle-outline"
+                    size={20}
+                    color={colors.danger}
+                    style={{ marginTop: 1 }}
+                  />
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.rowTitle, { color: colors.danger }]}>
+                      {decryptFailureCount} item{decryptFailureCount === 1 ? '' : 's'} could not be
+                      decrypted
+                    </Text>
+                    <Text style={styles.smallMuted}>
+                      Affected encrypted data was preserved and was not deleted.
+                    </Text>
+                  </View>
                 </View>
               ) : null}
 

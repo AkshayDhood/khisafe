@@ -112,8 +112,13 @@ export default function TimePickerField({
         animationType="fade"
         onRequestClose={() => setSelecting(null)}
       >
-        <View style={styles.calendarBackdrop}>
-          <View style={styles.timePickerCard}>
+        <Pressable
+          style={styles.calendarBackdrop}
+          onPress={() => setSelecting(null)}
+          accessibilityRole="button"
+          accessibilityLabel="Close time picker"
+        >
+          <Pressable style={styles.timePickerCard} onPress={(e) => e.stopPropagation()}>
             <Text style={styles.rowTitle}>
               {selecting === 'hour'
                 ? 'Select hour'
@@ -156,8 +161,8 @@ export default function TimePickerField({
             >
               <Text style={styles.timePickerCancelText}>Cancel</Text>
             </Pressable>
-          </View>
-        </View>
+          </Pressable>
+        </Pressable>
       </Modal>
     </>
   );

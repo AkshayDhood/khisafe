@@ -20,7 +20,12 @@ export default function Chip({
       accessibilityState={{ selected, disabled }}
       disabled={disabled}
       onPress={disabled ? undefined : onPress}
-      style={[styles.chip, selected && styles.chipSelected, disabled && { opacity: 0.6 }]}
+      style={({ pressed }) => [
+        styles.chip,
+        selected && styles.chipSelected,
+        disabled && { opacity: 0.55 },
+        pressed && !disabled && { opacity: 0.8 },
+      ]}
     >
       <Text style={[styles.chipText, selected && styles.chipTextSelected]}>{label}</Text>
     </Pressable>

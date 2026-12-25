@@ -47,7 +47,10 @@ export function sortLoansByLatestActivity(
 ): Loan[] {
   const latestByLoanId = new Map<string, number>();
   for (const loan of loans) {
-    latestByLoanId.set(loan.id, Math.max(toTimestampMs(loan.createdAt), toTimestampMs(loan.updatedAt)));
+    latestByLoanId.set(
+      loan.id,
+      Math.max(toTimestampMs(loan.createdAt), toTimestampMs(loan.updatedAt)),
+    );
   }
   for (const repayment of repayments) {
     const current = latestByLoanId.get(repayment.loanId);
