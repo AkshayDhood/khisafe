@@ -40,10 +40,9 @@ function recordNotificationFailure(
   failures: string[],
   operation: string,
   key: string,
-  cause: unknown,
+  _cause: unknown,
 ): void {
-  const message = cause instanceof Error ? cause.message : 'Unknown notification error';
-  console.warn(`[notifications] ${operation}_failed`, { key, message });
+  console.warn(`[notifications] ${operation}_failed`, { key });
   failures.push(`${operation}:${key}`);
 }
 

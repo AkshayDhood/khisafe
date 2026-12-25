@@ -162,7 +162,7 @@ export function useBiometricLock(onError: (message: string) => void) {
           setLockedState(true);
           clearDecryptedVaultCache();
           activeLockPromise = lockVault().catch((err) => {
-            console.warn('[vault] startup lock error', err);
+            console.warn('[vault] startup lock error', classifyVaultError(err).code);
           });
           await unlock();
         } else {

@@ -656,8 +656,8 @@ class BankSmsReceiver : BroadcastReceiver() {
                   false
               }
           }
-      } catch (error: RuntimeException) {
-          Log.e(TAG, "Deferred SMS was not saved because secure deferral processing failed", error)
+      } catch (_error: RuntimeException) {
+          Log.e(TAG, "Deferred SMS was not saved because secure deferral processing failed")
           false
       }
   }
@@ -1269,8 +1269,8 @@ class BankSmsReceiver : BroadcastReceiver() {
           }
           if (summary.retained > 0) {
           }
-        } catch (error: RuntimeException) {
-          Log.e(TAG, "Deferred SMS replay stopped because queue persistence failed", error)
+        } catch (_error: RuntimeException) {
+          Log.e(TAG, "Deferred SMS replay stopped because queue persistence failed")
         }
       }
     }

@@ -247,7 +247,7 @@ export function useApplicationNotifications(
             } catch {
               if (!isVaultContentCurrent()) break;
               unreadableReminderIds.push(item.id);
-              console.warn('[notifications] vault_reminder_read_failed', item.id);
+              console.warn('[notifications] vault_reminder_read_failed');
             }
           }
           if (isVaultContentCurrent()) {
