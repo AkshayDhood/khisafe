@@ -48,11 +48,14 @@ import {
 } from '../services/gmail/gmailSyncCoordinator';
 import {
   clearGmailSyncState,
+  DEFAULT_GMAIL_SYNC_INTERVAL_HOURS,
   DEFAULT_GMAIL_SYNC_STATE,
   getEmailDetectionEnabled,
+  getGmailSyncIntervalHours,
   getGmailSyncState,
   saveGmailSyncState,
   setEmailDetectionPreference,
+  setGmailSyncIntervalHours as persistGmailSyncIntervalHours,
   type GmailSyncState,
 } from '../services/gmail/gmailSyncState';
 import {
@@ -83,6 +86,9 @@ export function GoogleDriveBackupProvider({
   const [gmailConnecting, setGmailConnecting] = useState(false);
   const [gmailSyncing, setGmailSyncing] = useState(false);
   const [emailDetectionEnabled, setEmailDetectionEnabledState] = useState(true);
+  const [gmailSyncIntervalHours, setGmailSyncIntervalHoursState] = useState<number>(
+    DEFAULT_GMAIL_SYNC_INTERVAL_HOURS,
+  );
   const [gmailUiError, setGmailUiError] = useState<string | null>(null);
   const [pendingAuth, setPendingAuth] = useState(false);
   const [authLoginHint, setAuthLoginHint] = useState<string | undefined>(undefined);
@@ -156,12 +162,18 @@ export function GoogleDriveBackupProvider({
 
   const refreshGmail = useCallback(async () => {
     try {
-      const [stored, prefEnabled] = await Promise.all([
+      const [stored, prefEnabled, intervalHours] = await Promise.all([
         getGmailSyncState(),
         getEmailDetectionEnabled(),
+        getGmailSyncIntervalHours(),
       ]);
       setEmailDetectionEnabledState(prefEnabled);
-      const effectiveState: GmailSyncState = { ...stored, detectionEnabled: prefEnabled };
+      setGmailSyncIntervalHoursState(intervalHours);
+      const effectiveState: GmailSyncState = {
+        ...stored,
+        detectionEnabled: prefEnabled,
+        syncIntervalHours: intervalHours,
+      };
       setGmailState(effectiveState);
       setGmailUiError(null);
       await syncGoogleBackgroundScheduler();
@@ -175,8 +187,35 @@ export function GoogleDriveBackupProvider({
   const setEmailDetectionEnabled = useCallback(async (enabled: boolean) => {
     await setEmailDetectionPreference(enabled);
     setEmailDetectionEnabledState(enabled);
-    const stored = await getGmailSyncState();
-    const updated: GmailSyncState = { ...stored, detectionEnabled: enabled };
+    const [stored, intervalHours] = await Promise.all([
+      getGmailSyncState(),
+      getGmailSyncIntervalHours(),
+    ]);
+    const updated: GmailSyncState = {
+      ...stored,
+      detectionEnabled: enabled,
+      syncIntervalHours: intervalHours,
+    };
+    if (stored.account) {
+      await saveGmailSyncState(updated);
+    }
+    setGmailState(updated);
+    setGmailUiError(null);
+    await syncGoogleBackgroundScheduler();
+  }, []);
+
+  const setGmailSyncIntervalHours = useCallback(async (hours: number) => {
+    const normalized = await persistGmailSyncIntervalHours(hours);
+    setGmailSyncIntervalHoursState(normalized);
+    const [stored, prefEnabled] = await Promise.all([
+      getGmailSyncState(),
+      getEmailDetectionEnabled(),
+    ]);
+    const updated: GmailSyncState = {
+      ...stored,
+      detectionEnabled: prefEnabled,
+      syncIntervalHours: normalized,
+    };
     if (stored.account) {
       await saveGmailSyncState(updated);
     }
@@ -295,8 +334,11 @@ export function GoogleDriveBackupProvider({
     void refreshGmail()
       .then(async () => {
         if (!appUnlocked) return;
-        const stored = await getGmailSyncState();
-        if (oauthConfig && isGmailSyncDue(stored)) {
+        const [stored, intervalHours] = await Promise.all([
+          getGmailSyncState(),
+          getGmailSyncIntervalHours(),
+        ]);
+        if (oauthConfig && isGmailSyncDue({ ...stored, syncIntervalHours: intervalHours })) {
           await runGmailSync();
         }
       })
@@ -340,8 +382,13 @@ export function GoogleDriveBackupProvider({
       void refreshGmail()
         .then(async () => {
           if (!appUnlocked) return;
-          const stored = await getGmailSyncState();
-          if (oauthConfig && isGmailSyncDue(stored)) await runGmailSync();
+          const [stored, intervalHours] = await Promise.all([
+            getGmailSyncState(),
+            getGmailSyncIntervalHours(),
+          ]);
+          if (oauthConfig && isGmailSyncDue({ ...stored, syncIntervalHours: intervalHours })) {
+            await runGmailSync();
+          }
         })
         .catch((cause: unknown) => {
           setGmailUiError(cause instanceof Error ? cause.message : 'Gmail synchronization failed.');
@@ -702,10 +749,12 @@ export function GoogleDriveBackupProvider({
       connecting: gmailConnecting,
       syncing: gmailSyncing,
       detectionEnabled: emailDetectionEnabled,
+      syncIntervalHours: gmailSyncIntervalHours,
       uiError: gmailUiError,
       connect: connectGmail,
       disconnect: disconnectGmail,
       setDetectionEnabled: setEmailDetectionEnabled,
+      setSyncIntervalHours: setGmailSyncIntervalHours,
       syncNow: runGmailSync,
       refresh: refreshGmail,
     }),
@@ -717,10 +766,12 @@ export function GoogleDriveBackupProvider({
       gmailConnecting,
       gmailSyncing,
       emailDetectionEnabled,
+      gmailSyncIntervalHours,
       gmailUiError,
       connectGmail,
       disconnectGmail,
       setEmailDetectionEnabled,
+      setGmailSyncIntervalHours,
       runGmailSync,
       refreshGmail,
     ],

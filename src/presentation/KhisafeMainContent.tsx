@@ -188,7 +188,10 @@ import {
 import { iconForCategory, labelForType, smsStatusMessage } from '../shared/presentation';
 import { useWidgetAddNavigation, type useAppNavigation } from '../navigation/useAppNavigation';
 import HeaderActions from '../shared/components/HeaderActions/HeaderActions';
-import { visibleLoanHistory } from '../features/loans/services/loanHistory';
+import {
+  sortLoansByLatestActivity,
+  visibleLoanHistory,
+} from '../features/loans/services/loanHistory';
 import { useHomeData } from '../features/home/hooks/useHomeData';
 import { usePaginatedTransactions } from '../features/transactions/hooks/usePaginatedTransactions';
 import { useReportsData } from '../features/reports/hooks/useReportsData';
@@ -4059,11 +4062,15 @@ export default function KhisafeMainContent({
     const activeEmiSchedules = loansData.data?.emiSchedules ?? [];
     const activeEmiEntries = loansData.data?.emiEntries ?? [];
     const renderLoanGroup = (direction: Loan['direction'] | 'settled', title: string) => {
-      const loans = activeLoans.filter((item) => {
-        return direction === 'settled'
-          ? item.isSettled
-          : item.direction === direction && !item.isSettled;
-      });
+      const loans = sortLoansByLatestActivity(
+        activeLoans.filter((item) => {
+          return direction === 'settled'
+            ? item.isSettled
+            : item.direction === direction && !item.isSettled;
+        }),
+        activeRepayments,
+        activeLoanActivities,
+      );
       const shownLoans = showLoansDetails || direction === 'settled' ? loans : loans.slice(0, 3);
 
       let loansEmptyTitle: string, loansEmptyBody: string;
@@ -4083,9 +4090,11 @@ export default function KhisafeMainContent({
       }
 
       return (
-        <Card styles={styles}>
+        <Card styles={styles} style={styles.loanSectionCard}>
           <SectionHeading
             title={title}
+            divider
+            compact
             actionLabel={
               !showLoansDetails && direction !== 'settled' && loans.length > 3
                 ? 'See all'
@@ -4109,7 +4118,7 @@ export default function KhisafeMainContent({
           {loans.length === 0 ? (
             <EmptyState title={loansEmptyTitle} body={loansEmptyBody} />
           ) : (
-            shownLoans.map((loan) => {
+            shownLoans.map((loan, loanIndex) => {
               const repayments = activeRepayments.filter((item) => item.loanId === loan.id);
               const repaymentsWithBalance = repaymentsWithRemainingBalance(loan, repayments);
               const outstanding = loanOutstanding(loan, repayments);
@@ -4135,7 +4144,10 @@ export default function KhisafeMainContent({
                 0,
               );
               return (
-                <View key={loan.id} style={styles.loanCard}>
+                <View
+                  key={loan.id}
+                  style={[styles.loanCard, loanIndex === 0 ? { borderTopWidth: 0 } : null]}
+                >
                   <View style={styles.rowBetween}>
                     <View>
                       <Text style={styles.rowTitle}>{loan.personName}</Text>

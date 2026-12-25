@@ -14,11 +14,14 @@ import {
 import { isBackupDue, MONTHLY_BACKUP_WORK_INTERVAL_MINUTES } from './driveBackupSchedule';
 import { getDriveBackupMetadata, saveDriveBackupMetadata } from './driveBackupState';
 import {
-  GMAIL_BACKGROUND_INTERVAL_MINUTES,
   isGmailSyncDue,
   synchronizeGmailTransactions,
 } from '../gmail/gmailSyncCoordinator';
-import { getGmailSyncState, saveGmailSyncState } from '../gmail/gmailSyncState';
+import {
+  getGmailSyncIntervalHours,
+  getGmailSyncState,
+  saveGmailSyncState,
+} from '../gmail/gmailSyncState';
 
 export const DRIVE_BACKUP_TASK_NAME = 'khisafe-google-drive-monthly-backup';
 const SCHEDULED_INTERVAL_KEY = 'google_background_task_interval';
@@ -61,8 +64,11 @@ TaskManager.defineTask(DRIVE_BACKUP_TASK_NAME, async () => {
 
   let db: Awaited<ReturnType<typeof getDatabase>> | null = null;
   try {
-    const gmailState = await getGmailSyncState();
-    if (config && isGmailSyncDue(gmailState)) {
+    const [gmailState, intervalHours] = await Promise.all([
+      getGmailSyncState(),
+      getGmailSyncIntervalHours(),
+    ]);
+    if (config && isGmailSyncDue({ ...gmailState, syncIntervalHours: intervalHours })) {
       db = await getDatabase();
       await synchronizeGmailTransactions(db, config);
     } else if (gmailState.account && !config && gmailState.status !== 'reconnect_required') {
@@ -170,9 +176,11 @@ async function syncGoogleBackgroundSchedulerNow(): Promise<void> {
     return;
   }
 
-  const desiredInterval = gmailEnabled
-    ? GMAIL_BACKGROUND_INTERVAL_MINUTES
-    : MONTHLY_BACKUP_WORK_INTERVAL_MINUTES;
+  const gmailIntervalHours = gmailEnabled ? await getGmailSyncIntervalHours() : null;
+  const desiredInterval =
+    gmailIntervalHours !== null
+      ? gmailIntervalHours * 60
+      : MONTHLY_BACKUP_WORK_INTERVAL_MINUTES;
   const registeredInterval = await SecureStore.getItemAsync(SCHEDULED_INTERVAL_KEY);
   if (!isRegistered || registeredInterval !== String(desiredInterval)) {
     const status = await BackgroundTask.getStatusAsync();

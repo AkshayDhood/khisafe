@@ -34,8 +34,11 @@ import {
   type ParsedGmailTransaction,
 } from './gmailTransactionParser';
 import {
+  DEFAULT_GMAIL_SYNC_INTERVAL_HOURS,
   getEmailDetectionEnabled,
+  getGmailSyncIntervalHours,
   getGmailSyncState,
+  normalizeGmailSyncIntervalHours,
   saveGmailSyncState,
   type GmailSyncErrorCategory,
   type GmailSyncState,
@@ -50,14 +53,13 @@ import { createId } from '../../shared/utils/ids';
 
 export const GMAIL_INITIAL_LOOKBACK_MS = 6 * 60 * 60 * 1000;
 export const GMAIL_MAX_LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000;
-export const GMAIL_BACKGROUND_INTERVAL_MINUTES = 6 * 60;
+export const GMAIL_BACKGROUND_INTERVAL_MINUTES = DEFAULT_GMAIL_SYNC_INTERVAL_HOURS * 60;
 
 const GMAIL_PENDING_SOURCE: PendingTransactionSource = 'email';
 const GMAIL_BODY_MAX_BYTES = 1_500_000;
 const GMAIL_SYNC_LOCK_KEY = 'gmail_sync_runtime_lock';
 const GMAIL_SYNC_LOCK_TTL_MS = 60 * 60 * 1000;
 const GMAIL_NETWORK_RETRY_DELAYS_MINUTES = [1, 2, 3] as const;
-const GMAIL_NEXT_CYCLE_HOURS = GMAIL_BACKGROUND_INTERVAL_MINUTES / 60;
 
 export type GmailSyncMode = 'manual' | 'automatic';
 
@@ -164,9 +166,8 @@ async function performGmailSyncWithRetries(
         return result;
       }
       if (isFinalAttempt) {
-        console.info(
-          `[gmail-sync] retries_exhausted nextCycleHours=${GMAIL_NEXT_CYCLE_HOURS}`,
-        );
+        const nextCycleHours = await getGmailSyncIntervalHours();
+        console.info(`[gmail-sync] retries_exhausted nextCycleHours=${nextCycleHours}`);
         return result;
       }
       const delayMinutes = GMAIL_NETWORK_RETRY_DELAYS_MINUTES[retryAttempt];
@@ -199,9 +200,8 @@ async function performGmailSyncWithRetries(
         throw cause;
       }
       if (isFinalAttempt) {
-        console.info(
-          `[gmail-sync] retries_exhausted nextCycleHours=${GMAIL_NEXT_CYCLE_HOURS}`,
-        );
+        const nextCycleHours = await getGmailSyncIntervalHours();
+        console.info(`[gmail-sync] retries_exhausted nextCycleHours=${nextCycleHours}`);
         throw cause;
       }
       const delayMinutes = GMAIL_NETWORK_RETRY_DELAYS_MINUTES[retryAttempt];
@@ -320,16 +320,17 @@ export function synchronizeGmailTransactions(
 export function isGmailSyncDue(state: GmailSyncState, now = Date.now()): boolean {
   if (!state.account || state.status === 'reconnect_required') return false;
   if (state.detectionEnabled === false) return false;
+  const intervalMs = normalizeGmailSyncIntervalHours(state.syncIntervalHours) * 60 * 60_000;
   if (state.status === 'syncing') return true;
   if (state.status === 'failed') {
-    // After network retries are exhausted, wait for the next 6-hour automatic cycle
+    // After network retries are exhausted, wait for the next configured automatic cycle
     // instead of immediately restarting another retry loop on foreground resume.
     if (state.lastErrorCategory === 'network' && state.lastAttemptAt) {
       const lastAttemptAt = Date.parse(state.lastAttemptAt);
       if (
         Number.isFinite(lastAttemptAt) &&
         lastAttemptAt <= now &&
-        now - lastAttemptAt < GMAIL_BACKGROUND_INTERVAL_MINUTES * 60_000
+        now - lastAttemptAt < intervalMs
       ) {
         return false;
       }
@@ -341,7 +342,7 @@ export function isGmailSyncDue(state: GmailSyncState, now = Date.now()): boolean
   return (
     !Number.isFinite(lastSuccessfulAt) ||
     lastSuccessfulAt > now ||
-    now - lastSuccessfulAt >= GMAIL_BACKGROUND_INTERVAL_MINUTES * 60_000
+    now - lastSuccessfulAt >= intervalMs
   );
 }
 

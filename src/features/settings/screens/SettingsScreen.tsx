@@ -24,6 +24,7 @@ import GoogleAccountSettingsCard from './GoogleAccountSettingsCard';
 import GoogleDriveBackupSettingsCard from './GoogleDriveBackupSettingsCard';
 import type { GoogleDriveBackupController } from '../../../providers/GoogleDriveBackupContext';
 import type { GoogleGmailController } from '../../../providers/GoogleGmailContext';
+import { GMAIL_SYNC_INTERVAL_HOURS_OPTIONS } from '../../../services/gmail/gmailSyncState';
 import type { BackupPayload } from '../../../services/backup/backup';
 
 type Props = {
@@ -420,13 +421,52 @@ export default function SettingsScreen({
             trackColor={{ true: colors.accent }}
           />
         </SettingRow>
+        {gmail?.state.account &&
+        gmail.state.status !== 'reconnect_required' &&
+        gmail.detectionEnabled ? (
+          <View style={{ gap: 6 }}>
+            <Text style={styles.bodyText}>
+              Automatic Gmail Sync ({gmail.syncIntervalHours}{' '}
+              {gmail.syncIntervalHours === 1 ? 'hour' : 'hours'})
+            </Text>
+            <Text style={styles.smallMuted}>
+              Choose how frequently Khisafe automatically checks Gmail for new bank transaction
+              emails.
+            </Text>
+            <ChoiceRow
+              choices={GMAIL_SYNC_INTERVAL_HOURS_OPTIONS.map((hours) => ({
+                value: String(hours),
+                label: `${hours} hr`,
+              }))}
+              selected={String(gmail.syncIntervalHours)}
+              disabled={gmail.connecting}
+              onSelect={(value) => {
+                const hours = Number(value);
+                void gmail.setSyncIntervalHours(hours).catch((cause: unknown) =>
+                  Alert.alert(
+                    'Gmail interval update failed',
+                    cause instanceof Error
+                      ? cause.message
+                      : 'Could not update the automatic Gmail sync interval.',
+                  ),
+                );
+              }}
+              styles={styles}
+            />
+          </View>
+        ) : null}
         <Text style={styles.smallMuted}>
           • SMS: Detected locally on your device when bank messages arrive; no internet required.
         </Text>
-        <Text style={styles.smallMuted}>
-          • Email: Gmail syncs automatically every 6 hours when online and catches up for a maximum
-          of 7 days after being offline.
-        </Text>
+        {gmail?.state.account &&
+        gmail.state.status !== 'reconnect_required' &&
+        gmail.detectionEnabled ? (
+          <Text style={styles.smallMuted}>
+            • Email: Gmail syncs automatically every {gmail.syncIntervalHours}{' '}
+            {gmail.syncIntervalHours === 1 ? 'hour' : 'hours'} when online and catches up for a
+            maximum of 7 days after being offline.
+          </Text>
+        ) : null}
         <Text style={styles.smallMuted}>
           • Auto Add: Automatically adds eligible SMS and email transactions; otherwise, they appear
           in Pending Transactions for review.

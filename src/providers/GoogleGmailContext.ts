@@ -10,10 +10,12 @@ export type GoogleGmailController = {
   connecting: boolean;
   syncing: boolean;
   detectionEnabled: boolean;
+  syncIntervalHours: number;
   uiError: string | null;
   connect: () => Promise<void>;
   disconnect: () => Promise<void>;
   setDetectionEnabled: (enabled: boolean) => Promise<void>;
+  setSyncIntervalHours: (hours: number) => Promise<void>;
   syncNow: (mode?: GmailSyncMode) => Promise<GmailSyncResult>;
   refresh: () => Promise<void>;
 };

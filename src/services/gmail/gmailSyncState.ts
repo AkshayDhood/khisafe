@@ -17,6 +17,10 @@ export type GmailAccount = {
   email: string;
 };
 
+export const DEFAULT_GMAIL_SYNC_INTERVAL_HOURS = 6;
+export const GMAIL_SYNC_INTERVAL_HOURS_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
+export type GmailSyncIntervalHours = (typeof GMAIL_SYNC_INTERVAL_HOURS_OPTIONS)[number];
+
 export type GmailSyncState = {
   account: GmailAccount | null;
   connectionId: string | null;
@@ -27,10 +31,40 @@ export type GmailSyncState = {
   status: GmailSyncStatus;
   lastErrorCategory: GmailSyncErrorCategory | null;
   detectionEnabled?: boolean;
+  syncIntervalHours?: number;
 };
 
 const STATE_KEY = 'google_gmail_sync_state';
 const EMAIL_DETECTION_PREF_KEY = 'google_gmail_detection_enabled';
+const SYNC_INTERVAL_PREF_KEY = 'google_gmail_sync_interval_hours';
+
+export function normalizeGmailSyncIntervalHours(value: unknown): GmailSyncIntervalHours {
+  const numeric =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string' && value.trim() !== ''
+        ? Number(value)
+        : NaN;
+  if (Number.isInteger(numeric) && numeric >= 1 && numeric <= 12) {
+    return numeric as GmailSyncIntervalHours;
+  }
+  return DEFAULT_GMAIL_SYNC_INTERVAL_HOURS;
+}
+
+export async function getGmailSyncIntervalHours(): Promise<GmailSyncIntervalHours> {
+  try {
+    const raw = await SecureStore.getItemAsync(SYNC_INTERVAL_PREF_KEY);
+    return raw === null ? DEFAULT_GMAIL_SYNC_INTERVAL_HOURS : normalizeGmailSyncIntervalHours(raw);
+  } catch {
+    return DEFAULT_GMAIL_SYNC_INTERVAL_HOURS;
+  }
+}
+
+export async function setGmailSyncIntervalHours(hours: number): Promise<GmailSyncIntervalHours> {
+  const normalized = normalizeGmailSyncIntervalHours(hours);
+  await SecureStore.setItemAsync(SYNC_INTERVAL_PREF_KEY, String(normalized));
+  return normalized;
+}
 
 export async function getEmailDetectionEnabled(): Promise<boolean> {
   try {
@@ -87,6 +121,7 @@ export async function getGmailSyncState(): Promise<GmailSyncState> {
       lastSuccessfulAt,
       lastAttemptAt,
       lastErrorCategory: isErrorCategory(value.lastErrorCategory) ? value.lastErrorCategory : null,
+      syncIntervalHours: normalizeGmailSyncIntervalHours(value.syncIntervalHours),
     };
     if (value.connectionId !== connectionId || value.activeSyncId !== activeSyncId) {
       await SecureStore.setItemAsync(STATE_KEY, JSON.stringify(state));

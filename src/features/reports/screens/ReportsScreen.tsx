@@ -244,15 +244,18 @@ export default function ReportsScreen({
             </View>
           </Card>
           <Card styles={styles}>
-            <SectionHeading title="Category breakdown" styles={styles} />
+            <SectionHeading title="Category breakdown" divider styles={styles} />
             {categories.length === 0 ? (
               <EmptyState
                 title="No activity in this period"
                 body="Your category report will show up when you add transactions."
               />
             ) : (
-              categories.map(([id, amount]) => (
-                <View key={id} style={styles.reportRow}>
+              categories.map(([id, amount], index) => (
+                <View
+                  key={id}
+                  style={[styles.reportRow, index === 0 ? { borderTopWidth: 0 } : null]}
+                >
                   <View style={styles.transactionDescription}>
                     <Text style={styles.rowTitle}>{categoryMap.get(id)?.name ?? 'Other'}</Text>
                     <Text style={styles.smallMuted}>
@@ -269,7 +272,7 @@ export default function ReportsScreen({
             )}
           </Card>
           <Card styles={styles}>
-            <SectionHeading title="Six-month spending trend" styles={styles} />
+            <SectionHeading title="Six-month spending trend" divider styles={styles} />
             {trend.map((item, index) => {
               const ratio =
                 trendMaximum > 0 ? Math.min(1, Math.max(0, item.amount) / trendMaximum) : 0;
@@ -290,15 +293,18 @@ export default function ReportsScreen({
             })}
           </Card>
           <Card styles={styles}>
-            <SectionHeading title="Payment methods" styles={styles} />
+            <SectionHeading title="Payment methods" divider styles={styles} />
             {methods.length === 0 ? (
               <EmptyState
                 title="No payments to report"
                 body="Payment breakdowns are based on recorded expenses."
               />
             ) : (
-              methods.map(([method, amount]) => (
-                <View key={method} style={styles.reportRow}>
+              methods.map(([method, amount], index) => (
+                <View
+                  key={method}
+                  style={[styles.reportRow, index === 0 ? { borderTopWidth: 0 } : null]}
+                >
                   <Text style={styles.rowTitle}>{methodLabel(method)}</Text>
                   <MoneyAmount
                     amountPaise={amount}
@@ -317,7 +323,7 @@ export default function ReportsScreen({
             onOpenAccount={onOpenAccount}
           />
           <Card styles={styles}>
-            <SectionHeading title="Loans and cards" styles={styles} />
+            <SectionHeading title="Loans and cards" divider styles={styles} />
             <ReportRow
               label="Outstanding lent"
               amountPaise={effectiveLentAndBorrowed.lentPaise}

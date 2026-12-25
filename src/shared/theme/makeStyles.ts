@@ -136,6 +136,24 @@ function createStyles(c: Palette) {
       justifyContent: 'space-between',
       marginBottom: 9,
     },
+    sectionHeadingDivider: {
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: c.border,
+      paddingBottom: 9,
+    },
+    loanSectionCard: {
+      paddingTop: 10,
+    },
+    loanSectionHeading: {
+      minHeight: 28,
+      paddingBottom: 5,
+      marginBottom: 4,
+    },
+    loanHeaderAddIcon: {
+      width: 30,
+      height: 30,
+      borderRadius: 10,
+    },
     sectionTitle: { fontSize: 16, fontWeight: '800', color: c.text },
     sectionAction: { color: c.accent, fontSize: 13, fontWeight: '700' },
     emptyState: { paddingVertical: 16, alignItems: 'center', gap: 5 },
