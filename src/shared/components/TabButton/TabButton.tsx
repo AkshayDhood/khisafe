@@ -30,7 +30,11 @@ function TabButton({
         if (!selected) onPress();
       }}
     >
-      <View style={[styles.tabIconWrap, selected && styles.tabIconWrapSelected]}>
+      <View
+        key={selected ? 'selected' : 'inactive'}
+        collapsable={false}
+        style={[styles.tabIconWrap, selected ? styles.tabIconWrapSelected : null]}
+      >
         <MaterialCommunityIcons
           name={icon as never}
           size={21}

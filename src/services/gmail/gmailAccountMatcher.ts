@@ -1,5 +1,6 @@
 import type { Account } from '../../shared/types/domain';
 import { normalizeInstitutionCode } from '../../core/database/repositories/accounts';
+import { normalizeMaskedLastFourDigits } from '../../features/sms-import/services/smsAccountSuggestion';
 import { getInstitutionCardProductHints } from './gmailBankRegistry';
 import type { ParsedGmailTransaction } from './gmailTransactionParser';
 
@@ -64,7 +65,9 @@ export function matchGmailTransactionAccounts(
     };
   }
 
-  const hasExplicitCardRef = transaction.maskedAccounts.some((ref) => ref.kind === 'card');
+  const hasExplicitCardRef =
+    transaction.paymentMethod !== 'debit_card' &&
+    transaction.maskedAccounts.some((ref) => ref.kind === 'card');
   const allowedTypes: readonly Account['type'][] =
     transaction.paymentMethod === 'credit_card' || hasExplicitCardRef
       ? ['credit_card']
@@ -84,11 +87,15 @@ export function matchGmailTransactionAccounts(
       : transaction.maskedAccounts.find((ref) => ref.kind === 'bank')) ??
     transaction.maskedAccounts[0];
 
+  const primaryLastFour = normalizeMaskedLastFourDigits(
+    primaryRef?.lastFour ?? transaction.maskedAccount,
+  );
+
   return {
     accountId: matchAccount(
       active,
       search,
-      primaryRef?.lastFour ?? null,
+      primaryLastFour,
       code,
       allowedTypes,
       transaction.cardProductHint ?? null,

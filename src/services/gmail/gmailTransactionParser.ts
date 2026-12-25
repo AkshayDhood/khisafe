@@ -62,10 +62,11 @@ const TIME_PATTERN = /\b(?:at|time)?\s*(\d{1,2}):([0-5]\d)(?::([0-5]\d))?\s*(am|
 const REFERENCE_PATTERN =
   /\b(?:UPI\s+(?:transaction\s+)?reference(?:\s*(?:number|no\.?))?|UTR|RRN|(?:transaction\s+)?reference(?:\s*(?:number|no\.?))?|ref(?:\s*(?:number|no\.?))?|txn(?:\s*(?:id|number|no\.?))|transaction\s*(?:id|number|no\.?))\s*\.?\s*[:#=-]?\s*([A-Z0-9-]{4,30})\b/i;
 const MASKED_CARD_PATTERN =
-  /\b(?:credit\s+|debit\s+)?card\b.{0,45}?(?:ending(?:\s+(?:with|in))?\s+|no\.?\s*|number\s+)?(?:[xX*•-]{1,12}\s*)?(\d{4})\b/gi;
+  /\b(?:credit\s+|debit\s+)?card\b(?:\s+(?:ending(?:\s+(?:with|in))?|last\s+(?:4|four)(?:\s+digits)?|no\.?|number|#|:|is)){0,2}[^.\n₹0-9]{0,20}?(?:(?:[xX*•.-]{1,12}\s*)|(?:ending(?:\s+(?:with|in))?|last\s+(?:4|four)(?:\s+digits)?|no\.?|number|#|:)\s*)(\d{4})(?!\d)/gi;
 const MASKED_BANK_PATTERN =
-  /\b(?:account|a\/c|acct|ac)\b.{0,40}?(?:ending(?:\s+(?:with|in))?\s+|no\.?\s*|number\s+)?(?:[xX*•-]{1,12}\s*)?(\d{4})\b/gi;
-const ENDING_PATTERN = /\bending(?:\s+(?:with|in))?\s+(?:[xX*•-]{1,12}\s*)?(\d{4})\b/gi;
+  /\b(?:(?:savings?|current|salary|bank)\s+)?(?:account|a\/c|acct|ac)\b(?:\s+(?:ending(?:\s+(?:with|in))?|last\s+(?:4|four)(?:\s+digits)?|no\.?|number|#|:|is)){0,2}[^.\n₹0-9]{0,20}?(?:(?:[xX*•.-]{1,12}\s*)|(?:ending(?:\s+(?:with|in))?|last\s+(?:4|four)(?:\s+digits)?|no\.?|number|#|:)\s*)(\d{4})(?!\d)/gi;
+const ENDING_PATTERN =
+  /\b(?:ending(?:\s+(?:with|in))?|last\s+(?:4|four)(?:\s+digits)?)\s*:?\s*(?:[xX*•.-]{1,12}\s*)?(\d{4})(?!\d)/gi;
 
 // Confirmed bank-specific templates (run first for maximum precision)
 const HDFC_UPI_DEBIT_TEMPLATE =
@@ -287,7 +288,9 @@ function parseGenericTransactions(
     const localDate = extractLocalDate(normalized, index, receivedAt);
     if (!localDate) continue;
     const localTime = extractLocalTime(context);
-    const maskedAccounts = extractMaskedAccounts(context);
+    const localMaskedAccounts = extractMaskedAccounts(context);
+    const maskedAccounts =
+      localMaskedAccounts.length > 0 ? localMaskedAccounts : extractMaskedAccounts(text);
     const referenceId = extractReference(normalized, index);
     const merchant = sanitizeMerchantForPersistence(extractMerchant(context), referenceId, {
       allowVpaMerchant: true,
@@ -414,18 +417,21 @@ function extractLocalTime(context: string): string | null {
 function extractMaskedAccounts(context: string): GmailMaskedAccount[] {
   const result: GmailMaskedAccount[] = [];
   for (const match of context.matchAll(MASKED_CARD_PATTERN)) {
-    result.push({ lastFour: match[1], kind: 'card' });
+    const isDebitCard = /\bdebit\s+card\b/i.test(match[0]);
+    result.push({ lastFour: match[1], kind: isDebitCard ? 'bank' : 'card' });
   }
   for (const match of context.matchAll(MASKED_BANK_PATTERN)) {
     result.push({ lastFour: match[1], kind: 'bank' });
   }
   for (const match of context.matchAll(ENDING_PATTERN)) {
     const prefix = context.slice(Math.max(0, match.index - 45), match.index).toLowerCase();
-    const kind = /\b(?:credit\s+|debit\s+)?card\b/.test(prefix)
-      ? 'card'
-      : /\b(?:account|a\/c|acct|ac)\b/.test(prefix)
-        ? 'bank'
-        : 'unknown';
+    const kind = /\bdebit\s+card\b/.test(prefix)
+      ? 'bank'
+      : /\b(?:credit\s+)?card\b/.test(prefix)
+        ? 'card'
+        : /\b(?:account|a\/c|acct|ac)\b/.test(prefix)
+          ? 'bank'
+          : 'unknown';
     result.push({ lastFour: match[1], kind });
   }
   return result.filter(
