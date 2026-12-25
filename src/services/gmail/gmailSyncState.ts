@@ -26,9 +26,24 @@ export type GmailSyncState = {
   lastAttemptAt: string | null;
   status: GmailSyncStatus;
   lastErrorCategory: GmailSyncErrorCategory | null;
+  detectionEnabled?: boolean;
 };
 
 const STATE_KEY = 'google_gmail_sync_state';
+const EMAIL_DETECTION_PREF_KEY = 'google_gmail_detection_enabled';
+
+export async function getEmailDetectionEnabled(): Promise<boolean> {
+  try {
+    const raw = await SecureStore.getItemAsync(EMAIL_DETECTION_PREF_KEY);
+    return raw === null ? true : raw === '1';
+  } catch {
+    return true;
+  }
+}
+
+export async function setEmailDetectionPreference(enabled: boolean): Promise<void> {
+  await SecureStore.setItemAsync(EMAIL_DETECTION_PREF_KEY, enabled ? '1' : '0');
+}
 
 export const DEFAULT_GMAIL_SYNC_STATE: GmailSyncState = {
   account: null,

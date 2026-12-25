@@ -79,12 +79,26 @@ export class GoogleApiClient {
       }
 
       if (response.ok) {
+        if (response.status === 204) return {} as T;
+        let rawBody = '';
         try {
-          return (await response.json()) as T;
+          rawBody = await response.text();
         } catch {
           throw new GoogleApiError(
             'api',
-            `${this.service === 'drive' ? 'Google Drive' : 'Gmail'} returned an unreadable response.`,
+            `${this.service === 'drive' ? 'Google Drive' : 'Gmail'} response could not be read (HTTP ${response.status}).`,
+            response.status,
+          );
+        }
+        if (!rawBody.trim()) return {} as T;
+        try {
+          return JSON.parse(rawBody) as T;
+        } catch {
+          const contentType = response.headers.get('content-type') ?? 'unknown';
+          throw new GoogleApiError(
+            'api',
+            `${this.service === 'drive' ? 'Google Drive' : 'Gmail'} returned an unreadable response (HTTP ${response.status}, ${contentType}).`,
+            response.status,
           );
         }
       }

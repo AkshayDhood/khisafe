@@ -233,6 +233,71 @@ export default function SettingsScreen({
           <Text style={styles.pageTitle}>Settings</Text>
         </View>
       </View>
+
+      {/* 1. Privacy & Appearance */}
+      <Card styles={styles}>
+        <SectionHeading title="Privacy & Appearance" styles={styles} />
+        <SettingRow
+          label="Hide monetary amounts"
+          detail="Mask balances across the app"
+          styles={styles}
+        >
+          <Switch
+            value={snapshot.hideAmounts}
+            onValueChange={(value) => void dbAction((db) => setHideAmounts(db, value))}
+            trackColor={{ true: colors.accent }}
+          />
+        </SettingRow>
+        <Text style={styles.formLabel}>Theme</Text>
+        <ChoiceRow
+          choices={['system', 'light', 'dark'].map((value) => ({
+            label: value[0].toUpperCase() + value.slice(1),
+            value,
+          }))}
+          selected={themeMode}
+          onSelect={(value) => onThemeChange(value as ThemeMode)}
+          styles={styles}
+        />
+      </Card>
+
+      {/* 2. Notifications */}
+      <Card styles={styles}>
+        <SectionHeading title="Notifications" styles={styles} />
+        <SettingRow
+          label="Enable notifications"
+          detail={
+            snapshot.notificationsEnabled
+              ? 'Loan, recurring and deposit reminders are scheduled at the selected time'
+              : 'Notifications are off'
+          }
+          styles={styles}
+        >
+          <Switch
+            value={snapshot.notificationsEnabled}
+            onValueChange={toggleNotifications}
+            trackColor={{ true: colors.accent }}
+          />
+        </SettingRow>
+        <Button
+          label={`Daily reminder time · ${snapshot.notificationTime}`}
+          secondary
+          onPress={editNotificationTime}
+          styles={styles}
+          colors={colors}
+        />
+      </Card>
+
+      {/* 3. Google Account */}
+      {driveBackup ? (
+        <GoogleAccountSettingsCard
+          driveBackup={driveBackup}
+          gmail={gmail}
+          styles={styles}
+          colors={colors}
+        />
+      ) : null}
+
+      {/* 4. Accounts & Categories */}
       <Card styles={styles}>
         <SectionHeading title="Accounts & Categories" styles={styles} />
         {onOpenAccounts ? (
@@ -280,28 +345,16 @@ export default function SettingsScreen({
         />
       ) : null}
 
-      {driveBackup ? (
-        <GoogleAccountSettingsCard
-          driveBackup={driveBackup}
-          gmail={gmail}
-          styles={styles}
-          colors={colors}
-        />
-      ) : null}
-
+      {/* 5. Transactions (3 toggles + 2 navigation buttons) */}
       <Card styles={styles}>
         <SectionHeading title="Transactions" styles={styles} />
-        <Text style={styles.bodyText}>
-          SMS detection runs locally on this Android phone. Khisafe never reads your SMS inbox and
-          does not save message text, OTPs, or sender numbers.
-        </Text>
         <SettingRow
-          label="Detect transaction alerts"
+          label="Detect SMS Transactions"
           detail={
             smsPermissionGranted
-              ? 'Permission granted; every match waits for your review'
+              ? 'Automatically detect supported bank and financial SMS messages locally'
               : snapshot.smsDetectionEnabled
-                ? 'Permission is missing or revoked; detection is paused'
+                ? 'Permission is missing or revoked; SMS detection is paused'
                 : 'Enable to request Android SMS permission'
           }
           styles={styles}
@@ -313,37 +366,77 @@ export default function SettingsScreen({
           />
         </SettingRow>
         <SettingRow
+          label="Detect Email Transactions"
+          detail={
+            gmail?.state.account && gmail.state.status !== 'reconnect_required'
+              ? 'Automatically detect supported financial transaction emails from Gmail (read-only)'
+              : 'Connect Google with Gmail read-only permission to enable email detection'
+          }
+          styles={styles}
+        >
+          <Switch
+            value={
+              Boolean(
+                gmail?.state.account &&
+                  gmail.state.status !== 'reconnect_required' &&
+                  gmail.detectionEnabled,
+              )
+            }
+            disabled={
+              !gmail || !gmail.state.account || gmail.state.status === 'reconnect_required'
+            }
+            onValueChange={(enabled) => {
+              if (!gmail) return;
+              void gmail.setDetectionEnabled(enabled).catch((cause: unknown) =>
+                Alert.alert(
+                  'Email setting update failed',
+                  cause instanceof Error
+                    ? cause.message
+                    : 'Could not update email transaction detection.',
+                ),
+              );
+            }}
+            trackColor={{ true: colors.accent }}
+          />
+        </SettingRow>
+        <SettingRow
           label="Auto Add Transactions"
-          detail="Automatically add parsed SMS transactions without manual review."
+          detail="Automatically add eligible detected SMS and email transactions"
           styles={styles}
         >
           <Switch
             value={snapshot.smsAutoAddTransactionsEnabled}
-            disabled={!snapshot.smsDetectionEnabled || !smsPermissionGranted}
+            disabled={
+              !(snapshot.smsDetectionEnabled && smsPermissionGranted) &&
+              !(
+                gmail?.state.account &&
+                gmail.state.status !== 'reconnect_required' &&
+                gmail.detectionEnabled
+              )
+            }
             onValueChange={(enabled) =>
               void dbAction((db) => setSmsAutoAddTransactionsEnabled(db, enabled))
             }
             trackColor={{ true: colors.accent }}
           />
         </SettingRow>
-        <Text style={styles.formLabel}>SMS Detection Status</Text>
         <Text style={styles.smallMuted}>
-          Permission: {smsPermissionGranted ? 'Granted' : 'Missing'}
+          • SMS: Detected locally on your device when bank messages arrive; no internet required.
         </Text>
         <Text style={styles.smallMuted}>
-          Last SMS received:{' '}
-          {snapshot.smsLastReceivedAt
-            ? new Date(Number(snapshot.smsLastReceivedAt)).toLocaleString()
-            : 'No SMS event has reached Khisafe yet'}
+          • Email: Gmail syncs automatically every 6 hours when online and catches up for a maximum
+          of 7 days after being offline.
         </Text>
-        <Text style={styles.rowTitle}>{smsStatusMessage(snapshot.smsLastProcessingStatus)}</Text>
+        <Text style={styles.smallMuted}>
+          • Auto Add: Automatically adds eligible SMS and email transactions; otherwise, they appear
+          in Pending Transactions for review.
+        </Text>
+        <Text style={styles.smallMuted}>
+          SMS status: {smsPermissionGranted ? 'Permission granted' : 'Permission missing'} ·{' '}
+          {smsStatusMessage(snapshot.smsLastProcessingStatus)}
+        </Text>
         {snapshot.smsLastFailureReason ? (
           <Text style={styles.errorText}>{smsFailureMessage(snapshot.smsLastFailureReason)}</Text>
-        ) : null}
-        {!smsPermissionGranted ? (
-          <Text style={styles.errorText}>
-            Grant Android SMS permission to receive transaction alerts.
-          </Text>
         ) : null}
         <Button
           label={`Pending Transactions (${snapshot.pendingTransactions.length})`}
@@ -351,22 +444,82 @@ export default function SettingsScreen({
           styles={styles}
           colors={colors}
         />
-        {smsPermissionGranted && (
-          <Button
-            label="Custom SMS Rules"
-            secondary
-            onPress={onOpenCustomSmsRules}
-            styles={styles}
-            colors={colors}
-          />
-        )}
         <Button
-          label="Set a monthly budget"
+          label={gmail?.syncing ? 'Syncing Gmail…' : 'Sync Gmail Now'}
           secondary
-          onPress={addBudget}
+          disabled={
+            !gmail ||
+            gmail.syncing ||
+            gmail.connecting ||
+            !gmail.state.account ||
+            gmail.state.status === 'reconnect_required' ||
+            !gmail.detectionEnabled
+          }
+          onPress={() => {
+            if (!gmail) return;
+            if (!gmail.state.account) {
+              Alert.alert('Google not connected', 'Connect Google Account to sync Gmail.');
+              return;
+            }
+            if (gmail.state.status === 'reconnect_required') {
+              Alert.alert(
+                'Gmail permission required',
+                'Reconnect Google Account with Gmail read-only access to sync.',
+              );
+              return;
+            }
+            if (!gmail.detectionEnabled) {
+              Alert.alert(
+                'Email detection is off',
+                'Turn on Detect Email Transactions to sync Gmail.',
+              );
+              return;
+            }
+            void gmail
+              .syncNow('manual')
+              .then((result) => {
+                Alert.alert(
+                  'Gmail sync complete',
+                  `Checked ${result.checkedMessages} message(s), added ${result.insertedTransactions} pending item(s). Skipped: ${result.nonBankSendersSkipped} non-bank, ${result.attachmentsSkipped} attachment(s), ${result.filterRejectedMessages} filtered, ${result.parserSkippedMessages} unparsed.`,
+                );
+              })
+              .catch((cause: unknown) => {
+                Alert.alert(
+                  'Gmail sync failed',
+                  cause instanceof Error ? cause.message : 'Could not sync Gmail.',
+                );
+              });
+          }}
           styles={styles}
           colors={colors}
         />
+        {!gmail?.state.account ? (
+          <Text style={styles.smallMuted}>
+            Connect Google Account above to enable Gmail sync.
+          </Text>
+        ) : gmail.state.status === 'reconnect_required' ? (
+          <Text style={styles.smallMuted}>
+            Reconnect Google Account with Gmail read-only permission to sync.
+          </Text>
+        ) : !gmail.detectionEnabled ? (
+          <Text style={styles.smallMuted}>
+            Turn on Detect Email Transactions to sync Gmail.
+          </Text>
+        ) : null}
+        <Button
+          label="Custom Rules"
+          secondary
+          onPress={onOpenCustomSmsRules}
+          styles={styles}
+          colors={colors}
+        />
+      </Card>
+
+      {/* 6. Financial Management */}
+      <Card styles={styles}>
+        <SectionHeading title="Financial Management" styles={styles} />
+        <Button label="Set Monthly Budget" onPress={addBudget} styles={styles} colors={colors} />
+        <View style={{ height: 1, backgroundColor: colors.border, marginVertical: 8 }} />
         <Button
           label="Manage Recurring Reminders"
           secondary
@@ -376,6 +529,7 @@ export default function SettingsScreen({
         />
       </Card>
 
+      {/* 8. Google Drive Backup */}
       {driveBackup ? (
         <GoogleDriveBackupSettingsCard
           backup={driveBackup}
@@ -387,8 +541,9 @@ export default function SettingsScreen({
         />
       ) : null}
 
+      {/* 9. Backup & Data */}
       <Card styles={styles}>
-        <SectionHeading title="Backup & data" styles={styles} />
+        <SectionHeading title="Backup & Data" styles={styles} />
         <Button
           label="Create full backup"
           onPress={() => void exportBackup()}
@@ -442,57 +597,6 @@ export default function SettingsScreen({
           permanently delete your locally stored financial and Vault data. Export a backup before
           doing so.
         </Text>
-      </Card>
-
-      <Card styles={styles}>
-        <SectionHeading title="Notifications" styles={styles} />
-        <SettingRow
-          label="Enable notifications"
-          detail={
-            snapshot.notificationsEnabled
-              ? 'Loan, recurring and deposit reminders are scheduled at the selected time'
-              : 'Notifications are off'
-          }
-          styles={styles}
-        >
-          <Switch
-            value={snapshot.notificationsEnabled}
-            onValueChange={toggleNotifications}
-            trackColor={{ true: colors.accent }}
-          />
-        </SettingRow>
-        <Button
-          label={`Daily reminder time · ${snapshot.notificationTime}`}
-          secondary
-          onPress={editNotificationTime}
-          styles={styles}
-          colors={colors}
-        />
-      </Card>
-
-      <Card styles={styles}>
-        <SectionHeading title="Privacy & appearance" styles={styles} />
-        <SettingRow
-          label="Hide monetary amounts"
-          detail="Mask balances across the app"
-          styles={styles}
-        >
-          <Switch
-            value={snapshot.hideAmounts}
-            onValueChange={(value) => void dbAction((db) => setHideAmounts(db, value))}
-            trackColor={{ true: colors.accent }}
-          />
-        </SettingRow>
-        <Text style={styles.formLabel}>Theme</Text>
-        <ChoiceRow
-          choices={['system', 'light', 'dark'].map((value) => ({
-            label: value[0].toUpperCase() + value.slice(1),
-            value,
-          }))}
-          selected={themeMode}
-          onSelect={(value) => onThemeChange(value as ThemeMode)}
-          styles={styles}
-        />
       </Card>
     </ScrollView>
   );

@@ -185,7 +185,7 @@ import {
   executeRetryVaultUnlock,
   type useBiometricLock,
 } from '../core/security/hooks/useBiometricLock';
-import { iconForCategory, labelForType } from '../shared/presentation';
+import { iconForCategory, labelForType, smsStatusMessage } from '../shared/presentation';
 import { useWidgetAddNavigation, type useAppNavigation } from '../navigation/useAppNavigation';
 import HeaderActions from '../shared/components/HeaderActions/HeaderActions';
 import { visibleLoanHistory } from '../features/loans/services/loanHistory';
@@ -2603,13 +2603,17 @@ export default function KhisafeMainContent({
               </Text>
               <Text style={styles.smallMuted}>
                 Email status:{' '}
-                {gmail?.state.account
-                  ? gmail.syncing
-                    ? 'Syncing…'
-                    : gmail.state.lastSuccessfulAt
-                      ? `Last synced ${new Date(gmail.state.lastSuccessfulAt).toLocaleString()}`
-                      : 'Connected (read-only)'
-                  : 'Google account not connected'}
+                {!gmail || !gmail.state.account
+                  ? 'Reconnect required'
+                  : !gmail.detectionEnabled
+                    ? 'Off (disabled)'
+                    : gmail.state.status === 'reconnect_required'
+                      ? 'Permission required'
+                      : gmail.syncing
+                        ? 'Syncing…'
+                        : gmail.state.lastSuccessfulAt
+                          ? `Last synced ${new Date(gmail.state.lastSuccessfulAt).toLocaleString()}`
+                          : 'Active (read-only)'}
               </Text>
               <EmptyState
                 title={targetWasRemoved ? 'Review item unavailable' : 'No transactions to review'}
@@ -2641,13 +2645,17 @@ export default function KhisafeMainContent({
               />
               <Text style={styles.smallMuted}>
                 Email status:{' '}
-                {gmail?.state.account
-                  ? gmail.syncing
-                    ? 'Syncing…'
-                    : gmail.state.lastSuccessfulAt
-                      ? `Last synced ${new Date(gmail.state.lastSuccessfulAt).toLocaleString()}`
-                      : 'Connected (read-only)'
-                  : 'Google account not connected'}
+                {!gmail || !gmail.state.account
+                  ? 'Reconnect required'
+                  : !gmail.detectionEnabled
+                    ? 'Off (disabled)'
+                    : gmail.state.status === 'reconnect_required'
+                      ? 'Permission required'
+                      : gmail.syncing
+                        ? 'Syncing…'
+                        : gmail.state.lastSuccessfulAt
+                          ? `Last synced ${new Date(gmail.state.lastSuccessfulAt).toLocaleString()}`
+                          : 'Active (read-only)'}
               </Text>
               {emailPendingItems.length === 0 ? (
                 <Text style={styles.smallMuted}>No pending email transactions.</Text>

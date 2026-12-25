@@ -27,7 +27,7 @@ const INSTITUTIONS = [
     names: ['State Bank of India', 'SBI Card', 'SBI'],
     domains: ['sbi.co.in', 'sbicard.com'],
   },
-  { code: 'HDFC', names: ['HDFC Bank', 'HDFC'], domains: ['hdfcbank.com'] },
+  { code: 'HDFC', names: ['HDFC Bank', 'HDFC'], domains: ['hdfcbank.com', 'hdfcbank.net'] },
   { code: 'ICICI', names: ['ICICI Bank', 'ICICI'], domains: ['icicibank.com'] },
   { code: 'AXIS', names: ['Axis Bank', 'Axis'], domains: ['axisbank.com'] },
   {
@@ -78,16 +78,18 @@ const INSTITUTIONS = [
 
 const CURRENCY_AMOUNT_PATTERN =
   /(?:₹|\bINR\b|\bRs\.?)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?![\d.,])/gi;
+const BALANCE_CLAUSE_PATTERN =
+  /\b(?:available|avl\.?|closing|opening|current|ledger|total|minimum|min\.?)\s+(?:bal(?:ance)?|due|limit)\b[^.;,\n]{0,40}?(?:₹|\bINR\b|\bRs\.?)\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?/gi;
 const ACTION_PATTERN =
-  /\b(?:debited|credited|spent|purchase|purchased|payment|paid|transaction|txn|withdrawn|withdrawal|deposited|received|refund|refunded|reversal|reversed|transferred|transfer|neft|imps|rtgs)\b/i;
+  /\b(?:debited|credited|spent|purchase|purchased|payment|paid|transaction|txn|withdrawn|withdrawal|deposited|received|refund|refunded|reversal|reversed|transferred|transfer|neft|imps|rtgs|sent|deducted|charged)\b/i;
 const FAILURE_PATTERN =
-  /\b(?:failed|declined|unsuccessful|not successful|rejected|cancelled|canceled|pending|in process|processing|initiated)\b/i;
+  /\b(?:failed|declined|unsuccessful|not successful|rejected|cancelled|canceled|pending|in process|processing)\b/i;
+const SECURITY_DISCLAIMER_PATTERN =
+  /\b(?:if\s+(?:you\s+)?(?:have\s+)?not\s+(?:initiated|done|made|authorized|authorised)|did\s+not\s+(?:initiate|make|authorize|authorise)|not\s+done\s+by\s+you|unauthorized\s+transaction|unauthorised\s+transaction)\b[^.\n]*/gi;
 const COMPLETED_TRANSACTION_PATTERN =
   /\b(?:debited|credited|spent|purchase(?:d)?|charged|withdrawn|deposited|received|refund(?:ed)?|reversal|reversed|completed|successfully|payment\s+successful|transaction\s+successful)\b/i;
 const NON_TRANSACTION_SUBJECT_PATTERN =
-  /\b(?:offer|coupon|discount|promotion|otp|one[- ]time password|verification code|statement|balance|reminder|payment due|bill due|minimum due|total due|due date)\b/i;
-const NON_TRANSACTION_BODY_PATTERN =
-  /\b(?:offer|coupon|discount|promotion|promo code|statement|payment reminder|bill reminder|minimum due|total due|due date)\b/i;
+  /\b(?:offer|coupon|discount|promotion|promo|otp|one[- ]time password|verification code|monthly statement|e-statement|account statement|payment reminder|bill reminder|payment due|bill due|minimum due|total due)\b/i;
 const OTP_PATTERN = /\b(?:otp|one[- ]time password|verification code)\b/i;
 const BALANCE_PATTERN = /\b(?:available balance|account balance|balance alert)\b/i;
 const REFUND_PATTERN = /\b(?:refund(?:ed)?|reversal|reversed|chargeback)\b/i;
@@ -105,17 +107,21 @@ const DATE_PATTERN =
   /\b(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{1,2}[- ](?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[- ]\d{2,4})\b/i;
 const TIME_PATTERN = /\b(?:at|time)?\s*(\d{1,2}):([0-5]\d)\s*(am|pm)?\b/i;
 const REFERENCE_PATTERN =
-  /\b(?:UTR|RRN|reference(?:\s*(?:number|no\.?))?|ref(?:\s*(?:number|no\.?))?|txn(?:\s*(?:id|number|no\.?))|transaction\s*(?:id|number|no\.?))\s*[:#=-]?\s*([A-Z0-9-]{4,30})\b/i;
+  /\b(?:UTR|RRN|(?:transaction\s+)?reference(?:\s*(?:number|no\.?))?|ref(?:\s*(?:number|no\.?))?|txn(?:\s*(?:id|number|no\.?))|transaction\s*(?:id|number|no\.?))\s*[:#=-]?\s*([A-Z0-9-]{4,30})\b/i;
 const MASKED_CARD_PATTERN =
-  /\b(?:credit\s+)?card\b.{0,30}?(?:ending(?:\s+in)?\s+|no\.?\s*)?[xX*•-]{1,12}(\d{4})\b/gi;
+  /\b(?:credit\s+)?card\b.{0,30}?(?:ending(?:\s+in)?\s+|no\.?\s*)?(?:[xX*•-]{1,12})?(\d{4})\b/gi;
 const MASKED_BANK_PATTERN =
-  /\b(?:account|a\/c|acct|ac)\b.{0,30}?(?:ending(?:\s+in)?\s+|no\.?\s*)?[xX*•-]{1,12}(\d{4})\b/gi;
+  /\b(?:account|a\/c|acct|ac)\b.{0,30}?(?:ending(?:\s+in)?\s+|no\.?\s*)?(?:[xX*•-]{1,12})?(\d{4})\b/gi;
 const ENDING_PATTERN = /\bending(?:\s+in)?\s*(\d{4})\b/gi;
 
 export function identifyGmailInstitution(sender: string): string | null {
-  const addresses = [...sender.matchAll(/[A-Z0-9._%+-]+@([A-Z0-9.-]+\.[A-Z]{2,})/gi)];
-  if (addresses.length !== 1) return null;
-  const domain = addresses[0][1].toLowerCase();
+  const trimmed = sender.trim();
+  if (!trimmed) return null;
+  const angleMatch = /<([^<>]+)>\s*$/.exec(trimmed);
+  const candidateAddress = (angleMatch ? angleMatch[1] : trimmed).trim();
+  const addressMatch = /^([A-Z0-9._%+-]+)@([A-Z0-9.-]+\.[A-Z]{2,})$/i.exec(candidateAddress);
+  if (!addressMatch) return null;
+  const domain = addressMatch[2].toLowerCase();
   for (const institution of INSTITUTIONS) {
     if (
       institution.domains.some(
@@ -131,12 +137,15 @@ export function identifyGmailInstitution(sender: string): string | null {
 export function isLikelyGmailTransactionEmail(sender: string, subject: string, body = ''): boolean {
   const senderInstitution = identifyGmailInstitution(sender);
   if (!senderInstitution || NON_TRANSACTION_SUBJECT_PATTERN.test(subject)) return false;
-  if (NON_TRANSACTION_BODY_PATTERN.test(body)) return false;
-  if (OTP_PATTERN.test(body)) return false;
-  if (BALANCE_PATTERN.test(body) && !COMPLETED_TRANSACTION_PATTERN.test(body)) {
-    return false;
+  if (OTP_PATTERN.test(subject)) return false;
+  if (body) {
+    if (OTP_PATTERN.test(body) && !COMPLETED_TRANSACTION_PATTERN.test(body)) return false;
+    if (BALANCE_PATTERN.test(body) && !COMPLETED_TRANSACTION_PATTERN.test(body)) {
+      return false;
+    }
+    return COMPLETED_TRANSACTION_PATTERN.test(body) || ACTION_PATTERN.test(body);
   }
-  return /\b(?:transaction|txn|debited|credited|payment|purchase|spent|withdrawal|refund|reversal|transfer|alert)\b/i.test(
+  return /\b(?:transaction|txn|debit(?:ed)?|credit(?:ed)?|payment|paid|purchase|spent|spend|withdrawn|withdrawal|refund|reversal|transfer|alert|instaalert|instant\s*alert|e-?alert|usage|sent|received|money|notification|update|upi|neft|imps|rtgs|a\/c|account|card)\b/i.test(
     subject,
   );
 }
@@ -149,7 +158,11 @@ export function parseGmailTransactions(
   const normalized = text
     .replace(/\u00a0/g, ' ')
     .replace(/\r/g, '\n')
-    .replace(/([.!?])\s+/g, '$1\n')
+    .replace(
+      /\b(Rs|No|Ref|Dr|Cr|Amt|Avl|Bal)\.\s+|([.!?])\s+/gi,
+      (_match, abbr: string | undefined, punct: string | undefined) =>
+        abbr ? `${abbr}. ` : `${punct}\n`,
+    )
     .split(/\n+/)
     .map((part) => part.replace(/\s+/g, ' ').trim())
     .filter(Boolean);
@@ -157,21 +170,26 @@ export function parseGmailTransactions(
 
   for (let index = 0; index < normalized.length; index += 1) {
     const line = normalized[index];
+    const lineWithoutBalances = line.replace(BALANCE_CLAUSE_PATTERN, ' ');
     if (
       /\b(?:available|closing|opening|current|minimum|total)\s+balance\b|\bcredit\s+limit\b/i.test(
         line,
-      )
+      ) &&
+      !ACTION_PATTERN.test(lineWithoutBalances)
     ) {
       continue;
     }
-    const amounts = findAmounts(line);
+    const amounts = findAmounts(lineWithoutBalances);
     if (amounts.length !== 1) continue;
 
     const context = normalized
       .slice(Math.max(0, index - 1), Math.min(normalized.length, index + 2))
       .join(' ');
-    if (!ACTION_PATTERN.test(context) || FAILURE_PATTERN.test(context)) continue;
-    const type = resolveTransactionType(context);
+    const contextWithoutDisclaimers = context.replace(SECURITY_DISCLAIMER_PATTERN, ' ');
+    if (!ACTION_PATTERN.test(contextWithoutDisclaimers) || FAILURE_PATTERN.test(contextWithoutDisclaimers)) {
+      continue;
+    }
+    const type = resolveTransactionType(contextWithoutDisclaimers);
     if (!type) continue;
 
     const amountPaise = toPaise(amounts[0]);
@@ -305,7 +323,7 @@ function extractMaskedAccounts(context: string): GmailMaskedAccount[] {
 }
 
 function extractReference(lines: string[], amountLine: number): string | null {
-  const candidates = [-1, 0, 1]
+  const candidates = [0, -1, 1, -2, 2, -3, 3]
     .map((offset) => {
       const line = lines[amountLine + offset];
       const value = line ? (REFERENCE_PATTERN.exec(line)?.[1] ?? null) : null;
@@ -323,6 +341,8 @@ function extractReference(lines: string[], amountLine: number): string | null {
 }
 
 function extractMerchant(context: string): string | null {
+  const vpaNameMatch = /\btowards\s+VPA\s+[^\s(]+\s*\(([^)]{2,60})\)/i.exec(context);
+  if (vpaNameMatch?.[1]?.trim()) return vpaNameMatch[1].trim();
   const match =
     /\b(?:merchant(?:\s+name)?\s*[:=-]\s*|purchase\s+at\s+|at\s+)([A-Za-z][A-Za-z0-9&.' -]{1,40}?)(?=\s+(?:on|using|from|ref(?:erence)?|txn|upi|via|date|amount|account|card|utr|rrn)\b|[,;]|\s{2,}|$)/i.exec(
       context,

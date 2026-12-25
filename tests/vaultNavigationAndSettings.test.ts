@@ -456,9 +456,9 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     expect(financeTreeStrings).toContain('AccountsSettingsCard');
     expect(financeTreeStrings).toContain('Hide monetary amounts');
     expect(financeTreeStrings).toContain('Theme');
-    expect(financeTreeStrings).toContain('Bank transaction SMS');
+    expect(financeTreeStrings).toContain('Transactions');
     expect(financeTreeStrings).toContain('Notifications');
-    expect(financeTreeStrings).toContain('Budgets & Recurring Reminders');
+    expect(financeTreeStrings).toContain('Manage Recurring Reminders');
     expect(financeTreeStrings).toContain('Create full backup');
     expect(financeTreeStrings).toContain('Restore from backup');
     expect(financeTreeStrings).toContain('Clear all data');

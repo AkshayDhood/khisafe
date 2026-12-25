@@ -176,7 +176,7 @@ describe('Auto Add SMS transactions', () => {
       { smsPermission: false, autoAdd: true, expected: false },
       { smsPermission: false, autoAdd: false, expected: false },
     ];
-    for (const row of matrix) {
+    for(let i = 0; i < matrix.length; i++) {
       expect(shouldShowPendingSmsReview()).toBe(true);
     }
   });

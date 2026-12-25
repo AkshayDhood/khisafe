@@ -43,13 +43,16 @@ import { syncGoogleBackgroundScheduler } from '../services/drive/driveBackupSche
 import {
   isGmailSyncDue,
   synchronizeGmailTransactions,
+  type GmailSyncMode,
   type GmailSyncResult,
 } from '../services/gmail/gmailSyncCoordinator';
 import {
   clearGmailSyncState,
   DEFAULT_GMAIL_SYNC_STATE,
+  getEmailDetectionEnabled,
   getGmailSyncState,
   saveGmailSyncState,
+  setEmailDetectionPreference,
   type GmailSyncState,
 } from '../services/gmail/gmailSyncState';
 import {
@@ -79,13 +82,15 @@ export function GoogleDriveBackupProvider({
   const [gmailLoading, setGmailLoading] = useState(true);
   const [gmailConnecting, setGmailConnecting] = useState(false);
   const [gmailSyncing, setGmailSyncing] = useState(false);
+  const [emailDetectionEnabled, setEmailDetectionEnabledState] = useState(true);
   const [gmailUiError, setGmailUiError] = useState<string | null>(null);
   const [pendingAuth, setPendingAuth] = useState(false);
+  const [authLoginHint, setAuthLoginHint] = useState<string | undefined>(undefined);
   const [authPrompt, setAuthPrompt] = useState<(() => Promise<{ type: string }>) | null>(null);
   const promptStarted = useRef(false);
   const operationInProgress = useRef(false);
   const pendingAutoAttempt = useRef<string | null>(null);
-  const gmailOperationInProgress = useRef(false);
+  const gmailOperationCount = useRef(0);
   const tokenManager = useMemo(
     () => (oauthConfig ? new GoogleTokenManager(oauthConfig) : null),
     [oauthConfig],
@@ -151,8 +156,13 @@ export function GoogleDriveBackupProvider({
 
   const refreshGmail = useCallback(async () => {
     try {
-      const stored = await getGmailSyncState();
-      setGmailState(stored);
+      const [stored, prefEnabled] = await Promise.all([
+        getGmailSyncState(),
+        getEmailDetectionEnabled(),
+      ]);
+      setEmailDetectionEnabledState(prefEnabled);
+      const effectiveState: GmailSyncState = { ...stored, detectionEnabled: prefEnabled };
+      setGmailState(effectiveState);
       setGmailUiError(null);
       await syncGoogleBackgroundScheduler();
     } catch (cause) {
@@ -162,7 +172,20 @@ export function GoogleDriveBackupProvider({
     }
   }, []);
 
-  const runGmailSync = useCallback(async (): Promise<GmailSyncResult> => {
+  const setEmailDetectionEnabled = useCallback(async (enabled: boolean) => {
+    await setEmailDetectionPreference(enabled);
+    setEmailDetectionEnabledState(enabled);
+    const stored = await getGmailSyncState();
+    const updated: GmailSyncState = { ...stored, detectionEnabled: enabled };
+    if (stored.account) {
+      await saveGmailSyncState(updated);
+    }
+    setGmailState(updated);
+    setGmailUiError(null);
+    await syncGoogleBackgroundScheduler();
+  }, []);
+
+  const runGmailSync = useCallback(async (mode: GmailSyncMode = 'automatic'): Promise<GmailSyncResult> => {
     if (!appUnlocked) {
       throw new Error('Unlock Khisafe before synchronizing Gmail.');
     }
@@ -171,14 +194,14 @@ export function GoogleDriveBackupProvider({
       setGmailUiError(message);
       throw new Error(message);
     }
-    if (gmailOperationInProgress.current) {
+    if (mode !== 'manual' && gmailOperationCount.current > 0) {
       throw new Error('Gmail synchronization is already running.');
     }
-    gmailOperationInProgress.current = true;
+    gmailOperationCount.current += 1;
     setGmailSyncing(true);
     setGmailUiError(null);
     try {
-      const result = await synchronizeGmailTransactions(await getDatabase(), oauthConfig);
+      const result = await synchronizeGmailTransactions(await getDatabase(), oauthConfig, mode);
       setGmailState(await getGmailSyncState());
       try {
         await syncGoogleBackgroundScheduler();
@@ -207,10 +230,16 @@ export function GoogleDriveBackupProvider({
       }
       throw cause;
     } finally {
-      gmailOperationInProgress.current = false;
-      setGmailSyncing(false);
+      gmailOperationCount.current = Math.max(0, gmailOperationCount.current - 1);
+      setGmailSyncing(gmailOperationCount.current > 0);
     }
   }, [appUnlocked, configurationError, oauthConfig]);
+
+  const closeAuthFlow = useCallback(() => {
+    promptStarted.current = false;
+    setPendingAuth(false);
+    setAuthLoginHint(undefined);
+  }, []);
 
   const beginGoogleAuthorization = useCallback(() => {
     if (!oauthConfig) {
@@ -223,20 +252,20 @@ export function GoogleDriveBackupProvider({
     setGmailUiError(null);
     setConnecting(true);
     setGmailConnecting(true);
+    setAuthLoginHint((metadata.account ?? gmailState.account)?.email);
     promptStarted.current = false;
     setPendingAuth(true);
-  }, [configurationError, oauthConfig]);
+  }, [configurationError, gmailState.account, metadata.account, oauthConfig]);
 
   const handlePromptReady = useCallback((prompt: (() => Promise<{ type: string }>) | null) => {
     setAuthPrompt((current) => (current === prompt ? current : prompt));
   }, []);
 
   const finishAuthorization = useCallback(() => {
-    promptStarted.current = false;
-    setPendingAuth(false);
+    closeAuthFlow();
     setConnecting(false);
     setGmailConnecting(false);
-  }, []);
+  }, [closeAuthFlow]);
 
   useEffect(() => {
     cleanupStaleDriveBackupTempFiles();
@@ -323,6 +352,11 @@ export function GoogleDriveBackupProvider({
 
   const handleUnifiedAuthTokens = useCallback(
     async (authentication: TokenResponse | null) => {
+      // Unmount GoogleAuthFlow immediately so state updates during token/metadata
+      // persistence can never mutate loginHint or trigger a second code exchange.
+      // Keep connecting/gmailConnecting true until persistence, Drive setup, and
+      // scheduler sync complete via finishAuthorization().
+      closeAuthFlow();
       if (!authentication?.accessToken || !tokenManager || !oauthConfig) {
         finishAuthorization();
         const message = 'Google did not return an access token. Try connecting again.';
@@ -380,6 +414,7 @@ export function GoogleDriveBackupProvider({
                 status: hasDriveScope ? 'idle' : 'reconnect_required',
                 lastErrorCategory: hasDriveScope ? null : 'authentication',
               };
+        const savedEmailDetection = await getEmailDetectionEnabled();
         const updatedGmail: GmailSyncState = {
           ...(previousGmail.account?.id === account.id ? previousGmail : DEFAULT_GMAIL_SYNC_STATE),
           account,
@@ -390,6 +425,7 @@ export function GoogleDriveBackupProvider({
           activeSyncId: null,
           status: hasGmailScope ? 'idle' : 'reconnect_required',
           lastErrorCategory: hasGmailScope ? null : 'authentication',
+          detectionEnabled: savedEmailDetection,
         };
 
         await Promise.all([
@@ -446,7 +482,7 @@ export function GoogleDriveBackupProvider({
           pendingAutoAttempt.current = null;
           void runAutomaticPendingBackup();
         }
-        if (hasGmailScope && appUnlocked) {
+        if (hasGmailScope && savedEmailDetection && appUnlocked) {
           void runGmailSync().catch((cause: unknown) => {
             setGmailUiError(
               cause instanceof Error ? cause.message : 'Gmail synchronization failed.',
@@ -475,6 +511,7 @@ export function GoogleDriveBackupProvider({
     },
     [
       appUnlocked,
+      closeAuthFlow,
       finishAuthorization,
       oauthConfig,
       runAutomaticPendingBackup,
@@ -664,9 +701,11 @@ export function GoogleDriveBackupProvider({
       loading: gmailLoading,
       connecting: gmailConnecting,
       syncing: gmailSyncing,
+      detectionEnabled: emailDetectionEnabled,
       uiError: gmailUiError,
       connect: connectGmail,
       disconnect: disconnectGmail,
+      setDetectionEnabled: setEmailDetectionEnabled,
       syncNow: runGmailSync,
       refresh: refreshGmail,
     }),
@@ -677,9 +716,11 @@ export function GoogleDriveBackupProvider({
       gmailLoading,
       gmailConnecting,
       gmailSyncing,
+      emailDetectionEnabled,
       gmailUiError,
       connectGmail,
       disconnectGmail,
+      setEmailDetectionEnabled,
       runGmailSync,
       refreshGmail,
     ],
@@ -734,7 +775,7 @@ export function GoogleDriveBackupProvider({
         {oauthConfig && pendingAuth ? (
           <GoogleAuthFlow
             config={oauthConfig}
-            loginHint={(metadata.account ?? gmailState.account)?.email}
+            loginHint={authLoginHint}
             onPromptReady={handlePromptReady}
             onResponse={(authentication) => {
               void handleUnifiedAuthTokens(authentication);
@@ -768,21 +809,24 @@ function GoogleAuthFlow({
   onCancelled: () => void;
   onError: (message: string) => void;
 }) {
+  // Freeze loginHint for the lifetime of this mounted auth session so rerenders
+  // never regenerate GoogleAuthRequest or change its PKCE codeVerifier.
+  const [sessionLoginHint] = useState(() => loginHint);
   const requestConfig = useMemo(
     () => ({
       androidClientId: config.androidClientId,
       webClientId: config.webClientId ?? undefined,
       scopes: googleUnifiedScopes(),
-      ...(loginHint ? { loginHint } : {}),
+      ...(sessionLoginHint ? { loginHint: sessionLoginHint } : {}),
       extraParams: {
-        prompt: loginHint ? 'consent' : 'select_account consent',
+        prompt: sessionLoginHint ? 'consent' : 'select_account consent',
         include_granted_scopes: 'true',
       },
     }),
-    [config.androidClientId, config.webClientId, loginHint],
+    [config.androidClientId, config.webClientId, sessionLoginHint],
   );
   const [request, response, promptAsync] = Google.useAuthRequest(requestConfig);
-  const processedResponse = useRef<string | null>(null);
+  const responseHandled = useRef(false);
   const promptAsyncRef = useRef(promptAsync);
   useEffect(() => {
     promptAsyncRef.current = promptAsync;
@@ -795,16 +839,15 @@ function GoogleAuthFlow({
   }, [onPromptReady, request, stablePrompt]);
 
   useEffect(() => {
-    if (!response) return;
+    if (!response || responseHandled.current) return;
     if (response.type === 'success') {
-      const responseKey =
-        response.params.state ?? response.authentication?.accessToken ?? 'missing-access-token';
-      if (processedResponse.current === responseKey) return;
-      processedResponse.current = responseKey;
+      responseHandled.current = true;
       onResponse(response.authentication ?? null);
     } else if (response.type === 'cancel' || response.type === 'dismiss') {
+      responseHandled.current = true;
       onCancelled();
     } else if (response.type === 'error') {
+      responseHandled.current = true;
       onError(response.error?.message ?? 'Google sign-in failed.');
     }
   }, [onCancelled, onError, onResponse, response]);

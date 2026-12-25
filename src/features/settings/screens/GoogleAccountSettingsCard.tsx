@@ -62,11 +62,15 @@ export default function GoogleAccountSettingsCard({
             • Gmail transaction detection:{' '}
             {!gmail
               ? 'Unavailable'
-              : gmailNeedsReconnect
-                ? 'Permission needed'
-                : gmail.syncing
-                  ? 'Syncing…'
-                  : 'Active (read-only)'}
+              : !gmail.detectionEnabled
+                ? 'Off (disabled)'
+                : !gmailAccount
+                  ? 'Reconnect required'
+                  : gmail.state.status === 'reconnect_required'
+                    ? 'Permission required'
+                    : gmail.syncing
+                      ? 'Syncing…'
+                      : 'Active (read-only)'}
           </Text>
           <Text style={styles.smallMuted}>
             • Google Drive backup & restore:{' '}
@@ -76,25 +80,6 @@ export default function GoogleAccountSettingsCard({
             <Button
               label={connecting ? 'Connecting Google…' : 'Reconnect Google'}
               onPress={() => void driveBackup.connect()}
-              disabled={!configured || loading || connecting || busy}
-              styles={styles}
-              colors={colors}
-            />
-          ) : null}
-          {gmail && !gmailNeedsReconnect ? (
-            <Button
-              label={gmail.syncing ? 'Syncing Gmail…' : 'Sync Gmail now'}
-              secondary
-              onPress={() =>
-                void gmail
-                  .syncNow()
-                  .catch((cause: unknown) =>
-                    Alert.alert(
-                      'Gmail sync failed',
-                      cause instanceof Error ? cause.message : 'Could not sync Gmail.',
-                    ),
-                  )
-              }
               disabled={!configured || loading || connecting || busy}
               styles={styles}
               colors={colors}

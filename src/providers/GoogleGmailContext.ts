@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react';
-import type { GmailSyncResult } from '../services/gmail/gmailSyncCoordinator';
+import type { GmailSyncMode, GmailSyncResult } from '../services/gmail/gmailSyncCoordinator';
 import type { GmailSyncState } from '../services/gmail/gmailSyncState';
 
 export type GoogleGmailController = {
@@ -9,10 +9,12 @@ export type GoogleGmailController = {
   loading: boolean;
   connecting: boolean;
   syncing: boolean;
+  detectionEnabled: boolean;
   uiError: string | null;
   connect: () => Promise<void>;
   disconnect: () => Promise<void>;
-  syncNow: () => Promise<GmailSyncResult>;
+  setDetectionEnabled: (enabled: boolean) => Promise<void>;
+  syncNow: (mode?: GmailSyncMode) => Promise<GmailSyncResult>;
   refresh: () => Promise<void>;
 };
 

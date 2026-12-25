@@ -251,9 +251,9 @@ export class GoogleDriveService {
     const contentSize = utf8ByteLength(content);
     if (contentSize <= 0) throw new Error('The generated backup file is empty.');
 
-    const file = new File(Paths.cache, DRIVE_BACKUP_FILENAME);
+    const file = new File(Paths.cache, `${DRIVE_BACKUP_FILENAME}.${createId()}.upload`);
     try {
-      file.write(content);
+      await file.write(content);
       const fileSize = file.size ?? 0;
       if (fileSize !== contentSize) {
         throw new GoogleApiError('api', 'The generated backup file size could not be verified.');

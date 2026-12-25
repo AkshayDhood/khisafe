@@ -157,7 +157,10 @@ export function syncGoogleBackgroundScheduler(): Promise<void> {
 async function syncGoogleBackgroundSchedulerNow(): Promise<void> {
   const [drive, gmail] = await Promise.all([getDriveBackupMetadata(), getGmailSyncState()]);
   const driveEnabled = drive.automaticBackupEnabled && Boolean(drive.account);
-  const gmailEnabled = Boolean(gmail.account) && gmail.status !== 'reconnect_required';
+  const gmailEnabled =
+    Boolean(gmail.account) &&
+    gmail.status !== 'reconnect_required' &&
+    gmail.detectionEnabled !== false;
   const shouldSchedule = driveEnabled || gmailEnabled;
   const isRegistered = await TaskManager.isTaskRegisteredAsync(DRIVE_BACKUP_TASK_NAME);
 

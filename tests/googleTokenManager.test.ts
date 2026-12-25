@@ -52,7 +52,7 @@ describe('Google token scope isolation', () => {
     );
   });
 
-  it('revokes legacy broad-scope tokens and requires a fresh sign-in', async () => {
+  it('preserves legacy broad-scope tokens for migration and requires a fresh sign-in', async () => {
     await SecureStore.setItemAsync('google_drive_access_token', 'legacy-access-token');
     await SecureStore.setItemAsync('google_drive_refresh_token', 'legacy-refresh-token');
     await SecureStore.setItemAsync('google_drive_access_token_expiry', String(Date.now() + 60_000));
@@ -67,12 +67,11 @@ describe('Google token scope isolation', () => {
     await expect(tokenManager.getAccessToken()).rejects.toBeInstanceOf(
       GoogleReauthorizationRequiredError,
     );
-    expect(revokeFetch).toHaveBeenCalledWith(
-      'https://oauth2.googleapis.com/revoke',
-      expect.objectContaining({ body: 'token=legacy-refresh-token' }),
+    expect(revokeFetch).not.toHaveBeenCalled();
+    expect(await SecureStore.getItemAsync('google_drive_access_token')).toBe('legacy-access-token');
+    expect(await SecureStore.getItemAsync('google_drive_refresh_token')).toBe(
+      'legacy-refresh-token',
     );
-    expect(await SecureStore.getItemAsync('google_drive_access_token')).toBeNull();
-    expect(await SecureStore.getItemAsync('google_drive_refresh_token')).toBeNull();
     expect(refreshAsync).not.toHaveBeenCalled();
   });
 
@@ -97,7 +96,7 @@ describe('Google token scope isolation', () => {
     );
   });
 
-  it('does not revoke Drive credentials when disconnecting Gmail', async () => {
+  it('revokes and clears both unified/legacy Drive and Gmail credentials on disconnect', async () => {
     await SecureStore.setItemAsync('google_gmail_access_token', 'gmail-access-token');
     await SecureStore.setItemAsync('google_gmail_refresh_token', 'gmail-refresh-token');
     await SecureStore.setItemAsync('google_drive_access_token', 'drive-access-token');
@@ -110,13 +109,18 @@ describe('Google token scope isolation', () => {
 
     await new GoogleTokenManager(config, 'gmail').revokeAndClear();
 
-    expect(revokeFetch).not.toHaveBeenCalled();
+    expect(revokeFetch).toHaveBeenCalledWith(
+      'https://oauth2.googleapis.com/revoke',
+      expect.objectContaining({ body: 'token=drive-refresh-token' }),
+    );
+    expect(revokeFetch).toHaveBeenCalledWith(
+      'https://oauth2.googleapis.com/revoke',
+      expect.objectContaining({ body: 'token=gmail-refresh-token' }),
+    );
     expect(await SecureStore.getItemAsync('google_gmail_access_token')).toBeNull();
     expect(await SecureStore.getItemAsync('google_gmail_refresh_token')).toBeNull();
-    expect(await SecureStore.getItemAsync('google_drive_access_token')).toBe('drive-access-token');
-    expect(await SecureStore.getItemAsync('google_drive_refresh_token')).toBe(
-      'drive-refresh-token',
-    );
+    expect(await SecureStore.getItemAsync('google_drive_access_token')).toBeNull();
+    expect(await SecureStore.getItemAsync('google_drive_refresh_token')).toBeNull();
   });
 
   it('preserves a Gmail refresh token after a temporary refresh error', async () => {
