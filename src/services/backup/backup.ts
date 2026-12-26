@@ -3071,6 +3071,14 @@ export async function restoreBackup(
              WHERE id = substr(app_settings.key, length('pending_tx_sources:') + 1)
            )`,
       );
+      await transactionDb.run(
+        `DELETE FROM app_settings
+         WHERE key LIKE 'pending_tx_fingerprint:%'
+           AND NOT EXISTS (
+             SELECT 1 FROM pending_transactions
+             WHERE id = app_settings.value AND status = 'pending'
+           )`,
+      );
 
       if (preparedVault.shouldRestoreVault) {
         if (preparedVault.freshKeyMetadata) {

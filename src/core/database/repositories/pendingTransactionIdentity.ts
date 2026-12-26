@@ -69,6 +69,29 @@ export function parseTimeToSeconds(value: string | null | undefined): number | n
   return Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3] ?? '0');
 }
 
+function merchantsMatch(existing: string | null, incoming: string | null): boolean {
+  if (!existing || !incoming) return false;
+  if (existing === incoming) return true;
+
+  const existingHasAt = existing.includes('@');
+  const incomingHasAt = incoming.includes('@');
+  if (existingHasAt && incomingHasAt) {
+    // Distinct full UPI VPAs are never treated as the same merchant.
+    return false;
+  }
+  if (existingHasAt || incomingHasAt) {
+    // Allow matching when one source preserved the full VPA and the other kept its local part.
+    const vpa = existingHasAt ? existing : incoming;
+    const other = existingHasAt ? incoming : existing;
+    const localPart = vpa.slice(0, vpa.indexOf('@'));
+    return localPart.length >= 4 && other === localPart;
+  }
+
+  const [shorter, longer] = existing.length <= incoming.length ? [existing, incoming] : [incoming, existing];
+  // Allow whole-token prefix match for formatting variations like "SWIGGY" vs "SWIGGY BANGALORE".
+  return shorter.length >= 4 && longer.startsWith(`${shorter} `);
+}
+
 /**
  * Institution-independent layered matching for cross-source transaction deduplication.
  *
@@ -132,12 +155,10 @@ export function matchCrossSourceRow(
   // Merchant / UPI ID normalization and conflict check.
   const existingMerchant = normalizeMerchantIdentity(existing.merchant);
   const incomingMerchant = normalizeMerchantIdentity(incoming.merchant);
-  if (existingMerchant && incomingMerchant && existingMerchant !== incomingMerchant) {
+  const sameMerchant = merchantsMatch(existingMerchant, incomingMerchant);
+  if (existingMerchant && incomingMerchant && !sameMerchant) {
     return null;
   }
-  const sameMerchant = Boolean(
-    existingMerchant && incomingMerchant && existingMerchant === incomingMerchant,
-  );
 
   // Transaction time comparison using configurable tolerance.
   const existingSeconds = parseTimeToSeconds(existing.local_time);
@@ -166,8 +187,7 @@ export function matchCrossSourceRow(
   }
   if (
     sameLastFour &&
-    !existingInstitution &&
-    !incomingInstitution &&
+    !(existingInstitution && incomingInstitution) &&
     sameMerchant &&
     sameTimeWithinTolerance
   ) {

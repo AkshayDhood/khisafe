@@ -75,6 +75,7 @@ export async function clearAllFinanceData(db: DbClient): Promise<void> {
        WHERE key IN (${placeholders})
           OR key LIKE 'last_used_account_%'
           OR key LIKE 'pending_tx_sources:%'
+          OR key LIKE 'pending_tx_fingerprint:%'
           OR key LIKE 'overall_monthly_budget_%'`,
       [...FINANCE_SETTING_KEYS],
     );

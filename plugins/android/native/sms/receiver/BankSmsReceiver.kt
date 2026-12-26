@@ -533,6 +533,7 @@ class BankSmsReceiver : BroadcastReceiver() {
     var pendingSmsId = UUID.randomUUID().toString()
     var insertedRowId = -1L
     var duplicate = false
+    var enrichedExistingPending = false
     var autoAdded = false
     var disposition = SmsProcessingDisposition.FAILED
     var failureReason = "database_error"
@@ -594,8 +595,32 @@ class BankSmsReceiver : BroadcastReceiver() {
                                   parsed.referenceId,
                                   allowVpaMerchant = true,
                           )
+                  val strongPendingMatchId =
+                          findStrongPendingMatchId(
+                                  writeDb,
+                                  parsed.fingerprint,
+                                  referenceHmac,
+                                  parsed.smsReferenceHash,
+                          )
+                  if (strongPendingMatchId != null) {
+                    enrichedExistingPending =
+                            enrichPendingTransactionWithSms(
+                                    writeDb,
+                                    strongPendingMatchId,
+                                    parsed,
+                                    sanitizedMerchant,
+                                    categoryId,
+                                    accountId,
+                                    counterpartyAccountId,
+                                    referenceHmac,
+                            )
+                    pendingSmsId = strongPendingMatchId
+                    duplicate = true
+                    disposition = SmsProcessingDisposition.DUPLICATE
+                    return@withExclusiveTransaction true
+                  }
                   if (
-                          hasProcessedSmsFingerprint(
+                          hasStrongLedgerOrMarkerMatch(
                                   writeDb,
                                   parsed.fingerprint,
                                   referenceHmac,
@@ -615,16 +640,17 @@ class BankSmsReceiver : BroadcastReceiver() {
                                   referenceHmac,
                           )
                   if (crossSourcePendingId != null) {
-                    enrichPendingTransactionWithSms(
-                            writeDb,
-                            crossSourcePendingId,
-                            parsed,
-                            sanitizedMerchant,
-                            categoryId,
-                            accountId,
-                            counterpartyAccountId,
-                            referenceHmac,
-                    )
+                    enrichedExistingPending =
+                            enrichPendingTransactionWithSms(
+                                    writeDb,
+                                    crossSourcePendingId,
+                                    parsed,
+                                    sanitizedMerchant,
+                                    categoryId,
+                                    accountId,
+                                    counterpartyAccountId,
+                                    referenceHmac,
+                            )
                     pendingSmsId = crossSourcePendingId
                     duplicate = true
                     disposition = SmsProcessingDisposition.DUPLICATE
@@ -728,8 +754,6 @@ class BankSmsReceiver : BroadcastReceiver() {
                             put("created_at", java.time.Instant.now().toString())
                             put("updated_at", java.time.Instant.now().toString())
                           }
-                  val smsDedupeKey =
-                          referenceHmac?.let { "ref:$it" } ?: "legacy:${parsed.fingerprint}"
                   writeDb.execSQL(
                           "INSERT INTO app_settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                           arrayOf<Any?>(pendingTransactionSourcesKey(pendingSmsId), "sms"),
@@ -746,19 +770,36 @@ class BankSmsReceiver : BroadcastReceiver() {
                             "DELETE FROM app_settings WHERE key = ?",
                             arrayOf<Any?>(pendingTransactionSourcesKey(pendingSmsId)),
                     )
-                    duplicate =
-                            writeDb.rawQuery(
-                                            """SELECT 1 FROM $PENDING_TABLE
-                                               WHERE fingerprint = ? OR dedupe_key = ?
-                                                  OR (? IS NOT NULL AND sms_reference_hash = ?)""",
-                                            arrayOf(
-                                              parsed.fingerprint,
-                                              smsDedupeKey,
-                                              parsed.smsReferenceHash,
-                                              parsed.smsReferenceHash,
-                                            ),
-                                    )
-                                    .use { cursor -> cursor.moveToFirst() }
+                    val conflictingPendingId =
+                            findStrongPendingMatchId(
+                                    writeDb,
+                                    parsed.fingerprint,
+                                    referenceHmac,
+                                    parsed.smsReferenceHash,
+                            )
+                    if (conflictingPendingId != null) {
+                      enrichedExistingPending =
+                              enrichPendingTransactionWithSms(
+                                      writeDb,
+                                      conflictingPendingId,
+                                      parsed,
+                                      sanitizedMerchant,
+                                      categoryId,
+                                      accountId,
+                                      counterpartyAccountId,
+                                      referenceHmac,
+                              )
+                      pendingSmsId = conflictingPendingId
+                      duplicate = true
+                    } else {
+                      duplicate =
+                              hasStrongLedgerOrMarkerMatch(
+                                      writeDb,
+                                      parsed.fingerprint,
+                                      referenceHmac,
+                                      parsed.smsReferenceHash,
+                              )
+                    }
                     if (!duplicate) {
                       disposition = SmsProcessingDisposition.FAILED
                       failureReason = "database_conflict"
@@ -773,7 +814,19 @@ class BankSmsReceiver : BroadcastReceiver() {
       if (!transactionCompleted) {
         return SmsProcessingResult(disposition, failureReason)
       }
-      if (duplicate) return SmsProcessingResult(SmsProcessingDisposition.DUPLICATE)
+      if (duplicate) {
+        if (enrichedExistingPending) {
+          try {
+            context.sendBroadcast(
+                    Intent(PendingSmsChange.ACTION)
+                            .setPackage(context.packageName)
+                            .putExtra(PendingSmsChange.EXTRA_PENDING_ID, pendingSmsId),
+            )
+          } catch (_: RuntimeException) {
+          }
+        }
+        return SmsProcessingResult(SmsProcessingDisposition.DUPLICATE)
+      }
       if (!shouldNotifyForSmsInsert(insertedRowId)) {
         return SmsProcessingResult(
                 SmsProcessingDisposition.FAILED,
@@ -843,45 +896,99 @@ class BankSmsReceiver : BroadcastReceiver() {
                   )
                   .use { cursor -> cursor.moveToFirst() && cursor.getString(0) == "1" }
 
-  private fun hasProcessedSmsFingerprint(
+  private fun findStrongPendingMatchId(
+          db: SQLiteDatabase,
+          fingerprint: String,
+          referenceHmac: String?,
+          legacyReferenceHash: String?,
+  ): String? {
+    // Build WHERE clauses dynamically so no null values are ever passed to Android
+    // SQLCipher's rawQuery(String, String[]), which rejects null entries in selectionArgs.
+    val clauses = mutableListOf("fingerprint = ?")
+    val args = mutableListOf(fingerprint)
+    if (!referenceHmac.isNullOrBlank()) {
+      clauses += "dedupe_key = ?"
+      args += "ref:$referenceHmac"
+      clauses += "reference_hmac = ?"
+      args += referenceHmac
+    }
+    if (!legacyReferenceHash.isNullOrBlank()) {
+      clauses += "sms_reference_hash = ?"
+      args += legacyReferenceHash
+    }
+    val directMatch =
+            db.rawQuery(
+                            "SELECT id FROM $PENDING_TABLE WHERE ${clauses.joinToString(" OR ")} LIMIT 1",
+                            args.toTypedArray(),
+                    )
+                    .use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+    if (directMatch != null) return directMatch
+
+    // Consult secondary fingerprints retained during cross-source SMS/email merges.
+    val aliasPendingId =
+            db.rawQuery(
+                            "SELECT value FROM app_settings WHERE key = ? LIMIT 1",
+                            arrayOf(pendingTransactionFingerprintKey(fingerprint)),
+                    )
+                    .use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+    if (aliasPendingId.isNullOrBlank()) return null
+    return db.rawQuery(
+                    "SELECT id FROM $PENDING_TABLE WHERE id = ? AND status = 'pending' LIMIT 1",
+                    arrayOf(aliasPendingId),
+            )
+            .use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+  }
+
+  private fun hasStrongLedgerOrMarkerMatch(
           db: SQLiteDatabase,
           fingerprint: String,
           referenceHmac: String?,
           legacyReferenceHash: String?,
   ): Boolean {
-    if (db.rawQuery(
-                    """SELECT 1 FROM $PENDING_TABLE
-                       WHERE fingerprint = ? OR (? IS NOT NULL AND dedupe_key = ?)
-                          OR (? IS NOT NULL AND sms_reference_hash = ?)""",
-                    arrayOf(
-                      fingerprint,
-                      referenceHmac?.let { "ref:$it" },
-                      referenceHmac?.let { "ref:$it" },
-                      legacyReferenceHash,
-                      legacyReferenceHash,
-                    ),
-            )
-            .use { cursor -> cursor.moveToFirst() }) {
-      return true
+    val clauses = mutableListOf("sms_fingerprint = ?", "source_fingerprint = ?")
+    val args = mutableListOf(fingerprint, fingerprint)
+    if (!referenceHmac.isNullOrBlank()) {
+      clauses += "dedupe_key = ?"
+      args += "ref:$referenceHmac"
+      clauses += "reference_hmac = ?"
+      args += referenceHmac
     }
+    if (!legacyReferenceHash.isNullOrBlank()) {
+      clauses += "sms_reference_hash = ?"
+      args += legacyReferenceHash
+    }
+    args += autoAddedFingerprintKey(fingerprint)
     return db.rawQuery(
                     """SELECT 1 FROM transactions
-                       WHERE sms_fingerprint = ? OR source_fingerprint = ?
-                          OR (? IS NOT NULL AND dedupe_key = ?)
-                          OR (? IS NOT NULL AND sms_reference_hash = ?)
+                       WHERE ${clauses.joinToString(" OR ")}
                        UNION ALL
-                       SELECT 1 FROM app_settings WHERE key = ?""",
-                    arrayOf(
-                      fingerprint,
-                      fingerprint,
-                      referenceHmac?.let { "ref:$it" },
-                      referenceHmac?.let { "ref:$it" },
-                      legacyReferenceHash,
-                      legacyReferenceHash,
-                      autoAddedFingerprintKey(fingerprint),
-                    ),
+                       SELECT 1 FROM app_settings WHERE key = ?
+                       LIMIT 1""",
+                    args.toTypedArray(),
             )
             .use { cursor -> cursor.moveToFirst() }
+  }
+
+  private fun merchantsMatch(existing: String?, incoming: String?): Boolean {
+    if (existing.isNullOrEmpty() || incoming.isNullOrEmpty()) return false
+    if (existing == incoming) return true
+
+    val existingHasAt = existing.contains('@')
+    val incomingHasAt = incoming.contains('@')
+    if (existingHasAt && incomingHasAt) {
+      // Distinct full UPI VPAs are never treated as the same merchant.
+      return false
+    }
+    if (existingHasAt || incomingHasAt) {
+      val vpa = if (existingHasAt) existing else incoming
+      val other = if (existingHasAt) incoming else existing
+      val localPart = vpa.substringBefore('@')
+      return localPart.length >= 4 && other == localPart
+    }
+
+    val (shorter, longer) =
+            if (existing.length <= incoming.length) existing to incoming else incoming to existing
+    return shorter.length >= 4 && longer.startsWith("$shorter ")
   }
 
   private fun parseTimeToSeconds(value: String?): Int? {
@@ -971,17 +1078,14 @@ class BankSmsReceiver : BroadcastReceiver() {
 
     val normExistingMerchant = normalizeMerchantForMatching(existingMerchant)
     val normIncomingMerchant = normalizeMerchantForMatching(sanitizedMerchant)
+    val sameMerchant = merchantsMatch(normExistingMerchant, normIncomingMerchant)
     if (
             normExistingMerchant != null &&
                     normIncomingMerchant != null &&
-                    normExistingMerchant != normIncomingMerchant
+                    !sameMerchant
     ) {
       return false
     }
-    val sameMerchant =
-            normExistingMerchant != null &&
-                    normIncomingMerchant != null &&
-                    normExistingMerchant == normIncomingMerchant
 
     val existingSeconds = parseTimeToSeconds(existingTime)
     val incomingSeconds = parseTimeToSeconds(parsed.localTime)
@@ -1008,8 +1112,7 @@ class BankSmsReceiver : BroadcastReceiver() {
     }
     if (
             sameLastFour &&
-                    existingInst == null &&
-                    incomingInst == null &&
+                    !(existingInst != null && incomingInst != null) &&
                     sameMerchant &&
                     sameTimeWithinTolerance
     ) {
@@ -1117,7 +1220,7 @@ class BankSmsReceiver : BroadcastReceiver() {
           accountId: String?,
           counterpartyAccountId: String?,
           referenceHmac: String?,
-  ) {
+  ): Boolean {
     val existing =
             db.rawQuery(
                             """SELECT source, fingerprint, reference_id, masked_account,
@@ -1130,7 +1233,7 @@ class BankSmsReceiver : BroadcastReceiver() {
                             arrayOf(pendingId),
                     )
                     .use { cursor ->
-                      if (!cursor.moveToFirst()) return
+                      if (!cursor.moveToFirst()) return false
                       mapOf(
                               "source" to cursor.getString(0),
                               "fingerprint" to cursor.getString(1),
@@ -1155,7 +1258,9 @@ class BankSmsReceiver : BroadcastReceiver() {
     val existingFingerprint = existing["fingerprint"] ?: parsed.fingerprint
     val promoteToSms = existingSource == "email"
     val mergedSource = if (promoteToSms) "sms" else existingSource
-    val mergedFingerprint = if (promoteToSms) parsed.fingerprint else existingFingerprint
+    // Preserve the original fingerprint on pending_transactions so neither source identity is lost;
+    // store both original and incoming fingerprints in app_settings for repeated-ingestion lookup.
+    val mergedFingerprint = existingFingerprint
     val existingMerchant = existing["merchant"]?.takeIf { it.isNotBlank() }
     val mergedMerchant = existingMerchant ?: sanitizedMerchant
     val mergedAccountId = existing["account_id"] ?: accountId
@@ -1186,39 +1291,65 @@ class BankSmsReceiver : BroadcastReceiver() {
             }
     val mergedConfidence = maxOf(existing["confidence"]?.toIntOrNull() ?: 0, parsed.confidence)
 
-    val values =
-            ContentValues().apply {
-              put("source", mergedSource)
-              put("fingerprint", mergedFingerprint)
-              put("reference_id", mergedReferenceId)
-              put("masked_account", mergedMaskedAccount)
-              put("local_time", mergedLocalTime)
-              if (mergedLocalTime.isNullOrBlank()) {
-                putNull("transaction_datetime")
-              } else {
-                put(
-                        "transaction_datetime",
-                        buildTransactionDatetime(localDate, mergedLocalTime),
-                )
+    val rowChanged =
+            mergedSource != existingSource ||
+                    mergedFingerprint != existingFingerprint ||
+                    mergedMerchant != existing["merchant"] ||
+                    mergedAccountId != existing["account_id"] ||
+                    mergedCounterpartyAccountId != existing["counterparty_account_id"] ||
+                    mergedCategoryId != existing["category_id"] ||
+                    mergedPaymentMethod != existingPaymentMethod ||
+                    mergedLocalTime != existing["local_time"] ||
+                    mergedMaskedAccount != existing["masked_account"] ||
+                    mergedInstitutionCode != existing["institution_code"] ||
+                    mergedReferenceId != existing["reference_id"] ||
+                    mergedReferenceHmac != existing["reference_hmac"] ||
+                    mergedLegacyReferenceHash != existing["sms_reference_hash"] ||
+                    mergedDedupeKey != existingDedupeKey ||
+                    mergedConfidence != (existing["confidence"]?.toIntOrNull() ?: 0)
+
+    if (rowChanged) {
+      val values =
+              ContentValues().apply {
+                put("source", mergedSource)
+                put("fingerprint", mergedFingerprint)
+                put("reference_id", mergedReferenceId)
+                put("masked_account", mergedMaskedAccount)
+                put("local_time", mergedLocalTime)
+                if (mergedLocalTime.isNullOrBlank()) {
+                  putNull("transaction_datetime")
+                } else {
+                  put(
+                          "transaction_datetime",
+                          buildTransactionDatetime(localDate, mergedLocalTime),
+                  )
+                }
+                put("merchant", mergedMerchant)
+                put("payment_method", mergedPaymentMethod)
+                put("confidence", mergedConfidence)
+                put("category_id", mergedCategoryId)
+                put("account_id", mergedAccountId)
+                put("counterparty_account_id", mergedCounterpartyAccountId)
+                put("institution_code", mergedInstitutionCode)
+                put("sms_reference_hash", mergedLegacyReferenceHash)
+                put("reference_hmac", mergedReferenceHmac)
+                put("dedupe_key", mergedDedupeKey)
+                put("updated_at", java.time.Instant.now().toString())
               }
-              put("merchant", mergedMerchant)
-              put("payment_method", mergedPaymentMethod)
-              put("confidence", mergedConfidence)
-              put("category_id", mergedCategoryId)
-              put("account_id", mergedAccountId)
-              put("counterparty_account_id", mergedCounterpartyAccountId)
-              put("institution_code", mergedInstitutionCode)
-              put("sms_reference_hash", mergedLegacyReferenceHash)
-              put("reference_hmac", mergedReferenceHmac)
-              put("dedupe_key", mergedDedupeKey)
-              put("updated_at", java.time.Instant.now().toString())
-            }
-    db.update(PENDING_TABLE, values, "id = ? AND status = 'pending'", arrayOf(pendingId))
+      db.update(PENDING_TABLE, values, "id = ? AND status = 'pending'", arrayOf(pendingId))
+    }
 
     val sourcesKey = pendingTransactionSourcesKey(pendingId)
     val previousSources =
             db.rawQuery("SELECT value FROM app_settings WHERE key = ?", arrayOf(sourcesKey))
                     .use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+    val previousNormalized =
+            previousSources.orEmpty()
+                    .split(',')
+                    .map { it.trim() }
+                    .filter { it == "sms" || it == "email" }
+                    .toSortedSet()
+                    .joinToString(",")
     val sourceSet =
             (previousSources.orEmpty()
                     .split(',')
@@ -1226,10 +1357,49 @@ class BankSmsReceiver : BroadcastReceiver() {
                     .filter { it == "sms" || it == "email" } +
                     listOfNotNull(existingSource, "sms"))
                     .toSortedSet()
+    val nextSources = sourceSet.joinToString(",")
+    val sourcesChanged = previousSources == null || nextSources != previousNormalized
+    if (sourcesChanged) {
+      db.execSQL(
+              "INSERT INTO app_settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+              arrayOf<Any?>(sourcesKey, nextSources),
+      )
+    }
+
+    val existingFingerprintChanged =
+            recordPendingTransactionFingerprint(db, pendingId, existingFingerprint)
+    val incomingFingerprintChanged =
+            recordPendingTransactionFingerprint(db, pendingId, parsed.fingerprint)
+    return rowChanged || sourcesChanged || existingFingerprintChanged || incomingFingerprintChanged
+  }
+
+  private fun recordPendingTransactionFingerprint(
+          db: SQLiteDatabase,
+          pendingId: String,
+          fingerprint: String,
+  ): Boolean {
+    val trimmed = fingerprint.trim()
+    if (trimmed.isEmpty()) return false
+    val key = pendingTransactionFingerprintKey(trimmed)
+    val existing =
+            db.rawQuery("SELECT value FROM app_settings WHERE key = ?", arrayOf(key))
+                    .use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+    if (existing == pendingId) return false
+    if (!existing.isNullOrBlank()) {
+      val hasActiveOwner =
+              db.rawQuery(
+                              "SELECT 1 FROM $PENDING_TABLE WHERE id = ? AND status = 'pending' LIMIT 1",
+                              arrayOf(existing),
+                      )
+                      .use { cursor -> cursor.moveToFirst() }
+      // Never overwrite a fingerprint mapping owned by another active pending transaction.
+      if (hasActiveOwner) return false
+    }
     db.execSQL(
             "INSERT INTO app_settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            arrayOf<Any?>(sourcesKey, sourceSet.joinToString(",")),
+            arrayOf<Any?>(key, pendingId),
     )
+    return true
   }
 
   private fun isDatabaseReady(context: Context, manager: KhisafeDatabaseManager): Boolean {
@@ -1803,6 +1973,7 @@ class BankSmsReceiver : BroadcastReceiver() {
     private const val URL_SCHEME_METADATA = "__PACKAGE__.url_scheme"
     private const val AUTO_ADDED_FINGERPRINT_PREFIX = "sms_auto_added_fingerprint:"
     private const val PENDING_TX_SOURCES_PREFIX = "pending_tx_sources:"
+    private const val PENDING_TX_FINGERPRINT_PREFIX = "pending_tx_fingerprint:"
     private const val CROSS_SOURCE_TIME_TOLERANCE_SECONDS = 120
     private val executor = Executors.newSingleThreadExecutor()
 
@@ -1811,6 +1982,9 @@ class BankSmsReceiver : BroadcastReceiver() {
 
     private fun pendingTransactionSourcesKey(pendingId: String) =
             "$PENDING_TX_SOURCES_PREFIX$pendingId"
+
+    private fun pendingTransactionFingerprintKey(fingerprint: String) =
+            "$PENDING_TX_FINGERPRINT_PREFIX$fingerprint"
 
     internal fun replayDeferredSms(context: Context) {
       val appContext = context.applicationContext
