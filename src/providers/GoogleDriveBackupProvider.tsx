@@ -60,6 +60,7 @@ import {
 } from '../services/gmail/gmailSyncState';
 import {
   GoogleDriveBackupContext,
+  type DriveRestoreStage,
   type GoogleDriveBackupController,
 } from './GoogleDriveBackupContext';
 import { GoogleGmailContext, type GoogleGmailController } from './GoogleGmailContext';
@@ -78,6 +79,7 @@ export function GoogleDriveBackupProvider({
   const [connecting, setConnecting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [operationType, setOperationType] = useState<'backup' | 'restore' | null>(null);
+  const [operationStage, setOperationStage] = useState<DriveRestoreStage | null>(null);
   const [listingBackups, setListingBackups] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
   const [uiError, setUiError] = useState<string | null>(null);
@@ -688,13 +690,17 @@ export function GoogleDriveBackupProvider({
       operationInProgress.current = true;
       setBusy(true);
       setOperationType('restore');
+      setOperationStage('downloading');
       setProgress(null);
       setUiError(null);
       try {
         const service = new GoogleDriveService(
           new GoogleApiClient(new GoogleTokenManager(oauthConfig)),
         );
-        const downloaded = await service.downloadBackup(fileId, stored.folderId);
+        const downloaded = await service.downloadBackup(fileId, stored.folderId, (stage) => {
+          setOperationStage(stage);
+        });
+        setOperationStage('preparing');
         return {
           backup: parseAndValidateBackup(downloaded.content),
           file: downloaded.backup,
@@ -706,6 +712,7 @@ export function GoogleDriveBackupProvider({
         operationInProgress.current = false;
         setBusy(false);
         setOperationType(null);
+        setOperationStage(null);
       }
     },
     [appUnlocked, configurationError, oauthConfig],
@@ -798,6 +805,7 @@ export function GoogleDriveBackupProvider({
       connecting,
       busy,
       operationType,
+      operationStage,
       listingBackups,
       progress,
       uiError,
@@ -818,6 +826,7 @@ export function GoogleDriveBackupProvider({
       connecting,
       busy,
       operationType,
+      operationStage,
       listingBackups,
       progress,
       uiError,

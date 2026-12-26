@@ -1,6 +1,7 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
-import { Alert, AppState, Pressable, ScrollView, Text, View } from 'react-native';
+import { AppState, Pressable, ScrollView, Text, View } from 'react-native';
+import { showAppAlert } from '../../../shared/components/AppDialog';
 import Card from '../../../shared/components/Card/Card';
 import type { Palette, makeStyles } from '../../../shared/theme/makeStyles';
 import type { makeInvestmentStyles } from '../../investments/utils/investmentStyles';
@@ -139,7 +140,7 @@ export default function VaultItemDetailScreen({
   useLocalBackHandler(true, 2, onBack);
 
   const handleDelete = () => {
-    Alert.alert(`Delete ${item.title}?`, 'This item will be permanently removed from your vault.', [
+    showAppAlert(`Delete ${item.title}?`, 'This item will be permanently removed from your vault.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
@@ -304,21 +305,40 @@ export default function VaultItemDetailScreen({
                 { paddingTop: 12 },
               ]}
             >
-              <Text style={featureStyles.depositMetricLabel}>PASSWORD</Text>
+              <View style={styles.rowBetween}>
+                <Text style={featureStyles.depositMetricLabel}>PASSWORD</Text>
+                {showPassword ? (
+                  <Text style={{ fontSize: 10, fontWeight: '700', color: colors.warning }}>
+                    Auto-hides in 30s
+                  </Text>
+                ) : null}
+              </View>
               <View
                 style={{
                   flexDirection: 'row',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  marginTop: 2,
+                  marginTop: 6,
+                  paddingHorizontal: 12,
+                  paddingVertical: 10,
+                  borderRadius: 12,
+                  backgroundColor: colors.surfaceAlt,
+                  borderWidth: 1,
+                  borderColor: colors.border,
                 }}
               >
                 <Text
                   selectable={showPassword}
                   style={[
-                    featureStyles.depositValue,
-                    { fontSize: 16, flex: 1, marginRight: 8 },
-                    !showPassword && { letterSpacing: 2 },
+                    {
+                      color: colors.text,
+                      fontSize: 15,
+                      fontWeight: '700',
+                      flex: 1,
+                      marginRight: 8,
+                      fontFamily: 'monospace',
+                    },
+                    !showPassword && { letterSpacing: 2.5 },
                   ]}
                 >
                   {showPassword ? item.password || '—' : '••••••••••••'}
@@ -326,13 +346,20 @@ export default function VaultItemDetailScreen({
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
-                  style={styles.headerIcon}
+                  style={{
+                    width: 36,
+                    height: 36,
+                    borderRadius: 10,
+                    backgroundColor: colors.accentSoft,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
                   onPress={() => setShowPassword((prev) => !prev)}
                   hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                 >
                   <MaterialCommunityIcons
                     name={showPassword ? 'eye-off-outline' : 'eye-outline'}
-                    size={22}
+                    size={20}
                     color={colors.accent}
                   />
                 </Pressable>

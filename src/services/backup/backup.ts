@@ -1596,8 +1596,6 @@ const REPLACE_CLEAR_TABLES = [
   'vault_categories',
   'vault_settings',
   'loans',
-  'categories',
-  'accounts',
   'app_settings',
 ] as const;
 
@@ -1851,6 +1849,413 @@ function mapBackupAccountId(
   return accountIdMap.get(accountId) ?? accountId;
 }
 
+const SEEDED_DEFAULT_CATEGORIES: Record<
+  'expense' | 'income',
+  ReadonlyMap<string, { icon: string; sortOrder: number }>
+> = {
+  expense: new Map([
+    ['food', { icon: 'food', sortOrder: 0 }],
+    ['fuel', { icon: 'gas', sortOrder: 1 }],
+    ['rent', { icon: 'home', sortOrder: 2 }],
+    ['bills', { icon: 'bills', sortOrder: 3 }],
+    ['shopping', { icon: 'shopping', sortOrder: 4 }],
+    ['entertainment', { icon: 'entertainment', sortOrder: 5 }],
+    ['travel', { icon: 'travel', sortOrder: 6 }],
+    ['other', { icon: 'other', sortOrder: 7 }],
+  ]),
+  income: new Map([
+    ['salary', { icon: 'salary', sortOrder: 0 }],
+    ['investment income', { icon: 'savings', sortOrder: 1 }],
+    ['refunds', { icon: 'receipt', sortOrder: 2 }],
+    ['interest', { icon: 'wallet', sortOrder: 3 }],
+    ['other income', { icon: 'other', sortOrder: 4 }],
+  ]),
+};
+
+function normalizeCategoryMatchText(value?: string | null): string | null {
+  if (!value) return null;
+  const trimmed = value.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ');
+  return trimmed ? trimmed : null;
+}
+
+function pickUniqueCategoryCandidate(candidates: CategoryRow[]): CategoryRow | null {
+  if (candidates.length === 1) return candidates[0]!;
+  if (candidates.length > 1) {
+    const active = candidates.filter((candidate) => candidate.is_archived === 0);
+    if (active.length === 1) return active[0]!;
+  }
+  return null;
+}
+
+type ParsedCategoryMatchFields = {
+  row: CategoryRow;
+  name: string | null;
+  kind: string;
+  icon: string | null;
+  sortOrder: number;
+  matchesSeededIcon: boolean;
+  isExactSeededDefault: boolean;
+  isSeededIdentity: boolean;
+  isCustomSlot: boolean;
+};
+
+const MAX_SEEDED_SORT_ORDER: Record<'expense' | 'income', number> = {
+  expense: 7,
+  income: 4,
+};
+
+function parseCategoryMatchFields(row: CategoryRow): ParsedCategoryMatchFields {
+  const name = normalizeCategoryMatchText(row.name);
+  const kind = row.kind;
+  const icon = normalizeCategoryMatchText(row.icon);
+  const sortOrder = row.sort_order ?? -1;
+  const maxSeeded =
+    kind === 'income' ? MAX_SEEDED_SORT_ORDER.income : MAX_SEEDED_SORT_ORDER.expense;
+  const defaultMap =
+    kind === 'income' ? SEEDED_DEFAULT_CATEGORIES.income : SEEDED_DEFAULT_CATEGORIES.expense;
+  const spec = name ? defaultMap.get(name) : undefined;
+  const matchesSeededIcon = Boolean(spec && icon === spec.icon);
+  const matchesSeededSort = Boolean(spec && sortOrder === spec.sortOrder);
+  // Seeded default identity: matches known default name AND either its seeded icon or its seeded sort slot.
+  // User-created custom categories get sort_order = MAX(sort_order) + 1 (> maxSeeded), so a custom category
+  // sharing a default name with a different icon stays distinct.
+  const isExactSeededDefault = Boolean(spec && matchesSeededIcon && matchesSeededSort);
+  const isSeededIdentity = Boolean(spec && (matchesSeededIcon || matchesSeededSort));
+  const isCustomSlot = sortOrder > maxSeeded;
+  return {
+    row,
+    name,
+    kind,
+    icon,
+    sortOrder,
+    matchesSeededIcon,
+    isExactSeededDefault,
+    isSeededIdentity,
+    isCustomSlot,
+  };
+}
+
+type CategoryMatchTier = (
+  incoming: ParsedCategoryMatchFields,
+  unclaimedLocals: ParsedCategoryMatchFields[],
+) => ParsedCategoryMatchFields[];
+
+const CATEGORY_MATCH_TIERS: readonly CategoryMatchTier[] = [
+  // Tier 1: Exact seeded default identity (kind + normalized name + seeded icon + seeded sort_order).
+  (incoming, locals) =>
+    incoming.isExactSeededDefault && incoming.name
+      ? locals.filter(
+          (local) =>
+            local.kind === incoming.kind &&
+            local.isExactSeededDefault &&
+            local.name === incoming.name,
+        )
+      : [],
+
+  // Tier 2: Seeded default identity (kind + normalized name + either seeded icon or seeded sort_order).
+  // Handles seeded defaults whose icon or sort_order was edited on one device without colliding with custom slots.
+  (incoming, locals) =>
+    incoming.isSeededIdentity && incoming.name && !incoming.isCustomSlot
+      ? locals.filter(
+          (local) =>
+            local.kind === incoming.kind &&
+            local.isSeededIdentity &&
+            !local.isCustomSlot &&
+            local.name === incoming.name,
+        )
+      : [],
+
+  // Tier 3: Custom/non-default categories with matching kind + normalized name + icon + sort_order.
+  (incoming, locals) =>
+    incoming.name && incoming.icon && (!incoming.isSeededIdentity || incoming.isCustomSlot)
+      ? locals.filter(
+          (local) =>
+            local.kind === incoming.kind &&
+            (!local.isSeededIdentity || local.isCustomSlot) &&
+            local.name === incoming.name &&
+            local.icon === incoming.icon &&
+            local.sortOrder === incoming.sortOrder,
+        )
+      : [],
+
+  // Tier 4: Same kind + normalized name + icon (handles sort_order drift across devices/restores).
+  // Intentionally no name-only fallback: matching solely on (kind, normalized name) without icon or
+  // seeded identity evidence could wrongly merge two distinct user-created categories.
+  (incoming, locals) =>
+    incoming.name && incoming.icon
+      ? locals.filter(
+          (local) =>
+            local.kind === incoming.kind &&
+            local.name === incoming.name &&
+            local.icon === incoming.icon,
+        )
+      : [],
+];
+
+function buildCategoryMatchPlan(
+  backupCategories: CategoryRow[],
+  localCategories: CategoryRow[],
+): {
+  categoryIdMap: Map<string, string>;
+  matchedLocalByBackupId: Map<string, CategoryRow>;
+} {
+  const categoryIdMap = new Map<string, string>();
+  const matchedLocalByBackupId = new Map<string, CategoryRow>();
+  const claimedLocalIds = new Set<string>();
+  const matchedBackupIds = new Set<string>();
+
+  const localById = new Map(localCategories.map((local) => [local.id, local]));
+  const parsedLocals = localCategories.map(parseCategoryMatchFields);
+  const parsedBackups = backupCategories.map(parseCategoryMatchFields);
+
+  // Pass 0: reserve all exact ID matches globally when kind matches (never merge income with expense).
+  for (const incoming of parsedBackups) {
+    const exactLocal = localById.get(incoming.row.id);
+    if (exactLocal && exactLocal.kind === incoming.kind && !claimedLocalIds.has(exactLocal.id)) {
+      claimedLocalIds.add(exactLocal.id);
+      matchedBackupIds.add(incoming.row.id);
+      matchedLocalByBackupId.set(incoming.row.id, exactLocal);
+      categoryIdMap.set(incoming.row.id, exactLocal.id);
+    }
+  }
+
+  // Passes 1..N: run each heuristic tier globally across remaining unmatched categories.
+  for (const tier of CATEGORY_MATCH_TIERS) {
+    const unclaimedLocals = parsedLocals.filter((local) => !claimedLocalIds.has(local.row.id));
+    if (unclaimedLocals.length === 0) break;
+
+    const proposedByBackup = new Map<string, CategoryRow>();
+    const contendersByLocalId = new Map<string, number>();
+
+    for (const incoming of parsedBackups) {
+      if (matchedBackupIds.has(incoming.row.id)) continue;
+      const matches = tier(incoming, unclaimedLocals);
+      const uniqueLocal = pickUniqueCategoryCandidate(matches.map((m) => m.row));
+      if (!uniqueLocal) continue;
+      proposedByBackup.set(incoming.row.id, uniqueLocal);
+      contendersByLocalId.set(uniqueLocal.id, (contendersByLocalId.get(uniqueLocal.id) ?? 0) + 1);
+    }
+
+    // Only commit unambiguous one-to-one matches (skip contested local categories).
+    for (const [backupId, local] of proposedByBackup.entries()) {
+      if (contendersByLocalId.get(local.id) !== 1) continue;
+      if (claimedLocalIds.has(local.id) || matchedBackupIds.has(backupId)) continue;
+      claimedLocalIds.add(local.id);
+      matchedBackupIds.add(backupId);
+      matchedLocalByBackupId.set(backupId, local);
+      categoryIdMap.set(backupId, local.id);
+    }
+  }
+
+  for (const incoming of backupCategories) {
+    if (!categoryIdMap.has(incoming.id)) {
+      categoryIdMap.set(incoming.id, incoming.id);
+    }
+  }
+
+  return { categoryIdMap, matchedLocalByBackupId };
+}
+
+function mapBackupCategoryId(
+  categoryId: string | null | undefined,
+  categoryIdMap: Map<string, string>,
+): string | null {
+  if (!categoryId) return null;
+  return categoryIdMap.get(categoryId) ?? categoryId;
+}
+
+/**
+ * Safely merges demonstrably identical duplicate categories already present in the database
+ * without losing any dependent records.
+ *
+ * Categories are grouped ONLY when they share:
+ * - exact same `kind` ('expense' or 'income')
+ * - exact same normalized `name`
+ * - AND strong identity evidence:
+ *   1. Identical non-empty normalized `icon`, OR
+ *   2. Both are seeded default identities for the same default slot (!isCustomSlot).
+ *
+ * Ambiguous categories that only share a name (e.g., different icons or custom slot vs default)
+ * are preserved untouched.
+ *
+ * Returns a map of `removedDuplicateCategoryId -> survivingCategoryId`.
+ */
+export async function deduplicateCategoriesInTransaction(
+  transactionDb: DbClient,
+  options: { preferredIds?: ReadonlySet<string> } = {},
+): Promise<Map<string, string>> {
+  const allCategories = await transactionDb.all<CategoryRow>('SELECT * FROM categories');
+  const parsed = allCategories.map(parseCategoryMatchFields);
+
+  // Build strict identity buckets:
+  // - Seeded buckets require kind + normalized name + seeded icon (not just sort_order) so a custom
+  //   category sharing a default name and sort slot with a different icon is NEVER merged.
+  // - Metadata buckets require identical kind + normalized name + normalized icon.
+  const buckets = new Map<string, ParsedCategoryMatchFields[]>();
+  for (const item of parsed) {
+    if (!item.name) continue;
+    let key: string | null = null;
+    if (item.matchesSeededIcon && !item.isCustomSlot) {
+      key = `seeded|${item.kind}|${item.name}`;
+    } else if (item.icon) {
+      key = `meta|${item.kind}|${item.name}|${item.icon}`;
+    }
+    if (!key) continue;
+    const list = buckets.get(key) ?? [];
+    list.push(item);
+    buckets.set(key, list);
+  }
+
+  const preferredIds = options.preferredIds ?? new Set<string>();
+  const remappedIds = new Map<string, string>();
+
+  const refCountCache = new Map<string, number>();
+  const getReferenceCount = async (categoryId: string): Promise<number> => {
+    const cached = refCountCache.get(categoryId);
+    if (cached !== undefined) return cached;
+    const [txRow, pendingRow, recurringRow, ruleRow, budgetRow] = await Promise.all([
+      transactionDb.get<{ count: number }>(
+        'SELECT COUNT(*) AS count FROM transactions WHERE category_id = ?',
+        [categoryId],
+      ),
+      transactionDb.get<{ count: number }>(
+        'SELECT COUNT(*) AS count FROM pending_transactions WHERE category_id = ?',
+        [categoryId],
+      ),
+      transactionDb.get<{ count: number }>(
+        'SELECT COUNT(*) AS count FROM recurring_transactions WHERE category_id = ?',
+        [categoryId],
+      ),
+      transactionDb.get<{ count: number }>(
+        'SELECT COUNT(*) AS count FROM custom_sms_rules WHERE category_id = ?',
+        [categoryId],
+      ),
+      transactionDb.get<{ count: number }>(
+        'SELECT COUNT(*) AS count FROM monthly_budgets WHERE category_id = ?',
+        [categoryId],
+      ),
+    ]);
+    const total =
+      (txRow?.count ?? 0) +
+      (pendingRow?.count ?? 0) +
+      (recurringRow?.count ?? 0) +
+      (ruleRow?.count ?? 0) +
+      (budgetRow?.count ?? 0);
+    refCountCache.set(categoryId, total);
+    return total;
+  };
+
+  for (const group of buckets.values()) {
+    if (group.length < 2) continue;
+
+    // For seeded buckets, only merge rows whose icons don't conflict with another non-seeded icon.
+    // Every row in a `meta|kind|name|icon` bucket already shares identical kind, name, and icon.
+    const scored = await Promise.all(
+      group.map(async (entry) => ({
+        entry,
+        isPreferred: preferredIds.has(entry.row.id) ? 1 : 0,
+        isActive: entry.row.is_archived === 0 ? 1 : 0,
+        isExactSeeded: entry.isExactSeededDefault ? 1 : 0,
+        refCount: await getReferenceCount(entry.row.id),
+      })),
+    );
+
+    scored.sort((a, b) => {
+      if (a.isPreferred !== b.isPreferred) return b.isPreferred - a.isPreferred;
+      if (a.isActive !== b.isActive) return b.isActive - a.isActive;
+      if (a.isExactSeeded !== b.isExactSeeded) return b.isExactSeeded - a.isExactSeeded;
+      if (a.refCount !== b.refCount) return b.refCount - a.refCount;
+      const createdCmp = (a.entry.row.created_at ?? '').localeCompare(
+        b.entry.row.created_at ?? '',
+      );
+      if (createdCmp !== 0) return createdCmp;
+      return a.entry.row.id.localeCompare(b.entry.row.id);
+    });
+
+    const survivor = scored[0]!.entry.row;
+    for (let index = 1; index < scored.length; index += 1) {
+      const duplicate = scored[index]!.entry.row;
+      if (duplicate.id === survivor.id) continue;
+
+      // Inspect monthly_budgets BEFORE modifying any references so conflicting amounts
+      // (same year_month, different amount_paise) are never silently discarded.
+      const duplicateBudgets = await transactionDb.all<BudgetRow>(
+        'SELECT * FROM monthly_budgets WHERE category_id = ?',
+        [duplicate.id],
+      );
+      const budgetPairs: { dupBudget: BudgetRow; survivorBudget: BudgetRow | undefined }[] = [];
+      let hasConflictingBudget = false;
+      for (const dupBudget of duplicateBudgets) {
+        const survivorBudget = await transactionDb.get<BudgetRow>(
+          'SELECT * FROM monthly_budgets WHERE category_id = ? AND year_month = ?',
+          [survivor.id, dupBudget.year_month],
+        );
+        if (survivorBudget && survivorBudget.amount_paise !== dupBudget.amount_paise) {
+          hasConflictingBudget = true;
+          break;
+        }
+        budgetPairs.push({ dupBudget, survivorBudget });
+      }
+      if (hasConflictingBudget) {
+        // Preserve both categories and their distinct budgets intact for manual review.
+        continue;
+      }
+
+      // Remap all foreign-key references across every category-dependent table.
+      await transactionDb.run('UPDATE transactions SET category_id = ? WHERE category_id = ?', [
+        survivor.id,
+        duplicate.id,
+      ]);
+      await transactionDb.run(
+        'UPDATE pending_transactions SET category_id = ? WHERE category_id = ?',
+        [survivor.id, duplicate.id],
+      );
+      await transactionDb.run(
+        'UPDATE recurring_transactions SET category_id = ? WHERE category_id = ?',
+        [survivor.id, duplicate.id],
+      );
+      await transactionDb.run('UPDATE custom_sms_rules SET category_id = ? WHERE category_id = ?', [
+        survivor.id,
+        duplicate.id,
+      ]);
+
+      // Consolidate monthly_budgets respecting UNIQUE(category_id, year_month).
+      // Any overlapping year_month here has identical amount_paise.
+      for (const { dupBudget, survivorBudget } of budgetPairs) {
+        if (survivorBudget) {
+          const earliestCreatedAt =
+            dupBudget.created_at &&
+            survivorBudget.created_at &&
+            dupBudget.created_at < survivorBudget.created_at
+              ? dupBudget.created_at
+              : survivorBudget.created_at;
+          const latestUpdatedAt =
+            dupBudget.updated_at &&
+            survivorBudget.updated_at &&
+            dupBudget.updated_at > survivorBudget.updated_at
+              ? dupBudget.updated_at
+              : survivorBudget.updated_at;
+          await transactionDb.run(
+            'UPDATE monthly_budgets SET created_at = ?, updated_at = ? WHERE id = ?',
+            [earliestCreatedAt, latestUpdatedAt, survivorBudget.id],
+          );
+          await transactionDb.run('DELETE FROM monthly_budgets WHERE id = ?', [dupBudget.id]);
+        } else {
+          await transactionDb.run('UPDATE monthly_budgets SET category_id = ? WHERE id = ?', [
+            survivor.id,
+            dupBudget.id,
+          ]);
+        }
+      }
+
+      await transactionDb.run('DELETE FROM categories WHERE id = ?', [duplicate.id]);
+      remappedIds.set(duplicate.id, survivor.id);
+    }
+  }
+
+  return remappedIds;
+}
+
 export async function restoreBackup(
   db: DbClient,
   backup: BackupPayload,
@@ -1869,43 +2274,71 @@ export async function restoreBackup(
         await clearApplicationDataForReplacement(transactionDb);
       }
 
-      const localAccounts = replaceMode
-        ? []
-        : await transactionDb.all<AccountRow>('SELECT * FROM accounts');
-      const { accountIdMap, matchedLocalByBackupId } = replaceMode
-        ? {
-            accountIdMap: new Map(backup.data.accounts.map((row) => [row.id, row.id])),
-            matchedLocalByBackupId: new Map<string, AccountRow>(),
-          }
-        : buildAccountMatchPlan(backup.data.accounts, localAccounts);
+      // Accounts are always reconciled in both merge and replace modes:
+      // - Matched local accounts are updated (replace mode uses backup values; merge preserves local overrides).
+      // - Unmatched backup accounts are inserted.
+      // - Local accounts absent from the backup are NEVER deleted.
+      const localAccounts = await transactionDb.all<AccountRow>('SELECT * FROM accounts');
+      const { accountIdMap, matchedLocalByBackupId } = buildAccountMatchPlan(
+        backup.data.accounts,
+        localAccounts,
+      );
 
       for (const row of backup.data.accounts) {
         const institutionCode = normalizeInstitutionCode(row.institution_code);
         const institutionName = normalizeInstitutionName(row.institution_name);
         const lastFourDigits = validateLastFourDigits(row.last_four_digits);
 
-        const matchedLocal = replaceMode ? null : (matchedLocalByBackupId.get(row.id) ?? null);
+        const matchedLocal = matchedLocalByBackupId.get(row.id) ?? null;
 
         if (matchedLocal) {
-          await transactionDb.run(
-            `UPDATE accounts SET
-               opening_balance_paise = ?,
-               credit_limit_paise = ?,
-               institution_code = ?,
-               institution_name = ?,
-               last_four_digits = ?,
-               updated_at = ?
-             WHERE id = ?`,
-            [
-              row.opening_balance_paise,
-              matchedLocal.credit_limit_paise ?? row.credit_limit_paise ?? null,
-              normalizeInstitutionCode(matchedLocal.institution_code) ?? institutionCode,
-              normalizeInstitutionName(matchedLocal.institution_name) ?? institutionName,
-              matchedLocal.last_four_digits?.trim() || lastFourDigits,
-              row.updated_at,
-              matchedLocal.id,
-            ],
-          );
+          if (replaceMode) {
+            await transactionDb.run(
+              `UPDATE accounts SET
+                 name = ?,
+                 type = ?,
+                 opening_balance_paise = ?,
+                 credit_limit_paise = ?,
+                 is_archived = ?,
+                 institution_code = ?,
+                 institution_name = ?,
+                 last_four_digits = ?,
+                 updated_at = ?
+               WHERE id = ?`,
+              [
+                row.name,
+                row.type,
+                row.opening_balance_paise,
+                row.credit_limit_paise ?? null,
+                row.is_archived ?? 0,
+                institutionCode,
+                institutionName,
+                lastFourDigits,
+                row.updated_at,
+                matchedLocal.id,
+              ],
+            );
+          } else {
+            await transactionDb.run(
+              `UPDATE accounts SET
+                 opening_balance_paise = ?,
+                 credit_limit_paise = ?,
+                 institution_code = ?,
+                 institution_name = ?,
+                 last_four_digits = ?,
+                 updated_at = ?
+               WHERE id = ?`,
+              [
+                row.opening_balance_paise,
+                matchedLocal.credit_limit_paise ?? row.credit_limit_paise ?? null,
+                normalizeInstitutionCode(matchedLocal.institution_code) ?? institutionCode,
+                normalizeInstitutionName(matchedLocal.institution_name) ?? institutionName,
+                matchedLocal.last_four_digits?.trim() || lastFourDigits,
+                row.updated_at,
+                matchedLocal.id,
+              ],
+            );
+          }
           continue;
         }
 
@@ -1942,7 +2375,62 @@ export async function restoreBackup(
         );
       }
 
+      // Categories are always reconciled in both merge and replace modes:
+      // - Exact ID + kind matches first, then seeded identity, then (kind, name, icon, sort_order),
+      //   then (kind, name, icon). No name-only matching is performed.
+      // - Matched local categories are updated (replace mode uses backup values; merge preserves local overrides).
+      // - Unmatched backup categories are inserted.
+      // - Local categories absent from the backup are NEVER deleted.
+      const localCategories = await transactionDb.all<CategoryRow>('SELECT * FROM categories');
+      const { categoryIdMap, matchedLocalByBackupId: matchedLocalCategoryByBackupId } =
+        buildCategoryMatchPlan(backup.data.categories, localCategories);
+
       for (const row of backup.data.categories) {
+        const matchedLocal = matchedLocalCategoryByBackupId.get(row.id) ?? null;
+        if (matchedLocal) {
+          if (replaceMode) {
+            await transactionDb.run(
+              `UPDATE categories SET
+                 name = ?,
+                 kind = ?,
+                 icon = ?,
+                 color = ?,
+                 is_archived = ?,
+                 sort_order = ?,
+                 updated_at = ?
+               WHERE id = ?`,
+              [
+                row.name,
+                row.kind,
+                row.icon,
+                row.color,
+                row.is_archived ?? 0,
+                row.sort_order ?? 0,
+                row.updated_at,
+                matchedLocal.id,
+              ],
+            );
+          } else {
+            await transactionDb.run(
+              `UPDATE categories SET
+                 icon = ?,
+                 color = ?,
+                 is_archived = ?,
+                 sort_order = ?,
+                 updated_at = ?
+               WHERE id = ?`,
+              [
+                matchedLocal.icon || row.icon,
+                matchedLocal.color || row.color,
+                matchedLocal.is_archived ?? row.is_archived ?? 0,
+                matchedLocal.sort_order ?? row.sort_order ?? 0,
+                row.updated_at,
+                matchedLocal.id,
+              ],
+            );
+          }
+          continue;
+        }
         await transactionDb.run(
           `INSERT INTO categories (id, name, kind, icon, color, is_archived, sort_order, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -1969,6 +2457,23 @@ export async function restoreBackup(
         );
       }
 
+      // Safely clean up any pre-existing confirmed duplicate categories (same kind, normalized name,
+      // and either identical icon or same seeded default icon) and fold their IDs into categoryIdMap
+      // so every dependent record restored below references the surviving category ID.
+      // Pass final local IDs from categoryIdMap.values() so reconciled backup targets survive in replace mode.
+      const preferredCategoryIds = new Set(categoryIdMap.values());
+      const dedupedCategoryRemap = await deduplicateCategoriesInTransaction(transactionDb, {
+        preferredIds: preferredCategoryIds,
+      });
+      if (dedupedCategoryRemap.size > 0) {
+        for (const [backupId, mappedLocalId] of categoryIdMap.entries()) {
+          const finalId = dedupedCategoryRemap.get(mappedLocalId);
+          if (finalId) {
+            categoryIdMap.set(backupId, finalId);
+          }
+        }
+      }
+
       for (const row of backup.data.custom_sms_rules ?? []) {
         await transactionDb.run(
           `INSERT INTO custom_sms_rules (
@@ -1990,7 +2495,7 @@ export async function restoreBackup(
             row.name,
             row.keyword,
             row.match_type,
-            row.category_id,
+            mapBackupCategoryId(row.category_id, categoryIdMap)!,
             row.transaction_type ?? null,
             row.priority,
             row.is_enabled,
@@ -2248,7 +2753,7 @@ export async function restoreBackup(
             row.id,
             row.type,
             row.amount_paise,
-            row.category_id ?? null,
+            mapBackupCategoryId(row.category_id, categoryIdMap),
             mapBackupAccountId(row.account_id, accountIdMap),
             mapBackupAccountId(row.counterparty_account_id, accountIdMap),
             row.payment_method ?? null,
@@ -2325,7 +2830,7 @@ export async function restoreBackup(
             sanitizeMerchantForPersistence(row.merchant),
             row.payment_method,
             row.confidence,
-            row.category_id,
+            mapBackupCategoryId(row.category_id, categoryIdMap),
             mapBackupAccountId(row.account_id, accountIdMap),
             mapBackupAccountId(row.counterparty_account_id, accountIdMap),
             row.linked_transaction_id,
@@ -2372,9 +2877,10 @@ export async function restoreBackup(
 
       // Reconcile monthly_budgets respecting both PK id and UNIQUE(category_id, year_month).
       for (const row of backup.data.monthly_budgets) {
+        const mappedCategoryId = mapBackupCategoryId(row.category_id, categoryIdMap)!;
         const existingByCombo = await transactionDb.get<{ id: string }>(
           'SELECT id FROM monthly_budgets WHERE category_id = ? AND year_month = ?',
-          [row.category_id, row.year_month],
+          [mappedCategoryId, row.year_month],
         );
         if (existingByCombo) {
           await transactionDb.run(
@@ -2393,7 +2899,7 @@ export async function restoreBackup(
                updated_at = excluded.updated_at`,
             [
               row.id,
-              row.category_id,
+              mappedCategoryId,
               row.year_month,
               row.amount_paise,
               row.created_at,
@@ -2426,7 +2932,7 @@ export async function restoreBackup(
             row.id,
             row.type,
             row.amount_paise,
-            row.category_id,
+            mapBackupCategoryId(row.category_id, categoryIdMap)!,
             mapBackupAccountId(row.account_id, accountIdMap)!,
             row.payment_method ?? null,
             row.frequency,

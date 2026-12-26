@@ -1,6 +1,10 @@
 import { useIsFocused, useLocalSearchParams, useRoute, useRouter } from 'expo-router';
 import { useEffect, useRef } from 'react';
-import { homeTransactionRouteParams } from '../features/transactions/utils/transactionFilters';
+import {
+  categoryTransactionRouteParams,
+  homeTransactionRouteParams,
+  type TransactionKindFilter,
+} from '../features/transactions/utils/transactionFilters';
 import type { AppTab } from '../shared/types/appTypes';
 import type { InvestmentActivity } from '../shared/types/domain';
 import { getAppRouteState, shouldOpenWidgetAdd, TAB_ROUTES } from './routeState';
@@ -15,6 +19,9 @@ export function useAppNavigation() {
     path?: string | string[];
     filter?: string | string[];
     date?: string | string[];
+    categoryId?: string | string[];
+    start?: string | string[];
+    end?: string | string[];
     open?: string | string[];
     module?: string | string[];
   }>();
@@ -60,6 +67,17 @@ export function useAppNavigation() {
     openCustomSmsRules: () => router.push('/custom-sms-rules'),
     openTransactionPreset: (preset: 'today-spending' | 'credit-card-dues', date: string) =>
       router.push({ pathname: '/transactions', params: homeTransactionRouteParams(preset, date) }),
+    openCategoryTransactions: (input: {
+      categoryId: string;
+      kind?: TransactionKindFilter;
+      start: string;
+      end: string;
+      today: string;
+    }) =>
+      router.push({
+        pathname: '/transactions',
+        params: categoryTransactionRouteParams(input),
+      }),
     openLoansDetailsPreset: (path: 'lent' | 'borrowed' | 'settled') =>
       router.push({ pathname: '/loans-details', params: { path } }),
     openInvestmentActivity: () => router.push('/investment-activity'),

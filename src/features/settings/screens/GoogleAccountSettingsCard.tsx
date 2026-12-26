@@ -1,4 +1,5 @@
-import { Alert, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
+import { showAppAlert } from '../../../shared/components/AppDialog';
 import type { GoogleDriveBackupController } from '../../../providers/GoogleDriveBackupContext';
 import type { GoogleGmailController } from '../../../providers/GoogleGmailContext';
 import Button from '../../../shared/components/Button/Button';
@@ -90,7 +91,7 @@ export default function GoogleAccountSettingsCard({
             secondary
             disabled={loading || connecting || busy}
             onPress={() =>
-              Alert.alert(
+              showAppAlert(
                 'Disconnect Google Account?',
                 'Gmail transaction scanning and automatic Drive backups will stop. Existing Google Drive backups, Gmail messages, and local Khisafe data will not be deleted.',
                 [
@@ -102,7 +103,7 @@ export default function GoogleAccountSettingsCard({
                       void driveBackup
                         .disconnect()
                         .catch((cause: unknown) =>
-                          Alert.alert(
+                          showAppAlert(
                             'Disconnected with a warning',
                             cause instanceof Error
                               ? cause.message

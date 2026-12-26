@@ -1,23 +1,26 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { Alert, Pressable, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
+import { showAppAlert } from '../../../shared/components/AppDialog';
 import {
   archiveAccount,
   archiveCategory,
   deleteAccount,
   deleteCategory,
+  deleteRecurring,
   getAccountDeletionFallback,
   isProtectedDefaultCategory,
   setDefaultAccount,
   setDefaultCreditCard,
 } from '../../../core/database/repositories';
 import type { DbClient } from '../../../core/database/connection/adapter';
+import { formatDisplayDate } from '../../../shared/utils/dates';
 import Card from '../../../shared/components/Card/Card';
 import ChoiceRow from '../../../app/components/ChoiceRow/ChoiceRow';
 import EmptyState from '../../../shared/components/EmptyState/EmptyState';
 import MoneyAmount from '../../../shared/components/MoneyAmount/MoneyAmount';
 import SectionHeading from '../../../shared/components/SectionHeading/SectionHeading';
 import type { KhisafeSnapshot } from '../../../shared/types/appTypes';
-import type { Account, Category } from '../../../shared/types/domain';
+import type { Account, Category, RecurringTransaction } from '../../../shared/types/domain';
 import type { Palette, makeStyles } from '../../../shared/theme/makeStyles';
 import type { VaultCategory } from '../../../core/vault/types';
 import { isDefaultVaultCategory } from '../../../core/vault/repositories/vaultCategoriesRepository';
@@ -97,7 +100,7 @@ export function AccountsSettingsCard({
         {canArchive ? (
           <Pressable
             onPress={() =>
-              Alert.alert(
+              showAppAlert(
                 `${account.isArchived ? 'Restore' : 'Archive'} account?`,
                 'Existing transactions remain unchanged.',
                 [
@@ -129,7 +132,7 @@ export function AccountsSettingsCard({
                     await openDatabase(),
                     account.id,
                   );
-                  Alert.alert(
+                  showAppAlert(
                     `Delete ${account.name}?`,
                     `This permanently deletes the ${account.type === 'bank' ? 'Bank Account' : 'Credit Card'} and moves its associated history to ${fallback.name}. Historical transactions are preserved.`,
                     [
@@ -145,7 +148,7 @@ export function AccountsSettingsCard({
                     ],
                   );
                 } catch (cause) {
-                  Alert.alert(
+                  showAppAlert(
                     'Could not prepare account deletion',
                     cause instanceof Error ? cause.message : 'Please try again.',
                   );
@@ -318,7 +321,7 @@ export function CategoriesSettingsCard({
           </Pressable>
           <Pressable
             onPress={() =>
-              Alert.alert(
+              showAppAlert(
                 `${category.isArchived ? 'Restore' : 'Archive'} category?`,
                 'Historical transactions will keep this category.',
                 [
@@ -343,7 +346,7 @@ export function CategoriesSettingsCard({
           {!isProtectedDefaultCategory(category) ? (
             <Pressable
               onPress={() =>
-                Alert.alert(
+                showAppAlert(
                   'Delete category?',
                   'Transactions in this category will be reassigned to Other.',
                   [
@@ -425,7 +428,7 @@ export function VaultCategoriesSettingsCard({
               {!isDefault ? (
                 <Pressable
                   onPress={() =>
-                    Alert.alert(
+                    showAppAlert(
                       `Delete "${category.name}"?`,
                       `All Vault items currently assigned to "${category.name}" will be moved to Uncategorized.`,
                       [
@@ -449,5 +452,101 @@ export function VaultCategoriesSettingsCard({
         })
       )}
     </Card>
+  );
+}
+
+type RecurringRemindersListProps = {
+  items: RecurringTransaction[];
+  categories: Category[];
+  hideAmounts: boolean;
+  currentDate: string;
+  styles: Styles;
+  colors: Palette;
+  dbAction: DbAction;
+  onConfirmRecurring?: (item: RecurringTransaction) => void;
+};
+
+export function RecurringRemindersList({
+  items,
+  categories,
+  hideAmounts,
+  currentDate,
+  styles,
+  colors,
+  dbAction,
+  onConfirmRecurring,
+}: RecurringRemindersListProps) {
+  if (items.length === 0) {
+    return (
+      <EmptyState
+        title="No recurring reminders"
+        body="Add a reminder for a recurring income or expense."
+      />
+    );
+  }
+
+  const categoryMap = new Map(categories.map((category) => [category.id, category]));
+
+  return (
+    <>
+      {items.map((item, index) => (
+        <View
+          key={item.id}
+          style={{
+            ...styles.reminderRow,
+            borderTopWidth: index === 0 ? 0 : styles.reminderRow.borderTopWidth,
+          }}
+        >
+          <Pressable
+            style={styles.transactionDescription}
+            onPress={() => {
+              if (item.isActive && item.nextDueDate <= currentDate && onConfirmRecurring) {
+                onConfirmRecurring(item);
+              }
+            }}
+          >
+            <Text style={styles.rowTitle}>
+              {item.notes || categoryMap.get(item.categoryId)?.name || 'Recurring'}
+            </Text>
+            <Text style={styles.smallMuted}>
+              {item.frequency} · next {formatDisplayDate(item.nextDueDate)}
+              {!item.isActive
+                ? ' · Inactive'
+                : item.nextDueDate <= currentDate
+                  ? ' · Tap to create'
+                  : ''}
+            </Text>
+          </Pressable>
+          <MoneyAmount
+            amountPaise={item.amountPaise}
+            hideAmounts={hideAmounts}
+            style={styles.amount}
+          />
+          <Pressable
+            onPress={() =>
+              showAppAlert(
+                'Remove reminder?',
+                'This will not delete any transactions already created.',
+                [
+                  { text: 'Cancel', style: 'cancel' },
+                  {
+                    text: 'Remove',
+                    style: 'destructive',
+                    onPress: () =>
+                      void dbAction(async (db) => {
+                        await deleteRecurring(db, item.id);
+                      }),
+                  },
+                ],
+              )
+            }
+            style={styles.iconButton}
+            accessibilityLabel="Remove reminder"
+          >
+            <MaterialCommunityIcons name="close" size={20} color={colors.muted} />
+          </Pressable>
+        </View>
+      ))}
+    </>
   );
 }

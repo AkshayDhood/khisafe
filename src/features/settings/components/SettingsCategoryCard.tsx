@@ -32,7 +32,7 @@ export default function SettingsCategoryCard({
           flexDirection: 'row',
           alignItems: 'center',
           gap: 14,
-          minHeight: 72,
+          minHeight: 74,
           paddingVertical: 14,
           paddingHorizontal: 16,
         },
@@ -41,15 +41,17 @@ export default function SettingsCategoryCard({
     >
       <View
         style={{
-          width: 42,
-          height: 42,
-          borderRadius: 13,
+          width: 44,
+          height: 44,
+          borderRadius: 14,
           backgroundColor: colors.accentSoft,
+          borderWidth: 1,
+          borderColor: colors.border,
           alignItems: 'center',
           justifyContent: 'center',
         }}
       >
-        <MaterialCommunityIcons name={icon} size={22} color={colors.accent} />
+        <MaterialCommunityIcons name={icon} size={21} color={colors.accent} />
       </View>
       <View style={{ flex: 1, gap: 2 }}>
         <Text
@@ -57,6 +59,7 @@ export default function SettingsCategoryCard({
             fontSize: 15,
             fontWeight: '700',
             color: colors.text,
+            letterSpacing: -0.2,
           }}
         >
           {title}
@@ -65,7 +68,18 @@ export default function SettingsCategoryCard({
           {description}
         </Text>
       </View>
-      <MaterialCommunityIcons name="chevron-right" size={22} color={colors.muted} />
+      <View
+        style={{
+          width: 28,
+          height: 28,
+          borderRadius: 9,
+          backgroundColor: colors.surfaceAlt,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <MaterialCommunityIcons name="chevron-right" size={18} color={colors.muted} />
+      </View>
     </Pressable>
   );
 }

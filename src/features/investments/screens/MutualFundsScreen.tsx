@@ -1,6 +1,7 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useCallback, useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
+import { showAppAlert } from '../../../shared/components/AppDialog';
 import { useLocalBackHandler } from '../../../navigation/AppBackHandler';
 import Button from '../../../shared/components/Button/Button';
 import Card from '../../../shared/components/Card/Card';
@@ -76,7 +77,7 @@ type Props = {
 };
 
 const showError = (title: string) => (cause: unknown) =>
-  Alert.alert(title, cause instanceof Error ? cause.message : 'Please try again.');
+  showAppAlert(title, cause instanceof Error ? cause.message : 'Please try again.');
 
 export default function MutualFundsScreen(props: Props) {
   const {
@@ -144,7 +145,7 @@ export default function MutualFundsScreen(props: Props) {
     const selectedValuations = valuations.filter((v) => v.mfId === selected.id);
 
     const confirmDelete = () =>
-      Alert.alert(
+      showAppAlert(
         'Delete mutual fund?',
         `Delete ${selected.name} and all its transaction and valuation history? This cannot be undone.`,
         [
@@ -162,7 +163,7 @@ export default function MutualFundsScreen(props: Props) {
       );
 
     const confirmClose = () =>
-      Alert.alert(
+      showAppAlert(
         'Close mutual fund?',
         'No further SIP installments will be expected. Recorded investments are kept.',
         [
@@ -196,7 +197,7 @@ export default function MutualFundsScreen(props: Props) {
             if (selected.status === 'paused') {
               void props.onTogglePause(selected.id, false).catch(showError('Could not resume SIP'));
             } else {
-              Alert.alert(
+              showAppAlert(
                 'Pause SIP tracking?',
                 'Future installment schedules and reminders will be paused within Khisafe only. This does not stop your bank payments.',
                 [

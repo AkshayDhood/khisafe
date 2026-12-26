@@ -4,6 +4,7 @@ export type Palette = {
   background: string;
   surface: string;
   surfaceAlt: string;
+  surfaceElevated: string;
   text: string;
   muted: string;
   border: string;
@@ -12,43 +13,87 @@ export type Palette = {
   onAccent: string;
   accentSoft: string;
   heroSubtleText: string;
+  heroBadgeFill: string;
+  heroDivider: string;
   positive: string;
+  positiveSoft: string;
+  warning: string;
+  warningSoft: string;
   danger: string;
   dangerSoft: string;
+  vaultSurface: string;
+  vaultSurfaceAlt: string;
+  vaultBorder: string;
+  vaultAccent: string;
+  vaultAccentSoft: string;
+  onVaultSurface: string;
+  onVaultSurfaceMuted: string;
+  onVaultSurfaceSubtle: string;
+  onVaultAccent: string;
 };
 
 export const LIGHT: Palette = {
-  background: '#F5F7F6',
+  background: '#F4F6F5',
   surface: '#FFFFFF',
-  surfaceAlt: '#EEF3F1',
-  text: '#182321',
-  muted: '#647571',
-  border: '#E1E9E6',
-  accent: '#0E7668',
-  accentFill: '#0E7668',
+  surfaceAlt: '#EDF2F0',
+  surfaceElevated: '#FAFBFB',
+  text: '#13201E',
+  muted: '#5F716D',
+  border: '#DFE7E4',
+  accent: '#0B6E60',
+  accentFill: '#0B6E60',
   onAccent: '#FFFFFF',
-  accentSoft: '#E2F3EE',
-  heroSubtleText: '#D5F5E9',
-  positive: '#11845B',
-  danger: '#C34839',
-  dangerSoft: '#FCECE9',
+  accentSoft: '#E2F2EE',
+  heroSubtleText: '#CFEFE4',
+  heroBadgeFill: 'rgba(255,255,255,0.16)',
+  heroDivider: 'rgba(255,255,255,0.2)',
+  positive: '#0E7F55',
+  positiveSoft: '#E3F5ED',
+  warning: '#B26A00',
+  warningSoft: '#FDF3E1',
+  danger: '#C04233',
+  dangerSoft: '#FDECE9',
+  vaultSurface: '#132026',
+  vaultSurfaceAlt: '#1B2D35',
+  vaultBorder: '#283E48',
+  vaultAccent: '#5ED3B7',
+  vaultAccentSoft: '#193B35',
+  onVaultSurface: '#F2F7F6',
+  onVaultSurfaceMuted: '#C3D3DA',
+  onVaultSurfaceSubtle: '#9CB2BC',
+  onVaultAccent: '#0D181C',
 };
 
 export const DARK: Palette = {
-  background: '#101816',
-  surface: '#1A2421',
-  surfaceAlt: '#24312D',
-  text: '#F0F5F2',
-  muted: '#9AA9A3',
-  border: '#2D3A36',
+  background: '#0D1413',
+  surface: '#16201D',
+  surfaceAlt: '#1F2C28',
+  surfaceElevated: '#1C2824',
+  text: '#EFF5F2',
+  muted: '#95A6A0',
+  border: '#273531',
   accent: '#59C7A8',
-  accentFill: '#16685C',
+  accentFill: '#146256',
   onAccent: '#FFFFFF',
-  accentSoft: '#213B34',
-  heroSubtleText: '#CBEFE3',
-  positive: '#6AD1A5',
+  accentSoft: '#1D3730',
+  heroSubtleText: '#C6EBDD',
+  heroBadgeFill: 'rgba(255,255,255,0.14)',
+  heroDivider: 'rgba(255,255,255,0.18)',
+  positive: '#68D3A4',
+  positiveSoft: '#183329',
+  warning: '#F0B655',
+  warningSoft: '#352A14',
   danger: '#FF8A78',
   dangerSoft: '#3A211E',
+  vaultSurface: '#0F1920',
+  vaultSurfaceAlt: '#17252E',
+  vaultBorder: '#253944',
+  vaultAccent: '#6CE0C4',
+  vaultAccentSoft: '#173A33',
+  onVaultSurface: '#F2F7F6',
+  onVaultSurfaceMuted: '#C3D3DA',
+  onVaultSurfaceSubtle: '#9CB2BC',
+  onVaultAccent: '#0D181C',
 };
 
 export function makeStyles(c: Palette) {
@@ -74,12 +119,12 @@ function createStyles(c: Palette) {
       padding: 28,
       backgroundColor: c.background,
     },
-    content: { paddingHorizontal: 18, paddingTop: 16, paddingBottom: 22, gap: 14 },
+    content: { paddingHorizontal: 18, paddingTop: 14, paddingBottom: 28, gap: 14 },
     header: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      marginBottom: 2,
+      marginBottom: 4,
     },
     transactionHeader: {
       minHeight: 62,
@@ -89,8 +134,8 @@ function createStyles(c: Palette) {
       justifyContent: 'space-between',
     },
     headerIcon: {
-      width: 42,
-      height: 42,
+      width: 40,
+      height: 40,
       borderRadius: 13,
       backgroundColor: c.surface,
       borderWidth: 1,
@@ -99,61 +144,74 @@ function createStyles(c: Palette) {
       justifyContent: 'center',
     },
     headerIconSpacer: {
-      width: 42,
-      height: 42,
+      width: 40,
+      height: 40,
     },
-    eyebrow: { fontSize: 10, fontWeight: '800', letterSpacing: 1.6, color: c.muted },
-    pageTitle: { fontSize: 27, fontWeight: '800', color: c.text, letterSpacing: -0.5 },
+    eyebrow: {
+      fontSize: 10,
+      fontWeight: '700',
+      letterSpacing: 1.4,
+      color: c.muted,
+    },
+    pageTitle: { fontSize: 28, fontWeight: '800', color: c.text, letterSpacing: -0.6 },
     title: { fontSize: 22, fontWeight: '800', color: c.text, textAlign: 'center' },
     muted: { fontSize: 14, color: c.muted, textAlign: 'center' },
     errorText: { color: c.danger, textAlign: 'center', fontSize: 14 },
     balanceCard: {
       backgroundColor: c.accentFill,
       borderRadius: 24,
-      padding: 20,
+      padding: 22,
       overflow: 'hidden',
-      elevation: 2,
+      elevation: 3,
       shadowColor: '#000000',
-      shadowOpacity: 0.12,
-      shadowRadius: 10,
-      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.14,
+      shadowRadius: 12,
+      shadowOffset: { width: 0, height: 5 },
     },
-    balanceLabel: { color: c.heroSubtleText, fontSize: 13, fontWeight: '600' },
+    balanceLabel: { color: c.heroSubtleText, fontSize: 12, fontWeight: '600', letterSpacing: 0.3 },
     balanceValue: {
       color: c.onAccent,
-      fontSize: 32,
+      fontSize: 34,
       fontWeight: '800',
       marginTop: 6,
-      letterSpacing: -0.6,
+      letterSpacing: -0.8,
     },
-    summaryLine: { flexDirection: 'row', gap: 24, marginTop: 20 },
+    summaryLine: {
+      flexDirection: 'row',
+      gap: 16,
+      marginTop: 18,
+      paddingTop: 16,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: c.heroDivider,
+    },
     summaryItem: { flex: 1, alignItems: 'flex-start' },
     summaryLabel: { fontSize: 11, color: c.heroSubtleText, marginBottom: 4, fontWeight: '600' },
-    summaryValue: { fontSize: 15, fontWeight: '700', color: c.onAccent },
+    summaryValue: { fontSize: 15, fontWeight: '800', color: c.onAccent },
     metricGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
     metricCard: {
       width: '48%',
-      minHeight: 92,
+      minHeight: 98,
       flexGrow: 1,
-      padding: 13,
+      padding: 14,
       borderRadius: 18,
       backgroundColor: c.surface,
       borderWidth: 1,
       borderColor: c.border,
+      justifyContent: 'space-between',
     },
-    metricIcon: { marginBottom: 8 },
-    metricTitle: { fontSize: 11, color: c.muted, fontWeight: '600' },
-    metricAmount: { fontSize: 16, color: c.text, fontWeight: '800', marginTop: 3 },
+    metricIcon: { marginBottom: 6 },
+    metricTitle: { fontSize: 12, color: c.muted, fontWeight: '600' },
+    metricAmount: { fontSize: 17, color: c.text, fontWeight: '800', marginTop: 4 },
     card: {
       backgroundColor: c.surface,
       borderRadius: 20,
-      padding: 16,
+      padding: 17,
       borderWidth: 1,
       borderColor: c.border,
       elevation: 1,
       shadowColor: '#000000',
-      shadowOpacity: 0.04,
-      shadowRadius: 6,
+      shadowOpacity: 0.03,
+      shadowRadius: 8,
       shadowOffset: { width: 0, height: 2 },
     },
     pendingTransactionsHomeCard: {

@@ -1,16 +1,35 @@
-import { Alert, ActivityIndicator, Switch, Text, View } from 'react-native';
-import { useState } from 'react';
-import type { GoogleDriveBackupController } from '../../../providers/GoogleDriveBackupContext';
+import { ActivityIndicator, Switch, Text, View } from 'react-native';
+import { useRef, useState } from 'react';
+import type {
+  DriveRestoreStage,
+  GoogleDriveBackupController,
+} from '../../../providers/GoogleDriveBackupContext';
 import type { DriveBackupFile } from '../../../services/drive/googleDriveService';
 import {
   BackupRequiresVaultUnlockError,
   type BackupPayload,
 } from '../../../services/backup/backup';
+import { showAppAlert, useAppDialog } from '../../../shared/components/AppDialog';
 import Button from '../../../shared/components/Button/Button';
 import Card from '../../../shared/components/Card/Card';
 import SectionHeading from '../../../shared/components/SectionHeading/SectionHeading';
 import SettingRow from '../../../app/components/SettingRow/SettingRow';
 import { type Palette, makeStyles } from '../../../shared/theme/makeStyles';
+
+function restoreStageLabel(stage: DriveRestoreStage | null): string {
+  switch (stage) {
+    case 'downloading':
+      return 'Downloading backup…';
+    case 'verifying':
+      return 'Verifying backup…';
+    case 'preparing':
+      return 'Preparing restore…';
+    case 'restoring':
+      return 'Restoring data…';
+    default:
+      return 'Preparing restore…';
+  }
+}
 
 export default function GoogleDriveBackupSettingsCard({
   backup,
@@ -27,15 +46,31 @@ export default function GoogleDriveBackupSettingsCard({
   onRestoreDriveBackup?: (payload: BackupPayload) => Promise<void>;
   restoringBackup?: boolean;
 }) {
-  const { state, configured, configurationError, connecting, busy, progress, uiError } = backup;
+  const { showDialog, showAlert } = useAppDialog();
+  const {
+    state,
+    configured,
+    configurationError,
+    connecting,
+    busy,
+    operationType,
+    operationStage,
+    progress,
+    uiError,
+  } = backup;
   const connected = Boolean(state.account);
   const [availableBackups, setAvailableBackups] = useState<DriveBackupFile[]>([]);
   const [showAvailableBackups, setShowAvailableBackups] = useState(false);
-  const [stagedBackup, setStagedBackup] = useState<{
-    backup: BackupPayload;
-    file: DriveBackupFile;
-  } | null>(null);
-  const [preparingBackupId, setPreparingBackupId] = useState<string | null>(null);
+  const restoreInFlightRef = useRef(false);
+
+  const isRestoreDownloading = busy && operationType === 'restore';
+  const isRestoreActive = isRestoreDownloading || restoringBackup;
+  const isAnyOperationActive = busy || restoringBackup;
+  const activeStage: DriveRestoreStage | null = restoringBackup
+    ? 'restoring'
+    : isRestoreDownloading
+      ? (operationStage ?? 'downloading')
+      : null;
 
   return (
     <Card styles={styles}>
@@ -56,16 +91,14 @@ export default function GoogleDriveBackupSettingsCard({
 
       <Button
         label={
-          busy
-            ? backup.operationType === 'restore'
-              ? 'Preparing Drive restore…'
-              : 'Drive backup in progress…'
-            : 'Back up to Google Drive now'
+          isRestoreActive
+            ? restoreStageLabel(activeStage)
+            : busy
+              ? 'Drive backup in progress…'
+              : 'Back up to Google Drive now'
         }
         onPress={() => void runManualBackup()}
-        disabled={
-          !connected || !configured || busy || connecting || backup.loading || restoringBackup
-        }
+        disabled={!connected || !configured || isAnyOperationActive || connecting || backup.loading}
         styles={styles}
         colors={colors}
       />
@@ -87,8 +120,7 @@ export default function GoogleDriveBackupSettingsCard({
               !configured ||
               backup.loading ||
               connecting ||
-              busy ||
-              restoringBackup ||
+              isAnyOperationActive ||
               backup.listingBackups
             }
             styles={styles}
@@ -98,7 +130,9 @@ export default function GoogleDriveBackupSettingsCard({
             <View style={{ gap: 8 }}>
               {availableBackups.length === 0 ? (
                 <Text style={styles.smallMuted}>
-                  No Khisafe backups were found in this Drive folder.
+                  No accessible Khisafe backups were found in the Drive khisafe folder. Files
+                  uploaded manually or created by a different app build (such as development vs
+                  production) may not be visible under Google&apos;s drive.file permission.
                 </Text>
               ) : (
                 availableBackups.map((file) => (
@@ -108,7 +142,7 @@ export default function GoogleDriveBackupSettingsCard({
                       file.size === null ? 'size unavailable' : formatBytes(file.size)
                     }`}
                     secondary
-                    disabled={busy || restoringBackup || preparingBackupId !== null}
+                    disabled={isAnyOperationActive}
                     onPress={() => void prepareDriveBackup(file)}
                     styles={styles}
                     colors={colors}
@@ -118,45 +152,10 @@ export default function GoogleDriveBackupSettingsCard({
               <Button
                 label="Hide Drive backups"
                 secondary
+                disabled={isAnyOperationActive}
                 onPress={() => {
                   setShowAvailableBackups(false);
-                  setStagedBackup(null);
                 }}
-                styles={styles}
-                colors={colors}
-              />
-            </View>
-          ) : null}
-          {preparingBackupId ? (
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <ActivityIndicator size="small" color={colors.accent} />
-              <Text style={styles.smallMuted}>Downloading and verifying the selected backup…</Text>
-            </View>
-          ) : null}
-          {stagedBackup ? (
-            <View style={{ gap: 8 }}>
-              <Text style={styles.bodyText}>
-                Selected {stagedBackup.file.name} ·{' '}
-                {formatDriveBackupDate(stagedBackup.file.modifiedTime)}
-              </Text>
-              <Text style={styles.smallMuted}>
-                {stagedBackup.backup.data.accounts.length} accounts ·{' '}
-                {stagedBackup.backup.data.transactions.length} transactions ·{' '}
-                {stagedBackup.backup.data.pending_transactions?.length ?? 0} pending SMS/email items
-                · {stagedBackup.backup.data.vault_items_portable?.length ?? 0} Vault items
-              </Text>
-              <Button
-                label="Replace local data with this backup"
-                disabled={busy || restoringBackup}
-                onPress={() => confirmDriveRestore()}
-                styles={styles}
-                colors={colors}
-              />
-              <Button
-                label="Cancel selected backup"
-                secondary
-                disabled={busy || restoringBackup}
-                onPress={() => setStagedBackup(null)}
                 styles={styles}
                 colors={colors}
               />
@@ -165,15 +164,24 @@ export default function GoogleDriveBackupSettingsCard({
         </View>
       ) : null}
 
-      {busy ? (
-        <View style={{ gap: 8, marginBottom: 12 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+      {busy && !isRestoreActive ? (
+        <View
+          accessibilityLiveRegion="polite"
+          style={{
+            gap: 8,
+            marginBottom: 12,
+            padding: 12,
+            borderRadius: 12,
+            backgroundColor: colors.surfaceAlt,
+            borderWidth: 1,
+            borderColor: colors.border,
+          }}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
             <ActivityIndicator size="small" color={colors.accent} />
-            <Text style={styles.smallMuted}>
+            <Text style={[styles.bodyText, { flex: 1, fontWeight: '600' }]}>
               {progress === null
-                ? backup.operationType === 'restore'
-                  ? 'Downloading and verifying…'
-                  : 'Creating a consistent backup…'
+                ? 'Creating a consistent backup…'
                 : `Uploading ${Math.round(progress * 100)}%`}
             </Text>
           </View>
@@ -203,12 +211,12 @@ export default function GoogleDriveBackupSettingsCard({
       >
         <Switch
           value={state.automaticBackupEnabled}
-          disabled={!connected || !configured || backup.loading || busy}
+          disabled={!connected || !configured || backup.loading || isAnyOperationActive}
           onValueChange={(enabled) =>
             void backup
               .setAutomaticBackupEnabled(enabled)
               .catch((cause: unknown) =>
-                Alert.alert(
+                showAlert(
                   'Schedule update failed',
                   cause instanceof Error ? cause.message : 'Could not update automatic backups.',
                 ),
@@ -218,8 +226,8 @@ export default function GoogleDriveBackupSettingsCard({
         />
       </SettingRow>
 
-      <Text style={styles.bodyText}>{backupStatusHeading(backup)}</Text>
-      <Text style={styles.smallMuted}>{statusDetail(backup)}</Text>
+      <Text style={styles.bodyText}>{backupStatusHeading(backup, restoringBackup)}</Text>
+      <Text style={styles.smallMuted}>{statusDetail(backup, activeStage)}</Text>
       {state.lastBackupSource ? (
         <Text style={styles.smallMuted}>
           Last backup type: {state.lastBackupSource === 'automatic' ? 'Automatic' : 'Manual'}
@@ -262,7 +270,7 @@ export default function GoogleDriveBackupSettingsCard({
   async function runManualBackup(): Promise<void> {
     try {
       await backup.runManualBackup();
-      Alert.alert('Backup complete', 'Your Google Drive backup was verified.');
+      showAlert('Backup complete', 'Your Google Drive backup was verified.');
     } catch (cause) {
       if (isVaultUnlockError(cause) && onRequestVaultUnlock) {
         let unlocked: boolean;
@@ -273,12 +281,12 @@ export default function GoogleDriveBackupSettingsCard({
           return;
         }
         if (!unlocked) {
-          Alert.alert('Vault unlock required', 'Unlock the Vault to create a full Drive backup.');
+          showAlert('Vault unlock required', 'Unlock the Vault to create a full Drive backup.');
           return;
         }
         try {
           await backup.runManualBackup();
-          Alert.alert('Backup complete', 'Your Google Drive backup was verified.');
+          showAlert('Backup complete', 'Your Google Drive backup was verified.');
         } catch (retryCause) {
           showBackupError(retryCause);
         }
@@ -293,12 +301,14 @@ export default function GoogleDriveBackupSettingsCard({
       const files = await backup.listBackups();
       setAvailableBackups(files);
       setShowAvailableBackups(true);
-      setStagedBackup(null);
       if (files.length === 0) {
-        Alert.alert('No Drive backups found', 'Create a Google Drive backup before restoring.');
+        showAlert(
+          'No Drive backups visible',
+          'No matching Khisafe backup files were found in the Drive khisafe folder. If a backup was uploaded manually or created by a different app build (development vs production), it will not be visible under Google\u2019s drive.file permission. You can also restore it using Local Backup.',
+        );
       }
     } catch (cause) {
-      Alert.alert(
+      showAlert(
         'Could not list Drive backups',
         cause instanceof Error ? cause.message : 'Google Drive backups could not be listed.',
       );
@@ -306,20 +316,15 @@ export default function GoogleDriveBackupSettingsCard({
   }
 
   async function prepareDriveBackup(file: DriveBackupFile): Promise<void> {
-    setPreparingBackupId(file.id);
-    setStagedBackup(null);
+    if (isAnyOperationActive || restoreInFlightRef.current) return;
     try {
       const prepared = await backup.downloadBackup(file.id);
-      setStagedBackup({
-        ...prepared,
-      });
+      confirmDriveRestore(prepared);
     } catch (cause) {
-      Alert.alert(
+      showAlert(
         'Drive backup could not be prepared',
         cause instanceof Error ? cause.message : 'The selected backup could not be verified.',
       );
-    } finally {
-      setPreparingBackupId(null);
     }
   }
 
@@ -340,25 +345,59 @@ export default function GoogleDriveBackupSettingsCard({
     }
   }
 
-  function confirmDriveRestore(): void {
-    const selectedBackup = stagedBackup;
+  function confirmDriveRestore(selectedBackup: {
+    backup: BackupPayload;
+    file: DriveBackupFile;
+  }): void {
     const restoreSelectedBackup = onRestoreDriveBackup;
-    if (!selectedBackup || !restoreSelectedBackup || restoringBackup) return;
-    Alert.alert(
-      'Replace all local data?',
-      `This replaces local accounts, transactions, budgets, loans, investments, SMS review data, settings, and Vault records with the selected backup. Device-local notification and SMS detection settings are retained. If the database import fails, the transaction rolls back and the existing data remains usable. This cannot be undone.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
+    if (!restoreSelectedBackup || restoringBackup || restoreInFlightRef.current) return;
+
+    const accountsCount = selectedBackup.backup.data.accounts.length;
+    const transactionsCount = selectedBackup.backup.data.transactions.length;
+    const pendingCount = selectedBackup.backup.data.pending_transactions?.length ?? 0;
+    const vaultCount = selectedBackup.backup.data.vault_items_portable?.length ?? 0;
+
+    showDialog({
+      variant: 'destructive',
+      title: 'Replace local data?',
+      message:
+        'Replace & Restore will replace your current local accounts, transactions, budgets, loans, investments, SMS review data, settings, and Vault records with this backup. Device-local notification and SMS detection settings are retained.\n\nUnlike Local Backup (which merges records into existing data), Google Drive restore performs a full replacement. If the database import fails, the transaction rolls back and existing data stays usable. This cannot be undone.',
+      children: (
+        <View
+          style={{
+            backgroundColor: colors.surfaceAlt,
+            borderRadius: 12,
+            borderWidth: 1,
+            borderColor: colors.border,
+            padding: 12,
+            gap: 4,
+          }}
+        >
+          <Text style={[styles.rowTitle, { color: colors.text }]} numberOfLines={2}>
+            {selectedBackup.file.name}
+          </Text>
+          <Text style={styles.smallMuted}>
+            {formatDriveBackupDate(selectedBackup.file.modifiedTime)}
+          </Text>
+          <Text style={styles.smallMuted}>
+            {accountsCount} accounts · {transactionsCount} transactions · {pendingCount} pending
+            items · {vaultCount} Vault items
+          </Text>
+        </View>
+      ),
+      actions: [
+        { label: 'Cancel', variant: 'cancel' },
         {
-          text: 'Replace & Restore',
-          style: 'destructive',
+          label: 'Replace & Restore',
+          variant: 'destructive',
           onPress: () => {
+            if (restoreInFlightRef.current) return;
+            restoreInFlightRef.current = true;
             void (async () => {
               try {
                 await restoreWithVaultUnlock(selectedBackup.backup);
-                setStagedBackup(null);
                 setShowAvailableBackups(false);
-                Alert.alert('Restore complete', 'Local data was replaced from the Drive backup.');
+                showAlert('Restore complete', 'Local data was replaced from the Drive backup.');
               } catch (cause) {
                 if (
                   typeof cause === 'object' &&
@@ -366,26 +405,27 @@ export default function GoogleDriveBackupSettingsCard({
                   'committed' in cause &&
                   cause.committed === true
                 ) {
-                  setStagedBackup(null);
                   setShowAvailableBackups(false);
-                  Alert.alert(
+                  showAlert(
                     'Restore complete with a warning',
                     cause instanceof Error
                       ? cause.message
                       : 'Post-restore cleanup needs attention.',
                   );
                 } else {
-                  Alert.alert(
+                  showAlert(
                     'Drive restore failed',
                     cause instanceof Error ? cause.message : 'The backup could not be restored.',
                   );
                 }
+              } finally {
+                restoreInFlightRef.current = false;
               }
             })();
           },
         },
       ],
-    );
+    });
   }
 }
 
@@ -405,17 +445,23 @@ function showBackupError(cause: unknown): void {
     'name' in cause &&
     cause.name === 'DriveBackupBusyError'
   ) {
-    Alert.alert('Backup in progress', 'Another Google Drive backup is already running.');
+    showAppAlert('Backup in progress', 'Another Google Drive backup is already running.');
     return;
   }
-  Alert.alert(
+  showAppAlert(
     'Backup failed',
     cause instanceof Error ? cause.message : 'Could not upload the backup.',
   );
 }
 
-function backupStatusHeading(backup: GoogleDriveBackupController): string {
-  if (backup.busy && backup.operationType !== 'restore') {
+function backupStatusHeading(
+  backup: GoogleDriveBackupController,
+  restoringBackup: boolean,
+): string {
+  if (restoringBackup || (backup.busy && backup.operationType === 'restore')) {
+    return 'Restore in progress';
+  }
+  if (backup.busy) {
     return 'Backup in progress';
   }
   if (backup.state.status === 'running') {
@@ -440,11 +486,15 @@ function backupStatusHeading(backup: GoogleDriveBackupController): string {
   return 'Backup status';
 }
 
-function statusDetail(backup: GoogleDriveBackupController): string {
+function statusDetail(
+  backup: GoogleDriveBackupController,
+  activeStage: DriveRestoreStage | null,
+): string {
+  if (activeStage) {
+    return restoreStageLabel(activeStage);
+  }
   if (backup.busy) {
-    return backup.operationType === 'restore'
-      ? 'Drive backup is downloading and being verified.'
-      : 'Backup is running. You can continue using Khisafe.';
+    return 'Backup is running. You can continue using Khisafe.';
   }
   switch (backup.state.status) {
     case 'running':

@@ -3,6 +3,8 @@ import type { DriveBackupMetadata } from '../services/drive/driveBackupState';
 import type { DriveBackupFile } from '../services/drive/googleDriveService';
 import type { BackupPayload } from '../services/backup/backup';
 
+export type DriveRestoreStage = 'downloading' | 'verifying' | 'preparing' | 'restoring';
+
 export type GoogleDriveBackupController = {
   configured: boolean;
   configurationError: string | null;
@@ -11,6 +13,7 @@ export type GoogleDriveBackupController = {
   connecting: boolean;
   busy: boolean;
   operationType: 'backup' | 'restore' | null;
+  operationStage: DriveRestoreStage | null;
   listingBackups: boolean;
   progress: number | null;
   uiError: string | null;

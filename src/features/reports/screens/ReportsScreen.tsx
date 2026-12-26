@@ -1,12 +1,19 @@
 import { useMemo } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import type { Account, Category, DateRange, LedgerTransaction } from '../../../shared/types/domain';
 import type { Palette, makeStyles } from '../../../shared/theme/makeStyles';
 import {
+  budgetProgressFromSpent,
   categoryExpenseTotals,
   incomeExpenseTotals,
   paymentMethodBreakdown,
 } from '../../home/services/accounting';
+import {
+  formatAccountSubtitle,
+  groupActiveAccountsForHome,
+} from '../../home/services/accountOverview';
+import { shouldShowOverallBudget } from '../../budgets/helpers/budgetPresentation';
 import {
   addMonths,
   endOfMonth,
@@ -22,13 +29,15 @@ import ChoiceRow from '../../../app/components/ChoiceRow/ChoiceRow';
 import CalendarDateField from '../../../app/components/CalendarDateField/CalendarDateField';
 import EmptyState from '../../../shared/components/EmptyState/EmptyState';
 import MoneyAmount from '../../../shared/components/MoneyAmount/MoneyAmount';
-import ReportRow from '../../../app/components/ReportRow/ReportRow';
-import ReportStat from '../../../app/components/ReportStat/ReportStat';
 import SectionHeading from '../../../shared/components/SectionHeading/SectionHeading';
-import { AccountsCard } from '../../home/screens/HomeScreen';
 import HeaderActions from '../../../shared/components/HeaderActions/HeaderActions';
+import IncomeExpenseBarChart from '../../../shared/components/Charts/IncomeExpenseBarChart';
+import SpendingTrendChart from '../../../shared/components/Charts/SpendingTrendChart';
+import CategoryBreakdownChart from '../../../shared/components/Charts/CategoryDonutChart';
+import ProgressBar from '../../../shared/components/Charts/ProgressBar';
 
-type ReportPeriod = 'day' | 'week' | 'month' | 'year' | 'custom';
+export type ReportPeriod =
+  'day' | 'week' | 'month' | 'last_month' | 'last_3_months' | 'last_6_months' | 'year' | 'custom';
 type Styles = ReturnType<typeof makeStyles>;
 
 type Props = {
@@ -51,9 +60,28 @@ type Props = {
   dues?: number;
   accountBalances?: { account: Account; balance: number }[];
   onOpenAccount?: (accountId: string) => void;
+  onOpenCategoryTransactions?: (
+    categoryId: string,
+    range: DateRange,
+    kind: 'expense' | 'income',
+  ) => void;
   onOpenVault?: () => void;
   onOpenSettings?: () => void;
 };
+
+function computeDeltaPercent(current: number, previous: number): number | null {
+  if (previous === 0) return null;
+  return Math.round(((current - previous) / Math.abs(previous)) * 100);
+}
+
+const PERIOD_CHOICES: { value: ReportPeriod; label: string }[] = [
+  { value: 'month', label: 'This month' },
+  { value: 'last_month', label: 'Last month' },
+  { value: 'last_3_months', label: '3M' },
+  { value: 'last_6_months', label: '6M' },
+  { value: 'year', label: 'This year' },
+  { value: 'custom', label: 'Custom' },
+];
 
 export default function ReportsScreen({
   transactions = [],
@@ -71,10 +99,9 @@ export default function ReportsScreen({
   currentDate,
   range,
   categoryMap,
-  lentAndBorrowed = { lentPaise: 0, borrowedPaise: 0 },
-  dues = 0,
   accountBalances = [],
   onOpenAccount,
+  onOpenCategoryTransactions,
   onOpenVault,
   onOpenSettings,
 }: Props) {
@@ -82,6 +109,8 @@ export default function ReportsScreen({
     () => (reportData ? reportData.reportTotals : incomeExpenseTotals(transactions, range)),
     [reportData, transactions, range],
   );
+  const previousTotals = reportData?.previousTotals ?? null;
+
   const categories = useMemo(
     () =>
       reportData
@@ -91,6 +120,40 @@ export default function ReportsScreen({
             .sort((left, right) => right[1] - left[1]),
     [reportData, transactions, range],
   );
+
+  const categoryChartItems = useMemo(
+    () =>
+      categories.map(([id, amount]) => {
+        const cat = categoryMap.get(id);
+        return {
+          id,
+          name: cat?.name ?? 'Other',
+          amountPaise: amount,
+          color: cat?.color ?? colors.accent,
+        };
+      }),
+    [categories, categoryMap, colors.accent],
+  );
+
+  const incomeCategories = useMemo(
+    () => reportData?.incomeCategories ?? [],
+    [reportData?.incomeCategories],
+  );
+
+  const incomeCategoryChartItems = useMemo(
+    () =>
+      incomeCategories.map(([id, amount]) => {
+        const cat = categoryMap.get(id);
+        return {
+          id,
+          name: cat?.name ?? 'Other',
+          amountPaise: amount,
+          color: cat?.color ?? colors.positive,
+        };
+      }),
+    [incomeCategories, categoryMap, colors.positive],
+  );
+
   const methods = useMemo(
     () =>
       reportData
@@ -100,13 +163,22 @@ export default function ReportsScreen({
           ),
     [reportData, transactions, range],
   );
+  const totalMethodSpend = useMemo(
+    () => methods.reduce((sum, [, amount]) => sum + Math.max(0, amount), 0),
+    [methods],
+  );
+
   const periodLabels: Record<ReportPeriod, string> = {
     day: 'Today',
     week: 'This week',
     month: 'This month',
+    last_month: 'Last month',
+    last_3_months: 'Last 3 months',
+    last_6_months: 'Last 6 months',
     year: 'This year',
     custom: 'Custom period',
   };
+
   const customValid = useMemo(() => {
     try {
       const start = parseDateInput(customStart);
@@ -116,35 +188,118 @@ export default function ReportsScreen({
       return false;
     }
   }, [customStart, customEnd, currentDate]);
+
+  const monthlySeries = useMemo(() => {
+    if (reportData?.monthlySeries?.length) return reportData.monthlySeries;
+    return Array.from({ length: 6 }, (_, index) => {
+      const monthStart = addMonths(startOfMonth(currentDate), index - 5);
+      const monthEnd = endOfMonth(monthStart);
+      const totals = incomeExpenseTotals(transactions, {
+        start: monthStart,
+        end: monthEnd,
+      });
+      return {
+        label: new Intl.DateTimeFormat('en-IN', { month: 'short' }).format(
+          parseLocalDate(monthStart),
+        ),
+        start: monthStart,
+        end: monthEnd,
+        incomePaise: totals.incomePaise,
+        expensePaise: totals.expensePaise,
+        netPaise: totals.netPaise,
+      };
+    });
+  }, [reportData, transactions, currentDate]);
+
   const trend = useMemo(
     () =>
       reportData
         ? reportData.trend
-        : Array.from({ length: 6 }, (_, index) => {
-            const monthStart = addMonths(startOfMonth(currentDate), index - 5);
-            const monthEnd = endOfMonth(monthStart);
-            const monthTotal = incomeExpenseTotals(transactions, {
-              start: monthStart,
-              end: monthEnd,
-            }).expensePaise;
-            return {
-              label: new Intl.DateTimeFormat('en-IN', { month: 'short' }).format(
-                parseLocalDate(monthStart),
-              ),
-              amount: monthTotal,
-            };
-          }),
-    [reportData, transactions, currentDate],
+        : monthlySeries.map((item) => ({
+            label: item.label,
+            amount: item.expensePaise,
+          })),
+    [reportData, monthlySeries],
   );
-  const trendMaximum = useMemo(() => Math.max(1, ...trend.map((item) => item.amount)), [trend]);
-  const effectiveLentAndBorrowed = reportData?.lentAndBorrowed ?? lentAndBorrowed;
-  const effectiveDues = reportData?.dues ?? dues;
+
+  const averageMonthlySavings = useMemo(() => {
+    const activeMonths = monthlySeries.filter(
+      (item) => item.incomePaise > 0 || item.expensePaise > 0,
+    );
+    if (activeMonths.length === 0) return null;
+    const totalNet = activeMonths.reduce((sum, item) => sum + item.netPaise, 0);
+    return Math.round(totalNet / activeMonths.length);
+  }, [monthlySeries]);
+
+  const savingsRate = useMemo(() => {
+    if (reportTotals.incomePaise <= 0) return null;
+    return Math.round(
+      ((reportTotals.incomePaise - reportTotals.expensePaise) / reportTotals.incomePaise) * 100,
+    );
+  }, [reportTotals]);
+
+  const incomeDelta = useMemo(
+    () =>
+      previousTotals
+        ? computeDeltaPercent(reportTotals.incomePaise, previousTotals.incomePaise)
+        : null,
+    [previousTotals, reportTotals.incomePaise],
+  );
+  const expenseDelta = useMemo(
+    () =>
+      previousTotals
+        ? computeDeltaPercent(reportTotals.expensePaise, previousTotals.expensePaise)
+        : null,
+    [previousTotals, reportTotals.expensePaise],
+  );
+
+  // Reuse existing account grouping helper; never clamp negative Cash or Bank balances to zero.
+  const { cashAccounts, bankAccounts, creditCardAccounts } = useMemo(
+    () => groupActiveAccountsForHome(accountBalances),
+    [accountBalances],
+  );
+  const totalCashBalance = useMemo(
+    () => cashAccounts.reduce((sum, item) => sum + item.balance, 0),
+    [cashAccounts],
+  );
+  const totalBankBalance = useMemo(
+    () => bankAccounts.reduce((sum, item) => sum + item.balance, 0),
+    [bankAccounts],
+  );
+  // Total Available Balance strictly equals Cash Available Balance + Bank Accounts Available Balance.
+  // Credit card dues, credit limits, loans, and deficits are intentionally excluded.
+  const totalAvailableBalance = totalCashBalance + totalBankBalance;
+  const totalCreditCardOutstanding = useMemo(
+    () => creditCardAccounts.reduce((sum, item) => sum + item.outstandingDue, 0),
+    [creditCardAccounts],
+  );
+
+  const activeRecurring = useMemo(
+    () =>
+      (reportData?.recurring ?? [])
+        .filter((item) => item.isActive)
+        .sort((a, b) => a.nextDueDate.localeCompare(b.nextDueDate)),
+    [reportData?.recurring],
+  );
+
+  const budgets = reportData?.budgets ?? [];
+  const overallBudgetPaise = reportData?.overallMonthlyBudgetPaise ?? null;
+  const categoryTotalsForBudgetMonth = reportData?.categoryTotalsForBudgetMonth;
+  const budgetMonthExpense = reportData?.budgetMonthExpensePaise ?? 0;
+  const budgetMonthLabel = reportData?.budgetMonth
+    ? new Intl.DateTimeFormat('en-IN', { month: 'short', year: 'numeric' }).format(
+        parseLocalDate(`${reportData.budgetMonth}-01`),
+      )
+    : 'Selected month';
+  const comparisonLabel = reportData?.comparisonLabel ?? 'vs prior';
+  const hasAnyBudget = shouldShowOverallBudget(overallBudgetPaise) || budgets.length > 0;
+  const isInvalidCustom = reportPeriod === 'custom' && !customValid;
 
   return (
     <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
       <View style={styles.header}>
         <View>
-          <Text style={styles.eyebrow}>INSIGHTS</Text>
+          <Text style={styles.eyebrow}>FINANCIAL ANALYTICS</Text>
           <Text style={styles.pageTitle}>Reports</Text>
         </View>
         {onOpenVault && onOpenSettings ? (
@@ -156,15 +311,18 @@ export default function ReportsScreen({
           />
         ) : null}
       </View>
-      <ChoiceRow
-        choices={['day', 'week', 'month', 'year', 'custom'].map((value) => ({
-          label: value[0].toUpperCase() + value.slice(1),
-          value,
-        }))}
-        selected={reportPeriod}
-        onSelect={(value) => setReportPeriod(value as ReportPeriod)}
-        styles={styles}
-      />
+
+      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+        <ChoiceRow
+          choices={PERIOD_CHOICES}
+          selected={reportPeriod}
+          onSelect={(value) => {
+            setReportPeriod(value as ReportPeriod);
+          }}
+          styles={styles}
+        />
+      </ScrollView>
+
       {loading && !reportData ? (
         <>
           {[0, 1, 2].map((item) => (
@@ -214,137 +372,716 @@ export default function ReportsScreen({
               )}
             </View>
           )}
-          <Card styles={styles}>
-            <Text style={styles.cardKicker}>
-              {periodLabels[reportPeriod]} · {formatDisplayDate(range.start)} –{' '}
-              {formatDisplayDate(range.end)}
-            </Text>
-            <View style={styles.reportStats}>
-              <ReportStat
-                label="Income"
-                amountPaise={reportTotals.incomePaise}
-                hideAmounts={hideAmounts}
-                color={colors.positive}
-                styles={styles}
-              />
-              <ReportStat
-                label="Expenses"
-                amountPaise={reportTotals.expensePaise}
-                hideAmounts={hideAmounts}
-                color={colors.danger}
-                styles={styles}
-              />
-              <ReportStat
-                label="Net cash flow"
-                amountPaise={reportTotals.netPaise}
-                hideAmounts={hideAmounts}
-                color={reportTotals.netPaise < 0 ? colors.danger : colors.positive}
-                styles={styles}
-              />
-            </View>
-          </Card>
-          <Card styles={styles}>
-            <SectionHeading title="Category breakdown" divider styles={styles} />
-            {categories.length === 0 ? (
+
+          {isInvalidCustom ? (
+            <Card styles={styles}>
               <EmptyState
-                title="No activity in this period"
-                body="Your category report will show up when you add transactions."
+                title="Invalid custom date range"
+                body="Choose a start date on or before the end date, with both dates on or before today, to view analytics for this period."
               />
-            ) : (
-              categories.map(([id, amount], index) => (
-                <View
-                  key={id}
-                  style={[styles.reportRow, index === 0 ? { borderTopWidth: 0 } : null]}
-                >
-                  <View style={styles.transactionDescription}>
-                    <Text style={styles.rowTitle}>{categoryMap.get(id)?.name ?? 'Other'}</Text>
-                    <Text style={styles.smallMuted}>
-                      {amount < 0 ? 'Net refunds' : 'Expenses after refunds'}
-                    </Text>
+            </Card>
+          ) : (
+            <>
+              {/* Cash Flow Summary, Savings Rate & Period Comparison */}
+              <Card styles={styles}>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.cardKicker}>
+                    {periodLabels[reportPeriod]} · {formatDisplayDate(range.start)} –{' '}
+                    {formatDisplayDate(range.end)}
+                  </Text>
+                </View>
+
+                <View style={{ marginTop: 14, gap: 12 }}>
+                  <View style={{ flexDirection: 'row', gap: 10 }}>
+                    <View
+                      style={{
+                        flex: 1,
+                        backgroundColor: colors.positiveSoft,
+                        borderRadius: 14,
+                        padding: 12,
+                        gap: 4,
+                      }}
+                    >
+                      <Text style={{ fontSize: 11, fontWeight: '700', color: colors.positive }}>
+                        Income
+                      </Text>
+                      <MoneyAmount
+                        amountPaise={reportTotals.incomePaise}
+                        hideAmounts={hideAmounts}
+                        align="start"
+                        compact
+                        style={{ fontSize: 17, fontWeight: '800', color: colors.text }}
+                      />
+                      {incomeDelta !== null ? (
+                        <Text style={{ fontSize: 10, fontWeight: '700', color: colors.muted }}>
+                          {incomeDelta >= 0 ? '+' : ''}
+                          {incomeDelta}% {comparisonLabel}
+                        </Text>
+                      ) : (
+                        <Text style={{ fontSize: 10, color: colors.muted }}>No prior data</Text>
+                      )}
+                    </View>
+
+                    <View
+                      style={{
+                        flex: 1,
+                        backgroundColor: colors.dangerSoft,
+                        borderRadius: 14,
+                        padding: 12,
+                        gap: 4,
+                      }}
+                    >
+                      <Text style={{ fontSize: 11, fontWeight: '700', color: colors.danger }}>
+                        Expenses
+                      </Text>
+                      <MoneyAmount
+                        amountPaise={reportTotals.expensePaise}
+                        hideAmounts={hideAmounts}
+                        align="start"
+                        compact
+                        style={{ fontSize: 17, fontWeight: '800', color: colors.text }}
+                      />
+                      {expenseDelta !== null ? (
+                        <Text style={{ fontSize: 10, fontWeight: '700', color: colors.muted }}>
+                          {expenseDelta >= 0 ? '+' : ''}
+                          {expenseDelta}% {comparisonLabel}
+                        </Text>
+                      ) : (
+                        <Text style={{ fontSize: 10, color: colors.muted }}>No prior data</Text>
+                      )}
+                    </View>
                   </View>
-                  <MoneyAmount
-                    amountPaise={amount}
-                    hideAmounts={hideAmounts}
-                    style={styles.amount}
-                  />
-                </View>
-              ))
-            )}
-          </Card>
-          <Card styles={styles}>
-            <SectionHeading title="Six-month spending trend" divider styles={styles} />
-            {trend.map((item, index) => {
-              const ratio =
-                trendMaximum > 0 ? Math.min(1, Math.max(0, item.amount) / trendMaximum) : 0;
-              return (
-                <View key={`${item.label}-${index}`} style={styles.trendRow}>
-                  <Text style={styles.trendMonthLabel}>{item.label}</Text>
-                  <View style={styles.trendBarTrack}>
-                    <View style={[styles.trendBar, { width: `${ratio * 100}%` }]} />
+
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      paddingTop: 10,
+                      borderTopWidth: StyleSheet.hairlineWidth,
+                      borderTopColor: colors.border,
+                    }}
+                  >
+                    <View>
+                      <Text style={styles.smallMuted}>Net cash flow</Text>
+                      <MoneyAmount
+                        amountPaise={reportTotals.netPaise}
+                        hideAmounts={hideAmounts}
+                        align="start"
+                        style={{
+                          fontSize: 18,
+                          fontWeight: '800',
+                          color: reportTotals.netPaise < 0 ? colors.danger : colors.positive,
+                          marginTop: 2,
+                        }}
+                      />
+                    </View>
+                    <View style={{ alignItems: 'flex-end' }}>
+                      <Text style={styles.smallMuted}>Savings rate</Text>
+                      <Text
+                        style={{
+                          fontSize: 18,
+                          fontWeight: '800',
+                          color:
+                            savingsRate === null
+                              ? colors.muted
+                              : savingsRate < 0
+                                ? colors.danger
+                                : colors.positive,
+                          marginTop: 2,
+                        }}
+                      >
+                        {savingsRate === null ? '—' : `${savingsRate}%`}
+                      </Text>
+                      {savingsRate === null ? (
+                        <Text style={{ fontSize: 10, color: colors.muted }}>Needs income</Text>
+                      ) : null}
+                    </View>
                   </View>
-                  <MoneyAmount
-                    amountPaise={item.amount}
-                    hideAmounts={hideAmounts}
-                    compact
-                    style={styles.trendAmount}
-                  />
                 </View>
-              );
-            })}
-          </Card>
-          <Card styles={styles}>
-            <SectionHeading title="Payment methods" divider styles={styles} />
-            {methods.length === 0 ? (
-              <EmptyState
-                title="No payments to report"
-                body="Payment breakdowns are based on recorded expenses."
-              />
-            ) : (
-              methods.map(([method, amount], index) => (
+              </Card>
+
+              {/* Income vs Expenses Monthly Bar Chart */}
+              <Card styles={styles}>
+                <SectionHeading title="Income vs expenses" divider styles={styles} />
+                <IncomeExpenseBarChart
+                  data={monthlySeries}
+                  hideAmounts={hideAmounts}
+                  colors={colors}
+                />
+                {averageMonthlySavings !== null ? (
+                  <View
+                    style={[
+                      styles.rowBetween,
+                      {
+                        marginTop: 12,
+                        paddingTop: 10,
+                        borderTopWidth: StyleSheet.hairlineWidth,
+                        borderTopColor: colors.border,
+                      },
+                    ]}
+                  >
+                    <Text style={styles.smallMuted}>Avg. monthly net savings (6M)</Text>
+                    <MoneyAmount
+                      amountPaise={averageMonthlySavings}
+                      hideAmounts={hideAmounts}
+                      compact
+                      style={[
+                        styles.amount,
+                        {
+                          color:
+                            averageMonthlySavings < 0 ? colors.danger : colors.positive,
+                        },
+                      ]}
+                    />
+                  </View>
+                ) : null}
+              </Card>
+
+              {/* Six-month Spending Trend Line Chart */}
+              <Card styles={styles}>
+                <SectionHeading title="Spending trend" divider styles={styles} />
+                <SpendingTrendChart
+                  data={trend}
+                  hideAmounts={hideAmounts}
+                  colors={colors}
+                />
+              </Card>
+
+              {/* Combined Accounts Card (Cash + Bank Accounts only, with Available Balance below divider) */}
+              <Card styles={styles}>
+                <SectionHeading title="Accounts" divider styles={styles} />
+                {cashAccounts.length === 0 && bankAccounts.length === 0 ? (
+                  <EmptyState
+                    title="No cash or bank accounts"
+                    body="Cash and bank accounts you add will appear here."
+                  />
+                ) : (
+                  <>
+                    {cashAccounts.map(({ account, balance }, index) => (
+                      <Pressable
+                        key={account.id}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${account.name}, ${formatAccountSubtitle(account)}`}
+                        onPress={() => onOpenAccount?.(account.id)}
+                        style={({ pressed }) => [
+                          styles.reportRow,
+                          index === 0 ? { borderTopWidth: 0 } : null,
+                          pressed && { opacity: 0.72 },
+                        ]}
+                      >
+                        <View
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 10,
+                            flex: 1,
+                            minWidth: 0,
+                          }}
+                        >
+                          <View
+                            style={[styles.categoryDot, { backgroundColor: colors.positiveSoft }]}
+                          >
+                            <MaterialCommunityIcons
+                              name="wallet-outline"
+                              size={18}
+                              color={colors.positive}
+                            />
+                          </View>
+                          <View style={styles.transactionDescription}>
+                            <Text numberOfLines={1} style={styles.rowTitle}>
+                              {account.name}
+                            </Text>
+                            <Text numberOfLines={1} style={styles.smallMuted}>
+                              {formatAccountSubtitle(account)}
+                            </Text>
+                          </View>
+                        </View>
+                        <MoneyAmount
+                          amountPaise={balance}
+                          hideAmounts={hideAmounts}
+                          style={[
+                            styles.amount,
+                            balance < 0 ? { color: colors.danger } : null,
+                          ]}
+                        />
+                      </Pressable>
+                    ))}
+                    {bankAccounts.map(({ account, balance }, index) => (
+                      <Pressable
+                        key={account.id}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${account.name}, ${formatAccountSubtitle(account)}`}
+                        onPress={() => onOpenAccount?.(account.id)}
+                        style={({ pressed }) => [
+                          styles.reportRow,
+                          cashAccounts.length === 0 && index === 0
+                            ? { borderTopWidth: 0 }
+                            : null,
+                          pressed && { opacity: 0.72 },
+                        ]}
+                      >
+                        <View
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 10,
+                            flex: 1,
+                            minWidth: 0,
+                          }}
+                        >
+                          <View
+                            style={[styles.categoryDot, { backgroundColor: colors.accentSoft }]}
+                          >
+                            <MaterialCommunityIcons
+                              name="bank-outline"
+                              size={18}
+                              color={colors.accent}
+                            />
+                          </View>
+                          <View style={styles.transactionDescription}>
+                            <Text numberOfLines={1} style={styles.rowTitle}>
+                              {account.name}
+                            </Text>
+                            <Text numberOfLines={1} style={styles.smallMuted}>
+                              {formatAccountSubtitle(account)}
+                            </Text>
+                          </View>
+                        </View>
+                        <MoneyAmount
+                          amountPaise={balance}
+                          hideAmounts={hideAmounts}
+                          style={[
+                            styles.amount,
+                            balance < 0 ? { color: colors.danger } : null,
+                          ]}
+                        />
+                      </Pressable>
+                    ))}
+                  </>
+                )}
+
                 <View
-                  key={method}
-                  style={[styles.reportRow, index === 0 ? { borderTopWidth: 0 } : null]}
+                  style={[
+                    styles.rowBetween,
+                    {
+                      marginTop: 6,
+                      paddingTop: 12,
+                      borderTopWidth: StyleSheet.hairlineWidth,
+                      borderTopColor: colors.border,
+                    },
+                  ]}
                 >
-                  <Text style={styles.rowTitle}>{methodLabel(method)}</Text>
+                  <Text
+                    style={{
+                      fontSize: 14,
+                      fontWeight: '800',
+                      color: colors.text,
+                    }}
+                  >
+                    Available Balance
+                  </Text>
                   <MoneyAmount
-                    amountPaise={amount}
+                    amountPaise={totalAvailableBalance}
                     hideAmounts={hideAmounts}
-                    style={styles.amount}
+                    style={[
+                      styles.amount,
+                      {
+                        fontSize: 16,
+                        fontWeight: '800',
+                        color: totalAvailableBalance < 0 ? colors.danger : colors.text,
+                      },
+                    ]}
                   />
                 </View>
-              ))
-            )}
-          </Card>
-          <AccountsCard
-            accountBalances={accountBalances}
-            hideAmounts={hideAmounts}
-            styles={styles}
-            colors={colors}
-            onOpenAccount={onOpenAccount}
-          />
-          <Card styles={styles}>
-            <SectionHeading title="Loans and cards" divider styles={styles} />
-            <View style={[styles.reportRow, { borderTopWidth: 0 }]}>
-              <Text style={styles.rowTitle}>Outstanding lent</Text>
-              <MoneyAmount
-                amountPaise={effectiveLentAndBorrowed.lentPaise}
-                hideAmounts={hideAmounts}
-                style={styles.amount}
-              />
-            </View>
-            <ReportRow
-              label="Outstanding borrowed"
-              amountPaise={effectiveLentAndBorrowed.borrowedPaise}
-              hideAmounts={hideAmounts}
-              styles={styles}
-            />
-            <ReportRow
-              label="Credit card dues"
-              amountPaise={effectiveDues}
-              hideAmounts={hideAmounts}
-              styles={styles}
-            />
-          </Card>
+              </Card>
+
+              {/* Separate Credit Cards Card (Independent of Accounts & Available Balance) */}
+              <Card styles={styles}>
+                <View
+                  style={[
+                    styles.rowBetween,
+                    { marginBottom: creditCardAccounts.length > 0 ? 6 : 0 },
+                  ]}
+                >
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    <View style={[styles.categoryDot, { backgroundColor: colors.dangerSoft }]}>
+                      <MaterialCommunityIcons
+                        name="credit-card-outline"
+                        size={19}
+                        color={colors.danger}
+                      />
+                    </View>
+                    <View>
+                      <Text style={styles.sectionTitle}>Credit cards</Text>
+                      <Text style={styles.smallMuted}>
+                        {creditCardAccounts.length}{' '}
+                        {creditCardAccounts.length === 1 ? 'active card' : 'active cards'}
+                      </Text>
+                    </View>
+                  </View>
+                  <View style={{ alignItems: 'flex-end' }}>
+                    <MoneyAmount
+                      amountPaise={totalCreditCardOutstanding}
+                      hideAmounts={hideAmounts}
+                      style={[
+                        styles.amount,
+                        {
+                          fontSize: 16,
+                          fontWeight: '800',
+                          color: totalCreditCardOutstanding > 0 ? colors.danger : colors.text,
+                        },
+                      ]}
+                    />
+                    <Text style={styles.smallMuted}>Outstanding dues</Text>
+                  </View>
+                </View>
+                {creditCardAccounts.length === 0 ? (
+                  <EmptyState
+                    title="No credit cards"
+                    body="Credit cards you add will appear separately here."
+                  />
+                ) : (
+                  creditCardAccounts.map(({ account, outstandingDue }) => {
+                    const hasLimit = (account.creditLimitPaise ?? 0) > 0;
+                    const limit = account.creditLimitPaise ?? 0;
+                    const ratio = hasLimit ? outstandingDue / limit : 0;
+                    const available = hasLimit ? Math.max(0, limit - outstandingDue) : null;
+                    return (
+                      <Pressable
+                        key={account.id}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${account.name}, ${formatAccountSubtitle(account)}`}
+                        onPress={() => onOpenAccount?.(account.id)}
+                        style={({ pressed }) => [
+                          {
+                            borderTopWidth: StyleSheet.hairlineWidth,
+                            borderTopColor: colors.border,
+                            paddingVertical: 11,
+                            gap: hasLimit ? 6 : 0,
+                          },
+                          pressed && { opacity: 0.72 },
+                        ]}
+                      >
+                        <View style={styles.rowBetween}>
+                          <View style={styles.transactionDescription}>
+                            <Text numberOfLines={1} style={styles.rowTitle}>
+                              {account.name}
+                            </Text>
+                            <Text numberOfLines={1} style={styles.smallMuted}>
+                              {formatAccountSubtitle(account)}
+                            </Text>
+                          </View>
+                          <View style={{ alignItems: 'flex-end' }}>
+                            <MoneyAmount
+                              amountPaise={outstandingDue}
+                              hideAmounts={hideAmounts}
+                              style={styles.amount}
+                            />
+                            <Text style={styles.smallMuted}>
+                              {hasLimit ? `${Math.round(ratio * 100)}% used` : 'Due'}
+                            </Text>
+                          </View>
+                        </View>
+                        {hasLimit && available !== null ? (
+                          <View style={{ gap: 4 }}>
+                            <ProgressBar
+                              ratio={ratio}
+                              trackColor={colors.surfaceAlt}
+                              fillColor={
+                                ratio >= 0.8
+                                  ? colors.danger
+                                  : ratio >= 0.5
+                                    ? colors.warning
+                                    : colors.accent
+                              }
+                              height={5}
+                            />
+                            <View style={styles.rowBetween}>
+                              <Text style={styles.smallMuted}>Credit limit</Text>
+                              <MoneyAmount
+                                amountPaise={limit}
+                                hideAmounts={hideAmounts}
+                                style={styles.smallMuted}
+                              />
+                            </View>
+                            <View style={styles.rowBetween}>
+                              <Text style={styles.smallMuted}>Available credit</Text>
+                              <MoneyAmount
+                                amountPaise={available}
+                                hideAmounts={hideAmounts}
+                                style={styles.smallMuted}
+                              />
+                            </View>
+                          </View>
+                        ) : null}
+                      </Pressable>
+                    );
+                  })
+                )}
+              </Card>
+
+              {/* Expense Categories with Direct Drill-down */}
+              <Card styles={styles}>
+                <SectionHeading title="Expense categories" divider styles={styles} />
+                {categories.length === 0 ? (
+                  <EmptyState
+                    title="No activity in this period"
+                    body="Your category report will show up when you add transactions."
+                  />
+                ) : (
+                  <CategoryBreakdownChart
+                    items={categoryChartItems}
+                    selectedCategoryId={null}
+                    onSelectCategory={() => undefined}
+                    onDrillDown={
+                      onOpenCategoryTransactions
+                        ? (categoryId) => onOpenCategoryTransactions(categoryId, range, 'expense')
+                        : undefined
+                    }
+                    hideAmounts={hideAmounts}
+                    colors={colors}
+                    kindLabel="expenses"
+                  />
+                )}
+              </Card>
+
+              {/* Income Categories with Direct Drill-down */}
+              {incomeCategoryChartItems.length > 0 ? (
+                <Card styles={styles}>
+                  <SectionHeading title="Income categories" divider styles={styles} />
+                  <CategoryBreakdownChart
+                    items={incomeCategoryChartItems}
+                    selectedCategoryId={null}
+                    onSelectCategory={() => undefined}
+                    onDrillDown={
+                      onOpenCategoryTransactions
+                        ? (categoryId) => onOpenCategoryTransactions(categoryId, range, 'income')
+                        : undefined
+                    }
+                    hideAmounts={hideAmounts}
+                    colors={colors}
+                    kindLabel="income"
+                  />
+                </Card>
+              ) : null}
+
+              {/* Budget Utilization (Scoped to Selected Reporting Month) */}
+              {hasAnyBudget ? (
+                <Card styles={styles}>
+                  <SectionHeading title="Budget utilization" divider styles={styles} />
+                  <Text style={[styles.smallMuted, { marginBottom: 4 }]}>
+                    {budgetMonthLabel} budget progress
+                  </Text>
+                  {shouldShowOverallBudget(overallBudgetPaise)
+                    ? (() => {
+                        const limit = overallBudgetPaise!;
+                        const ratio = limit > 0 ? Math.max(0, budgetMonthExpense) / limit : 0;
+                        const pct = Math.round(ratio * 100);
+                        const exceeded = budgetMonthExpense > limit;
+                        const remaining = limit - budgetMonthExpense;
+                        return (
+                          <View style={styles.budgetRow}>
+                            <View style={styles.rowBetween}>
+                              <Text style={styles.rowTitle}>Overall monthly budget</Text>
+                              <Text
+                                style={[
+                                  styles.smallMuted,
+                                  { fontWeight: '700' },
+                                  exceeded ? { color: colors.danger } : null,
+                                ]}
+                              >
+                                {pct}%{exceeded ? ' · Over budget' : ''}
+                              </Text>
+                            </View>
+                            <ProgressBar
+                              ratio={ratio}
+                              trackColor={colors.surfaceAlt}
+                              fillColor={
+                                exceeded
+                                  ? colors.danger
+                                  : ratio >= 0.8
+                                    ? colors.warning
+                                    : colors.accent
+                              }
+                              height={7}
+                            />
+                            <View style={styles.budgetAmountLine}>
+                              <MoneyAmount
+                                amountPaise={Math.max(0, budgetMonthExpense)}
+                                hideAmounts={hideAmounts}
+                                style={styles.smallMuted}
+                              />
+                              <Text style={styles.smallMuted}>of</Text>
+                              <MoneyAmount
+                                amountPaise={limit}
+                                hideAmounts={hideAmounts}
+                                style={styles.smallMuted}
+                              />
+                              <Text style={styles.smallMuted}>·</Text>
+                              <MoneyAmount
+                                amountPaise={remaining}
+                                hideAmounts={hideAmounts}
+                                style={[
+                                  styles.smallMuted,
+                                  exceeded ? { color: colors.danger, fontWeight: '700' } : null,
+                                ]}
+                              />
+                              <Text style={styles.smallMuted}>
+                                {exceeded ? 'over' : 'left'}
+                              </Text>
+                            </View>
+                          </View>
+                        );
+                      })()
+                    : null}
+
+                  {budgets.map((budget) => {
+                    const spentPaise = categoryTotalsForBudgetMonth?.get(budget.categoryId) ?? 0;
+                    const progress = budgetProgressFromSpent(budget, spentPaise);
+                    const catName = categoryMap.get(budget.categoryId)?.name ?? 'Category';
+                    const ratio = progress.percentUsed / 100;
+                    return (
+                      <View key={budget.id} style={styles.budgetRow}>
+                        <View style={styles.rowBetween}>
+                          <Text style={styles.rowTitle}>{catName}</Text>
+                          <Text
+                            style={[
+                              styles.smallMuted,
+                              { fontWeight: '700' },
+                              progress.exceeded ? { color: colors.danger } : null,
+                            ]}
+                          >
+                            {progress.percentUsed}%{progress.exceeded ? ' · Over' : ''}
+                          </Text>
+                        </View>
+                        <ProgressBar
+                          ratio={ratio}
+                          trackColor={colors.surfaceAlt}
+                          fillColor={
+                            progress.exceeded
+                              ? colors.danger
+                              : ratio >= 0.8
+                                ? colors.warning
+                                : colors.accent
+                          }
+                          height={6}
+                        />
+                        <View style={styles.budgetAmountLine}>
+                          <MoneyAmount
+                            amountPaise={progress.spentPaise}
+                            hideAmounts={hideAmounts}
+                            style={styles.smallMuted}
+                          />
+                          <Text style={styles.smallMuted}>of</Text>
+                          <MoneyAmount
+                            amountPaise={budget.amountPaise}
+                            hideAmounts={hideAmounts}
+                            style={styles.smallMuted}
+                          />
+                          <Text style={styles.smallMuted}>·</Text>
+                          <MoneyAmount
+                            amountPaise={progress.remainingPaise}
+                            hideAmounts={hideAmounts}
+                            style={[
+                              styles.smallMuted,
+                              progress.exceeded
+                                ? { color: colors.danger, fontWeight: '700' }
+                                : null,
+                            ]}
+                          />
+                          <Text style={styles.smallMuted}>
+                            {progress.exceeded ? 'over' : 'left'}
+                          </Text>
+                        </View>
+                      </View>
+                    );
+                  })}
+                </Card>
+              ) : null}
+
+              {/* Payment Methods */}
+              <Card styles={styles}>
+                <SectionHeading title="Payment methods" divider styles={styles} />
+                {methods.length === 0 ? (
+                  <EmptyState
+                    title="No payments to report"
+                    body="Payment breakdowns are based on recorded expenses."
+                  />
+                ) : (
+                  methods.map(([method, amount], index) => {
+                    const share =
+                      totalMethodSpend > 0 ? Math.max(0, amount) / totalMethodSpend : 0;
+                    return (
+                      <View
+                        key={method}
+                        style={[
+                          { paddingVertical: 10, gap: 6 },
+                          index > 0
+                            ? {
+                                borderTopWidth: StyleSheet.hairlineWidth,
+                                borderTopColor: colors.border,
+                              }
+                            : null,
+                        ]}
+                      >
+                        <View style={styles.rowBetween}>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                            <Text style={styles.rowTitle}>{methodLabel(method)}</Text>
+                            <Text style={styles.smallMuted}>{Math.round(share * 100)}%</Text>
+                          </View>
+                          <MoneyAmount
+                            amountPaise={amount}
+                            hideAmounts={hideAmounts}
+                            style={styles.amount}
+                          />
+                        </View>
+                        <ProgressBar
+                          ratio={share}
+                          trackColor={colors.surfaceAlt}
+                          fillColor={colors.accent}
+                          height={5}
+                        />
+                      </View>
+                    );
+                  })
+                )}
+              </Card>
+
+              {/* Recurring Commitments */}
+              {activeRecurring.length > 0 ? (
+                <Card styles={styles}>
+                  <SectionHeading title="Recurring commitments" divider styles={styles} />
+                  {activeRecurring.slice(0, 6).map((item, index) => (
+                    <View
+                      key={item.id}
+                      style={[styles.reportRow, index === 0 ? { borderTopWidth: 0 } : null]}
+                    >
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.rowTitle} numberOfLines={1}>
+                          {item.notes ||
+                            categoryMap.get(item.categoryId)?.name ||
+                            'Recurring payment'}
+                        </Text>
+                        <Text style={styles.smallMuted}>
+                          {item.frequency[0].toUpperCase() + item.frequency.slice(1)} · Next{' '}
+                          {formatDisplayDate(item.nextDueDate)}
+                        </Text>
+                      </View>
+                      <MoneyAmount
+                        amountPaise={item.amountPaise}
+                        hideAmounts={hideAmounts}
+                        style={[
+                          styles.amount,
+                          { color: item.type === 'income' ? colors.positive : colors.text },
+                        ]}
+                      />
+                    </View>
+                  ))}
+                </Card>
+              ) : null}
+            </>
+          )}
         </>
       )}
     </ScrollView>

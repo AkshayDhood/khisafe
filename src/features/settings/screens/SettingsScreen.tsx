@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Alert, BackHandler, Pressable, ScrollView, Switch, Text, View } from 'react-native';
+import { BackHandler, Pressable, ScrollView, Switch, Text, View } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { showAppAlert } from '../../../shared/components/AppDialog';
 import {
   setHideAmounts,
   setSmsAutoAddTransactionsEnabled,
@@ -15,11 +16,12 @@ import SettingRow from '../../../app/components/SettingRow/SettingRow';
 import {
   AccountsSettingsCard,
   CategoriesSettingsCard,
+  RecurringRemindersList,
   VaultCategoriesSettingsCard,
 } from './SettingsManagementCards';
 import SettingsCategoryCard from '../components/SettingsCategoryCard';
 import type { KhisafeSnapshot } from '../../../shared/types/appTypes';
-import type { Account, Category, ThemeMode } from '../../../shared/types/domain';
+import type { Account, Category, RecurringTransaction, ThemeMode } from '../../../shared/types/domain';
 import type { VaultCategory } from '../../../core/vault/types';
 import { smsFailureMessage, smsStatusMessage } from '../../../shared/presentation';
 import { type Palette, makeStyles } from '../../../shared/theme/makeStyles';
@@ -53,6 +55,8 @@ type Props = {
   toggleNotifications: (enabled: boolean) => void;
   editNotificationTime: () => void;
   addBudget: () => void;
+  addRecurring?: () => void;
+  confirmRecurring?: (item: RecurringTransaction) => void;
   addAccount: () => void;
   editAccount: (account: Account) => void;
   addCategory: () => void;
@@ -60,11 +64,13 @@ type Props = {
   exportBackup: () => Promise<void>;
   importBackup: () => Promise<void>;
   restoringBackup?: boolean;
+  restoringLocalBackup?: boolean;
   restoreDriveBackup?: (backup: BackupPayload) => Promise<void>;
   exportFile: (filename: string, content: string, mimeType: string) => Promise<void>;
   openDatabase: () => Promise<DbClient>;
   currentDate: string;
   confirmClearFinancialData: () => void;
+  confirmClearVaultData?: () => void;
   onOpenPendingTransactions: () => void;
   onOpenCustomSmsRules: () => void;
   onOpenRecurringReminders: () => void;
@@ -94,6 +100,8 @@ export default function SettingsScreen({
   toggleNotifications,
   editNotificationTime,
   addBudget,
+  addRecurring,
+  confirmRecurring,
   addAccount,
   editAccount,
   addCategory,
@@ -101,11 +109,13 @@ export default function SettingsScreen({
   exportBackup,
   importBackup,
   restoringBackup = false,
+  restoringLocalBackup = false,
   restoreDriveBackup,
   exportFile,
   openDatabase,
   currentDate,
   confirmClearFinancialData,
+  confirmClearVaultData,
   onOpenPendingTransactions,
   onOpenCustomSmsRules,
   onOpenRecurringReminders,
@@ -241,13 +251,13 @@ export default function SettingsScreen({
             colors={colors}
           />
           <Button
-            label="Restore from backup"
+            label={restoringLocalBackup ? 'Restoring local backup…' : 'Restore from backup'}
             secondary
-            disabled={restoringBackup}
+            disabled={restoringLocalBackup || restoringBackup}
             styles={styles}
             colors={colors}
             onPress={() =>
-              Alert.alert(
+              showAppAlert(
                 'Restore local data?',
                 isVault
                   ? 'Choose a backup file. Normal restore merges backup records into your existing ledger and Vault: matching records are updated, backup-only records are added, and existing local-only records are preserved. Records absent from the backup are not deleted. (Clean replacement is only used if you explicitly choose destructive Vault recovery.)'
@@ -272,7 +282,7 @@ export default function SettingsScreen({
                     exportFile(`expense-transactions-${currentDate}.csv`, csv, 'text/csv'),
                   )
                   .catch((cause: unknown) =>
-                    Alert.alert(
+                    showAppAlert(
                       'CSV export failed',
                       cause instanceof Error ? cause.message : 'Could not export transactions',
                     ),
@@ -280,13 +290,25 @@ export default function SettingsScreen({
               }
             />
           ) : null}
-          <Button
-            label="Clear all data"
-            secondary
-            onPress={confirmClearFinancialData}
-            styles={styles}
-            colors={colors}
-          />
+          {isVault ? (
+            confirmClearVaultData ? (
+              <Button
+                label="Clear all Vault data"
+                secondary
+                onPress={confirmClearVaultData}
+                styles={styles}
+                colors={colors}
+              />
+            ) : null
+          ) : (
+            <Button
+              label="Clear all finance data"
+              secondary
+              onPress={confirmClearFinancialData}
+              styles={styles}
+              colors={colors}
+            />
+          )}
           <Text style={styles.smallMuted}>
             {isVault
               ? 'Backups are saved locally in readable plaintext, including Vault items. Store them securely. Uninstalling Khisafe or clearing its app data can permanently delete your locally stored financial and Vault data. Export a backup before doing so.'
@@ -542,54 +564,26 @@ export default function SettingsScreen({
       ) : activePage === 'accounts' ? (
         <>
           {renderSubpageHeader('Accounts & Categories')}
-          {onOpenAccounts || onOpenCategories ? (
-            <Card styles={styles}>
-              <SectionHeading title="Accounts & Categories" styles={styles} />
-              {onOpenAccounts ? (
-                <Button
-                  label={`Accounts (${activeAccountsCount})`}
-                  secondary
-                  onPress={onOpenAccounts}
-                  styles={styles}
-                  colors={colors}
-                />
-              ) : null}
-              {onOpenCategories ? (
-                <Button
-                  label={`Categories (${activeCategoriesCount})`}
-                  secondary
-                  onPress={onOpenCategories}
-                  styles={styles}
-                  colors={colors}
-                />
-              ) : null}
-            </Card>
-          ) : null}
+          <AccountsSettingsCard
+            snapshot={snapshot}
+            styles={styles}
+            colors={colors}
+            accountBalances={accountBalances}
+            dbAction={dbAction}
+            addAccount={addAccount}
+            editAccount={editAccount}
+            onOpenTransactions={onOpenTransactions}
+            openDatabase={openDatabase}
+          />
 
-          {!onOpenAccounts ? (
-            <AccountsSettingsCard
-              snapshot={snapshot}
-              styles={styles}
-              colors={colors}
-              accountBalances={accountBalances}
-              dbAction={dbAction}
-              addAccount={addAccount}
-              editAccount={editAccount}
-              onOpenTransactions={onOpenTransactions}
-              openDatabase={openDatabase}
-            />
-          ) : null}
-
-          {!onOpenCategories ? (
-            <CategoriesSettingsCard
-              snapshot={snapshot}
+          <CategoriesSettingsCard
+            snapshot={snapshot}
               styles={styles}
               colors={colors}
               dbAction={dbAction}
               addCategory={addCategory}
               editCategory={editCategory}
             />
-          ) : null}
         </>
       ) : activePage === 'transactions' ? (
         <>
@@ -630,7 +624,7 @@ export default function SettingsScreen({
                   void gmail
                     .setDetectionEnabled(enabled)
                     .catch((cause: unknown) =>
-                      Alert.alert(
+                      showAppAlert(
                         'Email setting update failed',
                         cause instanceof Error
                           ? cause.message
@@ -681,7 +675,7 @@ export default function SettingsScreen({
                     void gmail
                       .setSyncIntervalHours(hours)
                       .catch((cause: unknown) =>
-                        Alert.alert(
+                        showAppAlert(
                           'Gmail interval update failed',
                           cause instanceof Error
                             ? cause.message
@@ -741,18 +735,18 @@ export default function SettingsScreen({
               onPress={() => {
                 if (!gmail) return;
                 if (!gmail.state.account) {
-                  Alert.alert('Google not connected', 'Connect Google Account to sync Gmail.');
+                  showAppAlert('Google not connected', 'Connect Google Account to sync Gmail.');
                   return;
                 }
                 if (gmail.state.status === 'reconnect_required') {
-                  Alert.alert(
+                  showAppAlert(
                     'Gmail permission required',
                     'Reconnect Google Account with Gmail read-only access to sync.',
                   );
                   return;
                 }
                 if (!gmail.detectionEnabled) {
-                  Alert.alert(
+                  showAppAlert(
                     'Email detection is off',
                     'Turn on Detect Email Transactions to sync Gmail.',
                   );
@@ -781,10 +775,10 @@ export default function SettingsScreen({
                     } else {
                       summary = `Found ${eligibleCount} bank email(s), but none were recognized as transactions (${result.attachmentsSkipped} attachment(s), ${result.parserSkippedMessages} unparsed).`;
                     }
-                    Alert.alert(title, summary);
+                    showAppAlert(title, summary);
                   })
                   .catch((cause: unknown) => {
-                    Alert.alert(
+                    showAppAlert(
                       'Gmail sync failed',
                       cause instanceof Error ? cause.message : 'Could not sync Gmail.',
                     );
@@ -825,19 +819,31 @@ export default function SettingsScreen({
         <>
           {renderSubpageHeader('Budgets & Recurring')}
           <Card styles={styles}>
-            <SectionHeading title="Financial Management" styles={styles} />
+            <SectionHeading title="Monthly Budget" styles={styles} />
             <Button
               label="Set Monthly Budget"
               onPress={addBudget}
               styles={styles}
               colors={colors}
             />
-            <Button
-              label="Manage Recurring Reminders"
-              secondary
-              onPress={onOpenRecurringReminders}
+          </Card>
+
+          <Card styles={styles}>
+            <SectionHeading
+              title="Recurring Reminders"
+              actionLabel={addRecurring ? 'Add' : undefined}
+              onAction={addRecurring}
+              styles={styles}
+            />
+            <RecurringRemindersList
+              items={snapshot.recurring}
+              categories={snapshot.categories}
+              hideAmounts={snapshot.hideAmounts}
+              currentDate={currentDate}
               styles={styles}
               colors={colors}
+              dbAction={dbAction}
+              onConfirmRecurring={confirmRecurring}
             />
           </Card>
         </>

@@ -9,7 +9,12 @@ export const DRIVE_BACKUP_FILENAME = 'khisafe-backup.json';
 const DRIVE_BACKUP_PREFIX = 'khisafe-backup';
 const DRIVE_DOWNLOAD_TEMP_PATTERN = /^khisafe-backup\.json\.[A-Za-z0-9_-]+\.download$/;
 const BACKUP_MIME_TYPE = 'application/json';
+const SUPPORTED_BACKUP_MIME_TYPES = new Set([BACKUP_MIME_TYPE, 'text/json']);
 const DRIVE_FOLDER_MIME_TYPE = 'application/vnd.google-apps.folder';
+
+function isSupportedBackupMimeType(mimeType: string | undefined): boolean {
+  return Boolean(mimeType && SUPPORTED_BACKUP_MIME_TYPES.has(mimeType.toLowerCase()));
+}
 const FILE_FIELDS = 'id,name,mimeType,parents,trashed,size,md5Checksum,modifiedTime';
 const activeDriveTempFileNames = new Set<string>();
 
@@ -117,6 +122,8 @@ export type DriveBackupFile = {
   md5Checksum: string | null;
 };
 
+export type DriveRestoreStage = 'downloading' | 'verifying';
+
 export class GoogleDriveService {
   constructor(private readonly api: GoogleApiClient) {}
 
@@ -134,7 +141,7 @@ export class GoogleDriveService {
       .filter(
         (file) =>
           file.name.startsWith(DRIVE_BACKUP_PREFIX) &&
-          file.mimeType === BACKUP_MIME_TYPE &&
+          isSupportedBackupMimeType(file.mimeType) &&
           !file.trashed,
       )
       .map((file) => ({
@@ -157,7 +164,9 @@ export class GoogleDriveService {
   async downloadBackup(
     fileId: string,
     folderIdHint: string | null,
+    onStage?: (stage: DriveRestoreStage) => void,
   ): Promise<{ content: string; backup: DriveBackupFile }> {
+    onStage?.('downloading');
     const { folderId, backups } = await this.listBackups(folderIdHint);
     const listedBackup = backups.find((file) => file.id === fileId);
     if (!folderId || !listedBackup) {
@@ -180,7 +189,7 @@ export class GoogleDriveService {
     }
     if (
       metadata.name !== listedBackup.name ||
-      metadata.mimeType !== BACKUP_MIME_TYPE ||
+      !isSupportedBackupMimeType(metadata.mimeType) ||
       metadata.trashed ||
       !metadata.parents?.includes(folderId) ||
       !expectedChecksum ||
@@ -199,6 +208,7 @@ export class GoogleDriveService {
     activeDriveTempFileNames.add(tempFileName);
     try {
       const downloadedFile = await this.downloadMediaToFile(url.toString(), temporaryFile);
+      onStage?.('verifying');
       const actualSize = downloadedFile.size;
       if (actualSize === null || !Number.isSafeInteger(actualSize) || actualSize !== expectedSize) {
         throw new GoogleApiError(

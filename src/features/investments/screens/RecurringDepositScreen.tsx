@@ -1,6 +1,7 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useCallback, useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
+import { showAppAlert } from '../../../shared/components/AppDialog';
 import Button from '../../../shared/components/Button/Button';
 import Card from '../../../shared/components/Card/Card';
 import SectionHeading from '../../../shared/components/SectionHeading/SectionHeading';
@@ -56,7 +57,7 @@ type Props = {
 };
 
 const showError = (title: string) => (cause: unknown) =>
-  Alert.alert(title, cause instanceof Error ? cause.message : 'Please try again.');
+  showAppAlert(title, cause instanceof Error ? cause.message : 'Please try again.');
 
 export default function RecurringDepositScreen(props: Props) {
   const {
@@ -101,7 +102,7 @@ export default function RecurringDepositScreen(props: Props) {
 
   if (selected) {
     const confirmDelete = () =>
-      Alert.alert(
+      showAppAlert(
         'Delete recurring deposit?',
         `Delete the ${selected.bankName} recurring deposit and its history? This cannot be undone.`,
         [
@@ -118,7 +119,7 @@ export default function RecurringDepositScreen(props: Props) {
         ],
       );
     const confirmClose = () =>
-      Alert.alert(
+      showAppAlert(
         'Close recurring deposit?',
         'No further installments will be expected. Recorded installments are kept.',
         [
@@ -151,7 +152,7 @@ export default function RecurringDepositScreen(props: Props) {
             if (selected.isPaused) {
               void props.onTogglePause(selected.id, false).catch(showError('Could not resume RD'));
             } else {
-              Alert.alert(
+              showAppAlert(
                 'Pause RD tracking?',
                 'Future installment schedules and reminders will be paused within Khisafe only. This does not stop your bank RD or bank payments.',
                 [

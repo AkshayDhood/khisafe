@@ -217,7 +217,11 @@ export function usePaginatedTransactions(
       });
 
       if (currentVersion === versionRef.current && enabled) {
-        setTransactions((prev) => [...prev, ...nextBatch]);
+        setTransactions((prev) => {
+          const seen = new Set(prev.map((item) => item.id));
+          const uniqueNext = nextBatch.filter((item) => !seen.has(item.id));
+          return uniqueNext.length > 0 ? [...prev, ...uniqueNext] : prev;
+        });
         setHasMore(nextBatch.length === PAGE_SIZE);
       }
     } finally {

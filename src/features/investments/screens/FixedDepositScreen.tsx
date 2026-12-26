@@ -1,6 +1,7 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useCallback, useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
+import { showAppAlert } from '../../../shared/components/AppDialog';
 import { formatDisplayDate, toLocalDateString } from '../../../shared/utils/dates';
 import {
   calculateFixedDeposit,
@@ -109,7 +110,7 @@ export default function FixedDepositScreen({
 
   const deleteSelected = () => {
     if (!selectedDeposit) return;
-    Alert.alert(
+    showAppAlert(
       'Delete fixed deposit?',
       `Delete the ${selectedDeposit.bankName} fixed deposit? This cannot be undone.`,
       [
@@ -121,7 +122,7 @@ export default function FixedDepositScreen({
             void onDelete(selectedDeposit.id)
               .then(() => setSelectedId(null))
               .catch((cause: unknown) =>
-                Alert.alert(
+                showAppAlert(
                   'Could not delete fixed deposit',
                   cause instanceof Error ? cause.message : 'Please try again.',
                 ),

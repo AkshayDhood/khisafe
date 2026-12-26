@@ -29,6 +29,7 @@ import { countPendingTransactions } from '../database/repositories/smsReview';
 import {
   getAccountBalancesAndDues,
   getCategoryExpenseTotals,
+  getCategoryIncomeTotals,
   getIncomeExpenseTotals,
   getPaymentMethodBreakdown,
   listTransactions,
@@ -40,10 +41,14 @@ import {
   type RecentTransactionsCache,
 } from '../../features/transactions/utils/transactionCache';
 import {
+  addDays,
   addMonths,
+  addYears,
   endOfMonth,
+  endOfYear,
   parseLocalDate,
   startOfMonth,
+  startOfYear,
   toLocalDateString,
   yearMonthOf,
 } from '../../shared/utils/dates';
@@ -89,13 +94,32 @@ export type HomeData = {
   loanDirectionMap: ReadonlyMap<string, 'lent' | 'borrowed' | 'settled'>;
 };
 
+export type ReportsMonthlyPoint = {
+  label: string;
+  start: string;
+  end: string;
+  incomePaise: number;
+  expensePaise: number;
+  netPaise: number;
+};
+
 export type ReportsData = {
   reportTotals: IncomeExpenseSummary;
+  previousTotals: IncomeExpenseSummary;
+  comparisonLabel: string;
   categories: [string, number][];
+  incomeCategories: [string, number][];
   methods: [string, number][];
   trend: { label: string; amount: number }[];
+  monthlySeries: ReportsMonthlyPoint[];
   lentAndBorrowed: { lentPaise: number; borrowedPaise: number };
   dues: number;
+  budgetMonth: string;
+  budgets: MonthlyBudget[];
+  overallMonthlyBudgetPaise: number | null;
+  recurring: RecurringTransaction[];
+  categoryTotalsForBudgetMonth: Map<string, number>;
+  budgetMonthExpensePaise: number;
 };
 
 export type LoansData = {
@@ -235,11 +259,89 @@ export async function loadHomeDataFromDb(): Promise<{
   };
 }
 
+function calendarDaysInclusive(start: string, end: string): number {
+  const s = parseLocalDate(start);
+  const e = parseLocalDate(end);
+  const utcStart = Date.UTC(s.getFullYear(), s.getMonth(), s.getDate());
+  const utcEnd = Date.UTC(e.getFullYear(), e.getMonth(), e.getDate());
+  return Math.max(1, Math.round((utcEnd - utcStart) / 86_400_000) + 1);
+}
+
+function clampDayInMonth(year: number, monthIndex: number, day: number): string {
+  const lastDay = new Date(year, monthIndex + 1, 0).getDate();
+  const clamped = Math.min(day, lastDay);
+  return toLocalDateString(new Date(year, monthIndex, clamped));
+}
+
+function computePreviousRange(
+  range: DateRange,
+  currentDate: string,
+): { previousRange: DateRange; comparisonLabel: string; effectiveCurrentRange: DateRange } {
+  const isCurrentMonthRange =
+    range.start === startOfMonth(currentDate) && range.end === endOfMonth(currentDate);
+  if (isCurrentMonthRange) {
+    const todayDate = parseLocalDate(currentDate);
+    const prevMonthStart = startOfMonth(addMonths(range.start, -1));
+    const prevDate = parseLocalDate(prevMonthStart);
+    const prevEnd = clampDayInMonth(
+      prevDate.getFullYear(),
+      prevDate.getMonth(),
+      todayDate.getDate(),
+    );
+    return {
+      effectiveCurrentRange: { start: range.start, end: currentDate },
+      previousRange: { start: prevMonthStart, end: prevEnd },
+      comparisonLabel: 'vs prev MTD',
+    };
+  }
+
+  const isFullCalendarMonth =
+    range.start === startOfMonth(range.start) && range.end === endOfMonth(range.start);
+  if (isFullCalendarMonth) {
+    const prevStart = startOfMonth(addMonths(range.start, -1));
+    return {
+      effectiveCurrentRange: range,
+      previousRange: { start: prevStart, end: endOfMonth(prevStart) },
+      comparisonLabel: 'vs prev month',
+    };
+  }
+
+  const isFullCalendarYear =
+    range.start === startOfYear(range.start) && range.end === endOfYear(range.start);
+  if (isFullCalendarYear) {
+    const prevStart = startOfYear(addYears(range.start, -1));
+    return {
+      effectiveCurrentRange: range,
+      previousRange: { start: prevStart, end: endOfYear(prevStart) },
+      comparisonLabel: 'vs last year',
+    };
+  }
+
+  const spanDays = calendarDaysInclusive(range.start, range.end);
+  const prevEnd = addDays(range.start, -1);
+  const prevStart = addDays(prevEnd, -(spanDays - 1));
+  return {
+    effectiveCurrentRange: range,
+    previousRange: { start: prevStart, end: prevEnd },
+    comparisonLabel: 'vs prior period',
+  };
+}
+
 export async function loadReportsDataFromDb(
   range: DateRange,
   currentDate: string,
 ): Promise<ReportsData> {
   const db = await getDatabase();
+  const budgetMonth =
+    range.end >= startOfMonth(currentDate) && range.start <= endOfMonth(currentDate)
+      ? yearMonthOf(currentDate)
+      : yearMonthOf(range.end);
+  const budgetMonthStart = startOfMonth(`${budgetMonth}-01`);
+  const budgetMonthEnd = endOfMonth(budgetMonthStart);
+  const { previousRange, comparisonLabel, effectiveCurrentRange } = computePreviousRange(
+    range,
+    currentDate,
+  );
 
   const months = Array.from({ length: 6 }, (_, index) => {
     const monthStart = addMonths(startOfMonth(currentDate), index - 5);
@@ -253,22 +355,56 @@ export async function loadReportsDataFromDb(
     };
   });
 
-  const [reportTotals, categoryMap, methodMap, trendSummaries, loans, repayments, accounts] =
-    await Promise.all([
-      getIncomeExpenseTotals(db, range.start, range.end),
-      getCategoryExpenseTotals(db, range.start, range.end),
-      getPaymentMethodBreakdown(db, range.start, range.end),
-      Promise.all(months.map((m) => getIncomeExpenseTotals(db, m.start, m.end))),
-      listLoans(db),
-      listRepayments(db),
-      listAccounts(db, false),
-    ]);
+  const [
+    reportTotals,
+    previousTotals,
+    categoryMap,
+    incomeCategoryMap,
+    methodMap,
+    trendSummaries,
+    loans,
+    repayments,
+    accounts,
+    allBudgets,
+    overallMonthlyBudgetPaise,
+    recurring,
+    categoryTotalsForBudgetMonth,
+    budgetMonthTotals,
+  ] = await Promise.all([
+    getIncomeExpenseTotals(db, effectiveCurrentRange.start, effectiveCurrentRange.end),
+    getIncomeExpenseTotals(db, previousRange.start, previousRange.end),
+    getCategoryExpenseTotals(db, range.start, range.end),
+    getCategoryIncomeTotals(db, range.start, range.end),
+    getPaymentMethodBreakdown(db, range.start, range.end),
+    Promise.all(months.map((m) => getIncomeExpenseTotals(db, m.start, m.end))),
+    listLoans(db),
+    listRepayments(db),
+    listAccounts(db, false),
+    listBudgets(db),
+    getOverallMonthlyBudget(db, budgetMonth),
+    listRecurring(db),
+    getCategoryExpenseTotals(db, budgetMonthStart, budgetMonthEnd),
+    getIncomeExpenseTotals(db, budgetMonthStart, budgetMonthEnd),
+  ]);
 
+  const budgets = allBudgets.filter((budget) => budget.yearMonth === budgetMonth);
   const categories = [...categoryMap.entries()].sort((a, b) => b[1] - a[1]);
+  const incomeCategories = [...incomeCategoryMap.entries()].sort((a, b) => b[1] - a[1]);
   const methods = [...methodMap.entries()].sort((a, b) => b[1] - a[1]);
-  const trend = months.map((m, index) => ({
+  const monthlySeries: ReportsMonthlyPoint[] = months.map((m, index) => {
+    const summary = trendSummaries[index];
+    return {
+      label: m.label,
+      start: m.start,
+      end: m.end,
+      incomePaise: summary?.incomePaise ?? 0,
+      expensePaise: summary?.expensePaise ?? 0,
+      netPaise: summary?.netPaise ?? 0,
+    };
+  });
+  const trend = monthlySeries.map((m) => ({
     label: m.label,
-    amount: trendSummaries[index]?.expensePaise ?? 0,
+    amount: m.expensePaise,
   }));
   const lentAndBorrowed = loanTotals(loans, repayments);
   const { dues } = await getAccountBalancesAndDues(
@@ -278,11 +414,21 @@ export async function loadReportsDataFromDb(
 
   return {
     reportTotals,
+    previousTotals,
+    comparisonLabel,
     categories,
+    incomeCategories,
     methods,
     trend,
+    monthlySeries,
     lentAndBorrowed,
     dues,
+    budgetMonth,
+    budgets,
+    overallMonthlyBudgetPaise,
+    recurring,
+    categoryTotalsForBudgetMonth,
+    budgetMonthExpensePaise: budgetMonthTotals.expensePaise,
   };
 }
 

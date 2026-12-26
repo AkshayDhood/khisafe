@@ -8,6 +8,7 @@ import { getNotificationRoute } from '../navigation/notificationRouting';
 import { AppBackHandler } from '../navigation/AppBackHandler';
 import { useApplicationNotifications } from '../initialization/useApplicationNotifications';
 import { ThemeProvider, useTheme } from '../shared/theme/ThemeProvider';
+import { AppDialogProvider } from '../shared/components/AppDialog';
 import { GoogleDriveBackupProvider } from '../providers/GoogleDriveBackupProvider';
 import {
   BiometricProvider,
@@ -23,9 +24,11 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider initialMetrics={initialWindowMetrics}>
       <ThemeProvider>
-        <KhisafeSnapshotProvider>
-          <AppProvidersRoot />
-        </KhisafeSnapshotProvider>
+        <AppDialogProvider>
+          <KhisafeSnapshotProvider>
+            <AppProvidersRoot />
+          </KhisafeSnapshotProvider>
+        </AppDialogProvider>
       </ThemeProvider>
     </SafeAreaProvider>
   );

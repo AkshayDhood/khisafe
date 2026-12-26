@@ -214,6 +214,31 @@ export async function getCategoryExpenseTotals(
   return map;
 }
 
+export async function getCategoryIncomeTotals(
+  db: DbClient,
+  startDate: string,
+  endDate: string,
+): Promise<Map<string, number>> {
+  const rows = await db.all<{ category_id: string; total_paise: number }>(
+    `SELECT
+       category_id,
+       COALESCE(SUM(CASE WHEN type = 'income' THEN amount_paise ELSE 0 END), 0) AS total_paise
+     FROM transactions
+     WHERE category_id IS NOT NULL AND type = 'income' AND local_date >= ? AND local_date <= ?
+     GROUP BY category_id
+     HAVING total_paise > 0
+     ORDER BY total_paise DESC`,
+    [startDate, endDate],
+  );
+  const map = new Map<string, number>();
+  for (const row of rows) {
+    if (row.category_id) {
+      map.set(row.category_id, row.total_paise);
+    }
+  }
+  return map;
+}
+
 export async function getPaymentMethodBreakdown(
   db: DbClient,
   startDate: string,

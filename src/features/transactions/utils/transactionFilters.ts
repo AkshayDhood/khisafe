@@ -29,22 +29,79 @@ export function homeTransactionRouteParams(
     : { filter: 'credit-card-dues' };
 }
 
+export function categoryTransactionRouteParams(input: {
+  categoryId: string;
+  kind?: TransactionKindFilter;
+  start: string;
+  end: string;
+  today?: string;
+}): { filter: string; categoryId: string; start: string; end: string } {
+  const maxDate = input.today && isLocalDateString(input.today) ? input.today : undefined;
+  const clampedStart =
+    maxDate && input.start > maxDate ? maxDate : input.start;
+  const clampedEnd =
+    maxDate && input.end > maxDate ? maxDate : input.end;
+  return {
+    filter: input.kind ?? 'expense',
+    categoryId: input.categoryId,
+    start: clampedStart,
+    end: clampedEnd < clampedStart ? clampedStart : clampedEnd,
+  };
+}
+
+function isTransactionKindFilter(value: string | undefined): value is TransactionKindFilter {
+  return (
+    value === 'all' ||
+    value === 'expense' ||
+    value === 'income' ||
+    value === 'loans' ||
+    value === 'credit_card_dues'
+  );
+}
+
 export function resolveTransactionRouteFilter(
   filter: string | string[] | undefined,
   date: string | string[] | undefined,
   today: string,
-): { kind: TransactionKindFilter; start: string; end: string } | null {
+  extra?: {
+    categoryId?: string | string[];
+    start?: string | string[];
+    end?: string | string[];
+  },
+): { kind: TransactionKindFilter; start: string; end: string; categoryId: string } | null {
   const selectedFilter = Array.isArray(filter) ? filter[0] : filter;
   const selectedDate = Array.isArray(date) ? date[0] : date;
+  const selectedCategoryId = Array.isArray(extra?.categoryId)
+    ? extra?.categoryId[0]
+    : extra?.categoryId;
+  const selectedStart = Array.isArray(extra?.start) ? extra?.start[0] : extra?.start;
+  const selectedEnd = Array.isArray(extra?.end) ? extra?.end[0] : extra?.end;
+
   if (selectedFilter === 'today-spending') {
     const filterDate =
       selectedDate && isLocalDateString(selectedDate) && selectedDate <= today
         ? selectedDate
         : today;
-    return { kind: 'expense', start: filterDate, end: filterDate };
+    return { kind: 'expense', start: filterDate, end: filterDate, categoryId: 'all' };
   }
   if (selectedFilter === 'credit-card-dues') {
-    return { kind: 'credit_card_dues', start: startOfMonth(today), end: today };
+    return { kind: 'credit_card_dues', start: startOfMonth(today), end: today, categoryId: 'all' };
+  }
+  if (selectedCategoryId && selectedCategoryId.trim() && selectedCategoryId !== 'all') {
+    const kind: TransactionKindFilter = isTransactionKindFilter(selectedFilter)
+      ? selectedFilter
+      : 'expense';
+    const rawStart =
+      selectedStart && isLocalDateString(selectedStart) ? selectedStart : startOfMonth(today);
+    const rawEnd = selectedEnd && isLocalDateString(selectedEnd) ? selectedEnd : today;
+    const clampedStart = rawStart > today ? today : rawStart;
+    const clampedEnd = rawEnd > today ? today : rawEnd;
+    return {
+      kind,
+      categoryId: selectedCategoryId.trim(),
+      start: clampedStart,
+      end: clampedEnd < clampedStart ? clampedStart : clampedEnd,
+    };
   }
   return null;
 }
@@ -53,11 +110,14 @@ export function getInitialTransactionFilters(
   filter: string | string[] | undefined,
   date: string | string[] | undefined,
   today: string,
+  extra?: {
+    categoryId?: string | string[];
+    start?: string | string[];
+    end?: string | string[];
+  },
 ): { kind: TransactionKindFilter; start: string; end: string; categoryId: string } {
-  const preset = resolveTransactionRouteFilter(filter, date, today);
-  return preset
-    ? { ...preset, categoryId: 'all' }
-    : { kind: 'all', start: startOfMonth(today), end: today, categoryId: 'all' };
+  const preset = resolveTransactionRouteFilter(filter, date, today, extra);
+  return preset ?? { kind: 'all', start: startOfMonth(today), end: today, categoryId: 'all' };
 }
 
 export function currentMonthRange(today: string): DateRange {

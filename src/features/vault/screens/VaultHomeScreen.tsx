@@ -1,6 +1,7 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, AppState, Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { AppState, Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { showAppAlert } from '../../../shared/components/AppDialog';
 import Button from '../../../shared/components/Button/Button';
 import Card from '../../../shared/components/Card/Card';
 import Chip from '../../../shared/components/Chip/Chip';
@@ -266,6 +267,23 @@ export default function VaultHomeScreen({
     [items, selectedItemId],
   );
 
+  const typeCounts = useMemo(() => {
+    const counts = { NOTE: 0, PASSWORD: 0, BIRTHDAY: 0, REMINDER: 0 };
+    for (const item of items) {
+      if (item.type in counts) {
+        counts[item.type] += 1;
+      }
+    }
+    return counts;
+  }, [items]);
+
+  const recentItems = useMemo(() => {
+    if (items.length <= 1) return [];
+    return [...items]
+      .sort((a, b) => (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt))
+      .slice(0, 4);
+  }, [items]);
+
   const filteredItems = useMemo(() => {
     return items.filter((item) => {
       if (selectedType !== 'ALL' && item.type !== selectedType) {
@@ -335,6 +353,21 @@ export default function VaultHomeScreen({
         return 'bell-outline';
       default:
         return 'shield-outline';
+    }
+  };
+
+  const getItemAccent = (type: VaultItemType): { bg: string; color: string; label: string } => {
+    switch (type) {
+      case 'PASSWORD':
+        return { bg: colors.accentSoft, color: colors.accent, label: 'Password' };
+      case 'NOTE':
+        return { bg: colors.warningSoft, color: colors.warning, label: 'Note' };
+      case 'BIRTHDAY':
+        return { bg: colors.positiveSoft, color: colors.positive, label: 'Birthday' };
+      case 'REMINDER':
+        return { bg: colors.dangerSoft, color: colors.danger, label: 'Reminder' };
+      default:
+        return { bg: colors.accentSoft, color: colors.accent, label: 'Item' };
     }
   };
 
@@ -518,6 +551,208 @@ export default function VaultHomeScreen({
           </Card>
         ) : (
           <>
+            {/* Vault Items Summary Banner (uses shared app theme tokens) */}
+            <View
+              style={{
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+                borderWidth: 1,
+                borderRadius: 20,
+                padding: 16,
+                gap: 14,
+              }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
+                  <View
+                    style={{
+                      width: 42,
+                      height: 42,
+                      borderRadius: 13,
+                      backgroundColor: colors.accentSoft,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <MaterialCommunityIcons
+                      name="shield-lock-outline"
+                      size={22}
+                      color={colors.accent}
+                    />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ color: colors.text, fontSize: 16, fontWeight: '800' }}>
+                      {items.length} Vault {items.length === 1 ? 'Item' : 'Items'}
+                    </Text>
+                    <Text
+                      numberOfLines={1}
+                      style={{
+                        color: colors.muted,
+                        fontSize: 12,
+                        fontWeight: '500',
+                        marginTop: 2,
+                      }}
+                    >
+                      Your private items are securely stored.
+                    </Text>
+                  </View>
+                </View>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Add to Vault"
+                  onPress={() => setTypeModal(true)}
+                  style={({ pressed }) => [
+                    {
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 4,
+                      paddingHorizontal: 13,
+                      paddingVertical: 8,
+                      borderRadius: 12,
+                      backgroundColor: colors.accentFill,
+                    },
+                    pressed && { opacity: 0.85 },
+                  ]}
+                >
+                  <MaterialCommunityIcons name="plus" size={16} color={colors.onAccent} />
+                  <Text style={{ color: colors.onAccent, fontSize: 12, fontWeight: '800' }}>
+                    Add
+                  </Text>
+                </Pressable>
+              </View>
+
+              {/* Quick type navigation grid */}
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                {(
+                  [
+                    { type: 'PASSWORD' as const, label: 'Logins', icon: 'key-outline' as const },
+                    { type: 'NOTE' as const, label: 'Notes', icon: 'notebook-outline' as const },
+                    { type: 'BIRTHDAY' as const, label: 'Birthdays', icon: 'cake-variant-outline' as const },
+                    { type: 'REMINDER' as const, label: 'Alerts', icon: 'bell-outline' as const },
+                  ] as const
+                ).map((entry) => {
+                  const isActive = selectedType === entry.type;
+                  return (
+                    <Pressable
+                      key={entry.type}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: isActive }}
+                      onPress={() =>
+                        setSelectedType((prev) => (prev === entry.type ? 'ALL' : entry.type))
+                      }
+                      style={{
+                        flex: 1,
+                        paddingVertical: 10,
+                        paddingHorizontal: 6,
+                        borderRadius: 14,
+                        backgroundColor: isActive ? colors.accentSoft : colors.surfaceAlt,
+                        borderWidth: 1,
+                        borderColor: isActive ? colors.accent : colors.border,
+                        alignItems: 'center',
+                        gap: 3,
+                      }}
+                    >
+                      <MaterialCommunityIcons
+                        name={entry.icon}
+                        size={17}
+                        color={isActive ? colors.accent : colors.muted}
+                      />
+                      <Text
+                        style={{
+                          color: isActive ? colors.accent : colors.text,
+                          fontSize: 14,
+                          fontWeight: '800',
+                        }}
+                      >
+                        {typeCounts[entry.type]}
+                      </Text>
+                      <Text
+                        numberOfLines={1}
+                        style={{
+                          color: isActive ? colors.accent : colors.muted,
+                          fontSize: 10,
+                          fontWeight: '600',
+                        }}
+                      >
+                        {entry.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+
+            {/* Recently Updated Strip (metadata only — never secrets) */}
+            {recentItems.length > 0 && selectedType === 'ALL' && !searchQuery.trim() ? (
+              <View style={{ gap: 8 }}>
+                <Text style={[styles.eyebrow, { paddingHorizontal: 2 }]}>RECENTLY UPDATED</Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ gap: 10 }}
+                >
+                  {recentItems.map((item) => {
+                    const accentMeta = getItemAccent(item.type);
+                    const iconName = getItemIcon(item.type);
+                    return (
+                      <Pressable
+                        key={`recent-${item.id}`}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Open ${item.title}`}
+                        onPress={() => {
+                          if (item.decryptError) {
+                            showAppAlert(
+                              `Unable to decrypt ${item.title}`,
+                              'This item could not be decrypted with the active Vault key. Its encrypted record was preserved.',
+                            );
+                            return;
+                          }
+                          setSelectedItemId(item.id);
+                        }}
+                        style={({ pressed }) => [
+                          {
+                            width: 148,
+                            padding: 12,
+                            borderRadius: 16,
+                            backgroundColor: colors.surface,
+                            borderWidth: 1,
+                            borderColor: colors.border,
+                            gap: 8,
+                          },
+                          pressed && { opacity: 0.85 },
+                        ]}
+                      >
+                        <View
+                          style={{
+                            width: 30,
+                            height: 30,
+                            borderRadius: 9,
+                            backgroundColor: accentMeta.bg,
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
+                        >
+                          <MaterialCommunityIcons
+                            name={iconName}
+                            size={16}
+                            color={accentMeta.color}
+                          />
+                        </View>
+                        <View>
+                          <Text numberOfLines={1} style={styles.rowTitle}>
+                            {item.title}
+                          </Text>
+                          <Text numberOfLines={1} style={styles.smallMuted}>
+                            {accentMeta.label}
+                          </Text>
+                        </View>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+            ) : null}
+
             {/* Type filter chips */}
             <ScrollView
               horizontal
@@ -647,6 +882,7 @@ export default function VaultHomeScreen({
                 filteredItems.map((item) => {
                   const catName = item.categoryId ? categoryMap.get(item.categoryId) : undefined;
                   const iconName = getItemIcon(item.type);
+                  const accentMeta = getItemAccent(item.type);
                   let detail = item.decryptError
                     ? 'Unable to decrypt stored fields'
                     : catName || 'Uncategorized';
@@ -686,10 +922,10 @@ export default function VaultHomeScreen({
                   return (
                     <Pressable
                       key={item.id}
-                      style={styles.manageRow}
+                      style={[styles.manageRow, { paddingVertical: 10, gap: 6 }]}
                       onPress={() => {
                         if (item.decryptError) {
-                          Alert.alert(
+                          showAppAlert(
                             `Unable to decrypt ${item.title}`,
                             'This item could not be decrypted with the active Vault key. Its encrypted record was preserved.',
                           );
@@ -700,8 +936,22 @@ export default function VaultHomeScreen({
                       accessibilityRole="button"
                       accessibilityLabel={`View details for ${item.title}`}
                     >
-                      <View style={{ marginRight: 10 }}>
-                        <MaterialCommunityIcons name={iconName} size={22} color={colors.accent} />
+                      <View
+                        style={{
+                          width: 38,
+                          height: 38,
+                          borderRadius: 12,
+                          backgroundColor: item.decryptError ? colors.dangerSoft : accentMeta.bg,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          marginRight: 6,
+                        }}
+                      >
+                        <MaterialCommunityIcons
+                          name={item.decryptError ? 'shield-alert-outline' : iconName}
+                          size={19}
+                          color={item.decryptError ? colors.danger : accentMeta.color}
+                        />
                       </View>
                       <View style={styles.transactionDescription}>
                         <Text style={styles.rowTitle}>{item.title}</Text>
@@ -718,7 +968,7 @@ export default function VaultHomeScreen({
                         onPress={(e) => {
                           e.stopPropagation();
                           if (item.decryptError) {
-                            Alert.alert(
+                            showAppAlert(
                               `Unable to decrypt ${item.title}`,
                               'Editing is disabled while stored fields cannot be decrypted cleanly, to avoid overwriting your encrypted record.',
                             );
@@ -738,7 +988,7 @@ export default function VaultHomeScreen({
                       <Pressable
                         onPress={(e) => {
                           e.stopPropagation();
-                          Alert.alert(
+                          showAppAlert(
                             `Delete ${item.title}?`,
                             'This item will be permanently removed from your vault.',
                             [

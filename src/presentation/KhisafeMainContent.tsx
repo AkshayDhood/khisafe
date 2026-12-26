@@ -33,7 +33,8 @@ import {
   hasDuplicateTransaction,
   createFixedDeposit,
   closeFixedDepositEarly,
-  clearFinancialData,
+  clearAllFinanceData,
+  clearAllVaultData,
   deleteLoan,
   deleteRepayment,
   deleteRecurring,
@@ -199,6 +200,7 @@ import { useInvestmentsData } from '../features/investments/hooks/useInvestments
 import { usePendingTransactions } from '../features/pending-transactions/hooks/usePendingTransactions';
 import { makeStyles } from '../shared/theme/makeStyles';
 import { useTheme } from '../shared/theme/ThemeProvider';
+import { showAppAlert } from '../shared/components/AppDialog';
 import Button from '../shared/components/Button/Button';
 import Card from '../shared/components/Card/Card';
 import CalendarDateField from '../app/components/CalendarDateField/CalendarDateField';
@@ -213,11 +215,13 @@ import InvestmentsScreen from '../features/investments/screens/InvestmentsScreen
 import RdPendingScreen from '../features/investments/screens/RdPendingScreen';
 import InvestmentActivityScreen from '../features/investments/screens/InvestmentActivityScreen';
 import { makeInvestmentStyles } from '../features/investments/utils/investmentStyles';
-import ReportsScreen from '../features/reports/screens/ReportsScreen';
+import ReportsScreen, { type ReportPeriod } from '../features/reports/screens/ReportsScreen';
+import ProgressBar from '../shared/components/Charts/ProgressBar';
 import SettingsScreen from '../features/settings/screens/SettingsScreen';
 import {
   AccountsSettingsCard,
   CategoriesSettingsCard,
+  RecurringRemindersList,
 } from '../features/settings/screens/SettingsManagementCards';
 import VaultHomeScreen, {
   type VaultItemWithDetails,
@@ -283,7 +287,7 @@ export default function KhisafeMainContent({
   snapshotState: ReturnType<typeof useKhisafeSnapshot>;
   biometric: ReturnType<typeof useBiometricLock>;
 }) {
-  const { themeMode, colors, updateTheme } = useTheme();
+  const { themeMode, colors, isDark, updateTheme } = useTheme();
   const insets = useSafeAreaInsets();
   const store = useFinanceDataStore();
   const driveBackup = useGoogleDriveBackup();
@@ -294,6 +298,9 @@ export default function KhisafeMainContent({
     path: redirectionPath,
     filter: transactionRouteFilter,
     date: transactionRouteDate,
+    categoryId: transactionRouteCategoryId,
+    start: transactionRouteStart,
+    end: transactionRouteEnd,
     open: investmentOpen,
   } = navigation.params;
   const currentDate = toLocalDateString();
@@ -301,6 +308,13 @@ export default function KhisafeMainContent({
     pathname === '/transactions' ? transactionRouteFilter : undefined,
     pathname === '/transactions' ? transactionRouteDate : undefined,
     currentDate,
+    pathname === '/transactions'
+      ? {
+          categoryId: transactionRouteCategoryId,
+          start: transactionRouteStart,
+          end: transactionRouteEnd,
+        }
+      : undefined,
   );
   const {
     snapshot,
@@ -328,6 +342,66 @@ export default function KhisafeMainContent({
   const [transactionEnd, setTransactionEnd] = useState(() =>
     formatDisplayDate(initialTransactionFilters.end),
   );
+  const lastAppliedTxRouteKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (pathname !== '/transactions') {
+      lastAppliedTxRouteKeyRef.current = null;
+      return;
+    }
+    const routeKey = JSON.stringify({
+      filter: Array.isArray(transactionRouteFilter)
+        ? transactionRouteFilter[0]
+        : transactionRouteFilter ?? null,
+      date: Array.isArray(transactionRouteDate)
+        ? transactionRouteDate[0]
+        : transactionRouteDate ?? null,
+      categoryId: Array.isArray(transactionRouteCategoryId)
+        ? transactionRouteCategoryId[0]
+        : transactionRouteCategoryId ?? null,
+      start: Array.isArray(transactionRouteStart)
+        ? transactionRouteStart[0]
+        : transactionRouteStart ?? null,
+      end: Array.isArray(transactionRouteEnd)
+        ? transactionRouteEnd[0]
+        : transactionRouteEnd ?? null,
+    });
+    if (lastAppliedTxRouteKeyRef.current === routeKey) return;
+    lastAppliedTxRouteKeyRef.current = routeKey;
+    const hasRoutePreset = Boolean(
+      transactionRouteFilter ||
+        transactionRouteDate ||
+        transactionRouteCategoryId ||
+        transactionRouteStart ||
+        transactionRouteEnd,
+    );
+    if (!hasRoutePreset) return;
+    const nextFilters = getInitialTransactionFilters(
+      transactionRouteFilter,
+      transactionRouteDate,
+      currentDate,
+      {
+        categoryId: transactionRouteCategoryId,
+        start: transactionRouteStart,
+        end: transactionRouteEnd,
+      },
+    );
+    setTransactionTypeFilter(nextFilters.kind);
+    setTransactionCategoryFilter(nextFilters.categoryId);
+    setTransactionAccountFilter('all');
+    setTransactionStart(formatDisplayDate(nextFilters.start));
+    setTransactionEnd(formatDisplayDate(nextFilters.end));
+    setMinimumAmount('');
+    setMaximumAmount('');
+    setSearch('');
+  }, [
+    pathname,
+    currentDate,
+    transactionRouteFilter,
+    transactionRouteDate,
+    transactionRouteCategoryId,
+    transactionRouteStart,
+    transactionRouteEnd,
+  ]);
   const [minimumAmount, setMinimumAmount] = useState('');
   const [maximumAmount, setMaximumAmount] = useState('');
   const [showAllCategories, setShowAllCategories] = useState(false);
@@ -342,9 +416,7 @@ export default function KhisafeMainContent({
   const [expandedAdditionalLoans, setExpandedAdditionalLoans] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
-  const [reportPeriod, setReportPeriod] = useState<'day' | 'week' | 'month' | 'year' | 'custom'>(
-    'month',
-  );
+  const [reportPeriod, setReportPeriod] = useState<ReportPeriod>('month');
   const [customStart, setCustomStart] = useState(
     formatDisplayDate(startOfMonth(toLocalDateString())),
   );
@@ -388,8 +460,10 @@ export default function KhisafeMainContent({
   const [vaultRecoveryBusy, setVaultRecoveryBusy] = useState(false);
   const vaultRecoveryBusyRef = useRef(false);
   const vaultRefreshRef = useRef({ generation: 0, locked, mounted: true });
-  const [restoringBackup, setRestoringBackup] = useState(false);
-  const restoringBackupRef = useRef(false);
+  const [restoringDriveBackup, setRestoringDriveBackup] = useState(false);
+  const restoringDriveBackupRef = useRef(false);
+  const [restoringLocalBackup, setRestoringLocalBackup] = useState(false);
+  const restoringLocalBackupRef = useRef(false);
 
   const clearVaultState = useCallback(
     (failure: VaultRecoveryInfo | null) => {
@@ -673,13 +747,13 @@ export default function KhisafeMainContent({
       return true;
     } catch (cause) {
       if (cause instanceof LoanDeletionValidationError) {
-        Alert.alert('Cannot delete loan', cause.message);
+        showAppAlert('Cannot delete loan', cause.message);
       } else if (cause instanceof ValidationError) {
-        Alert.alert('Please check the details', cause.message);
+        showAppAlert('Please check the details', cause.message);
       } else if (isSqliteBusyError(cause)) {
-        Alert.alert('Could not update safely', 'The local database is busy. Please try again.');
+        showAppAlert('Could not update safely', 'The local database is busy. Please try again.');
       } else {
-        Alert.alert(
+        showAppAlert(
           'Could not update safely',
           'The transaction could not be deleted or changed. No partial update was saved.',
         );
@@ -694,7 +768,7 @@ export default function KhisafeMainContent({
       return;
     }
     if (Platform.OS !== 'android') {
-      Alert.alert('Android only', 'Incoming bank SMS detection is available on Android.');
+      showAppAlert('Android only', 'Incoming bank SMS detection is available on Android.');
       return;
     }
     try {
@@ -711,7 +785,7 @@ export default function KhisafeMainContent({
       const granted = permission === PermissionsAndroid.RESULTS.GRANTED;
       setSmsPermissionGranted(granted);
       if (!granted) {
-        Alert.alert(
+        showAppAlert(
           'Permission not granted',
           permission === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN
             ? 'Allow SMS permission in Android app settings before enabling transaction detection.'
@@ -724,7 +798,7 @@ export default function KhisafeMainContent({
           PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS,
         );
         if (notificationPermission !== PermissionsAndroid.RESULTS.GRANTED) {
-          Alert.alert(
+          showAppAlert(
             'Notifications disabled',
             'SMS detection can still be enabled, but Khisafe will not notify you when a bank alert is ready for review.',
           );
@@ -777,17 +851,58 @@ export default function KhisafeMainContent({
   };
 
   const confirmClearFinancialData = () => {
-    Alert.alert(
-      'Clear all data?',
-      'This permanently deletes transactions, loans, repayments, budgets, reminders, pending transactions, and custom account/category data. Default accounts and categories will be recreated; app preferences and the database schema will be kept.',
+    showAppAlert(
+      'Clear all finance data?',
+      'This permanently deletes all accounts, transactions, categories, budgets, recurring transactions, pending SMS/email items, SMS rules, loans, repayments, EMI schedules, fixed deposits, recurring deposits, mutual funds, and finance-specific preferences.\n\nDefault accounts and categories will be recreated. Your Vault data (items, categories, reminders, encrypted fields, and encryption keys) and app/device preferences will NOT be affected.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
-          text: 'Clear data',
+          text: 'Clear finance data',
           style: 'destructive',
-          onPress: () => void dbAction(clearFinancialData),
+          onPress: () => {
+            void (async () => {
+              const cleared = await dbAction(clearAllFinanceData);
+              if (!cleared) return;
+              clearHomeData();
+              clearTransactions();
+              clearReports();
+              clearLoans();
+              clearInvestments();
+              clearPendingTransactions();
+              await refresh();
+            })();
+          },
         },
       ],
+      { variant: 'destructive' },
+    );
+  };
+
+  const confirmClearVaultData = () => {
+    showAppAlert(
+      'Clear all Vault data?',
+      'This permanently deletes all Vault items (notes, passwords, birthdays, reminders), encrypted Vault fields, custom Vault categories, and Vault settings on this device. Your Vault will return to its clean initial state.\n\nYour finance accounts, transactions, budgets, loans, investments, and device preferences will NOT be affected.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Clear Vault data',
+          style: 'destructive',
+          onPress: () => {
+            void (async () => {
+              const cleared = await dbAction(clearAllVaultData);
+              if (!cleared) return;
+              clearDecryptedVaultCache();
+              setVaultDecryptErrorCount(0);
+              if (store) {
+                store.vaultData = null;
+                store.vaultStale = true;
+              }
+              await refreshVaultData();
+            })();
+          },
+        },
+      ],
+      { variant: 'destructive' },
     );
   };
 
@@ -1019,6 +1134,16 @@ export default function KhisafeMainContent({
     if (reportPeriod === 'day') return { start: currentDate, end: currentDate };
     if (reportPeriod === 'week')
       return { start: startOfIsoWeek(currentDate), end: endOfIsoWeek(currentDate) };
+    if (reportPeriod === 'last_month') {
+      const prevStart = addMonths(startOfMonth(currentDate), -1);
+      return { start: prevStart, end: endOfMonth(prevStart) };
+    }
+    if (reportPeriod === 'last_3_months') {
+      return { start: addMonths(startOfMonth(currentDate), -2), end: currentDate };
+    }
+    if (reportPeriod === 'last_6_months') {
+      return { start: addMonths(startOfMonth(currentDate), -5), end: currentDate };
+    }
     if (reportPeriod === 'year')
       return { start: startOfYear(currentDate), end: endOfYear(currentDate) };
     if (reportPeriod === 'custom') {
@@ -1222,8 +1347,29 @@ export default function KhisafeMainContent({
     );
   }
 
+  function toUserReadableLocalRestoreError(cause: unknown): string {
+    const raw = cause instanceof Error ? cause.message.trim() : '';
+    if (!raw) return 'The selected backup could not be restored. Please try again.';
+    const lower = raw.toLowerCase();
+    if (
+      lower.includes('sql') ||
+      lower.includes('sqlite') ||
+      lower.includes('pragma') ||
+      lower.includes('constraint failed') ||
+      lower.includes('syntax error') ||
+      lower.includes('cipher') ||
+      lower.includes('auth_tag') ||
+      lower.includes('wrapped_dek') ||
+      lower.includes('keystore') ||
+      raw.includes('\n    at ')
+    ) {
+      return 'The backup could not be restored due to a data or security check error. Your existing data was kept safe.';
+    }
+    return raw;
+  }
+
   async function importBackup(): Promise<void> {
-    if (restoringBackupRef.current) return;
+    if (restoringLocalBackupRef.current || restoringDriveBackupRef.current) return;
     try {
       const result = await DocumentPicker.getDocumentAsync({
         type: ['application/json', 'text/json'],
@@ -1243,7 +1389,7 @@ export default function KhisafeMainContent({
           console.warn('[khisafe-import] temporary_file_cleanup_failed');
         }
       }
-      Alert.alert(
+      showAppAlert(
         'Merge backup data?',
         'Restoring merges accounts, transactions, budgets, loans, investments, and Vault items from the backup: matching records are updated, backup-only records are added, and existing local-only records are preserved. Records absent from the backup are not deleted.',
         [
@@ -1251,55 +1397,87 @@ export default function KhisafeMainContent({
           {
             text: 'Restore backup',
             onPress: () => {
-              if (restoringBackupRef.current) return;
-              restoringBackupRef.current = true;
-              setRestoringBackup(true);
+              if (restoringLocalBackupRef.current || restoringDriveBackupRef.current) return;
+              restoringLocalBackupRef.current = true;
+              setRestoringLocalBackup(true);
+              let completionShown = false;
+              const showOnce = (
+                title: string,
+                message: string,
+                variant: 'success' | 'error' | 'warning',
+              ) => {
+                if (completionShown) return;
+                completionShown = true;
+                showAppAlert(title, message, [{ text: 'OK' }], { variant });
+              };
               void (async () => {
+                let dbRestoreCommitted = false;
                 try {
                   await updateTheme((db) => restoreBackup(db, backup));
+                  dbRestoreCommitted = true;
                   setVaultFailure(null);
-                  await refresh();
-                  await refreshVaultData();
-                } catch (cause) {
-                  if (cause instanceof PostCommitCleanupError) {
-                    setVaultFailure(null);
-                    setVaultRecoveryInfo(null);
+                  try {
                     await refresh();
                     await refreshVaultData();
-                    Alert.alert('Backup restored', cause.message);
+                  } catch {
+                    // Database restore already succeeded; do not report restore failure on UI refresh error.
+                  }
+                  showOnce(
+                    'Restore Completed',
+                    'Your backup has been restored successfully.',
+                    'success',
+                  );
+                } catch (cause) {
+                  if (dbRestoreCommitted || cause instanceof PostCommitCleanupError) {
+                    setVaultFailure(null);
+                    setVaultRecoveryInfo(null);
+                    try {
+                      await refresh();
+                      await refreshVaultData();
+                    } catch {
+                      // Database restore already succeeded; keep completion feedback accurate.
+                    }
+                    showOnce(
+                      'Restore Completed',
+                      'Your backup has been restored successfully.',
+                      'success',
+                    );
                     return;
                   }
                   setVaultRecoveryInfo(getVaultRecoveryInfo());
-                  Alert.alert(
-                    'Restore incomplete',
-                    `The backup may have been restored, but the operation did not finish: ${
-                      cause instanceof Error ? cause.message : 'Please try again.'
-                    }`,
-                  );
-                  await refresh();
+                  try {
+                    await refresh();
+                    await refreshVaultData();
+                  } catch {
+                    // Ignore refresh error while surfacing the original restore failure.
+                  }
+                  showOnce('Restore Failed', toUserReadableLocalRestoreError(cause), 'error');
                 } finally {
-                  restoringBackupRef.current = false;
-                  setRestoringBackup(false);
+                  restoringLocalBackupRef.current = false;
+                  setRestoringLocalBackup(false);
                 }
               })();
             },
           },
         ],
+        { variant: 'confirm' },
       );
     } catch (cause) {
-      Alert.alert(
-        'Restore failed',
-        cause instanceof Error ? cause.message : 'Backup could not be read',
+      showAppAlert(
+        'Restore Failed',
+        toUserReadableLocalRestoreError(cause),
+        [{ text: 'OK' }],
+        { variant: 'error' },
       );
     }
   }
 
   async function restoreDriveBackup(backup: BackupPayload): Promise<void> {
-    if (restoringBackupRef.current) {
+    if (restoringDriveBackupRef.current || restoringLocalBackupRef.current) {
       throw new Error('Another restore operation is already in progress.');
     }
-    restoringBackupRef.current = true;
-    setRestoringBackup(true);
+    restoringDriveBackupRef.current = true;
+    setRestoringDriveBackup(true);
     try {
       await updateTheme((db) => restoreBackup(db, backup, { mode: 'replace', confirmed: true }));
       setVaultFailure(null);
@@ -1321,8 +1499,8 @@ export default function KhisafeMainContent({
       await refreshVaultData();
       throw cause;
     } finally {
-      restoringBackupRef.current = false;
-      setRestoringBackup(false);
+      restoringDriveBackupRef.current = false;
+      setRestoringDriveBackup(false);
     }
   }
 
@@ -4836,68 +5014,28 @@ export default function KhisafeMainContent({
       </View>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         {snapshot.recurring.length === 0 ? (
-          <EmptyState
-            title="No recurring reminders"
-            body="Add a reminder for a recurring income or expense."
+          <RecurringRemindersList
+            items={snapshot.recurring}
+            categories={snapshot.categories}
+            hideAmounts={snapshot.hideAmounts}
+            currentDate={currentDate}
+            styles={styles}
+            colors={colors}
+            dbAction={dbAction}
+            onConfirmRecurring={confirmRecurring}
           />
         ) : (
           <Card styles={styles}>
-            {snapshot.recurring.map((item, index) => (
-              <View
-                key={item.id}
-                style={{
-                  ...styles.reminderRow,
-                  borderTopWidth: index === 0 ? 0 : styles.reminderRow.borderTopWidth,
-                }}
-              >
-                <Pressable
-                  style={styles.transactionDescription}
-                  onPress={() => {
-                    if (item.isActive && item.nextDueDate <= currentDate) confirmRecurring(item);
-                  }}
-                >
-                  <Text style={styles.rowTitle}>
-                    {item.notes || categoryMap.get(item.categoryId)?.name || 'Recurring'}
-                  </Text>
-                  <Text style={styles.smallMuted}>
-                    {item.frequency} · next {formatDisplayDate(item.nextDueDate)}
-                    {!item.isActive
-                      ? ' · Inactive'
-                      : item.nextDueDate <= currentDate
-                        ? ' · Tap to create'
-                        : ''}
-                  </Text>
-                </Pressable>
-                <MoneyAmount
-                  amountPaise={item.amountPaise}
-                  hideAmounts={snapshot.hideAmounts}
-                  style={styles.amount}
-                />
-                <Pressable
-                  onPress={() =>
-                    Alert.alert(
-                      'Remove reminder?',
-                      'This will not delete any transactions already created.',
-                      [
-                        { text: 'Cancel', style: 'cancel' },
-                        {
-                          text: 'Remove',
-                          style: 'destructive',
-                          onPress: () =>
-                            void dbAction(async (db) => {
-                              await deleteRecurring(db, item.id);
-                            }),
-                        },
-                      ],
-                    )
-                  }
-                  style={styles.iconButton}
-                  accessibilityLabel="Remove reminder"
-                >
-                  <MaterialCommunityIcons name="close" size={20} color={colors.muted} />
-                </Pressable>
-              </View>
-            ))}
+            <RecurringRemindersList
+              items={snapshot.recurring}
+              categories={snapshot.categories}
+              hideAmounts={snapshot.hideAmounts}
+              currentDate={currentDate}
+              styles={styles}
+              colors={colors}
+              dbAction={dbAction}
+              onConfirmRecurring={confirmRecurring}
+            />
           </Card>
         )}
       </ScrollView>
@@ -4999,10 +5137,32 @@ export default function KhisafeMainContent({
                   contentContainerStyle={[styles.content, { paddingBottom: 32 }]}
                   ListHeaderComponent={
                     selectedAccount ? (
-                      <Card styles={styles}>
-                        <View style={styles.rowBetween}>
+                      <Card styles={styles} style={{ gap: 12 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                          <View
+                            style={{
+                              width: 44,
+                              height: 44,
+                              borderRadius: 14,
+                              backgroundColor: colors.accentSoft,
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                            }}
+                          >
+                            <MaterialCommunityIcons
+                              name={
+                                isCreditCard
+                                  ? 'credit-card-outline'
+                                  : selectedAccount.type === 'cash'
+                                    ? 'wallet-outline'
+                                    : 'bank-outline'
+                              }
+                              size={22}
+                              color={colors.accent}
+                            />
+                          </View>
                           <View style={styles.transactionDescription}>
-                            <Text style={styles.rowTitle}>
+                            <Text style={styles.sectionTitle} numberOfLines={1}>
                               {selectedAccount.name}
                               {selectedAccount.isArchived ? ' · Archived' : ''}
                             </Text>
@@ -5010,16 +5170,55 @@ export default function KhisafeMainContent({
                               {formatAccountSubtitle(selectedAccount)}
                             </Text>
                           </View>
-                          <View style={{ alignItems: 'flex-end' }}>
+                        </View>
+                        <View
+                          style={{
+                            borderTopWidth: 1,
+                            borderTopColor: colors.border,
+                            paddingTop: 12,
+                            gap: 8,
+                          }}
+                        >
+                          <View style={styles.rowBetween}>
                             <Text style={styles.smallMuted}>
                               {isCreditCard ? 'Outstanding due' : 'Current balance'}
                             </Text>
                             <MoneyAmount
                               amountPaise={displayBalance}
                               hideAmounts={snapshot.hideAmounts}
-                              style={styles.sectionTitle}
+                              style={[styles.pageTitle, { fontSize: 22 }]}
                             />
                           </View>
+                          {isCreditCard && (selectedAccount.creditLimitPaise ?? 0) > 0 ? (() => {
+                            const limit = selectedAccount.creditLimitPaise!;
+                            const available = Math.max(0, limit - displayBalance);
+                            const ratio = displayBalance / limit;
+                            return (
+                              <View style={{ gap: 6, marginTop: 2 }}>
+                                <ProgressBar
+                                  ratio={ratio}
+                                  trackColor={colors.surfaceAlt}
+                                  fillColor={
+                                    ratio >= 0.8
+                                      ? colors.danger
+                                      : ratio >= 0.5
+                                        ? colors.warning
+                                        : colors.accent
+                                  }
+                                  height={6}
+                                />
+                                <View style={styles.rowBetween}>
+                                  <Text style={styles.smallMuted}>
+                                    {Math.round(ratio * 100)}% used of{' '}
+                                    {formatPaise(limit, snapshot.hideAmounts)}
+                                  </Text>
+                                  <Text style={styles.smallMuted}>
+                                    Avail {formatPaise(available, snapshot.hideAmounts)}
+                                  </Text>
+                                </View>
+                              </View>
+                            );
+                          })() : null}
                         </View>
                       </Card>
                     ) : (
@@ -5387,6 +5586,15 @@ export default function KhisafeMainContent({
                 dues={reportsData.data?.dues ?? dues}
                 accountBalances={accountBalances}
                 onOpenAccount={navigation.openAccountDetails}
+                onOpenCategoryTransactions={(categoryId, targetRange, kind) => {
+                  navigation.openCategoryTransactions({
+                    categoryId,
+                    kind,
+                    start: targetRange.start,
+                    end: targetRange.end,
+                    today: currentDate,
+                  });
+                }}
                 onOpenVault={navigation.openVault}
                 onOpenSettings={() => navigation.openSettings('finance')}
               />
@@ -5428,6 +5636,8 @@ export default function KhisafeMainContent({
                 toggleNotifications={toggleNotifications}
                 editNotificationTime={editNotificationTime}
                 addBudget={addBudget}
+                addRecurring={addRecurring}
+                confirmRecurring={confirmRecurring}
                 addAccount={addAccount}
                 editAccount={editAccount}
                 addCategory={addCategory}
@@ -5438,11 +5648,13 @@ export default function KhisafeMainContent({
                 gmail={gmail}
                 onRequestVaultUnlock={retryVaultUnlock}
                 restoreDriveBackup={restoreDriveBackup}
-                restoringBackup={restoringBackup}
+                restoringBackup={restoringDriveBackup}
+                restoringLocalBackup={restoringLocalBackup}
                 exportFile={exportFile}
                 openDatabase={openDatabase}
                 currentDate={currentDate}
                 confirmClearFinancialData={confirmClearFinancialData}
+                confirmClearVaultData={confirmClearVaultData}
                 onOpenPendingTransactions={navigation.openPendingTransactions}
                 onOpenCustomSmsRules={navigation.openCustomSmsRules}
                 onOpenRecurringReminders={navigation.openRecurringReminders}
@@ -5486,38 +5698,69 @@ export default function KhisafeMainContent({
           }}
         />
       )}
-      {restoringBackup && (
-        <Modal transparent animationType="fade" visible onRequestClose={() => {}}>
-          <View
-            style={{
-              flex: 1,
-              backgroundColor: 'rgba(0, 0, 0, 0.45)',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: 24,
-            }}
-            accessibilityLabel="Restoring backup, please wait..."
-            accessibilityState={{ busy: true }}
+      {(() => {
+        if (!isFocused) return null;
+        const isDriveDownloading = Boolean(
+          driveBackup?.busy && driveBackup.operationType === 'restore',
+        );
+        const modalMessage = restoringLocalBackup
+          ? 'Restoring local backup…'
+          : restoringDriveBackup
+            ? 'Restoring Google Drive backup…'
+            : isDriveDownloading
+              ? driveBackup?.operationStage === 'downloading'
+                ? 'Downloading backup…'
+                : driveBackup?.operationStage === 'verifying'
+                  ? 'Verifying backup…'
+                  : 'Preparing restore…'
+              : null;
+        if (!modalMessage) return null;
+        return (
+          <Modal
+            transparent
+            animationType="fade"
+            presentationStyle="overFullScreen"
+            visible={Boolean(modalMessage)}
+            onRequestClose={() => {}}
           >
             <View
               style={{
-                backgroundColor: colors.surface,
-                borderColor: colors.border,
-                borderWidth: 1,
-                borderRadius: 16,
-                paddingVertical: 22,
-                paddingHorizontal: 24,
+                flex: 1,
+                backgroundColor: isDark ? 'rgba(0, 0, 0, 0.45)' : 'rgba(19, 32, 30, 0.42)',
                 alignItems: 'center',
-                gap: 12,
-                minWidth: 240,
+                justifyContent: 'center',
+                padding: 24,
               }}
+              accessibilityLabel={modalMessage}
+              accessibilityState={{ busy: true }}
             >
-              <ActivityIndicator size="large" color={colors.accent} />
-              <Text style={styles.rowTitle}>Restoring backup, please wait...</Text>
+              <View
+                style={{
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                  borderWidth: 1,
+                  borderRadius: 22,
+                  paddingVertical: 26,
+                  paddingHorizontal: 28,
+                  alignItems: 'center',
+                  gap: 14,
+                  width: '100%',
+                  maxWidth: 320,
+                  elevation: 10,
+                  shadowColor: '#000000',
+                  shadowRadius: 20,
+                  shadowOffset: { width: 0, height: 10 },
+                }}
+              >
+                <ActivityIndicator size="large" color={colors.accent} />
+                <Text style={[styles.rowTitle, { fontSize: 16, textAlign: 'center' }]}>
+                  {modalMessage}
+                </Text>
+              </View>
             </View>
-          </View>
-        </Modal>
-      )}
+          </Modal>
+        );
+      })()}
     </View>
   );
 }

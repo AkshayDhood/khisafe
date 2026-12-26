@@ -26,7 +26,7 @@ const INCOME_CATEGORIES: { name: string; icon: string }[] = [
 
 const ACCOUNTS: { name: string; type: AccountType }[] = [{ name: 'Cash', type: 'cash' }];
 
-export async function seedIfEmpty(db: DbClient): Promise<void> {
+export async function seedFinanceIfEmpty(db: DbClient): Promise<void> {
   const categoryCount = await db.get<{ count: number }>('SELECT COUNT(*) as count FROM categories');
   if (!categoryCount || categoryCount.count === 0) {
     await seedCategories(db, EXPENSE_CATEGORIES, 'expense');
@@ -61,7 +61,10 @@ export async function seedIfEmpty(db: DbClient): Promise<void> {
   );
   await ensureSetting(db, 'sms_detection_enabled', '0');
   await ensureSetting(db, 'sms_auto_add_transactions_enabled', '0');
+}
 
+export async function seedIfEmpty(db: DbClient): Promise<void> {
+  await seedFinanceIfEmpty(db);
   await seedVaultCategoriesIfEmpty(db);
 }
 
