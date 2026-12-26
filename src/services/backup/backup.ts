@@ -3062,13 +3062,14 @@ export async function restoreBackup(
         ]);
       }
 
-      // Reconcile pending_tx_sources:* metadata so partial/merged restores never leave orphans.
+      // Reconcile pending_tx_sources:* and pending_tx_fingerprint:* metadata so restores never leave orphans.
       await transactionDb.run(
         `DELETE FROM app_settings
          WHERE key LIKE 'pending_tx_sources:%'
            AND NOT EXISTS (
              SELECT 1 FROM pending_transactions
              WHERE id = substr(app_settings.key, length('pending_tx_sources:') + 1)
+               AND status = 'pending'
            )`,
       );
       await transactionDb.run(

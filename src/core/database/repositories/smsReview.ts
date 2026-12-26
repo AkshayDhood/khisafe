@@ -284,6 +284,23 @@ export async function scrubPendingTransactionData(db: DbClient): Promise<void> {
        updated_at != '1970-01-01T00:00:00.000Z'
      )`,
   );
+  await db.run(
+    `DELETE FROM app_settings
+     WHERE key LIKE 'pending_tx_sources:%'
+       AND NOT EXISTS (
+         SELECT 1 FROM pending_transactions
+         WHERE id = substr(app_settings.key, length('pending_tx_sources:') + 1)
+           AND status = 'pending'
+       )`,
+  );
+  await db.run(
+    `DELETE FROM app_settings
+     WHERE key LIKE 'pending_tx_fingerprint:%'
+       AND NOT EXISTS (
+         SELECT 1 FROM pending_transactions
+         WHERE id = app_settings.value AND status = 'pending'
+       )`,
+  );
 }
 
 export async function approvePendingTransaction(
