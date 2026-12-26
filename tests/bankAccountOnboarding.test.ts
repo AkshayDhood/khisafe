@@ -3,7 +3,7 @@ import type { ReactElement } from 'react';
 import { createSqlJsClient } from '../src/core/database/transactions/sqljs';
 import type { DbClient } from '../src/core/database/connection/adapter';
 import * as expoClient from '../src/core/database/connection/expoClient';
-import { MIGRATIONS, migrate } from '../src/core/database/initialization/migrate';
+import { migrate } from '../src/core/database/initialization/migrate';
 import { onDataChanged } from '../src/core/database/initialization/notify';
 import { seedIfEmpty } from '../src/core/database/initialization/seed';
 import { createAccount, listAccounts } from '../src/core/database/repositories/accounts';
@@ -37,16 +37,6 @@ jest.mock('react-native', () => ({
     check: jest.fn(async () => false),
   },
 }));
-
-async function migrateUpToVersion(db: DbClient, maxVersion: number): Promise<void> {
-  await db.exec('PRAGMA foreign_keys = ON;');
-  for (const migration of MIGRATIONS) {
-    if (migration.version <= maxVersion) {
-      await db.exec(migration.sql);
-      await db.exec(`PRAGMA user_version = ${migration.version};`);
-    }
-  }
-}
 
 describe('Phase 2: First-Launch Bank Account Onboarding', () => {
   it('1. new installation seeds only Cash before optional onboarding and shows onboarding', async () => {
