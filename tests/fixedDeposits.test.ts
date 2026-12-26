@@ -500,7 +500,9 @@ describe('fixed deposit persistence', () => {
     delete unsupportedVersionData.fixed_deposits;
     delete unsupportedVersionData.investment_activities;
     expect(() =>
-      parseAndValidateBackup(JSON.stringify({ ...backup, version: 2, data: unsupportedVersionData })),
+      parseAndValidateBackup(
+        JSON.stringify({ ...backup, version: 2, data: unsupportedVersionData }),
+      ),
     ).toThrow(/Unsupported backup version/i);
   });
 
