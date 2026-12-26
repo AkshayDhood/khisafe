@@ -37,10 +37,8 @@ export function categoryTransactionRouteParams(input: {
   today?: string;
 }): { filter: string; categoryId: string; start: string; end: string } {
   const maxDate = input.today && isLocalDateString(input.today) ? input.today : undefined;
-  const clampedStart =
-    maxDate && input.start > maxDate ? maxDate : input.start;
-  const clampedEnd =
-    maxDate && input.end > maxDate ? maxDate : input.end;
+  const clampedStart = maxDate && input.start > maxDate ? maxDate : input.start;
+  const clampedEnd = maxDate && input.end > maxDate ? maxDate : input.end;
   return {
     filter: input.kind ?? 'expense',
     categoryId: input.categoryId,

@@ -104,7 +104,8 @@ function IncomeExpenseBarChart({ data, hideAmounts, colors, height = 132 }: Prop
             const isSelected = index === activeIndex;
             const incomeRatio = Math.max(0, point.incomePaise) / maxValue;
             const expenseRatio = Math.max(0, point.expensePaise) / maxValue;
-            const incomeHeight = point.incomePaise > 0 ? Math.max(4, incomeRatio * (height - 8)) : 0;
+            const incomeHeight =
+              point.incomePaise > 0 ? Math.max(4, incomeRatio * (height - 8)) : 0;
             const expenseHeight =
               point.expensePaise > 0 ? Math.max(4, expenseRatio * (height - 8)) : 0;
             return (

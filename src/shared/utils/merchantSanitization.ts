@@ -14,6 +14,7 @@ const RECOGNIZABLE_DIGIT_MERCHANT_PATTERN =
 const MERCHANT_VPA_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{1,63}@[A-Za-z][A-Za-z0-9]{1,30}$/;
 const PERSONAL_EMAIL_HANDLE_PATTERN =
   /@(?:gmail|googlemail|yahoo|ymail|rocketmail|outlook|hotmail|live|msn|icloud|me|mac|proton|protonmail|aol|zoho|rediffmail|gmx|mail)(?:\.[a-z]{2,})?$/i;
+const EMAIL_ADDRESS_PATTERN = /[^\s@]+@[^\s@]+\.[A-Za-z]{2,}/;
 
 export function sanitizeMerchantForPersistence(
   value: string | null | undefined,
@@ -24,10 +25,7 @@ export function sanitizeMerchantForPersistence(
   if (!merchant) return null;
   if (
     SENSITIVE_MERCHANT_CONTEXT_PATTERN.test(merchant) ||
-    SMS_BODY_MERCHANT_PATTERN.test(merchant) ||
-    NUMERIC_MERCHANT_IDENTIFIER_PATTERN.test(merchant) ||
-    GROUPED_MERCHANT_IDENTIFIER_PATTERN.test(merchant) ||
-    MASKED_MERCHANT_IDENTIFIER_PATTERN.test(merchant)
+    SMS_BODY_MERCHANT_PATTERN.test(merchant)
   ) {
     return null;
   }
@@ -41,9 +39,26 @@ export function sanitizeMerchantForPersistence(
   if (
     options?.allowVpaMerchant &&
     MERCHANT_VPA_PATTERN.test(merchant) &&
-    !PERSONAL_EMAIL_HANDLE_PATTERN.test(merchant)
+    !PERSONAL_EMAIL_HANDLE_PATTERN.test(merchant) &&
+    !EMAIL_ADDRESS_PATTERN.test(merchant)
   ) {
     return merchant;
+  }
+
+  if (EMAIL_ADDRESS_PATTERN.test(merchant) || PERSONAL_EMAIL_HANDLE_PATTERN.test(merchant)) {
+    return null;
+  }
+
+  if (merchant.includes('@')) {
+    return null;
+  }
+
+  if (
+    NUMERIC_MERCHANT_IDENTIFIER_PATTERN.test(merchant) ||
+    GROUPED_MERCHANT_IDENTIFIER_PATTERN.test(merchant) ||
+    MASKED_MERCHANT_IDENTIFIER_PATTERN.test(merchant)
+  ) {
+    return null;
   }
 
   const hasDottedIdentifierLikeToken = (

@@ -71,7 +71,11 @@ export async function clearAllFinanceData(db: DbClient): Promise<void> {
     // Clear only finance-specific keys in app_settings; preserve device/app-level preferences.
     const placeholders = FINANCE_SETTING_KEYS.map(() => '?').join(', ');
     await transactionDb.run(
-      `DELETE FROM app_settings WHERE key IN (${placeholders}) OR key LIKE 'last_used_account_%'`,
+      `DELETE FROM app_settings
+       WHERE key IN (${placeholders})
+          OR key LIKE 'last_used_account_%'
+          OR key LIKE 'pending_tx_sources:%'
+          OR key LIKE 'overall_monthly_budget_%'`,
       [...FINANCE_SETTING_KEYS],
     );
 

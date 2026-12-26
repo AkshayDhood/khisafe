@@ -216,7 +216,7 @@ describe('Phase 8: Backup, Restore & Data Integrity Verification', () => {
     const destDb = await createSqlJsClient();
     await migrate(destDb);
     await seedIfEmpty(destDb);
-    await restoreBackup(destDb, parsedBackup);
+    await restoreBackup(destDb, parsedBackup, { mode: 'replace', confirmed: true });
 
     const destAccounts = await listAccounts(destDb, true);
     const destTxs = await listTransactions(destDb);
@@ -230,7 +230,16 @@ describe('Phase 8: Backup, Restore & Data Integrity Verification', () => {
     expect(destBalances.dues).toBe(srcBalances.dues);
 
     for (const srcBal of srcBalances.accountBalances) {
-      const destBal = destBalances.accountBalances.find((b) => b.account.id === srcBal.account.id);
+      const destBal =
+        destBalances.accountBalances.find((b) => b.account.id === srcBal.account.id) ??
+        destBalances.accountBalances.find(
+          (b) =>
+            b.account.type === srcBal.account.type &&
+            b.account.name === srcBal.account.name &&
+            b.account.institutionCode === srcBal.account.institutionCode &&
+            b.account.lastFourDigits === srcBal.account.lastFourDigits,
+        );
+      expect(destBal).toBeDefined();
       expect(destBal?.balance).toBe(srcBal.balance);
       expect(destBal?.account.institutionCode).toBe(srcBal.account.institutionCode);
       expect(destBal?.account.lastFourDigits).toBe(srcBal.account.lastFourDigits);

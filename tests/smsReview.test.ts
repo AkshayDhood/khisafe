@@ -114,7 +114,8 @@ describe('local SMS transaction review', () => {
 
     const [pending] = await listPendingTransactions(db);
     expect(pending).toMatchObject({
-      source: 'email',
+      source: 'sms',
+      sources: ['email', 'sms'],
       referenceHmac: 'a'.repeat(64),
       referenceId: 'XXXX3456',
     });
@@ -540,6 +541,8 @@ describe('local SMS transaction review', () => {
         ...shared,
         id: 'second-email',
         fingerprint: 'second-email-fingerprint',
+        merchant: 'Another Store',
+        localTime: '18:00:00',
       }),
     ).resolves.toMatchObject({ outcome: 'possible_duplicate', matchingId: 'first-email' });
     expect(await listPendingTransactions(db)).toHaveLength(2);

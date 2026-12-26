@@ -60,7 +60,7 @@ const DATE_PATTERN =
   /\b(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{1,2}[- ](?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[- ]\d{2,4}|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2},?\s+\d{2,4})\b/i;
 const TIME_PATTERN = /\b(?:at|time)?\s*(\d{1,2}):([0-5]\d)(?::([0-5]\d))?\s*(am|pm)?\b/i;
 const REFERENCE_PATTERN =
-  /\b(?:UPI\s+(?:transaction\s+)?reference(?:\s*(?:number|no\.?))?|UTR|RRN|(?:transaction\s+)?reference(?:\s*(?:number|no\.?))?|ref(?:\s*(?:number|no\.?))?|txn(?:\s*(?:id|number|no\.?))|transaction\s*(?:id|number|no\.?))\s*\.?\s*[:#=-]?\s*([A-Z0-9-]{4,30})\b/i;
+  /\b(?:UPI\s+(?:transaction\s+)?reference(?:\s*(?:number|no\.?))?|UTR|RRN|auth(?:orization|orisation)?(?:\s*(?:code|id|number|no\.?))?|approval\s*code|(?:transaction\s+)?reference(?:\s*(?:number|no\.?))?|ref(?:\s*(?:number|no\.?))?|txn(?:\s*(?:id|number|no\.?))|transaction\s*(?:id|number|no\.?))\s*\.?\s*[:#=-]?\s*([A-Z0-9-]{4,30})\b/i;
 const MASKED_CARD_PATTERN =
   /\b(?:credit\s+|debit\s+)?card\b(?:\s+(?:ending(?:\s+(?:with|in))?|last\s+(?:4|four)(?:\s+digits)?|no\.?|number|#|:|is)){0,2}[^.\n₹0-9]{0,20}?(?:(?:[xX*•.-]{1,12}\s*)|(?:ending(?:\s+(?:with|in))?|last\s+(?:4|four)(?:\s+digits)?|no\.?|number|#|:)\s*)(\d{4})(?!\d)/gi;
 const MASKED_BANK_PATTERN =

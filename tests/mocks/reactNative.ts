@@ -42,10 +42,15 @@ export const PanResponder = {
   }),
 };
 
+export const BackHandler = {
+  addEventListener: () => ({ remove: () => undefined }),
+};
+
 export default {
   NativeModules,
   Platform,
   StyleSheet,
   Animated,
   PanResponder,
+  BackHandler,
 };

@@ -562,7 +562,13 @@ export default function VaultHomeScreen({
                 gap: 14,
               }}
             >
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                }}
+              >
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
                   <View
                     style={{
@@ -627,7 +633,11 @@ export default function VaultHomeScreen({
                   [
                     { type: 'PASSWORD' as const, label: 'Logins', icon: 'key-outline' as const },
                     { type: 'NOTE' as const, label: 'Notes', icon: 'notebook-outline' as const },
-                    { type: 'BIRTHDAY' as const, label: 'Birthdays', icon: 'cake-variant-outline' as const },
+                    {
+                      type: 'BIRTHDAY' as const,
+                      label: 'Birthdays',
+                      icon: 'cake-variant-outline' as const,
+                    },
                     { type: 'REMINDER' as const, label: 'Alerts', icon: 'bell-outline' as const },
                   ] as const
                 ).map((entry) => {

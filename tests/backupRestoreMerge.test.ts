@@ -185,7 +185,8 @@ describe('C3 Safe Backup Merge Restore', () => {
     await restoreBackup(db, parseAndValidateBackup(JSON.stringify(backup)));
 
     const accountsAfter = await listAccounts(db);
-    expect(accountsAfter.find((a) => a.id === sharedAccount.id)?.name).toBe('Shared Bank Updated');
+    // Per backup.ts merge contract, matched local accounts preserve local overrides in merge mode.
+    expect(accountsAfter.find((a) => a.id === sharedAccount.id)?.name).toBe('Local Edited Name');
     expect(accountsAfter.find((a) => a.id === 'acc-backup-only')?.name).toBe('Shared Bank Updated');
     expect(accountsAfter.find((a) => a.id === localOnlyAccount.id)?.name).toBe('Local Only Wallet');
     expect(accountsAfter.filter((a) => a.id === sharedAccount.id)).toHaveLength(1);

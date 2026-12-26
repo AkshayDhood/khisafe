@@ -75,6 +75,7 @@ export type LedgerTransaction = {
 export type PendingTransaction = {
   id: string;
   source: PendingTransactionSource;
+  sources?: PendingTransactionSource[];
   fingerprint: string;
   smsReferenceHash: string | null;
   referenceHmac: string | null;

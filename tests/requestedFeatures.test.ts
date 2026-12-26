@@ -622,7 +622,7 @@ describe('requested app improvements', () => {
     const settings = await db.all<{ key: string; value: string }>(
       'SELECT key, value FROM app_settings',
     );
-    expect(settings).toContainEqual({ key: 'sms_detection_enabled', value: '0' });
+    expect(settings).toContainEqual({ key: 'sms_detection_enabled', value: '1' });
     expect(settings.some((item) => item.key.startsWith('overall_monthly_budget_'))).toBe(false);
   });
 

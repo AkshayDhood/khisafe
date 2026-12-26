@@ -11,6 +11,7 @@ export type GmailAccountMatch = {
 
 export type GmailAccountMatchOptions = {
   defaultAccountId?: string | null;
+  defaultCreditCardId?: string | null;
 };
 
 /**
@@ -32,16 +33,16 @@ export function matchGmailTransactionAccounts(
   const active = accounts.filter((account) => !account.isArchived);
   const code = normalizeInstitutionCode(transaction.institutionCode);
   const search = searchableText.toLowerCase();
-  const defaultBankAccountId = resolveDefaultBankAccountId(active, options.defaultAccountId);
 
   if (transaction.type === 'transfer') {
     const bankReferences = transaction.maskedAccounts.filter(
       (reference) => reference.kind === 'bank',
     );
+    const primaryLastFour = normalizeMaskedLastFourDigits(bankReferences[0]?.lastFour ?? null);
     return {
       accountId:
         matchAccount(active, search, bankReferences[0]?.lastFour ?? null, code, ['bank', 'cash']) ??
-        defaultBankAccountId,
+        resolveDefaultBankAccountId(active, options.defaultAccountId, code, primaryLastFour),
       counterpartyAccountId: matchAccount(
         active,
         search,
@@ -55,18 +56,21 @@ export function matchGmailTransactionAccounts(
   if (transaction.type === 'credit_card_payment') {
     const cardReference = transaction.maskedAccounts.find((reference) => reference.kind === 'card');
     const bankReference = transaction.maskedAccounts.find((reference) => reference.kind === 'bank');
+    const bankLastFour = normalizeMaskedLastFourDigits(bankReference?.lastFour ?? null);
+    const cardLastFour = normalizeMaskedLastFourDigits(cardReference?.lastFour ?? null);
     return {
       accountId:
         matchAccount(active, search, bankReference?.lastFour ?? null, null, ['bank', 'cash']) ??
-        defaultBankAccountId,
-      counterpartyAccountId: matchAccount(
-        active,
-        search,
-        cardReference?.lastFour ?? null,
-        code,
-        ['credit_card'],
-        transaction.cardProductHint ?? null,
-      ),
+        resolveDefaultBankAccountId(active, options.defaultAccountId, null, bankLastFour),
+      counterpartyAccountId:
+        matchAccount(
+          active,
+          search,
+          cardReference?.lastFour ?? null,
+          code,
+          ['credit_card'],
+          transaction.cardProductHint ?? null,
+        ) ?? resolveDefaultCreditCardId(active, options.defaultCreditCardId, code, cardLastFour),
     };
   }
 
@@ -105,21 +109,74 @@ export function matchGmailTransactionAccounts(
     transaction.cardProductHint ?? null,
   );
   const canUseDefaultBankFallback = allowedTypes.includes('bank');
+  const canUseDefaultCardFallback = allowedTypes.length === 1 && allowedTypes[0] === 'credit_card';
 
   return {
-    accountId: matchedAccountId ?? (canUseDefaultBankFallback ? defaultBankAccountId : null),
+    accountId:
+      matchedAccountId ??
+      (canUseDefaultCardFallback
+        ? resolveDefaultCreditCardId(active, options.defaultCreditCardId, code, primaryLastFour)
+        : canUseDefaultBankFallback
+          ? resolveDefaultBankAccountId(active, options.defaultAccountId, code, primaryLastFour)
+          : null),
     counterpartyAccountId: null,
   };
+}
+
+function getAccountLastFour(account: Account): string | null {
+  if (account.lastFourDigits) {
+    const digits = account.lastFourDigits.replace(/\D/g, '');
+    return digits.length >= 4 ? digits.slice(-4) : null;
+  }
+  const nameDigits = account.name.replace(/\D/g, '');
+  return nameDigits.length >= 4 ? nameDigits.slice(-4) : null;
+}
+
+function isCompatibleDefaultAccount(
+  candidate: Account,
+  expectedType: 'bank' | 'credit_card',
+  institutionCode: string | null,
+  lastFour: string | null,
+): boolean {
+  if (candidate.isArchived || candidate.type !== expectedType) return false;
+  const candidateInst = normalizeInstitutionCode(candidate.institutionCode);
+  if (institutionCode && (!candidateInst || institutionCode !== candidateInst)) {
+    return false;
+  }
+  const candidateLastFour = getAccountLastFour(candidate);
+  if (lastFour && (!candidateLastFour || lastFour !== candidateLastFour)) {
+    return false;
+  }
+  return true;
 }
 
 function resolveDefaultBankAccountId(
   activeAccounts: readonly Account[],
   defaultAccountId: string | null | undefined,
+  institutionCode: string | null,
+  lastFour: string | null,
 ): string | null {
   const id = defaultAccountId?.trim();
   if (!id) return null;
   const candidate = activeAccounts.find((account) => account.id === id);
-  return candidate && candidate.type === 'bank' ? candidate.id : null;
+  return candidate && isCompatibleDefaultAccount(candidate, 'bank', institutionCode, lastFour)
+    ? candidate.id
+    : null;
+}
+
+function resolveDefaultCreditCardId(
+  activeAccounts: readonly Account[],
+  defaultCreditCardId: string | null | undefined,
+  institutionCode: string | null,
+  lastFour: string | null,
+): string | null {
+  const id = defaultCreditCardId?.trim();
+  if (!id) return null;
+  const candidate = activeAccounts.find((account) => account.id === id);
+  return candidate &&
+    isCompatibleDefaultAccount(candidate, 'credit_card', institutionCode, lastFour)
+    ? candidate.id
+    : null;
 }
 
 function matchAccount(

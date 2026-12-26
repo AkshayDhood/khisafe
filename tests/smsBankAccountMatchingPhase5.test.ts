@@ -138,7 +138,7 @@ describe('Phase 5: SMS Bank Account Identification', () => {
     ).toBe('acc-hdfc-1');
   });
 
-  it('5. HDFC SMS with multiple active HDFC accounts and no masked digits remains unresolved', () => {
+  it('5. HDFC SMS with multiple active HDFC accounts and no masked digits falls back to compatible HDFC default', () => {
     expect(
       suggestSmsAccountId([hdfc1, hdfc2, sbi], {
         type: 'expense',
@@ -147,7 +147,7 @@ describe('Phase 5: SMS Bank Account Identification', () => {
         institutionCode: 'HDFC',
         defaultAccountId: hdfc1.id,
       }),
-    ).toBeNull();
+    ).toBe(hdfc1.id);
   });
 
   it('6-7. HDFC SMS with unmatched masked digits remains unresolved and never falls back to another bank', () => {

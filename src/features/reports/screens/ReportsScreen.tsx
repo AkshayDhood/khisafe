@@ -529,8 +529,7 @@ export default function ReportsScreen({
                       style={[
                         styles.amount,
                         {
-                          color:
-                            averageMonthlySavings < 0 ? colors.danger : colors.positive,
+                          color: averageMonthlySavings < 0 ? colors.danger : colors.positive,
                         },
                       ]}
                     />
@@ -541,11 +540,7 @@ export default function ReportsScreen({
               {/* Six-month Spending Trend Line Chart */}
               <Card styles={styles}>
                 <SectionHeading title="Spending trend" divider styles={styles} />
-                <SpendingTrendChart
-                  data={trend}
-                  hideAmounts={hideAmounts}
-                  colors={colors}
-                />
+                <SpendingTrendChart data={trend} hideAmounts={hideAmounts} colors={colors} />
               </Card>
 
               {/* Combined Accounts Card (Cash + Bank Accounts only, with Available Balance below divider) */}
@@ -600,10 +595,7 @@ export default function ReportsScreen({
                         <MoneyAmount
                           amountPaise={balance}
                           hideAmounts={hideAmounts}
-                          style={[
-                            styles.amount,
-                            balance < 0 ? { color: colors.danger } : null,
-                          ]}
+                          style={[styles.amount, balance < 0 ? { color: colors.danger } : null]}
                         />
                       </Pressable>
                     ))}
@@ -615,9 +607,7 @@ export default function ReportsScreen({
                         onPress={() => onOpenAccount?.(account.id)}
                         style={({ pressed }) => [
                           styles.reportRow,
-                          cashAccounts.length === 0 && index === 0
-                            ? { borderTopWidth: 0 }
-                            : null,
+                          cashAccounts.length === 0 && index === 0 ? { borderTopWidth: 0 } : null,
                           pressed && { opacity: 0.72 },
                         ]}
                       >
@@ -651,10 +641,7 @@ export default function ReportsScreen({
                         <MoneyAmount
                           amountPaise={balance}
                           hideAmounts={hideAmounts}
-                          style={[
-                            styles.amount,
-                            balance < 0 ? { color: colors.danger } : null,
-                          ]}
+                          style={[styles.amount, balance < 0 ? { color: colors.danger } : null]}
                         />
                       </Pressable>
                     ))}
@@ -927,9 +914,7 @@ export default function ReportsScreen({
                                   exceeded ? { color: colors.danger, fontWeight: '700' } : null,
                                 ]}
                               />
-                              <Text style={styles.smallMuted}>
-                                {exceeded ? 'over' : 'left'}
-                              </Text>
+                              <Text style={styles.smallMuted}>{exceeded ? 'over' : 'left'}</Text>
                             </View>
                           </View>
                         );
@@ -1010,8 +995,7 @@ export default function ReportsScreen({
                   />
                 ) : (
                   methods.map(([method, amount], index) => {
-                    const share =
-                      totalMethodSpend > 0 ? Math.max(0, amount) / totalMethodSpend : 0;
+                    const share = totalMethodSpend > 0 ? Math.max(0, amount) / totalMethodSpend : 0;
                     return (
                       <View
                         key={method}

@@ -417,53 +417,79 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
       onOpenTransactions: jest.fn(),
     };
 
-    // A. Vault Settings
-    const vaultElement = SettingsScreen({
+    const findCategoryCard = (tree: unknown, title: string) =>
+      elements(tree).find((el) => el.props?.title === title) as
+        { props: { onPress: () => void } } | undefined;
+
+    // A. Vault Settings root cards
+    const vaultHarness = createHookHarness(SettingsScreen, {
       ...baseProps,
       module: 'vault',
       vaultCategories: [{ id: '1', name: 'Personal', createdAt: '', updatedAt: '' }],
     });
 
-    const vaultTreeStrings = collectTreeProps(vaultElement);
+    const vaultRootStrings = collectTreeProps(vaultHarness.current);
+    expect(vaultRootStrings).toContain('Vault Categories');
+    expect(vaultRootStrings).toContain('General');
+    expect(vaultRootStrings).toContain('Reminders & Notifications');
+    expect(vaultRootStrings).toContain('Backup & Restore');
+    expect(vaultRootStrings).not.toContain('Accounts');
+    expect(vaultRootStrings).not.toContain('Categories');
+    expect(vaultRootStrings).not.toContain('SMS & Email');
+    expect(vaultRootStrings).not.toContain('Budgets & Recurring');
+    expect(vaultRootStrings).not.toContain('Birthday notifications');
 
-    // Vault MUST include:
-    expect(vaultTreeStrings).toContain('VaultCategoriesSettingsCard');
-    expect(vaultTreeStrings).toContain('Theme');
-    expect(vaultTreeStrings).toContain('Notifications');
-    expect(vaultTreeStrings).not.toContain('Birthday notifications');
-    expect(vaultTreeStrings).toContain('Create full backup');
-    expect(vaultTreeStrings).toContain('Restore from backup');
-    expect(vaultTreeStrings).toContain('Clear all data');
+    // Open Vault Categories subpage
+    findCategoryCard(vaultHarness.current, 'Vault Categories')!.props.onPress();
+    vaultHarness.rerender();
+    expect(collectTreeProps(vaultHarness.current)).toContain('VaultCategoriesSettingsCard');
 
-    // Vault MUST NOT include Finance-only settings:
-    expect(vaultTreeStrings).not.toContain('CategoriesSettingsCard');
-    expect(vaultTreeStrings).not.toContain('AccountsSettingsCard');
-    expect(vaultTreeStrings).not.toContain('Bank transaction SMS');
-    expect(vaultTreeStrings).not.toContain('Budgets & Recurring Reminders');
-    expect(vaultTreeStrings).not.toContain('Hide monetary amounts');
+    // Open Vault General subpage
+    const vaultGeneralHarness = createHookHarness(SettingsScreen, {
+      ...baseProps,
+      module: 'vault',
+      vaultCategories: [{ id: '1', name: 'Personal', createdAt: '', updatedAt: '' }],
+    });
+    findCategoryCard(vaultGeneralHarness.current, 'General')!.props.onPress();
+    vaultGeneralHarness.rerender();
+    expect(collectTreeProps(vaultGeneralHarness.current)).toContain('Theme');
+    expect(collectTreeProps(vaultGeneralHarness.current)).not.toContain('Hide monetary amounts');
 
-    // B. Finance Settings
-    const financeElement = SettingsScreen({
+    // Open Vault Reminders & Notifications subpage
+    const vaultNotifHarness = createHookHarness(SettingsScreen, {
+      ...baseProps,
+      module: 'vault',
+      vaultCategories: [{ id: '1', name: 'Personal', createdAt: '', updatedAt: '' }],
+    });
+    findCategoryCard(vaultNotifHarness.current, 'Reminders & Notifications')!.props.onPress();
+    vaultNotifHarness.rerender();
+    const vaultNotifStrings = collectTreeProps(vaultNotifHarness.current);
+    expect(vaultNotifStrings).toContain('Notifications');
+    expect(vaultNotifStrings).not.toContain('Birthday notifications');
+
+    // Open Vault Backup & Restore subpage
+    const vaultBackupHarness = createHookHarness(SettingsScreen, {
+      ...baseProps,
+      module: 'vault',
+      vaultCategories: [{ id: '1', name: 'Personal', createdAt: '', updatedAt: '' }],
+    });
+    findCategoryCard(vaultBackupHarness.current, 'Backup & Restore')!.props.onPress();
+    vaultBackupHarness.rerender();
+    const vaultBackupStrings = collectTreeProps(vaultBackupHarness.current);
+    expect(vaultBackupStrings).toContain('Create full backup');
+    expect(vaultBackupStrings).toContain('Restore from backup');
+
+    // B. Finance Settings root cards
+    const financeHarness = createHookHarness(SettingsScreen, {
       ...baseProps,
       module: 'finance',
     });
-    const financeTreeStrings = collectTreeProps(financeElement);
-
-    // Finance MUST include:
-    expect(financeTreeStrings).toContain('CategoriesSettingsCard');
-    expect(financeTreeStrings).toContain('AccountsSettingsCard');
-    expect(financeTreeStrings).toContain('Hide monetary amounts');
-    expect(financeTreeStrings).toContain('Theme');
-    expect(financeTreeStrings).toContain('Transactions');
-    expect(financeTreeStrings).toContain('Notifications');
-    expect(financeTreeStrings).toContain('Manage Recurring Reminders');
-    expect(financeTreeStrings).toContain('Create full backup');
-    expect(financeTreeStrings).toContain('Restore from backup');
-    expect(financeTreeStrings).toContain('Clear all data');
-
-    // Finance MUST NOT include Vault-only settings:
-    expect(financeTreeStrings).not.toContain('VaultCategoriesSettingsCard');
-    expect(financeTreeStrings).not.toContain('Birthday notifications');
+    const financeRootStrings = collectTreeProps(financeHarness.current);
+    expect(financeRootStrings).not.toContain('Vault Categories');
+    expect(financeRootStrings).not.toContain('Birthday notifications');
+    expect(financeRootStrings).toContain('General');
+    expect(financeRootStrings).toContain('Reminders & Notifications');
+    expect(financeRootStrings).toContain('Backup & Restore');
   });
 
   // 5. Shared theme behaviour
@@ -2516,7 +2542,10 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
       transactions: [],
       reportData: {
         reportTotals: { incomePaise: 0, expensePaise: 100000, netPaise: -100000 },
+        previousTotals: { incomePaise: 0, expensePaise: 0, netPaise: 0 },
+        comparisonLabel: 'vs last month',
         categories: [],
+        incomeCategories: [],
         methods: [],
         trend: [
           { label: 'Jun', amount: 100000 },
@@ -2526,8 +2555,64 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
           { label: 'Oct', amount: 75000 },
           { label: 'Nov', amount: 0 },
         ],
+        monthlySeries: [
+          {
+            label: 'Jun',
+            start: '2026-06-01',
+            end: '2026-06-30',
+            incomePaise: 0,
+            expensePaise: 100000,
+            netPaise: -100000,
+          },
+          {
+            label: 'Jul',
+            start: '2026-07-01',
+            end: '2026-07-31',
+            incomePaise: 0,
+            expensePaise: 50000,
+            netPaise: -50000,
+          },
+          {
+            label: 'Aug',
+            start: '2026-08-01',
+            end: '2026-08-31',
+            incomePaise: 0,
+            expensePaise: 25000,
+            netPaise: -25000,
+          },
+          {
+            label: 'Sep',
+            start: '2026-09-01',
+            end: '2026-09-30',
+            incomePaise: 0,
+            expensePaise: 0,
+            netPaise: 0,
+          },
+          {
+            label: 'Oct',
+            start: '2026-10-01',
+            end: '2026-10-31',
+            incomePaise: 0,
+            expensePaise: 75000,
+            netPaise: -75000,
+          },
+          {
+            label: 'Nov',
+            start: '2026-11-01',
+            end: '2026-11-30',
+            incomePaise: 0,
+            expensePaise: 0,
+            netPaise: 0,
+          },
+        ],
         lentAndBorrowed: { lentPaise: 0, borrowedPaise: 0 },
         dues: 0,
+        budgetMonth: '2026-11',
+        budgets: [],
+        overallMonthlyBudgetPaise: null,
+        recurring: [],
+        categoryTotalsForBudgetMonth: new Map(),
+        budgetMonthExpensePaise: 100000,
       },
       hideAmounts: false,
       styles: darkStyles,
@@ -2544,18 +2629,24 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     });
 
     const reportElements = elements(harnessReports.current);
-    const trendRows = reportElements.filter((e) => e.props.style === darkStyles.trendRow);
-    expect(trendRows).toHaveLength(6);
-
-    // Each row has trendMonthLabel (width 36) and trendBarTrack (flex 1)
-    for (const row of trendRows) {
-      const rowChildren = elements(row);
-      const labelNode = rowChildren.find((c) => c.props.style === darkStyles.trendMonthLabel);
-      expect(labelNode).toBeDefined();
-
-      const trackNode = rowChildren.find((c) => c.props.style === darkStyles.trendBarTrack);
-      expect(trackNode).toBeDefined();
-    }
+    const barChart = reportElements.find(
+      (e) =>
+        (typeof e.type === 'function' && e.type.name === 'IncomeExpenseBarChart') ||
+        (Array.isArray(e.props?.data) && e.props.data.length === 6),
+    ) as { props: { data: { label: string; expensePaise: number }[] } } | undefined;
+    expect(barChart).toBeDefined();
+    expect(barChart!.props.data).toHaveLength(6);
+    expect(barChart!.props.data.map((d) => d.label)).toEqual([
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+    ]);
+    expect(barChart!.props.data.map((d) => d.expensePaise)).toEqual([
+      100000, 50000, 25000, 0, 75000, 0,
+    ]);
   });
 
   // 21. Explicit Vault Lock Enforcement

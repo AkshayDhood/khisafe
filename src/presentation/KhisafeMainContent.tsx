@@ -37,7 +37,6 @@ import {
   clearAllVaultData,
   deleteLoan,
   deleteRepayment,
-  deleteRecurring,
   deleteTransaction,
   deleteFixedDeposit,
   recordRecurringOccurrence,
@@ -351,28 +350,28 @@ export default function KhisafeMainContent({
     const routeKey = JSON.stringify({
       filter: Array.isArray(transactionRouteFilter)
         ? transactionRouteFilter[0]
-        : transactionRouteFilter ?? null,
+        : (transactionRouteFilter ?? null),
       date: Array.isArray(transactionRouteDate)
         ? transactionRouteDate[0]
-        : transactionRouteDate ?? null,
+        : (transactionRouteDate ?? null),
       categoryId: Array.isArray(transactionRouteCategoryId)
         ? transactionRouteCategoryId[0]
-        : transactionRouteCategoryId ?? null,
+        : (transactionRouteCategoryId ?? null),
       start: Array.isArray(transactionRouteStart)
         ? transactionRouteStart[0]
-        : transactionRouteStart ?? null,
+        : (transactionRouteStart ?? null),
       end: Array.isArray(transactionRouteEnd)
         ? transactionRouteEnd[0]
-        : transactionRouteEnd ?? null,
+        : (transactionRouteEnd ?? null),
     });
     if (lastAppliedTxRouteKeyRef.current === routeKey) return;
     lastAppliedTxRouteKeyRef.current = routeKey;
     const hasRoutePreset = Boolean(
       transactionRouteFilter ||
-        transactionRouteDate ||
-        transactionRouteCategoryId ||
-        transactionRouteStart ||
-        transactionRouteEnd,
+      transactionRouteDate ||
+      transactionRouteCategoryId ||
+      transactionRouteStart ||
+      transactionRouteEnd,
     );
     if (!hasRoutePreset) return;
     const nextFilters = getInitialTransactionFilters(
@@ -1463,12 +1462,9 @@ export default function KhisafeMainContent({
         { variant: 'confirm' },
       );
     } catch (cause) {
-      showAppAlert(
-        'Restore Failed',
-        toUserReadableLocalRestoreError(cause),
-        [{ text: 'OK' }],
-        { variant: 'error' },
-      );
+      showAppAlert('Restore Failed', toUserReadableLocalRestoreError(cause), [{ text: 'OK' }], {
+        variant: 'error',
+      });
     }
   }
 
@@ -2444,16 +2440,15 @@ export default function KhisafeMainContent({
           linkedTransactionId: item.linkedTransactionId ?? '',
           accountId:
             item.accountId ??
-            (item.source === 'sms'
-              ? suggestSmsAccountId(activeAccounts, {
-                  type: item.type,
-                  paymentMethod: item.paymentMethod,
-                  maskedAccount: item.maskedAccount,
-                  institutionCode: item.institutionCode ?? null,
-                  matchText: item.merchant ?? null,
-                  defaultAccountId: snapshot.defaultAccountId,
-                })
-              : undefined) ??
+            suggestSmsAccountId(activeAccounts, {
+              type: item.type,
+              paymentMethod: item.paymentMethod,
+              maskedAccount: item.maskedAccount,
+              institutionCode: item.institutionCode ?? null,
+              matchText: item.merchant ?? null,
+              defaultAccountId: snapshot.defaultAccountId,
+              defaultCreditCardId: snapshot.defaultCreditCardId,
+            }) ??
             '',
           paymentMethod:
             item.source === 'sms'
@@ -2463,20 +2458,19 @@ export default function KhisafeMainContent({
                 : '',
           counterpartyAccountId:
             item.counterpartyAccountId ??
-            (item.source === 'sms'
-              ? item.type === 'credit_card_payment'
-                ? (suggestCreditCardAccountId(
-                    activeAccounts,
-                    item.maskedAccount,
-                    item.institutionCode ?? null,
-                    item.merchant ?? null,
-                  ) ?? '')
-                : item.type === 'transfer'
-                  ? activeAccounts.find(
-                      (account) => account.type !== 'credit_card' && account.id !== item.accountId,
-                    )?.id
-                  : undefined
-              : undefined) ??
+            (item.type === 'credit_card_payment'
+              ? (suggestCreditCardAccountId(
+                  activeAccounts,
+                  item.maskedAccount,
+                  item.institutionCode ?? null,
+                  item.merchant ?? null,
+                  snapshot.defaultCreditCardId,
+                ) ?? '')
+              : item.type === 'transfer' && item.source === 'sms'
+                ? activeAccounts.find(
+                    (account) => account.type !== 'credit_card' && account.id !== item.accountId,
+                  )?.id
+                : undefined) ??
             '',
           localDate: formatDisplayDate(item.localDate),
           localTime: item.localTime ?? '',
@@ -2492,33 +2486,31 @@ export default function KhisafeMainContent({
     }
     const accountId =
       item.accountId ??
-      (item.source === 'sms'
-        ? suggestSmsAccountId(snapshot.accounts, {
-            type: item.type,
-            paymentMethod: item.paymentMethod,
-            maskedAccount: item.maskedAccount,
-            institutionCode: item.institutionCode ?? null,
-            matchText: item.merchant ?? null,
-            defaultAccountId: snapshot.defaultAccountId,
-          })
-        : null);
+      suggestSmsAccountId(snapshot.accounts, {
+        type: item.type,
+        paymentMethod: item.paymentMethod,
+        maskedAccount: item.maskedAccount,
+        institutionCode: item.institutionCode ?? null,
+        matchText: item.merchant ?? null,
+        defaultAccountId: snapshot.defaultAccountId,
+        defaultCreditCardId: snapshot.defaultCreditCardId,
+      });
     const counterpartyAccountId =
       item.counterpartyAccountId ??
-      (item.source === 'sms'
-        ? item.type === 'credit_card_payment'
-          ? suggestCreditCardAccountId(
-              snapshot.accounts,
-              item.maskedAccount,
-              item.institutionCode ?? null,
-              item.merchant ?? null,
-            )
-          : item.type === 'transfer'
-            ? snapshot.accounts.find(
-                (account) =>
-                  !account.isArchived && account.type !== 'credit_card' && account.id !== accountId,
-              )?.id
-            : null
-        : null) ??
+      (item.type === 'credit_card_payment'
+        ? suggestCreditCardAccountId(
+            snapshot.accounts,
+            item.maskedAccount,
+            item.institutionCode ?? null,
+            item.merchant ?? null,
+            snapshot.defaultCreditCardId,
+          )
+        : item.type === 'transfer' && item.source === 'sms'
+          ? snapshot.accounts.find(
+              (account) =>
+                !account.isArchived && account.type !== 'credit_card' && account.id !== accountId,
+            )?.id
+          : null) ??
       null;
     const linkedTransactionId = item.linkedTransactionId ?? null;
     const categoryId =
@@ -2714,7 +2706,15 @@ export default function KhisafeMainContent({
               {item.localTime ? ` · ${item.localTime}` : ''}
             </Text>
           </View>
-          <Text style={styles.smallMuted}>{item.source === 'sms' ? 'SMS' : 'Email'}</Text>
+          <Text style={styles.smallMuted}>
+            {(() => {
+              const sources = item.sources?.length ? item.sources : [item.source];
+              const hasSms = sources.includes('sms');
+              const hasEmail = sources.includes('email');
+              if (hasSms && hasEmail) return 'SMS + Email';
+              return hasSms ? 'SMS' : 'Email';
+            })()}
+          </Text>
           <Text style={styles.bodyText}>{item.merchant ?? labelForType(item.type)}</Text>
           <Text style={styles.smallMuted}>
             Suggested: {labelForType(item.type)} · {account?.name ?? 'Choose an account'} ·
@@ -5189,36 +5189,38 @@ export default function KhisafeMainContent({
                               style={[styles.pageTitle, { fontSize: 22 }]}
                             />
                           </View>
-                          {isCreditCard && (selectedAccount.creditLimitPaise ?? 0) > 0 ? (() => {
-                            const limit = selectedAccount.creditLimitPaise!;
-                            const available = Math.max(0, limit - displayBalance);
-                            const ratio = displayBalance / limit;
-                            return (
-                              <View style={{ gap: 6, marginTop: 2 }}>
-                                <ProgressBar
-                                  ratio={ratio}
-                                  trackColor={colors.surfaceAlt}
-                                  fillColor={
-                                    ratio >= 0.8
-                                      ? colors.danger
-                                      : ratio >= 0.5
-                                        ? colors.warning
-                                        : colors.accent
-                                  }
-                                  height={6}
-                                />
-                                <View style={styles.rowBetween}>
-                                  <Text style={styles.smallMuted}>
-                                    {Math.round(ratio * 100)}% used of{' '}
-                                    {formatPaise(limit, snapshot.hideAmounts)}
-                                  </Text>
-                                  <Text style={styles.smallMuted}>
-                                    Avail {formatPaise(available, snapshot.hideAmounts)}
-                                  </Text>
-                                </View>
-                              </View>
-                            );
-                          })() : null}
+                          {isCreditCard && (selectedAccount.creditLimitPaise ?? 0) > 0
+                            ? (() => {
+                                const limit = selectedAccount.creditLimitPaise!;
+                                const available = Math.max(0, limit - displayBalance);
+                                const ratio = displayBalance / limit;
+                                return (
+                                  <View style={{ gap: 6, marginTop: 2 }}>
+                                    <ProgressBar
+                                      ratio={ratio}
+                                      trackColor={colors.surfaceAlt}
+                                      fillColor={
+                                        ratio >= 0.8
+                                          ? colors.danger
+                                          : ratio >= 0.5
+                                            ? colors.warning
+                                            : colors.accent
+                                      }
+                                      height={6}
+                                    />
+                                    <View style={styles.rowBetween}>
+                                      <Text style={styles.smallMuted}>
+                                        {Math.round(ratio * 100)}% used of{' '}
+                                        {formatPaise(limit, snapshot.hideAmounts)}
+                                      </Text>
+                                      <Text style={styles.smallMuted}>
+                                        Avail {formatPaise(available, snapshot.hideAmounts)}
+                                      </Text>
+                                    </View>
+                                  </View>
+                                );
+                              })()
+                            : null}
                         </View>
                       </Card>
                     ) : (

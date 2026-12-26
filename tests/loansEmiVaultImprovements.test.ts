@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { createHookHarness } from './setup/hookTestRunner';
 import type { DbClient } from '../src/core/database/connection/adapter';
 import { migrate } from '../src/core/database/initialization/migrate';
 import { seedIfEmpty } from '../src/core/database/initialization/seed';
@@ -385,7 +386,7 @@ describe('Loans, EMI & Vault Notification Improvements', () => {
         notificationTime: '09:00',
         pendingTransactions: [],
       };
-      const element = SettingsScreen({
+      const harness = createHookHarness(SettingsScreen, {
         snapshot,
         themeMode: 'light',
         onThemeChange: jest.fn(),
@@ -416,7 +417,30 @@ describe('Loans, EMI & Vault Notification Improvements', () => {
         vaultCategories: [],
       });
 
-      const treeStrings = collectTreeProps(element);
+      const findByTitle = (
+        node: unknown,
+        title: string,
+      ): { props: { onPress?: () => void } } | undefined => {
+        if (!node || typeof node !== 'object') return undefined;
+        if (Array.isArray(node)) {
+          for (const item of node) {
+            const found = findByTitle(item, title);
+            if (found) return found;
+          }
+          return undefined;
+        }
+        const record = node as {
+          props?: { title?: unknown; onPress?: () => void; children?: unknown };
+        };
+        if (record.props?.title === title) return record as { props: { onPress?: () => void } };
+        return findByTitle(record.props?.children, title);
+      };
+      const notificationsCard = findByTitle(harness.current, 'Reminders & Notifications');
+      expect(notificationsCard).toBeDefined();
+      notificationsCard!.props.onPress?.();
+      harness.rerender();
+
+      const treeStrings = collectTreeProps(harness.current);
       expect(treeStrings).toContain('Enable notifications');
       expect(treeStrings).not.toContain('Birthday notifications');
     });

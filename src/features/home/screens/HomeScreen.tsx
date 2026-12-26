@@ -496,9 +496,7 @@ export default function HomeScreen({
               const category = categoryMap.get(id);
               const max = topCategories[0]?.[1] ?? amount;
               const sharePct =
-                totalCategorySpending > 0
-                  ? Math.round((amount / totalCategorySpending) * 100)
-                  : 0;
+                totalCategorySpending > 0 ? Math.round((amount / totalCategorySpending) * 100) : 0;
               return (
                 <View key={id} style={styles.budgetRow}>
                   <View style={styles.rowBetween}>
@@ -568,8 +566,7 @@ export function AccountsCard({
     [accountBalances],
   );
   const totalAvailable = useMemo(
-    () =>
-      [...cashAccounts, ...bankAccounts].reduce((sum, item) => sum + item.balance, 0),
+    () => [...cashAccounts, ...bankAccounts].reduce((sum, item) => sum + item.balance, 0),
     [cashAccounts, bankAccounts],
   );
 

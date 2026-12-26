@@ -1749,9 +1749,7 @@ const ACCOUNT_MATCH_TIERS: readonly AccountMatchTier[] = [
 
   // Credit card tiers (all require full metadata compatibility; never match by last_four_digits alone).
   (incoming, locals) =>
-    incoming.row.type === 'credit_card' &&
-    incoming.last4 &&
-    (incoming.institution || incoming.name)
+    incoming.row.type === 'credit_card' && incoming.last4 && (incoming.institution || incoming.name)
       ? locals.filter(
           (local) =>
             areAccountsMetadataCompatible(incoming, local) &&
@@ -2165,9 +2163,7 @@ export async function deduplicateCategoriesInTransaction(
       if (a.isActive !== b.isActive) return b.isActive - a.isActive;
       if (a.isExactSeeded !== b.isExactSeeded) return b.isExactSeeded - a.isExactSeeded;
       if (a.refCount !== b.refCount) return b.refCount - a.refCount;
-      const createdCmp = (a.entry.row.created_at ?? '').localeCompare(
-        b.entry.row.created_at ?? '',
-      );
+      const createdCmp = (a.entry.row.created_at ?? '').localeCompare(b.entry.row.created_at ?? '');
       if (createdCmp !== 0) return createdCmp;
       return a.entry.row.id.localeCompare(b.entry.row.id);
     });
@@ -2759,7 +2755,7 @@ export async function restoreBackup(
             row.payment_method ?? null,
             row.local_date,
             row.note ?? null,
-            sanitizeMerchantForPersistence(row.merchant),
+            sanitizeMerchantForPersistence(row.merchant, null, { allowVpaMerchant: true }),
             row.loan_id ?? null,
             null,
             row.created_at,
@@ -2827,7 +2823,7 @@ export async function restoreBackup(
             row.local_date,
             row.local_time,
             row.transaction_datetime,
-            sanitizeMerchantForPersistence(row.merchant),
+            sanitizeMerchantForPersistence(row.merchant, null, { allowVpaMerchant: true }),
             row.payment_method,
             row.confidence,
             mapBackupCategoryId(row.category_id, categoryIdMap),
@@ -3065,6 +3061,16 @@ export async function restoreBackup(
           settingValue,
         ]);
       }
+
+      // Reconcile pending_tx_sources:* metadata so partial/merged restores never leave orphans.
+      await transactionDb.run(
+        `DELETE FROM app_settings
+         WHERE key LIKE 'pending_tx_sources:%'
+           AND NOT EXISTS (
+             SELECT 1 FROM pending_transactions
+             WHERE id = substr(app_settings.key, length('pending_tx_sources:') + 1)
+           )`,
+      );
 
       if (preparedVault.shouldRestoreVault) {
         if (preparedVault.freshKeyMetadata) {

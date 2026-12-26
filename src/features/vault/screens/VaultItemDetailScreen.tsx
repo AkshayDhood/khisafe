@@ -140,14 +140,18 @@ export default function VaultItemDetailScreen({
   useLocalBackHandler(true, 2, onBack);
 
   const handleDelete = () => {
-    showAppAlert(`Delete ${item.title}?`, 'This item will be permanently removed from your vault.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: onDelete,
-      },
-    ]);
+    showAppAlert(
+      `Delete ${item.title}?`,
+      'This item will be permanently removed from your vault.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: onDelete,
+        },
+      ],
+    );
   };
 
   const getItemMeta = () => {

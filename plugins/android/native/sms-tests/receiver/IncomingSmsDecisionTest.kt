@@ -95,8 +95,9 @@ class IncomingSmsDecisionTest {
                     "sbi-1",
             ),
     )
-    // Multiple active HDFC accounts with no masked digits -> unresolved
-    assertNull(
+    // Multiple active HDFC accounts with no masked digits falls back to compatible HDFC default
+    assertEquals(
+            "hdfc-1",
             SmsAccountMatcher.suggestAccountId(
                     listOf(hdfc1, hdfc2, sbi),
                     "expense",

@@ -30,14 +30,8 @@ function CategoryBreakdownChart({
   colors,
   kindLabel = 'expenses',
 }: Props) {
-  const positiveItems = useMemo(
-    () => items.filter((item) => item.amountPaise > 0),
-    [items],
-  );
-  const netRefundItems = useMemo(
-    () => items.filter((item) => item.amountPaise < 0),
-    [items],
-  );
+  const positiveItems = useMemo(() => items.filter((item) => item.amountPaise > 0), [items]);
+  const netRefundItems = useMemo(() => items.filter((item) => item.amountPaise < 0), [items]);
   const totalPositive = useMemo(
     () => positiveItems.reduce((sum, item) => sum + item.amountPaise, 0),
     [positiveItems],
@@ -126,11 +120,7 @@ function CategoryBreakdownChart({
                     {formatPaise(item.amountPaise, hideAmounts)}
                   </Text>
                   {onDrillDown ? (
-                    <MaterialCommunityIcons
-                      name="chevron-right"
-                      size={16}
-                      color={colors.muted}
-                    />
+                    <MaterialCommunityIcons name="chevron-right" size={16} color={colors.muted} />
                   ) : null}
                 </View>
               </View>
@@ -166,11 +156,7 @@ function CategoryBreakdownChart({
                 {formatPaise(item.amountPaise, hideAmounts)}
               </Text>
               {onDrillDown ? (
-                <MaterialCommunityIcons
-                  name="chevron-right"
-                  size={16}
-                  color={colors.muted}
-                />
+                <MaterialCommunityIcons name="chevron-right" size={16} color={colors.muted} />
               ) : null}
             </View>
           </Pressable>

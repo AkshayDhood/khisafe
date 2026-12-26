@@ -29,7 +29,6 @@ import {
   identifyGmailInstitution,
   isLikelyGmailTransactionEmail,
   parseGmailTransactions,
-  type ParsedGmailTransaction,
 } from './gmailTransactionParser';
 import {
   DEFAULT_GMAIL_SYNC_INTERVAL_HOURS,
@@ -436,6 +435,11 @@ async function performGmailSync(
       ['default_account_id'],
     );
     const defaultAccountId = defaultAccountRow?.value?.trim() || null;
+    const defaultCreditCardRow = await db.get<{ value: string }>(
+      'SELECT value FROM app_settings WHERE key = ?',
+      ['default_credit_card_id'],
+    );
+    const defaultCreditCardId = defaultCreditCardRow?.value?.trim() || null;
     const categories = await listCategories(db, undefined, true);
     const categoriesById = new Map(
       categories.map((category) => [
@@ -540,19 +544,13 @@ async function performGmailSync(
             searchableText,
             {
               defaultAccountId,
+              defaultCreditCardId,
             },
           );
           const fingerprint = await fingerprintEmailOccurrence(
             reference.id,
             transaction.occurrence,
           );
-          if (
-            !transaction.referenceId &&
-            (await hasMatchingFallbackTransaction(db, transaction, accountMatch.accountId))
-          ) {
-            result.duplicateTransactions += 1;
-            continue;
-          }
           let insertion: CreatePendingTransactionResult;
           try {
             insertion = await createPendingTransaction(db, {
@@ -826,92 +824,6 @@ function isPerMessageRetryableError(cause: unknown): boolean {
     cause instanceof GoogleApiError &&
     (cause.category === 'network' || cause.category === 'rate_limit' || cause.category === 'server')
   );
-}
-
-/**
- * Deterministic cross-source fallback deduplication for transactions without a UTR/reference
- * number (e.g., HDFC Pixel Play Credit Card email alerts).
- *
- * Requires matching account identity, type, amount, date AND either matching exact time
- * (when both carry a time) or matching non-empty merchant, so two legitimate same-amount
- * transactions on the same day at different times or merchants are NOT merged.
- */
-function normalizeComparisonTime(value: string | null | undefined): string | null {
-  if (!value?.trim()) return null;
-  const match = /^([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/.exec(value.trim());
-  if (!match) return null;
-  return `${match[1].padStart(2, '0')}:${match[2]}:${match[3] ?? '00'}`;
-}
-
-async function hasMatchingFallbackTransaction(
-  db: DbClient,
-  transaction: ParsedGmailTransaction,
-  matchedAccountId: string | null,
-): Promise<boolean> {
-  if (!matchedAccountId && !transaction.maskedAccount) return false;
-  const normalizedMerchant = (transaction.merchant ?? '').trim().toLowerCase();
-  const normalizedTime = normalizeComparisonTime(transaction.localTime);
-  const hasTime = Boolean(normalizedTime);
-  if (!hasTime && !normalizedMerchant) return false;
-
-  const accountClauses: string[] = [];
-  const pendingParams: (string | number)[] = [
-    transaction.type,
-    transaction.amountPaise,
-    transaction.localDate,
-  ];
-  if (matchedAccountId) {
-    accountClauses.push('account_id = ?');
-    pendingParams.push(matchedAccountId);
-  }
-  if (transaction.maskedAccount) {
-    accountClauses.push('masked_account = ?');
-    pendingParams.push(transaction.maskedAccount);
-  }
-  if (accountClauses.length === 0) return false;
-
-  // Build queries dynamically so no null values are passed to Android SQLCipher rawQuery.
-  const rows = matchedAccountId
-    ? await db.all<{ local_time: string | null; merchant: string | null }>(
-        `SELECT local_time, merchant FROM pending_transactions
-         WHERE status = 'pending'
-           AND suggested_type = ?
-           AND amount_paise = ?
-           AND local_date = ?
-           AND (${accountClauses.join(' OR ')})
-         UNION ALL
-         SELECT local_time, merchant FROM transactions
-         WHERE type = ?
-           AND amount_paise = ?
-           AND local_date = ?
-           AND account_id = ?`,
-        [
-          ...pendingParams,
-          transaction.type,
-          transaction.amountPaise,
-          transaction.localDate,
-          matchedAccountId,
-        ],
-      )
-    : await db.all<{ local_time: string | null; merchant: string | null }>(
-        `SELECT local_time, merchant FROM pending_transactions
-         WHERE status = 'pending'
-           AND suggested_type = ?
-           AND amount_paise = ?
-           AND local_date = ?
-           AND (${accountClauses.join(' OR ')})`,
-        pendingParams,
-      );
-
-  return rows.some((row) => {
-    const existingMerchant = (row.merchant ?? '').trim().toLowerCase();
-    const existingTime = normalizeComparisonTime(row.local_time);
-    const sameTime = Boolean(hasTime && existingTime && existingTime === normalizedTime);
-    const sameMerchant = Boolean(normalizedMerchant && existingMerchant === normalizedMerchant);
-    return sameTime && (sameMerchant || !normalizedMerchant || !existingMerchant)
-      ? true
-      : sameMerchant && (!hasTime || !existingTime);
-  });
 }
 
 async function ensureGmailSyncStillOwned(connectionId: string, ownerId: string): Promise<void> {

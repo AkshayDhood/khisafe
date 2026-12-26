@@ -119,6 +119,7 @@ export function suggestCreditCardAccountId(
   maskedAccount: string | null,
   institutionCode: string | null = null,
   matchText: string | null = null,
+  defaultCreditCardId: string | null = null,
 ): string | null {
   const activeCards = accounts.filter(
     (account) => account.type === 'credit_card' && !account.isArchived,
@@ -127,6 +128,12 @@ export function suggestCreditCardAccountId(
 
   const normalizedCode = normalizeInstitutionCode(institutionCode);
   const lastFour = normalizeMaskedLastFourDigits(maskedAccount);
+  const fallbackDefaultCardId = resolveDefaultCreditCardId(
+    activeCards,
+    defaultCreditCardId,
+    normalizedCode,
+    lastFour,
+  );
   const scopedCards = normalizedCode
     ? activeCards.filter(
         (account) => normalizeInstitutionCode(account.institutionCode) === normalizedCode,
@@ -155,7 +162,7 @@ export function suggestCreditCardAccountId(
   if (lastFour) {
     const exactMatches = scopedCards.filter((account) => account.lastFourDigits === lastFour);
     if (exactMatches.length > 0) {
-      return exactMatches.length === 1 ? exactMatches[0].id : null;
+      return exactMatches.length === 1 ? exactMatches[0].id : fallbackDefaultCardId;
     }
     const nameDigitMatches = scopedCards.filter(
       (account) => !account.lastFourDigits && account.name.replace(/\D/g, '').endsWith(lastFour),
@@ -167,11 +174,72 @@ export function suggestCreditCardAccountId(
       );
       if (anyCardMatches.length === 1) return anyCardMatches[0].id;
     }
-    return null;
+    return fallbackDefaultCardId;
   }
 
   // 4. Unique card matching institution code (or sole saved card when unscoped).
-  return scopedCards.length === 1 ? scopedCards[0].id : null;
+  if (scopedCards.length === 1) return scopedCards[0].id;
+  return fallbackDefaultCardId;
+}
+
+function getAccountLastFour(account: SmsAccount): string | null {
+  if (account.lastFourDigits) {
+    const digits = account.lastFourDigits.replace(/\D/g, '');
+    return digits.length >= 4 ? digits.slice(-4) : null;
+  }
+  const nameDigits = account.name.replace(/\D/g, '');
+  return nameDigits.length >= 4 ? nameDigits.slice(-4) : null;
+}
+
+function isCompatibleDefaultAccount(
+  candidate: SmsAccount,
+  expectedType: 'bank' | 'credit_card',
+  normalizedInstitutionCode: string | null,
+  lastFour: string | null,
+): boolean {
+  if (candidate.isArchived || candidate.type !== expectedType) return false;
+  const candidateInst = normalizeInstitutionCode(candidate.institutionCode);
+  if (
+    normalizedInstitutionCode &&
+    (!candidateInst || normalizedInstitutionCode !== candidateInst)
+  ) {
+    return false;
+  }
+  const candidateLastFour = getAccountLastFour(candidate);
+  if (lastFour && (!candidateLastFour || lastFour !== candidateLastFour)) {
+    return false;
+  }
+  return true;
+}
+
+function resolveDefaultBankAccountId(
+  accounts: readonly SmsAccount[],
+  defaultAccountId: string | null | undefined,
+  normalizedInstitutionCode: string | null,
+  lastFour: string | null,
+): string | null {
+  const id = defaultAccountId?.trim();
+  if (!id) return null;
+  const candidate = accounts.find((account) => !account.isArchived && account.id === id);
+  return candidate &&
+    isCompatibleDefaultAccount(candidate, 'bank', normalizedInstitutionCode, lastFour)
+    ? candidate.id
+    : null;
+}
+
+function resolveDefaultCreditCardId(
+  accounts: readonly SmsAccount[],
+  defaultCreditCardId: string | null | undefined,
+  normalizedInstitutionCode: string | null,
+  lastFour: string | null,
+): string | null {
+  const id = defaultCreditCardId?.trim();
+  if (!id) return null;
+  const candidate = accounts.find((account) => !account.isArchived && account.id === id);
+  return candidate &&
+    isCompatibleDefaultAccount(candidate, 'credit_card', normalizedInstitutionCode, lastFour)
+    ? candidate.id
+    : null;
 }
 
 export function detectSmsPaymentMethod(text: string): PaymentMethod {
@@ -191,6 +259,7 @@ export function suggestSmsAccountId(
     institutionCode?: string | null;
     matchText?: string | null;
     defaultAccountId?: string | null;
+    defaultCreditCardId?: string | null;
   },
 ): string | null {
   const active = accounts.filter((account) => !account.isArchived);
@@ -203,6 +272,7 @@ export function suggestSmsAccountId(
       input.maskedAccount,
       input.institutionCode ?? null,
       input.matchText ?? null,
+      input.defaultCreditCardId ?? null,
     );
   }
 
@@ -211,9 +281,14 @@ export function suggestSmsAccountId(
       account.type !== 'credit_card' &&
       isAccountCompatibleWithPaymentMethod(account.type, input.paymentMethod, input.type),
   );
-
   const normalizedCode = normalizeInstitutionCode(input.institutionCode);
   const lastFour = normalizeMaskedLastFourDigits(input.maskedAccount);
+  const fallbackBankAccountId = resolveDefaultBankAccountId(
+    eligible,
+    input.defaultAccountId,
+    normalizedCode,
+    lastFour,
+  );
 
   if (normalizedCode) {
     const bankAccounts = eligible.filter(
@@ -221,9 +296,11 @@ export function suggestSmsAccountId(
     );
     if (lastFour) {
       const matches = bankAccounts.filter((account) => matchesAccountLastFour(account, lastFour));
-      return matches.length === 1 ? matches[0].id : null;
+      if (matches.length === 1) return matches[0].id;
+      return fallbackBankAccountId;
     }
-    return bankAccounts.length === 1 ? bankAccounts[0].id : null;
+    if (bankAccounts.length === 1) return bankAccounts[0].id;
+    return fallbackBankAccountId;
   }
 
   if (lastFour) {
@@ -231,9 +308,5 @@ export function suggestSmsAccountId(
     if (bankMatches.length === 1) return bankMatches[0].id;
   }
 
-  const preferredId = input.defaultAccountId ?? null;
-  if (preferredId) {
-    return eligible.find((account) => account.id === preferredId)?.id ?? null;
-  }
-  return null;
+  return fallbackBankAccountId;
 }

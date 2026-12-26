@@ -123,4 +123,64 @@ class BankSenderRegistryTest {
             ),
     )
   }
+
+  @Test
+  fun mapsExtendedBanksAndCardIssuersToCanonicalInstitutionCodes() {
+    assertEquals("INDUSIND", BankSenderRegistry.identifyDetailed("VM-INDUSB-S")?.institutionCode)
+    assertEquals("YES", BankSenderRegistry.identifyDetailed("VM-YESBK-S")?.institutionCode)
+    assertEquals("FEDERAL", BankSenderRegistry.identifyDetailed("VM-FEDBK-S")?.institutionCode)
+    assertEquals("RBL", BankSenderRegistry.identifyDetailed("VM-RBLBNK-S")?.institutionCode)
+    assertEquals("AU", BankSenderRegistry.identifyDetailed("VM-AUBANK-S")?.institutionCode)
+    assertEquals("AMEX", BankSenderRegistry.identifyDetailed("VM-AMEXIN-S")?.institutionCode)
+    assertEquals("ONECARD", BankSenderRegistry.identifyDetailed("VM-ONECRD-S")?.institutionCode)
+    assertEquals("BANDHAN", BankSenderRegistry.identifyDetailed("VM-BANDHN-S")?.institutionCode)
+    assertEquals("PAYTM_PB", BankSenderRegistry.identifyDetailed("VM-PAYTMB-S")?.institutionCode)
+    assertEquals("CITI", BankSenderRegistry.identifyDetailed("VM-CITICC-S")?.institutionCode)
+    assertEquals("SARASWAT", BankSenderRegistry.identifyDetailed("VM-SARBNK-S")?.institutionCode)
+  }
+
+  @Test
+  fun defaultBankAndCardFallbacksRejectConflictingInstitutionOrLastFour() {
+    val hdfcBank1 = SmsAccountCandidate("bank-hdfc-1", "HDFC Bank", "bank", false, "HDFC", "0662")
+    val hdfcBank2 = SmsAccountCandidate("bank-hdfc-2", "HDFC Salary", "bank", false, "HDFC", "5555")
+    val hdfcCard1 = SmsAccountCandidate("cc-hdfc-1", "HDFC Pixel Play", "credit_card", false, "HDFC", "0178")
+    val hdfcCard2 = SmsAccountCandidate("cc-hdfc-2", "HDFC Millennia", "credit_card", false, "HDFC", "2222")
+    val cash = SmsAccountCandidate("cash-1", "Cash", "cash", false, null, null)
+    val all = listOf(hdfcBank1, hdfcBank2, hdfcCard1, hdfcCard2, cash)
+
+    // Matching institution with no last four uses default bank account
+    assertEquals(
+            "bank-hdfc-1",
+            SmsAccountMatcher.suggestAccountId(all, "expense", "upi", null, "HDFC", "bank-hdfc-1", null, "cc-hdfc-1"),
+    )
+    // Conflicting institution rejects default bank account
+    assertNull(
+            SmsAccountMatcher.suggestAccountId(all, "expense", "upi", null, "AXIS", "bank-hdfc-1", null, "cc-hdfc-1"),
+    )
+    // Conflicting explicit last four rejects default bank account
+    assertNull(
+            SmsAccountMatcher.suggestAccountId(all, "expense", "upi", "XXXX9999", "HDFC", "bank-hdfc-1", null, "cc-hdfc-1"),
+    )
+    // Cash is never selected as default bank fallback
+    assertNull(
+            SmsAccountMatcher.suggestAccountId(all, "expense", "upi", null, null, "cash-1", null, "cc-hdfc-1"),
+    )
+    // Compatible credit card fallback works
+    assertEquals(
+            "cc-hdfc-1",
+            SmsAccountMatcher.suggestCreditCardAccountId(all, null, "HDFC", null, "cc-hdfc-1"),
+    )
+    // Conflicting issuer rejects default credit card
+    assertNull(
+            SmsAccountMatcher.suggestCreditCardAccountId(all, null, "ICICI", null, "cc-hdfc-1"),
+    )
+    // Conflicting explicit last four rejects default credit card
+    assertNull(
+            SmsAccountMatcher.suggestCreditCardAccountId(all, "XXXX9999", "HDFC", null, "cc-hdfc-1"),
+    )
+    // Bank account is never selected as credit card default
+    assertNull(
+            SmsAccountMatcher.suggestCreditCardAccountId(all, null, null, null, "bank-hdfc-1"),
+    )
+  }
 }

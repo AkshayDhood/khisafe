@@ -478,12 +478,18 @@ describe('Android widget registration and refresh reliability (H1)', () => {
     await setSmsDetectionEnabled(db, true);
     await setSmsAutoAddTransactionsEnabled(db, true);
 
-    const autoAdded = await autoAddSmsTransaction(db, 'fp-widget-auto-1', smsInput);
+    const autoAddInput = {
+      ...smsInput,
+      amountPaise: smsInput.amountPaise + 100,
+      localTime: '15:00:00',
+      merchant: 'Auto Add Coffee',
+    };
+    const autoAdded = await autoAddSmsTransaction(db, 'fp-widget-auto-1', autoAddInput);
     expect(autoAdded).not.toBeNull();
     expect(refreshWidgetMock).toHaveBeenCalledTimes(2);
 
     // Duplicate SMS fingerprint is ignored and must not refresh
-    const duplicate = await autoAddSmsTransaction(db, 'fp-widget-auto-1', smsInput);
+    const duplicate = await autoAddSmsTransaction(db, 'fp-widget-auto-1', autoAddInput);
     expect(duplicate).toBeNull();
     expect(refreshWidgetMock).toHaveBeenCalledTimes(2);
 

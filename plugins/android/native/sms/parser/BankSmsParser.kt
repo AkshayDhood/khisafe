@@ -59,12 +59,20 @@ object BankSmsParser {
           )
   private val merchantPattern =
           Regex(
-                  """\bat\s+([A-Za-z][A-Za-z0-9&.' -]{1,32}?)(?=\s+(?:on|using|from|ref(?:erence)?|txn|upi|via|for)\b|[,;]|\.(?:\s|$)|$)""",
+                  """\bat\s+((?:[A-Za-z0-9][A-Za-z0-9._-]{1,63}@[A-Za-z][A-Za-z0-9]{1,30})|[A-Za-z][A-Za-z0-9&.@_' -]{1,63}?)(?=\s+(?:on|using|from|ref(?:erence)?|txn|upi|via|for)\b|[,;]|\.(?:\s|$)|$)""",
                   RegexOption.IGNORE_CASE,
           )
+  private val merchantVpaPattern =
+          Regex("""^[A-Za-z0-9][A-Za-z0-9._-]{1,63}@[A-Za-z][A-Za-z0-9]{1,30}$""")
+  private val personalEmailHandlePattern =
+          Regex(
+                  """@(?:gmail|googlemail|yahoo|ymail|rocketmail|outlook|hotmail|live|msn|icloud|me|mac|proton|protonmail|aol|zoho|rediffmail|gmx|mail)(?:\.[a-z]{2,})?$""",
+                  RegexOption.IGNORE_CASE,
+          )
+  private val emailAddressPattern = Regex("""[^\s@]+@[^\s@]+\.[A-Za-z]{2,}""")
   private val referencePattern =
           Regex(
-                  """\b(?:UTR|RRN|reference|ref|txn(?:\s*id)?|UPI\s*(?:ref|ID))\s*[:#-]?\s*(?=[A-Z0-9-]*\d)([A-Z0-9-]{6,30})\b""",
+                  """\b(?:UTR|RRN|auth(?:orization|orisation)?(?:\s*code)?|approval\s*code|reference|ref|txn(?:\s*id)?|UPI\s*(?:ref|ID))\s*[:#-]?\s*(?=[A-Z0-9-]*\d)([A-Z0-9-]{6,30})\b""",
                   RegexOption.IGNORE_CASE,
           )
   private val sensitiveMerchantContextPattern =
@@ -94,7 +102,7 @@ object BankSmsParser {
           Regex("""\bUPI(?:\s*[:#]\s*|\s+)(\d{6,30})(?![A-Za-z0-9@_-]|\.[A-Za-z0-9])""", RegexOption.IGNORE_CASE)
   private val maskedAccountPattern =
           Regex(
-                  """(?:\b(?:a/c|account|acct|ac|card)\b.{0,18}?(?:[xX*•]{1,4}\s*(\d{2,4})|(\d{2,4})\s*[xX*•]{2,}|(\d{4})\b)|\bending\s*(?:in\s*)?(\d{2,4})\b|[xX*•]{2,}(\d{2,4})\b)""",
+                  """(?:\b(?:a/c|account|acct|ac|card)\b.{0,18}?(?:[xX*•]{1,4}\s*(\d{2,4})|(\d{2,4})\s*[xX*•]{2,}|(\d{4})\b)|\bending\s*(?:(?:in|with)\s*)?(\d{2,4})\b|[xX*•]{2,}(\d{2,4})\b)""",
                   RegexOption.IGNORE_CASE,
           )
   private val cardAccountPattern =
@@ -451,15 +459,16 @@ object BankSmsParser {
     )
   }
 
-  fun sanitizeMerchantForPersistence(value: String?, referenceId: String? = null): String? {
+  fun sanitizeMerchantForPersistence(
+          value: String?,
+          referenceId: String? = null,
+          allowVpaMerchant: Boolean = false,
+  ): String? {
     val merchant = value?.trim()?.replace(whitespacePattern, " ") ?: return null
     if (merchant.isEmpty()) return null
     if (
             sensitiveMerchantContextPattern.containsMatchIn(merchant) ||
-                    smsBodyMerchantPattern.containsMatchIn(merchant) ||
-                    numericMerchantIdentifierPattern.containsMatchIn(merchant) ||
-                    groupedMerchantIdentifierPattern.containsMatchIn(merchant) ||
-                    maskedMerchantIdentifierPattern.containsMatchIn(merchant)
+                    smsBodyMerchantPattern.containsMatchIn(merchant)
     ) {
       return null
     }
@@ -472,6 +481,31 @@ object BankSmsParser {
     val normalizedMerchant =
             merchant.uppercase(Locale.ROOT).filter { it in 'A'..'Z' || it in '0'..'9' }
     if (normalizedReference.length >= 4 && normalizedMerchant.contains(normalizedReference)) {
+      return null
+    }
+
+    if (
+            allowVpaMerchant &&
+                    merchantVpaPattern.matches(merchant) &&
+                    !personalEmailHandlePattern.containsMatchIn(merchant) &&
+                    !emailAddressPattern.containsMatchIn(merchant)
+    ) {
+      return merchant
+    }
+
+    if (
+            emailAddressPattern.containsMatchIn(merchant) ||
+                    personalEmailHandlePattern.containsMatchIn(merchant) ||
+                    merchant.contains('@')
+    ) {
+      return null
+    }
+
+    if (
+            numericMerchantIdentifierPattern.containsMatchIn(merchant) ||
+                    groupedMerchantIdentifierPattern.containsMatchIn(merchant) ||
+                    maskedMerchantIdentifierPattern.containsMatchIn(merchant)
+    ) {
       return null
     }
 

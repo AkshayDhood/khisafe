@@ -143,7 +143,10 @@ export default function AppDialog({
                 <MaterialCommunityIcons name={iconName} size={22} color={variantColors.fg} />
               </View>
               {title ? (
-                <Text style={[localStyles.title, { color: colors.text }]} accessibilityRole="header">
+                <Text
+                  style={[localStyles.title, { color: colors.text }]}
+                  accessibilityRole="header"
+                >
                   {title}
                 </Text>
               ) : null}

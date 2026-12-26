@@ -21,7 +21,12 @@ import {
 } from './SettingsManagementCards';
 import SettingsCategoryCard from '../components/SettingsCategoryCard';
 import type { KhisafeSnapshot } from '../../../shared/types/appTypes';
-import type { Account, Category, RecurringTransaction, ThemeMode } from '../../../shared/types/domain';
+import type {
+  Account,
+  Category,
+  RecurringTransaction,
+  ThemeMode,
+} from '../../../shared/types/domain';
 import type { VaultCategory } from '../../../core/vault/types';
 import { smsFailureMessage, smsStatusMessage } from '../../../shared/presentation';
 import { type Palette, makeStyles } from '../../../shared/theme/makeStyles';
@@ -578,12 +583,12 @@ export default function SettingsScreen({
 
           <CategoriesSettingsCard
             snapshot={snapshot}
-              styles={styles}
-              colors={colors}
-              dbAction={dbAction}
-              addCategory={addCategory}
-              editCategory={editCategory}
-            />
+            styles={styles}
+            colors={colors}
+            dbAction={dbAction}
+            addCategory={addCategory}
+            editCategory={editCategory}
+          />
         </>
       ) : activePage === 'transactions' ? (
         <>
@@ -797,7 +802,9 @@ export default function SettingsScreen({
                 Account to sync.
               </Text>
             ) : !gmail.detectionEnabled ? (
-              <Text style={styles.smallMuted}>Turn on Detect Email Transactions to sync Gmail.</Text>
+              <Text style={styles.smallMuted}>
+                Turn on Detect Email Transactions to sync Gmail.
+              </Text>
             ) : null}
             <Button
               label="Custom Rules"

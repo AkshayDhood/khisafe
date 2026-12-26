@@ -88,7 +88,11 @@ function toDialogOptionsFromAlert(
       ? buttons.map((button) => ({
           label: button.text ?? 'OK',
           variant: mapAlertButtonStyle(button.style),
-          onPress: button.onPress,
+          onPress: button.onPress
+            ? () => {
+                button.onPress?.();
+              }
+            : undefined,
         }))
       : [{ label: 'OK', variant: 'primary' }];
 

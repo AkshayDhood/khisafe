@@ -141,6 +141,7 @@ describe('transaction list filtering', () => {
       kind: 'expense',
       start: '2026-02-10',
       end: '2026-02-10',
+      categoryId: 'all',
     });
     expect(homeTransactionRouteParams('credit-card-dues', '2026-02-10')).toEqual({
       filter: 'credit-card-dues',
@@ -149,6 +150,7 @@ describe('transaction list filtering', () => {
       kind: 'credit_card_dues',
       start: '2026-02-01',
       end: '2026-02-10',
+      categoryId: 'all',
     });
   });
 

@@ -231,6 +231,231 @@ export const GMAIL_INSTITUTION_REGISTRY: readonly GmailInstitutionEntry[] = [
     names: ['Tata Neu', 'Tata Capital'],
     domains: [{ domain: 'tatadigital.com', verified: false }],
   },
+  {
+    code: 'SIB',
+    names: ['South Indian Bank'],
+    domains: [{ domain: 'southindianbank.com', verified: false }],
+  },
+  {
+    code: 'KARNATAKA',
+    names: ['Karnataka Bank'],
+    domains: [{ domain: 'karnatakabank.com', verified: false }],
+  },
+  {
+    code: 'CUB',
+    names: ['City Union Bank'],
+    domains: [{ domain: 'cityunionbank.com', verified: false }],
+  },
+  {
+    code: 'BANDHAN',
+    names: ['Bandhan Bank'],
+    domains: [{ domain: 'bandhanbank.com', verified: false }],
+  },
+  {
+    code: 'DBS',
+    names: ['DBS Bank'],
+    domains: [{ domain: 'dbs.com', verified: false }],
+  },
+  {
+    code: 'DHANLAXMI',
+    names: ['Dhanlaxmi Bank'],
+    domains: [{ domain: 'dhanbank.com', verified: false }],
+  },
+  {
+    code: 'TMB',
+    names: ['Tamilnad Mercantile Bank'],
+    domains: [{ domain: 'tmb.in', verified: false }],
+  },
+  {
+    code: 'CSB',
+    names: ['CSB Bank'],
+    domains: [{ domain: 'csb.co.in', verified: false }],
+  },
+  {
+    code: 'JKB',
+    names: ['Jammu & Kashmir Bank', 'J&K Bank'],
+    domains: [{ domain: 'jkbank.com', verified: false }],
+  },
+  {
+    code: 'KVB',
+    names: ['Karur Vysya Bank'],
+    domains: [{ domain: 'kvb.co.in', verified: false }],
+  },
+  {
+    code: 'NAINITAL',
+    names: ['Nainital Bank'],
+    domains: [{ domain: 'nainitalbank.co.in', verified: false }],
+  },
+  {
+    code: 'IDBI',
+    names: ['IDBI Bank'],
+    domains: [{ domain: 'idbibank.in', verified: false }],
+  },
+  {
+    code: 'BOI',
+    names: ['Bank of India'],
+    domains: [{ domain: 'bankofindia.co.in', verified: false }],
+  },
+  {
+    code: 'INDIAN_BANK',
+    names: ['Indian Bank'],
+    domains: [{ domain: 'indianbank.in', verified: false }],
+  },
+  {
+    code: 'CBI',
+    names: ['Central Bank of India'],
+    domains: [{ domain: 'centralbankofindia.co.in', verified: false }],
+  },
+  {
+    code: 'IOB',
+    names: ['Indian Overseas Bank'],
+    domains: [{ domain: 'iob.in', verified: false }],
+  },
+  {
+    code: 'UCO',
+    names: ['UCO Bank'],
+    domains: [{ domain: 'ucobank.com', verified: false }],
+  },
+  {
+    code: 'BOM',
+    names: ['Bank of Maharashtra'],
+    domains: [{ domain: 'bankofmaharashtra.in', verified: false }],
+  },
+  {
+    code: 'PSB',
+    names: ['Punjab and Sind Bank'],
+    domains: [{ domain: 'punjabandsindbank.co.in', verified: false }],
+  },
+  {
+    code: 'EQUITAS',
+    names: ['Equitas Small Finance Bank'],
+    domains: [{ domain: 'equitasbank.com', verified: false }],
+  },
+  {
+    code: 'UJJIVAN',
+    names: ['Ujjivan Small Finance Bank'],
+    domains: [{ domain: 'ujjivansfb.in', verified: false }],
+  },
+  {
+    code: 'JANA',
+    names: ['Jana Small Finance Bank'],
+    domains: [{ domain: 'janabank.com', verified: false }],
+  },
+  {
+    code: 'SURYODAY',
+    names: ['Suryoday Small Finance Bank'],
+    domains: [{ domain: 'suryodaybank.com', verified: false }],
+  },
+  {
+    code: 'ESAF',
+    names: ['ESAF Small Finance Bank'],
+    domains: [{ domain: 'esafbank.com', verified: false }],
+  },
+  {
+    code: 'UTKARSH',
+    names: ['Utkarsh Small Finance Bank'],
+    domains: [{ domain: 'utkarsh.bank', verified: false }],
+  },
+  {
+    code: 'FINCARE',
+    names: ['Fincare Small Finance Bank'],
+    domains: [{ domain: 'fincarebank.com', verified: false }],
+  },
+  {
+    code: 'CAPITAL_SFB',
+    names: ['Capital Small Finance Bank'],
+    domains: [{ domain: 'capitalbank.co.in', verified: false }],
+  },
+  {
+    code: 'NESFB',
+    names: ['North East Small Finance Bank'],
+    domains: [{ domain: 'nesfb.com', verified: false }],
+  },
+  {
+    code: 'SHIVALIK',
+    names: ['Shivalik Small Finance Bank'],
+    domains: [{ domain: 'shivalikbank.com', verified: false }],
+  },
+  {
+    code: 'AIRTEL_PB',
+    names: ['Airtel Payments Bank'],
+    domains: [{ domain: 'airtelpaymentsbank.com', verified: false }],
+  },
+  {
+    code: 'IPPB',
+    names: ['India Post Payments Bank'],
+    domains: [{ domain: 'ippbonline.com', verified: false }],
+  },
+  {
+    code: 'JIO_PB',
+    names: ['Jio Payments Bank'],
+    domains: [{ domain: 'jiopaymentsbank.com', verified: false }],
+  },
+  {
+    code: 'PAYTM_PB',
+    names: ['Paytm Payments Bank'],
+    domains: [{ domain: 'paytmbank.com', verified: false }],
+  },
+  {
+    code: 'FINO_PB',
+    names: ['Fino Payments Bank'],
+    domains: [{ domain: 'finobank.com', verified: false }],
+  },
+  {
+    code: 'NSDL_PB',
+    names: ['NSDL Payments Bank'],
+    domains: [{ domain: 'nsdlbank.com', verified: false }],
+  },
+  {
+    code: 'CITI',
+    names: ['Citibank', 'Citi'],
+    domains: [{ domain: 'citibank.co.in', verified: false }],
+  },
+  {
+    code: 'DEUTSCHE',
+    names: ['Deutsche Bank'],
+    domains: [{ domain: 'db.com', verified: false }],
+  },
+  {
+    code: 'BOFA',
+    names: ['Bank of America'],
+    domains: [{ domain: 'bankofamerica.com', verified: false }],
+  },
+  {
+    code: 'BARCLAYS',
+    names: ['Barclays Bank', 'Barclays'],
+    domains: [{ domain: 'barclays.in', verified: false }],
+  },
+  {
+    code: 'DOHA',
+    names: ['Doha Bank'],
+    domains: [{ domain: 'dohabank.co.in', verified: false }],
+  },
+  {
+    code: 'SARASWAT',
+    names: ['Saraswat Co-operative Bank'],
+    domains: [{ domain: 'saraswatbank.com', verified: false }],
+  },
+  {
+    code: 'COSMOS',
+    names: ['Cosmos Co-operative Bank'],
+    domains: [{ domain: 'cosmosbank.com', verified: false }],
+  },
+  {
+    code: 'SVC',
+    names: ['SVC Co-operative Bank'],
+    domains: [{ domain: 'svcbank.com', verified: false }],
+  },
+  {
+    code: 'TJSB',
+    names: ['TJSB Sahakari Bank'],
+    domains: [{ domain: 'tjsbbank.co.in', verified: false }],
+  },
+  {
+    code: 'BHARAT_COOP',
+    names: ['Bharat Co-operative Bank'],
+    domains: [{ domain: 'bharatbank.com', verified: false }],
+  },
 ];
 
 const PROMOTIONAL_SENDER_PATTERN =
