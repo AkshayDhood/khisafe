@@ -510,8 +510,6 @@ const STORED_ACCOUNT_SETTINGS: {
   paymentMethod?: PaymentMethod;
 }[] = [
   { key: 'default_account_id' },
-  { key: 'default_expense_account_id' },
-  { key: 'default_income_account_id' },
   { key: 'last_used_account_cash', paymentMethod: 'cash' },
   { key: 'last_used_account_upi', paymentMethod: 'upi' },
   { key: 'last_used_account_debit_card', paymentMethod: 'debit_card' },

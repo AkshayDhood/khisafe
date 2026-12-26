@@ -374,8 +374,6 @@ describe('Loans, EMI & Vault Notification Improvements', () => {
         themeMode: 'light',
         hideAmounts: false,
         defaultAccountId: null,
-        defaultExpenseAccountId: null,
-        defaultIncomeAccountId: null,
         bankAccountOnboardingCompleted: true,
         creditCardOnboardingCompleted: true,
         smsDetectionEnabled: false,

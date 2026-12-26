@@ -49,8 +49,6 @@ export type KhisafeSnapshot = {
   hideAmounts: boolean;
   defaultAccountId: string | null;
   defaultCreditCardId?: string | null;
-  defaultExpenseAccountId: string | null;
-  defaultIncomeAccountId: string | null;
   lastUsedAccountsByPaymentMethod?: Partial<Record<PaymentMethod, string | null>>;
   bankAccountOnboardingCompleted: boolean;
   creditCardOnboardingCompleted: boolean;

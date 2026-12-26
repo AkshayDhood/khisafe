@@ -4,7 +4,6 @@ import type { GoogleDriveBackupController } from '../../../providers/GoogleDrive
 import type { DriveBackupFile } from '../../../services/drive/googleDriveService';
 import {
   BackupRequiresVaultUnlockError,
-  getBackupCompatibilityWarnings,
   type BackupPayload,
 } from '../../../services/backup/backup';
 import Button from '../../../shared/components/Button/Button';
@@ -35,7 +34,6 @@ export default function GoogleDriveBackupSettingsCard({
   const [stagedBackup, setStagedBackup] = useState<{
     backup: BackupPayload;
     file: DriveBackupFile;
-    warnings: string[];
   } | null>(null);
   const [preparingBackupId, setPreparingBackupId] = useState<string | null>(null);
 
@@ -145,17 +143,8 @@ export default function GoogleDriveBackupSettingsCard({
                 {stagedBackup.backup.data.accounts.length} accounts ·{' '}
                 {stagedBackup.backup.data.transactions.length} transactions ·{' '}
                 {stagedBackup.backup.data.pending_transactions?.length ?? 0} pending SMS/email items
-                ·{' '}
-                {stagedBackup.backup.data.vault_items_portable?.length ??
-                  stagedBackup.backup.data.vault_items?.length ??
-                  0}{' '}
-                Vault items
+                · {stagedBackup.backup.data.vault_items_portable?.length ?? 0} Vault items
               </Text>
-              {stagedBackup.warnings.map((warning) => (
-                <Text key={warning} style={styles.errorText}>
-                  {warning}
-                </Text>
-              ))}
               <Button
                 label="Replace local data with this backup"
                 disabled={busy || restoringBackup}
@@ -323,7 +312,6 @@ export default function GoogleDriveBackupSettingsCard({
       const prepared = await backup.downloadBackup(file.id);
       setStagedBackup({
         ...prepared,
-        warnings: getBackupCompatibilityWarnings(prepared.backup),
       });
     } catch (cause) {
       Alert.alert(
@@ -356,13 +344,9 @@ export default function GoogleDriveBackupSettingsCard({
     const selectedBackup = stagedBackup;
     const restoreSelectedBackup = onRestoreDriveBackup;
     if (!selectedBackup || !restoreSelectedBackup || restoringBackup) return;
-    const warningText =
-      selectedBackup.warnings.length > 0
-        ? `\n\nCompatibility warnings:\n${selectedBackup.warnings.map((warning) => `• ${warning}`).join('\n')}`
-        : '';
     Alert.alert(
       'Replace all local data?',
-      `This replaces local accounts, transactions, budgets, loans, investments, SMS review data, settings, and Vault records with the selected backup. Device-local notification and SMS detection settings are retained. If the database import fails, the transaction rolls back and the existing data remains usable. This cannot be undone.${warningText}`,
+      `This replaces local accounts, transactions, budgets, loans, investments, SMS review data, settings, and Vault records with the selected backup. Device-local notification and SMS detection settings are retained. If the database import fails, the transaction rolls back and the existing data remains usable. This cannot be undone.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {

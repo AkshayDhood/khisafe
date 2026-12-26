@@ -162,7 +162,6 @@ import type { ConfirmPendingTransactionInput } from '../core/database/repositori
 import {
   PostCommitCleanupError,
   createBackup,
-  hasLegacyDeviceBoundVaultItems,
   hasPortableVaultItems,
   parseAndValidateBackup,
   restoreBackup,
@@ -1381,13 +1380,6 @@ export default function KhisafeMainContent({
       }
 
       if (!hasPortableVaultItems(backup)) {
-        if (hasLegacyDeviceBoundVaultItems(backup)) {
-          Alert.alert(
-            'Legacy backup cannot recover Vault',
-            'This legacy backup does not include portable Vault records and is bound to the old device key. Existing Vault records were preserved. Choose a portable V2-or-newer backup, or use Reset Vault.',
-          );
-          return;
-        }
         Alert.alert(
           'No portable Vault data found',
           'This backup only contains finance records. You can restore finance-only backups in Settings without affecting your Vault.',

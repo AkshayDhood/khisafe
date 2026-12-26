@@ -258,62 +258,7 @@ describe('Phase 1: Individual Bank Accounts Foundation', () => {
     await expect(setDefaultAccount(db, hdfc.id)).rejects.toThrow(ValidationError);
   });
 
-  it('8. migrates from existing expense or income default when only one is valid', async () => {
-    const db = await createSqlJsClient();
-    await migrateUpToVersion(db, 4);
-
-    await db.run(
-      `INSERT INTO accounts (id, name, type, opening_balance_paise, credit_limit_paise, is_archived, created_at, updated_at)
-       VALUES ('acc-income', 'Salary Bank', 'bank', 1000, NULL, 0, '2026-01-01', '2026-01-01')`,
-    );
-    await db.run(
-      `INSERT INTO app_settings (key, value) VALUES ('default_expense_account_id', ''), ('default_income_account_id', 'acc-income')`,
-    );
-
-    await migrate(db);
-    const settings = await getAppSettings(db);
-    expect(settings.defaultAccountId).toBe('acc-income');
-  });
-
-  it('9. migrates deterministically when old expense and income defaults differ (expense wins)', async () => {
-    const db = await createSqlJsClient();
-    await migrateUpToVersion(db, 4);
-
-    await db.run(
-      `INSERT INTO accounts (id, name, type, opening_balance_paise, credit_limit_paise, is_archived, created_at, updated_at)
-       VALUES
-         ('acc-exp', 'Expense Bank', 'bank', 1000, NULL, 0, '2026-01-01', '2026-01-01'),
-         ('acc-inc', 'Income Bank', 'bank', 2000, NULL, 0, '2026-01-01', '2026-01-01')`,
-    );
-    await db.run(
-      `INSERT INTO app_settings (key, value) VALUES ('default_expense_account_id', 'acc-exp'), ('default_income_account_id', 'acc-inc')`,
-    );
-
-    await migrate(db);
-    const settings = await getAppSettings(db);
-    expect(settings.defaultAccountId).toBe('acc-exp');
-  });
-
-  it('10. repairs defaultAccountId to an active account when neither old default is valid (missing or archived)', async () => {
-    const db = await createSqlJsClient();
-    await migrateUpToVersion(db, 4);
-
-    await db.run(
-      `INSERT INTO accounts (id, name, type, opening_balance_paise, credit_limit_paise, is_archived, created_at, updated_at)
-       VALUES
-         ('acc-archived', 'Old Bank', 'bank', 1000, NULL, 1, '2026-01-01', '2026-01-01'),
-         ('acc-other', 'Other Bank', 'bank', 2000, NULL, 0, '2026-01-01', '2026-01-01')`,
-    );
-    await db.run(
-      `INSERT INTO app_settings (key, value) VALUES ('default_expense_account_id', 'acc-archived'), ('default_income_account_id', 'missing-id')`,
-    );
-
-    await migrate(db);
-    const settings = await getAppSettings(db);
-    expect(settings.defaultAccountId).toBe('acc-other');
-  });
-
-  it('11. sets bankAccountOnboardingCompleted to true for existing installations and false for new ones', async () => {
+  it('11. sets bankAccountOnboardingCompleted to false on fresh installations and persists updates', async () => {
     // New installation
     const freshDb = await createSqlJsClient();
     await migrate(freshDb);
@@ -322,20 +267,9 @@ describe('Phase 1: Individual Bank Accounts Foundation', () => {
 
     await setBankAccountOnboardingCompleted(freshDb, true);
     expect((await getAppSettings(freshDb)).bankAccountOnboardingCompleted).toBe(true);
-
-    // Existing installation upgrading from schema v4
-    const existingDb = await createSqlJsClient();
-    await migrateUpToVersion(existingDb, 4);
-    await existingDb.run(
-      `INSERT INTO accounts (id, name, type, opening_balance_paise, credit_limit_paise, is_archived, created_at, updated_at)
-       VALUES ('acc-existing', 'Cash', 'cash', 5000, NULL, 0, '2026-01-01', '2026-01-01')`,
-    );
-    await migrate(existingDb);
-    await seedIfEmpty(existingDb);
-    expect((await getAppSettings(existingDb)).bankAccountOnboardingCompleted).toBe(true);
   });
 
-  it('12. preserves new account metadata and settings in backup/restore and accepts older backups', async () => {
+  it('12. preserves new account metadata and settings in backup/restore', async () => {
     const srcDb = await createSqlJsClient();
     await migrate(srcDb);
     await seedIfEmpty(srcDb);
@@ -372,22 +306,23 @@ describe('Phase 1: Individual Bank Accounts Foundation', () => {
     expect(destSettings.defaultAccountId).toBe(sbi.id);
     expect(destSettings.bankAccountOnboardingCompleted).toBe(true);
 
-    // Older backup without new fields must still restore cleanly
-    const legacyBackup = parseAndValidateBackup(
-      JSON.stringify({
-        format: 'khisafe-backup',
-        version: 1,
-        schemaVersion: 4,
-        exportedAt: '2026-10-01T00:00:00Z',
-        data: {
-          accounts: [
-            {
-              id: 'legacy-acc-1',
-              name: 'Legacy Bank',
-              type: 'bank',
-              opening_balance_paise: 10000,
-              credit_limit_paise: null,
-              is_archived: 0,
+    // Unsupported schema versions are rejected
+    expect(() =>
+      parseAndValidateBackup(
+        JSON.stringify({
+          format: 'khisafe-backup',
+          version: 1,
+          schemaVersion: 4,
+          exportedAt: '2026-10-01T00:00:00Z',
+          data: {
+            accounts: [
+              {
+                id: 'legacy-acc-1',
+                name: 'Legacy Bank',
+                type: 'bank',
+                opening_balance_paise: 10000,
+                credit_limit_paise: null,
+                is_archived: 0,
               created_at: '2026-10-01T00:00:00Z',
               updated_at: '2026-10-01T00:00:00Z',
             },
@@ -401,12 +336,7 @@ describe('Phase 1: Individual Bank Accounts Foundation', () => {
           app_settings: [],
         },
       }),
-    );
-    await restoreBackup(destDb, legacyBackup);
-    const legacyAcc = await getAccount(destDb, 'legacy-acc-1');
-    expect(legacyAcc?.name).toBe('Legacy Bank');
-    expect(legacyAcc?.institutionCode).toBeNull();
-    expect((await getAppSettings(destDb)).bankAccountOnboardingCompleted).toBe(true);
+    )).toThrow(/Unsupported backup schema version/i);
   });
 
   it('13. leaves existing account and transaction records unchanged after migration 005', async () => {

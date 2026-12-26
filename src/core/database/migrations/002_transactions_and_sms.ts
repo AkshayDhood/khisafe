@@ -1,14 +1,14 @@
 /**
- * Migration 002: Transactions, Loans & SMS Processing
+ * Migration 002: Loans, Transactions, Pending Transactions & SMS Rules
  *
- * Defines transaction ledger, loan tracking, and SMS rule tables:
+ * Final schema for loan records, transaction ledger, shared SMS/email pending
+ * review queue, and custom SMS categorization rules:
  * - loans
- * - transactions
- * - pending_sms_transactions
+ * - transactions (including SMS/source identity and deduplication metadata)
+ * - pending_transactions (unified SMS/email review queue)
  * - custom_sms_rules
- * - loan_repayments
  */
-export const MIGRATION_002_TRANSACTIONS_AND_LOANS = `
+export const MIGRATION_002_TRANSACTIONS_AND_SMS = `
 CREATE TABLE IF NOT EXISTS loans (
   id TEXT PRIMARY KEY NOT NULL,
   direction TEXT NOT NULL CHECK (direction IN ('lent', 'borrowed')),
@@ -42,10 +42,15 @@ CREATE TABLE IF NOT EXISTS transactions (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   local_time TEXT,
-  transaction_datetime TEXT
+  transaction_datetime TEXT,
+  sms_fingerprint TEXT,
+  sms_reference_hash TEXT,
+  source_fingerprint TEXT,
+  reference_hmac TEXT,
+  dedupe_key TEXT
 );
 
-CREATE TABLE IF NOT EXISTS pending_sms_transactions (
+CREATE TABLE IF NOT EXISTS pending_transactions (
   id TEXT PRIMARY KEY NOT NULL,
   fingerprint TEXT NOT NULL UNIQUE,
   reference_id TEXT,
@@ -67,7 +72,12 @@ CREATE TABLE IF NOT EXISTS pending_sms_transactions (
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'dismissed', 'confirmed')),
   transaction_id TEXT REFERENCES transactions(id),
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  institution_code TEXT,
+  sms_reference_hash TEXT,
+  source TEXT NOT NULL DEFAULT 'sms' CHECK (source IN ('sms', 'email')),
+  reference_hmac TEXT,
+  dedupe_key TEXT
 );
 
 CREATE TABLE IF NOT EXISTS custom_sms_rules (
@@ -83,17 +93,6 @@ CREATE TABLE IF NOT EXISTS custom_sms_rules (
   updated_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS loan_repayments (
-  id TEXT PRIMARY KEY NOT NULL,
-  loan_id TEXT NOT NULL REFERENCES loans(id),
-  amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
-  local_date TEXT NOT NULL,
-  account_id TEXT NOT NULL REFERENCES accounts(id),
-  note TEXT,
-  transaction_id TEXT NOT NULL REFERENCES transactions(id),
-  created_at TEXT NOT NULL
-);
-
 CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions(local_date);
 CREATE INDEX IF NOT EXISTS idx_transactions_type ON transactions(type);
 CREATE INDEX IF NOT EXISTS idx_transactions_account ON transactions(account_id);
@@ -103,13 +102,28 @@ CREATE INDEX IF NOT EXISTS idx_transactions_linked ON transactions(linked_transa
 CREATE INDEX IF NOT EXISTS idx_transactions_account_date ON transactions(account_id, local_date);
 CREATE INDEX IF NOT EXISTS idx_transactions_date_created ON transactions(local_date DESC, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_transactions_datetime ON transactions(transaction_datetime DESC, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_transactions_sms_fingerprint
+  ON transactions(sms_fingerprint)
+  WHERE sms_fingerprint IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_transactions_source_fingerprint
+  ON transactions(source_fingerprint)
+  WHERE source_fingerprint IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_transactions_dedupe_key
+  ON transactions(dedupe_key)
+  WHERE dedupe_key IS NOT NULL;
 
-CREATE INDEX IF NOT EXISTS idx_pending_sms_status_date ON pending_sms_transactions(status, local_date DESC);
-CREATE INDEX IF NOT EXISTS idx_pending_sms_review_order ON pending_sms_transactions(status, local_date DESC, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_pending_sms_datetime ON pending_sms_transactions(status, transaction_datetime DESC, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_pending_transactions_status_date
+  ON pending_transactions(status, local_date DESC);
+CREATE INDEX IF NOT EXISTS idx_pending_transactions_review_order
+  ON pending_transactions(status, local_date DESC, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_pending_transactions_datetime
+  ON pending_transactions(status, transaction_datetime DESC, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_pending_transactions_source
+  ON pending_transactions(source, status, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_pending_transactions_dedupe_key
+  ON pending_transactions(dedupe_key)
+  WHERE dedupe_key IS NOT NULL;
 
-CREATE INDEX IF NOT EXISTS idx_custom_sms_rules_enabled_priority ON custom_sms_rules(is_enabled, priority DESC);
-
-CREATE INDEX IF NOT EXISTS idx_loan_repayments_loan ON loan_repayments(loan_id);
-CREATE INDEX IF NOT EXISTS idx_repayments_date ON loan_repayments(local_date);
+CREATE INDEX IF NOT EXISTS idx_custom_sms_rules_enabled_priority
+  ON custom_sms_rules(is_enabled, priority DESC);
 `;

@@ -49,8 +49,6 @@ export async function seedIfEmpty(db: DbClient): Promise<void> {
   await ensureSetting(db, 'theme_mode', 'system');
   await ensureSetting(db, 'default_account_id', '');
   await ensureSetting(db, 'default_credit_card_id', '');
-  await ensureSetting(db, 'default_expense_account_id', '');
-  await ensureSetting(db, 'default_income_account_id', '');
   await ensureSetting(db, 'bank_account_onboarding_completed', '0');
   const bankOnboarding = await db.get<{ value: string }>(
     'SELECT value FROM app_settings WHERE key = ?',

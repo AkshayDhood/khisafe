@@ -838,13 +838,3 @@ function requireTransactionTime(value: string | null): void {
     throw new ValidationError('Transaction time must be HH:mm or HH:mm:ss');
   }
 }
-
-export type SmsTransactionType = PendingTransactionType;
-export type PendingSmsTransaction = PendingTransaction;
-export type ConfirmPendingSmsInput = ConfirmPendingTransactionInput;
-export const listPendingSmsTransactions = listPendingTransactions;
-export const countPendingSmsTransactions = countPendingTransactions;
-export const updatePendingSmsTransaction = updatePendingTransaction;
-export const deletePendingSmsTransaction = rejectPendingTransaction;
-export const confirmPendingSmsTransaction = approvePendingTransaction;
-export const scrubSmsReviewData = scrubPendingTransactionData;

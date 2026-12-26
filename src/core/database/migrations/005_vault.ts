@@ -1,14 +1,14 @@
 /**
- * Migration 004: Vault Foundation & Security
+ * Migration 005: Vault Foundation & Security
  *
- * Defines tables and indexes for encrypted personal vault storage:
+ * Final schema for encrypted personal vault storage (including reminders):
  * - vault_categories
  * - vault_items
  * - vault_item_data
  * - vault_key_metadata
  * - vault_settings
  */
-export const MIGRATION_004_VAULT = `
+export const MIGRATION_005_VAULT = `
 CREATE TABLE IF NOT EXISTS vault_categories (
   id TEXT PRIMARY KEY NOT NULL,
   name TEXT NOT NULL UNIQUE,
@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS vault_categories (
 
 CREATE TABLE IF NOT EXISTS vault_items (
   id TEXT PRIMARY KEY NOT NULL,
-  type TEXT NOT NULL CHECK (type IN ('NOTE', 'PASSWORD', 'BIRTHDAY')),
+  type TEXT NOT NULL CHECK (type IN ('NOTE', 'PASSWORD', 'BIRTHDAY', 'REMINDER')),
   title TEXT NOT NULL,
   category_id TEXT REFERENCES vault_categories(id) ON DELETE SET NULL,
   is_archived INTEGER NOT NULL DEFAULT 0 CHECK (is_archived IN (0, 1)),

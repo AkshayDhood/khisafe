@@ -340,19 +340,9 @@ internal class DeferredSmsQueue(
 
   private fun decode(encoded: String): DeferredSmsTransaction {
     val fields = encoded.split(FIELD_SEPARATOR)
-    val isLegacyV1 = fields.size == LEGACY_FIELD_COUNT && fields[0] == LEGACY_FORMAT_VERSION
-    val isV2 = fields.size == V2_FIELD_COUNT && fields[0] == V2_FORMAT_VERSION
-    val isV3 = fields.size == V3_FIELD_COUNT && fields[0] == V3_FORMAT_VERSION
-    val isV4 = fields.size == V4_FIELD_COUNT && fields[0] == V4_FORMAT_VERSION
-    val isV5 = fields.size == V5_FIELD_COUNT && fields[0] == V5_FORMAT_VERSION
-    val isV6 = fields.size == V6_FIELD_COUNT && fields[0] == V6_FORMAT_VERSION
-    val isV7 = fields.size == V7_FIELD_COUNT && fields[0] == V7_FORMAT_VERSION
-    val isV8 = fields.size == FIELD_COUNT && fields[0] == FORMAT_VERSION
-    require(isLegacyV1 || isV2 || isV3 || isV4 || isV5 || isV6 || isV7 || isV8) {
+    require(fields.size == FIELD_COUNT && fields[0] == FORMAT_VERSION) {
       "Unsupported deferred SMS record"
     }
-    val hasV2Fields = isV2 || isV3 || isV4 || isV5 || isV6 || isV7 || isV8
-    val hasV3Fields = isV3 || isV4 || isV5 || isV6 || isV7 || isV8
     val parsed =
             ParsedBankTransaction(
                     type = decodeRequired(fields[3]),
@@ -365,16 +355,13 @@ internal class DeferredSmsQueue(
                     referenceId = decodeNullable(fields[10]),
                     confidence = fields[11].toInt(),
                     fingerprint = decodeRequired(fields[2]),
-                    secondaryMaskedAccount = if (hasV2Fields) decodeNullable(fields[12]) else null,
-                    institutionCode =
-                            if (hasV3Fields) normalizeInstitutionCode(decodeNullable(fields[14]))
-                            else null,
-                    smsReferenceHash =
-                            if (isV4 || isV6 || isV7 || isV8) decodeNullable(fields[15]) else null,
+                    secondaryMaskedAccount = decodeNullable(fields[12]),
+                    institutionCode = normalizeInstitutionCode(decodeNullable(fields[14])),
+                    smsReferenceHash = decodeNullable(fields[15]),
             )
-    val matchText = if (hasV2Fields) decodeNullable(fields[13]) else null
-    val referenceHmac = if (isV7 || isV8) decodeNullable(fields[16]) else null
-    val sender = if (isV8) sanitizeSender(decodeNullable(fields[17])) else null
+    val matchText = decodeNullable(fields[13])
+    val referenceHmac = decodeNullable(fields[16])
+    val sender = sanitizeSender(decodeNullable(fields[17]))
     return DeferredSmsTransaction(fields[1].toLong(), parsed, matchText, referenceHmac, sender)
   }
 
@@ -424,21 +411,7 @@ internal class DeferredSmsQueue(
 
   companion object {
     private const val KEY_PREFIX = "deferred_sms:"
-    private const val LEGACY_FORMAT_VERSION = "1"
-    private const val LEGACY_FIELD_COUNT = 12
-    private const val V2_FORMAT_VERSION = "2"
-    private const val V2_FIELD_COUNT = 14
-    private const val V3_FORMAT_VERSION = "3"
-    private const val V3_FIELD_COUNT = 15
-    private const val V4_FORMAT_VERSION = "4"
-    private const val V4_FIELD_COUNT = 16
-    private const val V5_FORMAT_VERSION = "5"
-    private const val V5_FIELD_COUNT = 15
-    private const val V6_FORMAT_VERSION = "6"
-    private const val V6_FIELD_COUNT = 16
-    private const val V7_FORMAT_VERSION = "7"
-    private const val V7_FIELD_COUNT = 17
-    private const val FORMAT_VERSION = "8"
+    private const val FORMAT_VERSION = "1"
     private const val FIELD_SEPARATOR = "\t"
     private const val FIELD_COUNT = 18
     private const val UTF_8 = "UTF-8"

@@ -10,9 +10,9 @@ import {
   setLastUsedAccountForPaymentMethod,
 } from '../src/core/database/repositories/settings';
 import {
-  confirmPendingSmsTransaction,
-  listPendingSmsTransactions,
-  updatePendingSmsTransaction,
+  approvePendingTransaction,
+  listPendingTransactions,
+  updatePendingTransaction,
 } from '../src/core/database/repositories/smsReview';
 import { listTransactions } from '../src/core/database/repositories/transactions';
 import {
@@ -292,7 +292,7 @@ describe('Phase 5: SMS Bank Account Identification', () => {
     );
 
     // User selects SBI during review -> saved and finalized without touching defaultAccountId
-    await updatePendingSmsTransaction(db, 'sms-1', {
+    await updatePendingTransaction(db, 'sms-1', {
       type: 'expense',
       amountPaise: 2500,
       localDate: '2026-11-20',
@@ -304,12 +304,12 @@ describe('Phase 5: SMS Bank Account Identification', () => {
       counterpartyAccountId: null,
       linkedTransactionId: null,
     });
-    const pendingAfterUpdate = await listPendingSmsTransactions(db);
+    const pendingAfterUpdate = await listPendingTransactions(db);
     expect(pendingAfterUpdate[0]?.accountId).toBe(sbiAcc.id);
 
     // Incompatible/invalid account rejected on confirmation
     await expect(
-      confirmPendingSmsTransaction(db, 'sms-1', {
+      approvePendingTransaction(db, 'sms-1', {
         type: 'expense',
         amountPaise: 2500,
         localDate: '2026-11-20',
@@ -323,7 +323,7 @@ describe('Phase 5: SMS Bank Account Identification', () => {
       }),
     ).rejects.toThrow(ValidationError);
 
-    await confirmPendingSmsTransaction(db, 'sms-1', {
+    await approvePendingTransaction(db, 'sms-1', {
       type: 'expense',
       amountPaise: 2500,
       localDate: '2026-11-20',

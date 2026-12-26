@@ -12,8 +12,8 @@ import {
 } from '../src/core/database/repositories/settings';
 import {
   autoAddSmsTransaction,
-  confirmPendingSmsTransaction,
-  type ConfirmPendingSmsInput,
+  approvePendingTransaction,
+  type ConfirmPendingTransactionInput,
 } from '../src/core/database/repositories/smsReview';
 import {
   createTransaction,
@@ -423,7 +423,7 @@ describe('Android widget registration and refresh reliability (H1)', () => {
   });
 
   it('refreshes widget on SMS confirmation, SMS auto-add commit, and hide_amounts toggle, skipping duplicates/failures', async () => {
-    const smsInput: ConfirmPendingSmsInput = {
+    const smsInput: ConfirmPendingTransactionInput = {
       type: 'expense',
       amountPaise: 32500,
       localDate: '2025-02-12',
@@ -468,11 +468,11 @@ describe('Android widget registration and refresh reliability (H1)', () => {
       ],
     );
 
-    await confirmPendingSmsTransaction(db, 'pending-widget-1', smsInput);
+    await approvePendingTransaction(db, 'pending-widget-1', smsInput);
     expect(refreshWidgetMock).toHaveBeenCalledTimes(1);
 
     // Re-confirming a consumed review item fails and must not refresh.
-    await expect(confirmPendingSmsTransaction(db, 'pending-widget-1', smsInput)).rejects.toThrow();
+    await expect(approvePendingTransaction(db, 'pending-widget-1', smsInput)).rejects.toThrow();
     expect(refreshWidgetMock).toHaveBeenCalledTimes(1);
 
     await setSmsDetectionEnabled(db, true);

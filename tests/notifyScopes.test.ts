@@ -530,8 +530,6 @@ describe('Notification Scope Contract & Snapshot Isolation', () => {
         pendingTransactions: [],
         investments: null,
         defaultAccountId: null,
-        defaultExpenseAccountId: null,
-        defaultIncomeAccountId: null,
         lastUsedAccountsByPaymentMethod: undefined,
         smsLastReceivedAt: null,
         smsLastProcessingStatus: null,

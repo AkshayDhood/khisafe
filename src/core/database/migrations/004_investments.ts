@@ -1,7 +1,7 @@
 /**
- * Migration 003: Investments (FD, RD & Mutual Funds)
+ * Migration 004: Investments (FD, RD & Mutual Funds)
  *
- * Defines tables and indexes for wealth and investment tracking:
+ * Final schema for wealth and investment tracking:
  * - fixed_deposits
  * - investment_modules
  * - recurring_deposits
@@ -14,7 +14,7 @@
  * - mf_pending_entries
  * - mf_valuations
  */
-export const MIGRATION_003_INVESTMENTS = `
+export const MIGRATION_004_INVESTMENTS = `
 CREATE TABLE IF NOT EXISTS fixed_deposits (
   id TEXT PRIMARY KEY NOT NULL,
   bank_name TEXT NOT NULL,

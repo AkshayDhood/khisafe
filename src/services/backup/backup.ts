@@ -54,15 +54,12 @@ import {
   type VaultItemRow,
   type VaultItemType,
   type VaultKeyMetadata,
-  type VaultKeyMetadataRow,
   type VaultSettingRow,
 } from '../../core/vault';
 import { createId } from '../../shared/utils/ids';
 
 export const BACKUP_FORMAT = 'khisafe-backup';
-export const BACKUP_VERSION_V1 = 1;
-export const BACKUP_VERSION_V2 = 2;
-export const BACKUP_VERSION = 3;
+export const BACKUP_VERSION = 1;
 
 export class BackupRequiresVaultUnlockError extends Error {
   constructor(message = 'Vault is locked. Unlock your Vault before continuing.') {
@@ -164,9 +161,6 @@ export type BackupPayload = {
     mf_valuations?: Record<string, unknown>[];
     vault_categories?: VaultCategoryRow[];
     vault_items_portable?: PortableVaultItem[];
-    vault_items?: VaultItemRow[];
-    vault_item_data?: VaultItemDataRow[];
-    vault_key_metadata?: VaultKeyMetadataRow[];
     vault_settings?: VaultSettingRow[];
     app_settings: { key: string; value: string }[];
   };
@@ -290,11 +284,6 @@ const INVESTMENT_COLUMNS: Record<(typeof INVESTMENT_TABLES)[number], string[]> =
   ],
 };
 
-const LEGACY_SETTING_KEYS: Record<string, string> = {
-  loan_due_notifications_enabled: 'notifications_enabled',
-  loan_due_reminder_time: 'notification_time',
-};
-
 const EXCLUDED_DEVICE_LOCAL_SETTING_KEYS = new Set<string>([
   'sms_detection_enabled',
   'sms_last_received_at',
@@ -317,8 +306,6 @@ const PRESERVED_DEVICE_LOCAL_SETTING_KEYS = new Set<string>([
   'notification_time',
   'default_account_id',
   'default_credit_card_id',
-  'default_expense_account_id',
-  'default_income_account_id',
   'sms_auto_add_transactions_enabled',
   'custom_sms_rules_enabled',
 ]);
@@ -362,7 +349,6 @@ function isFinancialBudgetSettingKey(key: string): boolean {
 function isValidBackfillDeviceSettingValue(
   key: string,
   value: string,
-  validAccountIds: Set<string>,
   validActiveNonCardAccountIds: Set<string>,
   validActiveCreditCardIds: Set<string>,
 ): boolean {
@@ -380,9 +366,6 @@ function isValidBackfillDeviceSettingValue(
       return value === '' || validActiveNonCardAccountIds.has(value);
     case 'default_credit_card_id':
       return value === '' || validActiveCreditCardIds.has(value);
-    case 'default_expense_account_id':
-    case 'default_income_account_id':
-      return value === '' || validAccountIds.has(value);
     default:
       return false;
   }
@@ -759,19 +742,14 @@ function validateBackupPayload(backup: BackupPayload): BackupPayload {
   if (backup.format !== BACKUP_FORMAT) {
     throw new ValidationError('This file is not a Khisafe backup');
   }
-  if (
-    backup.version !== BACKUP_VERSION_V1 &&
-    backup.version !== BACKUP_VERSION_V2 &&
-    backup.version !== BACKUP_VERSION
-  ) {
-    throw new ValidationError(`Unsupported backup version: ${String(backup.version)}`);
-  }
-  if (!Number.isInteger(backup.schemaVersion) || backup.schemaVersion < 1) {
-    throw new ValidationError('Backup is missing a valid schema version');
-  }
-  if (backup.schemaVersion > CURRENT_SCHEMA_VERSION) {
+  if (backup.version !== BACKUP_VERSION) {
     throw new ValidationError(
-      `Backup database schema ${backup.schemaVersion} is newer than this app supports (${CURRENT_SCHEMA_VERSION})`,
+      `Unsupported backup version: ${String(backup.version)}. Expected version ${BACKUP_VERSION}.`,
+    );
+  }
+  if (!Number.isInteger(backup.schemaVersion) || backup.schemaVersion !== CURRENT_SCHEMA_VERSION) {
+    throw new ValidationError(
+      `Unsupported backup schema version: ${String(backup.schemaVersion)}. Expected schema version ${CURRENT_SCHEMA_VERSION}.`,
     );
   }
   if (typeof backup.exportedAt !== 'string' || !backup.exportedAt.trim()) {
@@ -798,100 +776,46 @@ function validateBackupPayload(backup: BackupPayload): BackupPayload {
       throw new ValidationError(`Backup is missing ${key}`);
     }
   }
-  if (backup.version === BACKUP_VERSION) {
-    const requiredV3 = [
-      'pending_transactions',
-      'custom_sms_rules',
-      'loan_activities',
-      'loan_emi_schedules',
-      'loan_emi_entries',
-      'fixed_deposits',
-      'investment_modules',
-      'recurring_deposits',
-      'recurring_deposit_transactions',
-      'recurring_deposit_pending',
-      'investment_activities',
-      'mutual_funds',
-      'mf_transactions',
-      'mf_recurring_schedules',
-      'mf_pending_entries',
-      'mf_valuations',
-      'vault_categories',
-      'vault_items_portable',
-      'vault_settings',
-    ] as const;
-    for (const key of requiredV3) {
-      if (!Array.isArray(backup.data[key])) {
-        throw new ValidationError(`Complete V3 backup is missing ${key}`);
-      }
+  const requiredCurrent = [
+    'pending_transactions',
+    'custom_sms_rules',
+    'loan_activities',
+    'loan_emi_schedules',
+    'loan_emi_entries',
+    'fixed_deposits',
+    'investment_modules',
+    'recurring_deposits',
+    'recurring_deposit_transactions',
+    'recurring_deposit_pending',
+    'investment_activities',
+    'mutual_funds',
+    'mf_transactions',
+    'mf_recurring_schedules',
+    'mf_pending_entries',
+    'mf_valuations',
+    'vault_categories',
+    'vault_items_portable',
+    'vault_settings',
+  ] as const;
+  for (const key of requiredCurrent) {
+    if (!Array.isArray(backup.data[key])) {
+      throw new ValidationError(`Backup is missing ${key}`);
     }
   }
-  if (backup.data.fixed_deposits !== undefined && !Array.isArray(backup.data.fixed_deposits)) {
-    throw new ValidationError('Backup contains invalid fixed deposits');
-  }
-  backup.data.fixed_deposits ??= [];
-  for (const key of ['loan_activities', 'loan_emi_schedules', 'loan_emi_entries'] as const) {
-    if (backup.data[key] !== undefined && !Array.isArray(backup.data[key])) {
-      throw new ValidationError(`Backup contains invalid ${key}`);
-    }
-    backup.data[key] ??= [];
-  }
-  for (const key of INVESTMENT_TABLES) {
-    if (backup.data[key] !== undefined && !Array.isArray(backup.data[key])) {
-      throw new ValidationError(`Backup contains invalid ${key}`);
-    }
-    backup.data[key] ??= [];
-  }
-  if (
-    backup.data.pending_transactions !== undefined &&
-    !Array.isArray(backup.data.pending_transactions)
-  ) {
-    throw new ValidationError('Backup contains invalid pending transactions');
-  }
-  if (backup.data.custom_sms_rules !== undefined && !Array.isArray(backup.data.custom_sms_rules)) {
-    throw new ValidationError('Backup contains invalid custom SMS rules');
-  }
-  backup.data.pending_transactions ??= [];
-  backup.data.custom_sms_rules ??= [];
 
-  if (backup.version >= BACKUP_VERSION_V2) {
-    if (
-      backup.data.vault_key_metadata !== undefined ||
-      backup.data.vault_item_data !== undefined ||
-      backup.data.vault_items !== undefined
-    ) {
-      throw new ValidationError(
-        'Portable backup must not contain device-bound Vault key metadata or raw ciphertext records',
-      );
-    }
-    const categoryIds = validateVaultCategoriesPayload(backup.data.vault_categories);
-    if (backup.data.vault_settings !== undefined) {
-      validateVaultSettingsPayload(backup.data.vault_settings);
-    }
-    validatePortableVaultItemsPayload(backup.data.vault_items_portable, categoryIds);
-  } else {
-    if (
-      backup.data.vault_categories !== undefined &&
-      !Array.isArray(backup.data.vault_categories)
-    ) {
-      throw new ValidationError('Backup contains invalid vault categories');
-    }
-    if (backup.data.vault_items !== undefined && !Array.isArray(backup.data.vault_items)) {
-      throw new ValidationError('Backup contains invalid vault items');
-    }
-    if (backup.data.vault_item_data !== undefined && !Array.isArray(backup.data.vault_item_data)) {
-      throw new ValidationError('Backup contains invalid vault item data');
-    }
-    if (
-      backup.data.vault_key_metadata !== undefined &&
-      !Array.isArray(backup.data.vault_key_metadata)
-    ) {
-      throw new ValidationError('Backup contains invalid vault key metadata');
-    }
-    if (backup.data.vault_settings !== undefined && !Array.isArray(backup.data.vault_settings)) {
-      throw new ValidationError('Backup contains invalid vault settings');
-    }
+  const rawBackupData = backup.data as Record<string, unknown>;
+  if (
+    rawBackupData.vault_key_metadata !== undefined ||
+    rawBackupData.vault_item_data !== undefined ||
+    rawBackupData.vault_items !== undefined
+  ) {
+    throw new ValidationError(
+      'Portable backup must not contain device-bound Vault key metadata or raw ciphertext records',
+    );
   }
+  const vaultCategoryIds = validateVaultCategoriesPayload(backup.data.vault_categories);
+  validateVaultSettingsPayload(backup.data.vault_settings);
+  validatePortableVaultItemsPayload(backup.data.vault_items_portable, vaultCategoryIds);
 
   const accountIds = collectUniqueRecordIds(backup.data.accounts, 'account');
   for (const account of backup.data.accounts) {
@@ -1028,7 +952,6 @@ function validateBackupPayload(backup: BackupPayload): BackupPayload {
       }
     }
     if (
-      backup.version >= BACKUP_VERSION &&
       [
         tx.sms_fingerprint,
         tx.sms_reference_hash,
@@ -1037,7 +960,7 @@ function validateBackupPayload(backup: BackupPayload): BackupPayload {
         tx.dedupe_key,
       ].some((value) => value === undefined)
     ) {
-      throw new ValidationError('V3 transaction is missing SMS identity metadata fields');
+      throw new ValidationError('Backup transaction is missing SMS identity metadata fields');
     }
     if (tx.sms_fingerprint) {
       if (seenSmsFingerprints.has(tx.sms_fingerprint)) {
@@ -1498,26 +1421,6 @@ export function parseAndValidateBackup(raw: string): BackupPayload {
   return validateBackupPayload(parsed as BackupPayload);
 }
 
-export function getBackupCompatibilityWarnings(backup: BackupPayload): string[] {
-  const warnings: string[] = [];
-  if (backup.version < BACKUP_VERSION) {
-    warnings.push(
-      'This older backup does not contain the complete SMS review queue, custom SMS rules, or all transaction deduplication metadata.',
-    );
-  }
-  if (backup.schemaVersion < CURRENT_SCHEMA_VERSION) {
-    warnings.push(
-      `This backup uses database schema ${backup.schemaVersion}; records introduced in newer schemas cannot be restored from it.`,
-    );
-  }
-  if (hasLegacyDeviceBoundVaultItems(backup)) {
-    warnings.push(
-      'Vault records in this V1 backup use device-bound encryption and can only be restored if the original device key remains available.',
-    );
-  }
-  return warnings;
-}
-
 type PreparedVaultRestore = {
   shouldRestoreVault: boolean;
   categories: VaultCategoryRow[];
@@ -1527,153 +1430,16 @@ type PreparedVaultRestore = {
   freshKeyMetadata: VaultKeyMetadata | null;
 };
 
-function mapVaultKeyRowToMetadata(row: VaultKeyMetadataRow): VaultKeyMetadata {
-  return {
-    version: row.version,
-    wrappedDek: row.wrapped_dek,
-    wrappingAlgorithm: row.wrapping_algorithm,
-    wrappingIv: row.wrapping_iv,
-    wrappingTag: row.wrapping_tag,
-    createdAt: row.created_at,
-    status: row.status as VaultKeyMetadata['status'],
-  };
-}
-
-async function recoverV1PortableVaultItems(
-  backup: BackupPayload,
-  destActiveKey: VaultKeyMetadata | null,
-  wasDestUnlocked: boolean,
-): Promise<PortableVaultItem[] | null> {
-  const v1Items = backup.data.vault_items ?? [];
-  const v1Data = backup.data.vault_item_data ?? [];
-  if (v1Items.length === 0 && v1Data.length === 0) {
-    return null;
-  }
-
-  const v1ActiveKeyRow = [...(backup.data.vault_key_metadata ?? [])]
-    .filter((row) => row.status === 'active')
-    .sort((a, b) => b.version - a.version)[0];
-
-  if (v1Data.length > 0 && !v1ActiveKeyRow) {
-    throw new ValidationError(
-      'This V1 backup contains device-bound encrypted Vault data without key metadata and cannot be restored.',
-    );
-  }
-
-  const restoreDestinationAfterSourceMutation = async (): Promise<boolean> => {
-    if (destActiveKey) {
-      try {
-        const reloaded = await unlockVaultCrypto(destActiveKey);
-        if (reloaded) {
-          resetVaultSessionState('unlocked');
-          return true;
-        }
-      } catch {
-        // Fall through to fail closed so source DEK is never left active
-      }
-    }
-    try {
-      await lockVaultCrypto();
-    } catch {
-      // Ignore cleanup error
-    }
-    resetVaultSessionState('auth_required');
-    return false;
-  };
-
-  if (v1ActiveKeyRow) {
-    let unwrapped = false;
-    try {
-      unwrapped = await unlockVaultCrypto(mapVaultKeyRowToMetadata(v1ActiveKeyRow));
-    } catch {
-      // Unwrap failures throw before VaultKeyManager replaces activeDek.
-      // Preserve an already-unlocked destination session; only fail closed if activeDek was lost.
-      if (wasDestUnlocked && !(await isVaultUnlocked())) {
-        await restoreDestinationAfterSourceMutation();
-      }
-      throw new ValidationError(
-        'This V1 backup contains device-bound Vault data whose original encryption key is unavailable on this installation. Export a V2 backup from the original device to migrate Vault data.',
-      );
-    }
-    if (!unwrapped) {
-      if (wasDestUnlocked && !(await isVaultUnlocked())) {
-        await restoreDestinationAfterSourceMutation();
-      }
-      throw new ValidationError(
-        'This V1 backup contains device-bound Vault data whose original encryption key could not be unlocked on this installation.',
-      );
-    }
-  }
-
-  const fieldsByItem = new Map<string, Record<string, string>>();
-  try {
-    for (const row of v1Data) {
-      const plaintext = await decryptVaultField(row.item_id, row.field_key, {
-        ciphertext: row.ciphertext,
-        iv: row.iv,
-        authTag: row.auth_tag,
-        keyVersion: row.key_version,
-        algorithm: row.algorithm,
-      });
-      const existing = fieldsByItem.get(row.item_id) ?? {};
-      existing[row.field_key] = plaintext;
-      fieldsByItem.set(row.item_id, existing);
-    }
-  } catch {
-    if (v1ActiveKeyRow) {
-      await restoreDestinationAfterSourceMutation();
-    }
-    throw new ValidationError(
-      'This V1 backup contains device-bound Vault data that could not be decrypted on this installation. Export a V2 backup from the original device to migrate Vault data.',
-    );
-  }
-
-  if (v1ActiveKeyRow) {
-    if (destActiveKey) {
-      const restored = await restoreDestinationAfterSourceMutation();
-      if (!restored) {
-        throw new Error(
-          'Vault recovery required: existing destination Vault key could not be reloaded. Existing Vault data and key metadata were preserved.',
-        );
-      }
-    } else {
-      try {
-        await lockVaultCrypto();
-      } catch {
-        // Ignore cleanup error
-      }
-      resetVaultSessionState('auth_required');
-    }
-  }
-
-  return v1Items.map((item) => ({
-    id: item.id,
-    type: item.type as VaultItemType,
-    title: item.title,
-    category_id: item.category_id ?? null,
-    is_archived: item.is_archived ?? 0,
-    is_deleted: item.is_deleted ?? 0,
-    deleted_at: item.deleted_at ?? null,
-    created_at: item.created_at,
-    updated_at: item.updated_at,
-    fields: fieldsByItem.get(item.id) ?? {},
-  }));
-}
-
 async function prepareVaultRestore(
   db: DbClient,
   backup: BackupPayload,
   replaceMode = false,
 ): Promise<PreparedVaultRestore> {
-  const isPortableBackup = backup.version >= BACKUP_VERSION_V2;
-  const hasVaultPayload = isPortableBackup
-    ? replaceMode ||
-      (backup.data.vault_items_portable?.length ?? 0) > 0 ||
-      (backup.data.vault_categories?.length ?? 0) > 0 ||
-      (backup.data.vault_settings?.length ?? 0) > 0
-    : replaceMode ||
-      (backup.data.vault_items?.length ?? 0) > 0 ||
-      (backup.data.vault_item_data?.length ?? 0) > 0;
+  const hasVaultPayload =
+    replaceMode ||
+    (backup.data.vault_items_portable?.length ?? 0) > 0 ||
+    (backup.data.vault_categories?.length ?? 0) > 0 ||
+    (backup.data.vault_settings?.length ?? 0) > 0;
 
   if (!hasVaultPayload) {
     return {
@@ -1737,35 +1503,7 @@ async function prepareVaultRestore(
     wasDestUnlocked = true;
   }
 
-  let portableItems = isPortableBackup
-    ? (backup.data.vault_items_portable ?? [])
-    : await recoverV1PortableVaultItems(backup, activeKeyMeta, wasDestUnlocked);
-
-  if (
-    portableItems === null &&
-    replaceMode &&
-    backup.version === BACKUP_VERSION_V1 &&
-    (backup.data.vault_items?.length ?? 0) === 0 &&
-    (backup.data.vault_item_data?.length ?? 0) === 0
-  ) {
-    portableItems = [];
-  }
-
-  if (portableItems === null) {
-    if (replaceMode) {
-      throw new ValidationError(
-        'The legacy backup Vault data could not be safely converted. Existing Vault data was preserved.',
-      );
-    }
-    return {
-      shouldRestoreVault: false,
-      categories: [],
-      items: [],
-      encryptedDataRows: [],
-      settings: [],
-      freshKeyMetadata: null,
-    };
-  }
+  const portableItems = backup.data.vault_items_portable ?? [];
 
   let freshKeyMetadata: VaultKeyMetadata | null = null;
   if (!activeKeyMeta && portableItems.length > 0) {
@@ -2211,7 +1949,6 @@ export async function restoreBackup(
       }
 
       // Pass 1 for transactions: upsert with linked_transaction_id = NULL because self-FK is non-deferrable.
-      const hasSmsIdentityMetadata = backup.version >= BACKUP_VERSION;
       for (const row of backup.data.transactions) {
         const canonicalDatetime =
           row.transaction_datetime ??
@@ -2241,11 +1978,11 @@ export async function restoreBackup(
             updated_at = excluded.updated_at,
             local_time = excluded.local_time,
             transaction_datetime = excluded.transaction_datetime,
-            sms_fingerprint = CASE WHEN ? THEN excluded.sms_fingerprint ELSE transactions.sms_fingerprint END,
-            sms_reference_hash = CASE WHEN ? THEN excluded.sms_reference_hash ELSE transactions.sms_reference_hash END,
-            source_fingerprint = CASE WHEN ? THEN excluded.source_fingerprint ELSE transactions.source_fingerprint END,
-            reference_hmac = CASE WHEN ? THEN excluded.reference_hmac ELSE transactions.reference_hmac END,
-            dedupe_key = CASE WHEN ? THEN excluded.dedupe_key ELSE transactions.dedupe_key END`,
+            sms_fingerprint = excluded.sms_fingerprint,
+            sms_reference_hash = excluded.sms_reference_hash,
+            source_fingerprint = excluded.source_fingerprint,
+            reference_hmac = excluded.reference_hmac,
+            dedupe_key = excluded.dedupe_key`,
           [
             row.id,
             row.type,
@@ -2265,14 +2002,9 @@ export async function restoreBackup(
             canonicalDatetime,
             row.sms_fingerprint ?? null,
             row.sms_reference_hash ?? null,
-            row.source_fingerprint ?? row.sms_fingerprint ?? null,
+            row.source_fingerprint ?? null,
             row.reference_hmac ?? null,
-            row.dedupe_key ?? (row.sms_fingerprint ? `legacy:${row.sms_fingerprint}` : null),
-            hasSmsIdentityMetadata ? 1 : 0,
-            hasSmsIdentityMetadata ? 1 : 0,
-            hasSmsIdentityMetadata ? 1 : 0,
-            hasSmsIdentityMetadata ? 1 : 0,
-            hasSmsIdentityMetadata ? 1 : 0,
+            row.dedupe_key ?? null,
           ],
         );
       }
@@ -2477,7 +2209,6 @@ export async function restoreBackup(
         type: string;
         is_archived: number;
       }>('SELECT id, type, is_archived FROM accounts');
-      const validLocalAccountIds = new Set(localAccountRows.map((a) => a.id));
       const validActiveNonCardAccountIds = new Set(
         localAccountRows
           .filter((a) => a.is_archived === 0 && a.type !== 'credit_card')
@@ -2490,7 +2221,7 @@ export async function restoreBackup(
       );
       const restoredKeys = new Set<string>();
       for (const row of backup.data.app_settings) {
-        const key = LEGACY_SETTING_KEYS[row.key] ?? row.key;
+        const key = row.key;
         if (
           isExcludedSmsDeviceSetting(key) ||
           isRuntimeNotificationSetting(key) ||
@@ -2543,7 +2274,6 @@ export async function restoreBackup(
             isValidBackfillDeviceSettingValue(
               key,
               row.value,
-              validLocalAccountIds,
               validActiveNonCardAccountIds,
               validActiveCreditCardIds,
             )
@@ -2562,26 +2292,6 @@ export async function restoreBackup(
           key,
           row.value,
         ]);
-      }
-
-      if (!backup.data.investment_modules?.length && backup.data.fixed_deposits?.length) {
-        await transactionDb.run(
-          `INSERT OR IGNORE INTO investment_modules (module, created_at)
-           SELECT 'fd', MIN(created_at) FROM fixed_deposits`,
-        );
-        for (const fd of backup.data.fixed_deposits) {
-          const existingActivity = await transactionDb.get<{ id: string }>(
-            `SELECT id FROM investment_activities WHERE module = 'fd' AND investment_id = ? AND action = 'created'`,
-            [fd.id],
-          );
-          if (!existingActivity) {
-            await transactionDb.run(
-              `INSERT INTO investment_activities (id, module, investment_id, ref_id, action, title, amount_paise, activity_date, created_at)
-               VALUES (?, 'fd', ?, NULL, 'created', ?, ?, ?, ?)`,
-              [createId(), fd.id, fd.bank_name, fd.principal_paise, fd.start_date, fd.created_at],
-            );
-          }
-        }
       }
 
       if (preparedVault.shouldRestoreVault) {
@@ -2822,16 +2532,7 @@ export function isRecoveryRestoreInProgress(): boolean {
 }
 
 export function hasPortableVaultItems(backup: BackupPayload): boolean {
-  return backup.version >= BACKUP_VERSION_V2 && Array.isArray(backup.data.vault_items_portable);
-}
-
-export function hasLegacyDeviceBoundVaultItems(backup: BackupPayload): boolean {
-  return (
-    backup.version === BACKUP_VERSION_V1 &&
-    ((backup.data.vault_items?.length ?? 0) > 0 ||
-      (backup.data.vault_item_data?.length ?? 0) > 0 ||
-      (backup.data.vault_key_metadata?.length ?? 0) > 0)
-  );
+  return backup.version === BACKUP_VERSION && Array.isArray(backup.data.vault_items_portable);
 }
 
 /**

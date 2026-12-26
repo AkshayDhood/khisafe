@@ -187,7 +187,7 @@ describe('recurring deposit persistence', () => {
     expect(await listInvestmentModules(db)).toEqual(['rd', 'fd']);
   });
 
-  it('round-trips recurring deposit data through backups and maps legacy settings keys', async () => {
+  it('round-trips recurring deposit data through backups', async () => {
     const rd = await createRecurringDeposit(db, { ...input, notes: '  Test note  ' });
     await setRecurringDepositPaused(db, rd.id, true);
     await addRecurringDepositInstalment(
@@ -199,7 +199,7 @@ describe('recurring deposit persistence', () => {
     const backup = await createBackup(db);
     backup.data.app_settings = [
       ...(backup.data.app_settings ?? []),
-      { key: 'loan_due_reminder_time', value: '07:15' },
+      { key: 'notification_time', value: '07:15' },
     ];
 
     const restored = await createSqlJsClient();

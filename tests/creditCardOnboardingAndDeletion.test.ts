@@ -365,15 +365,13 @@ describe('atomic account and credit card deletion', () => {
     const settings = await db.all<{ key: string; value: string }>(
       `SELECT key, value FROM app_settings
        WHERE key IN (
-         'default_account_id', 'default_expense_account_id', 'default_income_account_id',
+         'default_account_id',
          'last_used_account_cash', 'last_used_account_upi', 'last_used_account_debit_card',
          'last_used_account_credit_card', 'last_used_account_bank_transfer'
        )`,
     );
     const values = Object.fromEntries(settings.map((row) => [row.key, row.value]));
     expect(values.default_account_id).toBe(fallbackBank.id);
-    expect(values.default_expense_account_id).toBe(fallbackBank.id);
-    expect(values.default_income_account_id).toBe(fallbackBank.id);
     expect(values.last_used_account_cash).toBe('');
     expect(values.last_used_account_upi).toBe(fallbackBank.id);
     expect(values.last_used_account_debit_card).toBe(fallbackBank.id);

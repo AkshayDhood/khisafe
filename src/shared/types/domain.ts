@@ -427,8 +427,6 @@ export type AppSettings = {
   themeMode: ThemeMode;
   defaultAccountId: string | null;
   defaultCreditCardId: string | null;
-  defaultExpenseAccountId: string | null;
-  defaultIncomeAccountId: string | null;
   bankAccountOnboardingCompleted: boolean;
   creditCardOnboardingCompleted: boolean;
   smsDetectionEnabled: boolean;

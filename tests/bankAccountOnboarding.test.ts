@@ -69,15 +69,18 @@ describe('Phase 2: First-Launch Bank Account Onboarding', () => {
     ).toBe(true);
   });
 
-  it('2. existing installation with onboarding completed (or locked/busy/widget) does not show onboarding', async () => {
+  it('2. installation with onboarding completed (or locked/busy/widget) does not show onboarding', async () => {
     const db = await createSqlJsClient();
-    await migrateUpToVersion(db, 4);
+    await migrate(db);
+    await seedIfEmpty(db);
     await db.run(
       `INSERT INTO accounts (id, name, type, opening_balance_paise, credit_limit_paise, is_archived, created_at, updated_at)
        VALUES ('acc-1', 'Cash', 'cash', 1000, NULL, 0, '2026-01-01', '2026-01-01')`,
     );
-    await migrate(db);
-    await seedIfEmpty(db);
+    await db.run(
+      `INSERT INTO app_settings (key, value) VALUES ('bank_account_onboarding_completed', '1')
+       ON CONFLICT(key) DO UPDATE SET value = '1'`,
+    );
 
     const settings = await getAppSettings(db);
     expect(settings.bankAccountOnboardingCompleted).toBe(true);
@@ -218,8 +221,6 @@ describe('Phase 2: First-Launch Bank Account Onboarding', () => {
     expect(defaultAccountId).toBe(accounts[0]!.id);
     const settings = await getAppSettings(db);
     expect(settings.defaultAccountId).toBe(accounts[0]!.id);
-    expect(settings.defaultExpenseAccountId).toBeNull();
-    expect(settings.defaultIncomeAccountId).toBeNull();
     expect(settings.bankAccountOnboardingCompleted).toBe(true);
   });
 

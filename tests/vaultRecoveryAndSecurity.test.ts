@@ -51,11 +51,9 @@ import {
 } from '../src/core/vault/repositories/vaultItemDataRepository';
 import {
   BACKUP_FORMAT,
-  BACKUP_VERSION_V1,
+  BACKUP_VERSION,
   PostCommitCleanupError,
   createBackup,
-  hasLegacyDeviceBoundVaultItems,
-  hasPortableVaultItems,
   isRecoveryRestoreInProgress,
   parseAndValidateBackup,
   restoreBackup,
@@ -613,41 +611,7 @@ describe('C2 Vault Key Invalidation, Security Upgrade & Recovery Flow', () => {
     await expect(unlockVault(db, { fromAuthentication: true })).rejects.toThrow();
     expect(isVaultRecoveryRequired()).toBe(true);
 
-    // Non-portable V1 backup must be rejected without wiping destination
-    const legacyV1Backup = parseAndValidateBackup(
-      JSON.stringify({
-        format: BACKUP_FORMAT,
-        version: BACKUP_VERSION_V1,
-        schemaVersion: 11,
-        exportedAt: '2026-11-20T00:00:00.000Z',
-        data: {
-          ...v2Backup.data,
-          vault_items_portable: undefined,
-          vault_items: [
-            {
-              id: sourceItem.id,
-              type: 'PASSWORD',
-              title: 'Portal',
-              category_id: null,
-              is_archived: 0,
-              is_deleted: 0,
-              deleted_at: null,
-              created_at: '2026-11-20T00:00:00.000Z',
-              updated_at: '2026-11-20T00:00:00.000Z',
-            },
-          ],
-        },
-      }),
-    );
-    expect(hasPortableVaultItems(legacyV1Backup)).toBe(false);
-    expect(hasLegacyDeviceBoundVaultItems(legacyV1Backup)).toBe(true);
-
-    await expect(
-      restorePortableBackupWithVaultReset(db, legacyV1Backup, { confirmed: true }),
-    ).rejects.toThrow('portable Vault data');
-    expect((await listVaultItems(db, {})).length).toBe(2);
-
-    // Unconfirmed V2 reset-restore must reject cleanly
+    // Unconfirmed portable reset-restore must reject cleanly
     await expect(
       restorePortableBackupWithVaultReset(db, v2Backup, { confirmed: false }),
     ).rejects.toThrow('Explicit confirmation is required');
@@ -780,17 +744,14 @@ describe('C2 Vault Key Invalidation, Security Upgrade & Recovery Flow', () => {
     const financeOnlyBackup = parseAndValidateBackup(
       JSON.stringify({
         format: BACKUP_FORMAT,
-        version: BACKUP_VERSION_V1,
+        version: BACKUP_VERSION,
         schemaVersion: baseV2.schemaVersion,
         exportedAt: baseV2.exportedAt,
         data: {
           ...baseV2.data,
-          vault_items_portable: undefined,
-          vault_categories: undefined,
-          vault_items: undefined,
-          vault_item_data: undefined,
-          vault_key_metadata: undefined,
-          vault_settings: undefined,
+          vault_items_portable: [],
+          vault_categories: [],
+          vault_settings: [],
         },
       }),
     );

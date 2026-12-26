@@ -49,8 +49,7 @@ export function AccountsSettingsCard({
   openDatabase,
 }: AccountsCardProps) {
   const renderAccountRow = (account: Account) => {
-    const balance =
-      accountBalances.find((item) => item.account.id === account.id)?.balance ?? 0;
+    const balance = accountBalances.find((item) => item.account.id === account.id)?.balance ?? 0;
     const isDefaultAccount = snapshot.defaultAccountId === account.id;
     const isDefaultCreditCard = snapshot.defaultCreditCardId === account.id;
     const isCurrentDefault = isDefaultAccount || isDefaultCreditCard;
@@ -106,9 +105,7 @@ export function AccountsSettingsCard({
                   {
                     text: account.isArchived ? 'Restore' : 'Archive',
                     onPress: () =>
-                      void dbAction((db) =>
-                        archiveAccount(db, account.id, !account.isArchived),
-                      ),
+                      void dbAction((db) => archiveAccount(db, account.id, !account.isArchived)),
                   },
                 ],
               )

@@ -25,7 +25,7 @@ import {
   setDefaultAccount,
   setLastUsedAccountForPaymentMethod,
 } from '../src/core/database/repositories/settings';
-import { listPendingSmsTransactions } from '../src/core/database/repositories/smsReview';
+import { listPendingTransactions } from '../src/core/database/repositories/smsReview';
 import {
   createTransaction,
   getAccountBalancesAndDues,
@@ -34,7 +34,6 @@ import {
 import { incomeExpenseTotals, loanOutstanding } from '../src/features/home/services/accounting';
 import {
   BACKUP_VERSION,
-  BACKUP_VERSION_V1,
   createBackup,
   parseAndValidateBackup,
   restoreBackup,
@@ -299,7 +298,7 @@ describe('Phase 8: Backup, Restore & Data Integrity Verification', () => {
     await restoreBackup(db, backup);
     await restoreBackup(db, backup);
 
-    expect(await listPendingSmsTransactions(db)).toHaveLength(6);
+    expect(await listPendingTransactions(db)).toHaveLength(6);
     expect(await db.all('SELECT id FROM pending_transactions')).toHaveLength(6);
     expect((await listAccounts(db)).filter((a) => a.id === hdfc.id)).toHaveLength(1);
 
@@ -308,7 +307,7 @@ describe('Phase 8: Backup, Restore & Data Integrity Verification', () => {
     await migrate(freshInstallDb);
     await seedIfEmpty(freshInstallDb);
     await restoreBackup(freshInstallDb, backup);
-    expect(await listPendingSmsTransactions(freshInstallDb)).toHaveLength(6);
+    expect(await listPendingTransactions(freshInstallDb)).toHaveLength(6);
     expect(await freshInstallDb.all('SELECT id FROM pending_transactions')).toHaveLength(6);
   });
 
@@ -449,155 +448,6 @@ describe('Phase 8: Backup, Restore & Data Integrity Verification', () => {
       openingBalancePaise: 500,
     });
     expect((await listAccounts(db)).some((a) => a.id === postFailureAccount.id)).toBe(true);
-  });
-
-  it('4. restores genuine V1 backups into current schema with safe defaults for missing metadata', async () => {
-    const destDb = await createSqlJsClient();
-    await migrate(destDb);
-    await seedIfEmpty(destDb);
-
-    const v1Payload = {
-      format: 'khisafe-backup',
-      version: BACKUP_VERSION_V1,
-      schemaVersion: 4,
-      exportedAt: '2026-06-01T10:00:00.000Z',
-      data: {
-        accounts: [
-          {
-            id: 'v1-acc-bank',
-            name: 'Legacy Bank',
-            type: 'bank',
-            opening_balance_paise: 100_000,
-            credit_limit_paise: null,
-            is_archived: 0,
-            created_at: '2026-06-01T00:00:00.000Z',
-            updated_at: '2026-06-01T00:00:00.000Z',
-          },
-        ],
-        categories: [
-          {
-            id: 'v1-cat-food',
-            name: 'Legacy Food',
-            kind: 'expense',
-            icon: 'utensils',
-            color: '#EF4444',
-            is_archived: 0,
-            sort_order: 1,
-            created_at: '2026-06-01T00:00:00.000Z',
-            updated_at: '2026-06-01T00:00:00.000Z',
-          },
-        ],
-        loans: [
-          {
-            id: 'v1-loan-1',
-            direction: 'lent',
-            person_name: 'Asha',
-            principal_paise: 20_000,
-            account_id: 'v1-acc-bank',
-            notes: 'Legacy loan',
-            is_settled: 0,
-            local_date: '2026-06-01',
-            created_at: '2026-06-01T00:00:00.000Z',
-            updated_at: '2026-06-01T00:00:00.000Z',
-          },
-        ],
-        transactions: [
-          {
-            id: 'v1-tx-1',
-            type: 'expense',
-            amount_paise: 12_500,
-            category_id: 'v1-cat-food',
-            account_id: 'v1-acc-bank',
-            counterparty_account_id: null,
-            payment_method: 'upi',
-            note: 'Lunch',
-            local_date: '2026-06-02',
-            local_time: '13:00:00',
-            merchant: 'Cafe',
-            loan_id: null,
-            linked_transaction_id: null,
-            created_at: '2026-06-02T13:00:00.000Z',
-            updated_at: '2026-06-02T13:00:00.000Z',
-          },
-          {
-            id: 'v1-tx-loan',
-            type: 'loan_given',
-            amount_paise: 20_000,
-            category_id: null,
-            account_id: 'v1-acc-bank',
-            counterparty_account_id: null,
-            payment_method: 'bank_transfer',
-            note: 'Legacy loan disbursement',
-            local_date: '2026-06-01',
-            local_time: '10:00:00',
-            merchant: 'Asha',
-            loan_id: 'v1-loan-1',
-            linked_transaction_id: null,
-            created_at: '2026-06-01T10:00:00.000Z',
-            updated_at: '2026-06-01T10:00:00.000Z',
-          },
-          {
-            id: 'v1-tx-rep',
-            type: 'loan_repayment',
-            amount_paise: 5_000,
-            category_id: null,
-            account_id: 'v1-acc-bank',
-            counterparty_account_id: null,
-            payment_method: 'bank_transfer',
-            note: 'Legacy repayment',
-            local_date: '2026-06-03',
-            local_time: '10:00:00',
-            merchant: 'Asha',
-            loan_id: 'v1-loan-1',
-            linked_transaction_id: null,
-            created_at: '2026-06-03T10:00:00.000Z',
-            updated_at: '2026-06-03T10:00:00.000Z',
-          },
-        ],
-        loan_repayments: [
-          {
-            id: 'v1-rep-1',
-            loan_id: 'v1-loan-1',
-            transaction_id: 'v1-tx-rep',
-            amount_paise: 5_000,
-            account_id: 'v1-acc-bank',
-            note: null,
-            local_date: '2026-06-03',
-            created_at: '2026-06-03T00:00:00.000Z',
-          },
-        ],
-        monthly_budgets: [],
-        recurring_transactions: [],
-        app_settings: [],
-      },
-    };
-
-    const parsedV1 = parseAndValidateBackup(JSON.stringify(v1Payload));
-    await restoreBackup(destDb, parsedV1);
-
-    const restoredAcc = (await listAccounts(destDb)).find((a) => a.id === 'v1-acc-bank');
-    expect(restoredAcc).toBeDefined();
-    expect(restoredAcc?.institutionCode).toBeNull();
-    expect(restoredAcc?.institutionName).toBeNull();
-    expect(restoredAcc?.lastFourDigits).toBeNull();
-
-    const settings = await getAppSettings(destDb);
-    expect(settings.defaultAccountId).toBe('v1-acc-bank');
-    expect(settings.bankAccountOnboardingCompleted).toBe(false);
-
-    const txs = await listTransactions(destDb);
-    expect(txs.some((t) => t.id === 'v1-tx-1' && t.categoryId === 'v1-cat-food')).toBe(true);
-    const loans = await listLoans(destDb);
-    const reps = await listRepayments(destDb);
-    expect(loans.some((l) => l.id === 'v1-loan-1')).toBe(true);
-    expect(reps.some((r) => r.id === 'v1-rep-1' && r.loanId === 'v1-loan-1')).toBe(true);
-
-    // Legacy loan rows remain restorable but no longer affect the main finance balance.
-    const destAccounts = await listAccounts(destDb);
-    const balances = await getAccountBalancesAndDues(destDb, destAccounts);
-    expect(balances.accountBalances.find((b) => b.account.id === 'v1-acc-bank')?.balance).toBe(
-      87_500,
-    );
   });
 
   it('5. round-trips all 11 investment tables with IDs and foreign-key relationships intact', async () => {

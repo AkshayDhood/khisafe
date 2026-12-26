@@ -1,8 +1,8 @@
 /**
  * Migration 001: Core Finance Foundation
  *
- * Defines core finance tables and recurring transaction structures:
- * - accounts
+ * Final schema for core finance tables and recurring transaction structures:
+ * - accounts (including bank institution metadata and last four digits)
  * - categories
  * - app_settings
  * - monthly_budgets
@@ -17,7 +17,10 @@ CREATE TABLE IF NOT EXISTS accounts (
   credit_limit_paise INTEGER,
   is_archived INTEGER NOT NULL DEFAULT 0 CHECK (is_archived IN (0, 1)),
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  institution_code TEXT,
+  institution_name TEXT,
+  last_four_digits TEXT
 );
 
 CREATE TABLE IF NOT EXISTS categories (
@@ -63,6 +66,7 @@ CREATE TABLE IF NOT EXISTS recurring_transactions (
   updated_at TEXT NOT NULL
 );
 
+CREATE INDEX IF NOT EXISTS idx_accounts_institution_code ON accounts(institution_code);
 CREATE INDEX IF NOT EXISTS idx_budgets_month ON monthly_budgets(year_month);
 CREATE INDEX IF NOT EXISTS idx_recurring_due ON recurring_transactions(is_active, next_due_date);
 `;

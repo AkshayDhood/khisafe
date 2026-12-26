@@ -191,8 +191,6 @@ export function suggestSmsAccountId(
     institutionCode?: string | null;
     matchText?: string | null;
     defaultAccountId?: string | null;
-    defaultIncomeAccountId?: string | null;
-    defaultExpenseAccountId?: string | null;
   },
 ): string | null {
   const active = accounts.filter((account) => !account.isArchived);
@@ -233,12 +231,7 @@ export function suggestSmsAccountId(
     if (bankMatches.length === 1) return bankMatches[0].id;
   }
 
-  const preferredId =
-    input.defaultAccountId !== undefined
-      ? input.defaultAccountId
-      : input.type === 'income'
-        ? input.defaultIncomeAccountId
-        : input.defaultExpenseAccountId;
+  const preferredId = input.defaultAccountId ?? null;
   if (preferredId) {
     return eligible.find((account) => account.id === preferredId)?.id ?? null;
   }

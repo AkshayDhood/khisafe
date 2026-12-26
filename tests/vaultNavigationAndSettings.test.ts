@@ -379,8 +379,6 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
       smsLastProcessingStatus: null,
       smsLastFailureReason: null,
       defaultAccountId: null,
-      defaultExpenseAccountId: null,
-      defaultIncomeAccountId: null,
       bankAccountOnboardingCompleted: true,
       creditCardOnboardingCompleted: true,
       themeMode: 'dark',
@@ -1952,14 +1950,15 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     const backupPayload = await createBackup(db);
 
     // Verify both Finance and portable Vault data are in backup without device-bound key material
-    expect(backupPayload.version).toBe(3);
+    expect(backupPayload.version).toBe(1);
     expect(backupPayload.data.accounts).toBeDefined();
     expect(backupPayload.data.transactions).toBeDefined();
     expect(backupPayload.data.vault_categories).toBeDefined();
     expect(backupPayload.data.vault_items_portable).toBeDefined();
     expect(backupPayload.data.vault_settings).toBeDefined();
-    expect(backupPayload.data.vault_key_metadata).toBeUndefined();
-    expect(backupPayload.data.vault_item_data).toBeUndefined();
+    const rawBackupData = backupPayload.data as Record<string, unknown>;
+    expect(rawBackupData.vault_key_metadata).toBeUndefined();
+    expect(rawBackupData.vault_item_data).toBeUndefined();
 
     expect(
       backupPayload.data.vault_categories?.some((c) => c.name === 'Confidential Credentials'),
@@ -1998,11 +1997,11 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     expect(restoredKeyMeta).not.toBeNull();
     expect(restoredKeyMeta?.wrappedDek).not.toBe(sourceKeyMeta?.wrappedDek);
 
-    // 4. Test legacy backup restore (without vault data) preserves existing vault tables
-    const legacyBackupPayload: BackupPayload = {
+    // 4. Test empty-vault backup restore preserves existing vault tables
+    const emptyVaultPayload: BackupPayload = {
       format: 'khisafe-backup',
       version: 1,
-      schemaVersion: 1,
+      schemaVersion: 5,
       exportedAt: '2026-01-01T00:00:00Z',
       data: {
         accounts: backupPayload.data.accounts,
@@ -2013,10 +2012,29 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
         recurring_transactions: [],
         monthly_budgets: [],
         app_settings: [],
+        pending_transactions: [],
+        custom_sms_rules: [],
+        loan_activities: [],
+        loan_emi_schedules: [],
+        loan_emi_entries: [],
+        fixed_deposits: [],
+        investment_modules: [],
+        recurring_deposits: [],
+        recurring_deposit_transactions: [],
+        recurring_deposit_pending: [],
+        investment_activities: [],
+        mutual_funds: [],
+        mf_transactions: [],
+        mf_recurring_schedules: [],
+        mf_pending_entries: [],
+        mf_valuations: [],
+        vault_categories: [],
+        vault_items_portable: [],
+        vault_settings: [],
       },
     };
 
-    await restoreBackup(newDb, legacyBackupPayload);
+    await restoreBackup(newDb, emptyVaultPayload);
 
     // Existing vault data and destination key must still be preserved
     const preservedVaultCats = await listVaultCategories(newDb);

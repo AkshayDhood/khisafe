@@ -1,11 +1,15 @@
 /**
- * Migration 007: Independent loan history and recurring EMI schedules.
+ * Migration 003: Loan History & EMI Schedules
  *
- * Legacy loan-linked transactions are retained for compatibility, but no new
- * loan operation depends on the main transaction ledger.
+ * Final schema for independent loan repayments, loan activities, and recurring
+ * EMI schedules/entries:
+ * - loan_repayments
+ * - loan_activities
+ * - loan_emi_schedules
+ * - loan_emi_entries
  */
-export const MIGRATION_007_LOAN_EMI = `
-CREATE TABLE loan_repayments_007 (
+export const MIGRATION_003_LOAN_HISTORY_AND_EMI = `
+CREATE TABLE IF NOT EXISTS loan_repayments (
   id TEXT PRIMARY KEY NOT NULL,
   loan_id TEXT NOT NULL REFERENCES loans(id),
   amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
@@ -16,15 +20,6 @@ CREATE TABLE loan_repayments_007 (
   emi_entry_id TEXT,
   created_at TEXT NOT NULL
 );
-
-INSERT INTO loan_repayments_007 (
-  id, loan_id, amount_paise, local_date, account_id, note, transaction_id, created_at
-)
-SELECT id, loan_id, amount_paise, local_date, account_id, note, transaction_id, created_at
-FROM loan_repayments;
-
-DROP TABLE loan_repayments;
-ALTER TABLE loan_repayments_007 RENAME TO loan_repayments;
 
 CREATE TABLE IF NOT EXISTS loan_activities (
   id TEXT PRIMARY KEY NOT NULL,
@@ -37,25 +32,6 @@ CREATE TABLE IF NOT EXISTS loan_activities (
   legacy_transaction_id TEXT,
   created_at TEXT NOT NULL
 );
-
-INSERT INTO loan_activities (
-  id, loan_id, kind, amount_paise, local_date, note, account_id, legacy_transaction_id, created_at
-)
-SELECT
-  id,
-  loan_id,
-  'additional_amount',
-  amount_paise,
-  local_date,
-  note,
-  account_id,
-  id,
-  created_at
-FROM transactions
-WHERE loan_id IS NOT NULL
-  AND type IN ('loan_given', 'loan_received')
-  AND note LIKE 'Additional amount%'
-  AND NOT EXISTS (SELECT 1 FROM loan_activities WHERE loan_activities.id = transactions.id);
 
 CREATE TABLE IF NOT EXISTS loan_emi_schedules (
   id TEXT PRIMARY KEY NOT NULL,
@@ -90,10 +66,10 @@ CREATE TABLE IF NOT EXISTS loan_emi_entries (
 
 CREATE INDEX IF NOT EXISTS idx_loan_repayments_loan ON loan_repayments(loan_id);
 CREATE INDEX IF NOT EXISTS idx_repayments_date ON loan_repayments(local_date);
+CREATE INDEX IF NOT EXISTS idx_loan_repayments_emi ON loan_repayments(emi_entry_id);
 CREATE INDEX IF NOT EXISTS idx_loan_activities_loan ON loan_activities(loan_id, local_date, created_at);
 CREATE INDEX IF NOT EXISTS idx_loan_emi_schedules_due
   ON loan_emi_schedules(is_active, next_due_date);
 CREATE INDEX IF NOT EXISTS idx_loan_emi_entries_loan
   ON loan_emi_entries(loan_id, scheduled_date DESC, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_loan_repayments_emi ON loan_repayments(emi_entry_id);
 `;

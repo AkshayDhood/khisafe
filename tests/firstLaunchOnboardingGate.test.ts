@@ -207,8 +207,6 @@ function makeSnapshot(bankAccountOnboardingCompleted: boolean): KhisafeSnapshot 
     themeMode: 'light',
     hideAmounts: false,
     defaultAccountId: null,
-    defaultExpenseAccountId: null,
-    defaultIncomeAccountId: null,
     lastUsedAccountsByPaymentMethod: {},
     bankAccountOnboardingCompleted,
     creditCardOnboardingCompleted: true,
