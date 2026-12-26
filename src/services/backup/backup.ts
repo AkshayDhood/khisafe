@@ -1626,6 +1626,231 @@ async function clearApplicationDataForReplacement(db: DbClient): Promise<void> {
   }
 }
 
+const ACCOUNT_REFERENCE_SETTING_KEYS = new Set<string>([
+  'default_account_id',
+  'default_credit_card_id',
+  'last_used_account_cash',
+  'last_used_account_upi',
+  'last_used_account_debit_card',
+  'last_used_account_credit_card',
+  'last_used_account_bank_transfer',
+]);
+
+function normalizeAccountMatchText(value?: string | null): string | null {
+  const trimmed = value?.trim().toLowerCase().replace(/\s+/g, ' ');
+  return trimmed ? trimmed : null;
+}
+
+function hasConflictingAccountField(a: string | null, b: string | null): boolean {
+  return Boolean(a && b && a !== b);
+}
+
+function pickUniqueAccountCandidate(candidates: AccountRow[]): AccountRow | null {
+  if (candidates.length === 1) return candidates[0]!;
+  if (candidates.length > 1) {
+    const active = candidates.filter((candidate) => candidate.is_archived === 0);
+    if (active.length === 1) return active[0]!;
+  }
+  return null;
+}
+
+type ParsedAccountMatchFields = {
+  row: AccountRow;
+  name: string | null;
+  code: string | null;
+  institution: string | null;
+  last4: string | null;
+};
+
+function parseAccountMatchFields(row: AccountRow): ParsedAccountMatchFields {
+  return {
+    row,
+    name: normalizeAccountMatchText(row.name),
+    code: normalizeInstitutionCode(row.institution_code),
+    institution: normalizeAccountMatchText(row.institution_name),
+    last4: row.last_four_digits?.trim() || null,
+  };
+}
+
+function areAccountsMetadataCompatible(
+  incoming: ParsedAccountMatchFields,
+  local: ParsedAccountMatchFields,
+): boolean {
+  if (incoming.row.type !== local.row.type) return false;
+  return (
+    !hasConflictingAccountField(incoming.code, local.code) &&
+    !hasConflictingAccountField(incoming.institution, local.institution) &&
+    !hasConflictingAccountField(incoming.last4, local.last4)
+  );
+}
+
+type AccountMatchTier = (
+  incoming: ParsedAccountMatchFields,
+  unclaimedLocals: ParsedAccountMatchFields[],
+) => ParsedAccountMatchFields[];
+
+const ACCOUNT_MATCH_TIERS: readonly AccountMatchTier[] = [
+  // Cash: exact normalized name first, then singleton cash account.
+  (incoming, locals) =>
+    incoming.row.type === 'cash' && incoming.name
+      ? locals.filter((local) => local.row.type === 'cash' && local.name === incoming.name)
+      : [],
+  (incoming, locals) =>
+    incoming.row.type === 'cash' ? locals.filter((local) => local.row.type === 'cash') : [],
+
+  // Shared strongest tier: institution_code + last_four_digits (bank or credit_card).
+  (incoming, locals) =>
+    incoming.row.type !== 'cash' && incoming.code && incoming.last4
+      ? locals.filter(
+          (local) =>
+            areAccountsMetadataCompatible(incoming, local) &&
+            local.code === incoming.code &&
+            local.last4 === incoming.last4,
+        )
+      : [],
+
+  // Bank tiers (all require full metadata compatibility).
+  (incoming, locals) =>
+    incoming.row.type === 'bank' && incoming.code && !incoming.last4
+      ? locals.filter(
+          (local) => areAccountsMetadataCompatible(incoming, local) && local.code === incoming.code,
+        )
+      : [],
+  (incoming, locals) =>
+    incoming.row.type === 'bank' && incoming.institution && incoming.last4
+      ? locals.filter(
+          (local) =>
+            areAccountsMetadataCompatible(incoming, local) &&
+            local.institution === incoming.institution &&
+            local.last4 === incoming.last4,
+        )
+      : [],
+  (incoming, locals) =>
+    incoming.row.type === 'bank' && incoming.name && incoming.last4
+      ? locals.filter(
+          (local) =>
+            areAccountsMetadataCompatible(incoming, local) &&
+            local.name === incoming.name &&
+            local.last4 === incoming.last4,
+        )
+      : [],
+  (incoming, locals) =>
+    incoming.row.type === 'bank' && incoming.institution
+      ? locals.filter(
+          (local) =>
+            areAccountsMetadataCompatible(incoming, local) &&
+            local.institution === incoming.institution,
+        )
+      : [],
+  (incoming, locals) =>
+    incoming.row.type === 'bank' && incoming.name
+      ? locals.filter(
+          (local) => areAccountsMetadataCompatible(incoming, local) && local.name === incoming.name,
+        )
+      : [],
+
+  // Credit card tiers (all require full metadata compatibility; never match by last_four_digits alone).
+  (incoming, locals) =>
+    incoming.row.type === 'credit_card' &&
+    incoming.last4 &&
+    (incoming.institution || incoming.name)
+      ? locals.filter(
+          (local) =>
+            areAccountsMetadataCompatible(incoming, local) &&
+            local.last4 === incoming.last4 &&
+            ((incoming.institution && local.institution === incoming.institution) ||
+              (incoming.name && local.name === incoming.name)),
+        )
+      : [],
+  (incoming, locals) =>
+    incoming.row.type === 'credit_card' && incoming.institution && incoming.name
+      ? locals.filter(
+          (local) =>
+            areAccountsMetadataCompatible(incoming, local) &&
+            local.institution === incoming.institution &&
+            local.name === incoming.name,
+        )
+      : [],
+  (incoming, locals) =>
+    incoming.row.type === 'credit_card' && incoming.name && incoming.name !== 'credit card'
+      ? locals.filter(
+          (local) => areAccountsMetadataCompatible(incoming, local) && local.name === incoming.name,
+        )
+      : [],
+];
+
+function buildAccountMatchPlan(
+  backupAccounts: AccountRow[],
+  localAccounts: AccountRow[],
+): {
+  accountIdMap: Map<string, string>;
+  matchedLocalByBackupId: Map<string, AccountRow>;
+} {
+  const accountIdMap = new Map<string, string>();
+  const matchedLocalByBackupId = new Map<string, AccountRow>();
+  const claimedLocalIds = new Set<string>();
+  const matchedBackupIds = new Set<string>();
+
+  const localById = new Map(localAccounts.map((local) => [local.id, local]));
+  const parsedLocals = localAccounts.map(parseAccountMatchFields);
+  const parsedBackups = backupAccounts.map(parseAccountMatchFields);
+
+  // Pass 0: reserve all exact ID matches globally before any heuristic matching runs.
+  for (const incoming of parsedBackups) {
+    const exactLocal = localById.get(incoming.row.id);
+    if (exactLocal && !claimedLocalIds.has(exactLocal.id)) {
+      claimedLocalIds.add(exactLocal.id);
+      matchedBackupIds.add(incoming.row.id);
+      matchedLocalByBackupId.set(incoming.row.id, exactLocal);
+      accountIdMap.set(incoming.row.id, exactLocal.id);
+    }
+  }
+
+  // Passes 1..N: run each heuristic tier globally across remaining unmatched accounts.
+  for (const tier of ACCOUNT_MATCH_TIERS) {
+    const unclaimedLocals = parsedLocals.filter((local) => !claimedLocalIds.has(local.row.id));
+    if (unclaimedLocals.length === 0) break;
+
+    const proposedByBackup = new Map<string, AccountRow>();
+    const contendersByLocalId = new Map<string, number>();
+
+    for (const incoming of parsedBackups) {
+      if (matchedBackupIds.has(incoming.row.id)) continue;
+      const matches = tier(incoming, unclaimedLocals);
+      const uniqueLocal = pickUniqueAccountCandidate(matches.map((m) => m.row));
+      if (!uniqueLocal) continue;
+      proposedByBackup.set(incoming.row.id, uniqueLocal);
+      contendersByLocalId.set(uniqueLocal.id, (contendersByLocalId.get(uniqueLocal.id) ?? 0) + 1);
+    }
+
+    // Only commit unambiguous one-to-one matches (skip contested local accounts).
+    for (const [backupId, local] of proposedByBackup.entries()) {
+      if (contendersByLocalId.get(local.id) !== 1) continue;
+      if (claimedLocalIds.has(local.id) || matchedBackupIds.has(backupId)) continue;
+      claimedLocalIds.add(local.id);
+      matchedBackupIds.add(backupId);
+      matchedLocalByBackupId.set(backupId, local);
+      accountIdMap.set(backupId, local.id);
+    }
+  }
+
+  for (const incoming of backupAccounts) {
+    if (!accountIdMap.has(incoming.id)) {
+      accountIdMap.set(incoming.id, incoming.id);
+    }
+  }
+
+  return { accountIdMap, matchedLocalByBackupId };
+}
+
+function mapBackupAccountId(
+  accountId: string | null | undefined,
+  accountIdMap: Map<string, string>,
+): string | null {
+  if (!accountId) return null;
+  return accountIdMap.get(accountId) ?? accountId;
+}
+
 export async function restoreBackup(
   db: DbClient,
   backup: BackupPayload,
@@ -1644,10 +1869,46 @@ export async function restoreBackup(
         await clearApplicationDataForReplacement(transactionDb);
       }
 
+      const localAccounts = replaceMode
+        ? []
+        : await transactionDb.all<AccountRow>('SELECT * FROM accounts');
+      const { accountIdMap, matchedLocalByBackupId } = replaceMode
+        ? {
+            accountIdMap: new Map(backup.data.accounts.map((row) => [row.id, row.id])),
+            matchedLocalByBackupId: new Map<string, AccountRow>(),
+          }
+        : buildAccountMatchPlan(backup.data.accounts, localAccounts);
+
       for (const row of backup.data.accounts) {
         const institutionCode = normalizeInstitutionCode(row.institution_code);
         const institutionName = normalizeInstitutionName(row.institution_name);
         const lastFourDigits = validateLastFourDigits(row.last_four_digits);
+
+        const matchedLocal = replaceMode ? null : (matchedLocalByBackupId.get(row.id) ?? null);
+
+        if (matchedLocal) {
+          await transactionDb.run(
+            `UPDATE accounts SET
+               opening_balance_paise = ?,
+               credit_limit_paise = ?,
+               institution_code = ?,
+               institution_name = ?,
+               last_four_digits = ?,
+               updated_at = ?
+             WHERE id = ?`,
+            [
+              row.opening_balance_paise,
+              matchedLocal.credit_limit_paise ?? row.credit_limit_paise ?? null,
+              normalizeInstitutionCode(matchedLocal.institution_code) ?? institutionCode,
+              normalizeInstitutionName(matchedLocal.institution_name) ?? institutionName,
+              matchedLocal.last_four_digits?.trim() || lastFourDigits,
+              row.updated_at,
+              matchedLocal.id,
+            ],
+          );
+          continue;
+        }
+
         await transactionDb.run(
           `INSERT INTO accounts (
              id, name, type, opening_balance_paise, credit_limit_paise, is_archived,
@@ -1761,7 +2022,7 @@ export async function restoreBackup(
             row.principal_paise,
             row.local_date,
             row.due_date ?? null,
-            row.account_id,
+            mapBackupAccountId(row.account_id, accountIdMap)!,
             row.notes ?? null,
             row.created_at,
             row.updated_at,
@@ -1863,7 +2124,7 @@ export async function restoreBackup(
             row.amount_paise,
             row.local_date,
             row.note ?? null,
-            row.account_id,
+            mapBackupAccountId(row.account_id, accountIdMap),
             row.legacy_transaction_id,
             row.created_at,
           ],
@@ -1988,8 +2249,8 @@ export async function restoreBackup(
             row.type,
             row.amount_paise,
             row.category_id ?? null,
-            row.account_id ?? null,
-            row.counterparty_account_id ?? null,
+            mapBackupAccountId(row.account_id, accountIdMap),
+            mapBackupAccountId(row.counterparty_account_id, accountIdMap),
             row.payment_method ?? null,
             row.local_date,
             row.note ?? null,
@@ -2065,8 +2326,8 @@ export async function restoreBackup(
             row.payment_method,
             row.confidence,
             row.category_id,
-            row.account_id,
-            row.counterparty_account_id,
+            mapBackupAccountId(row.account_id, accountIdMap),
+            mapBackupAccountId(row.counterparty_account_id, accountIdMap),
             row.linked_transaction_id,
             row.status,
             row.transaction_id,
@@ -2100,7 +2361,7 @@ export async function restoreBackup(
             row.loan_id,
             row.amount_paise,
             row.local_date,
-            row.account_id,
+            mapBackupAccountId(row.account_id, accountIdMap),
             row.note ?? null,
             row.transaction_id,
             row.emi_entry_id ?? null,
@@ -2166,7 +2427,7 @@ export async function restoreBackup(
             row.type,
             row.amount_paise,
             row.category_id,
-            row.account_id,
+            mapBackupAccountId(row.account_id, accountIdMap)!,
             row.payment_method ?? null,
             row.frequency,
             row.next_due_date,
@@ -2231,11 +2492,16 @@ export async function restoreBackup(
         if (restoredKeys.has(key)) continue;
         restoredKeys.add(key);
 
+        const settingValue =
+          ACCOUNT_REFERENCE_SETTING_KEYS.has(key) && row.value
+            ? (accountIdMap.get(row.value) ?? row.value)
+            : row.value;
+
         if (isFinancialBudgetSettingKey(key)) {
           await transactionDb.run(
             `INSERT INTO app_settings (key, value) VALUES (?, ?)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-            [key, row.value],
+            [key, settingValue],
           );
           continue;
         }
@@ -2244,8 +2510,8 @@ export async function restoreBackup(
           key === 'bank_account_onboarding_completed' ||
           key === 'credit_card_onboarding_completed'
         ) {
-          if (row.value !== '0' && row.value !== '1') continue;
-          if (row.value === '1') {
+          if (settingValue !== '0' && settingValue !== '1') continue;
+          if (settingValue === '1') {
             await transactionDb.run(
               `INSERT INTO app_settings (key, value) VALUES (?, '1')
                ON CONFLICT(key) DO UPDATE SET value = '1'`,
@@ -2268,12 +2534,12 @@ export async function restoreBackup(
           const shouldBackfillDefaultAccount =
             (key === 'default_account_id' || key === 'default_credit_card_id') &&
             existingLocalSetting?.value === '' &&
-            row.value !== '';
+            settingValue !== '';
           if (
             (!existingLocalSetting || shouldBackfillDefaultAccount) &&
             isValidBackfillDeviceSettingValue(
               key,
-              row.value,
+              settingValue,
               validActiveNonCardAccountIds,
               validActiveCreditCardIds,
             )
@@ -2281,7 +2547,7 @@ export async function restoreBackup(
             await transactionDb.run(
               `INSERT INTO app_settings (key, value) VALUES (?, ?)
                ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-              [key, row.value],
+              [key, settingValue],
             );
           }
           continue;
@@ -2290,7 +2556,7 @@ export async function restoreBackup(
         // Preserve any existing local settings for unrecognized device keys; backfill if absent.
         await transactionDb.run('INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, ?)', [
           key,
-          row.value,
+          settingValue,
         ]);
       }
 

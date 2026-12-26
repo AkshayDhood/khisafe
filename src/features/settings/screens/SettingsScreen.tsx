@@ -566,13 +566,6 @@ export default function SettingsScreen({
       <Card styles={styles}>
         <SectionHeading title="Financial Management" styles={styles} />
         <Button label="Set Monthly Budget" onPress={addBudget} styles={styles} colors={colors} />
-        <View
-          style={{
-            borderTopWidth: StyleSheet.hairlineWidth,
-            borderColor: colors.border,
-            marginVertical: 8,
-          }}
-        />
         <Button
           label="Manage Recurring Reminders"
           secondary
