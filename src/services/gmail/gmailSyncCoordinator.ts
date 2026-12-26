@@ -534,9 +534,14 @@ async function performGmailSync(
         for (const transaction of transactions) {
           await ensureGmailSyncStillOwned(connectionId, ownerId);
           result.parsedTransactions += 1;
-          const accountMatch = matchGmailTransactionAccounts(accounts, transaction, searchableText, {
-            defaultAccountId,
-          });
+          const accountMatch = matchGmailTransactionAccounts(
+            accounts,
+            transaction,
+            searchableText,
+            {
+              defaultAccountId,
+            },
+          );
           const fingerprint = await fingerprintEmailOccurrence(
             reference.id,
             transaction.occurrence,

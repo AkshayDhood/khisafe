@@ -55,7 +55,7 @@
     "prebuild:dev": "npm run prebuild:ts && APP_ENV=development expo prebuild --platform android",
     "prebuild:prod": "npm run prebuild:ts && APP_ENV=production expo prebuild --platform android",
     "android:dev": "APP_ENV=development expo run:android",
-    "android:prod": "APP_ENV=production expo run:android",
+    "android:prod": "APP_ENV=production expo run:android --variant release",
     "config:dev": "APP_ENV=development expo config --type public",
     "config:prod": "APP_ENV=production expo config --type public",
     "build:apk:dev": "APP_ENV=development expo prebuild --platform android && cd android && APP_ENV=development ./gradlew :app:assembleRelease --no-daemon && mkdir -p ../apks && cp app/build/outputs/apk/release/app-release.apk ../apks/Khisafe-development.apk && cd ..",

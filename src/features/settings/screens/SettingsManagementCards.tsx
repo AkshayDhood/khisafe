@@ -48,159 +48,196 @@ export function AccountsSettingsCard({
   onOpenTransactions,
   openDatabase,
 }: AccountsCardProps) {
+  const renderAccountRow = (account: Account) => {
+    const balance =
+      accountBalances.find((item) => item.account.id === account.id)?.balance ?? 0;
+    const isDefaultAccount = snapshot.defaultAccountId === account.id;
+    const isDefaultCreditCard = snapshot.defaultCreditCardId === account.id;
+    const isCurrentDefault = isDefaultAccount || isDefaultCreditCard;
+    const activeNonCardCount = snapshot.accounts.filter(
+      (item) => !item.isArchived && item.type !== 'credit_card',
+    ).length;
+    const activeCardCount = snapshot.accounts.filter(
+      (item) => !item.isArchived && item.type === 'credit_card',
+    ).length;
+    const isLastOfKind =
+      account.type === 'credit_card' ? activeCardCount <= 1 : activeNonCardCount <= 1;
+    const canDelete = account.type !== 'cash' && !isCurrentDefault && !isLastOfKind;
+    const canArchive = account.isArchived || (!isCurrentDefault && !isLastOfKind);
+    const subtitleParts = [account.type.replace('_', ' ')];
+    if (account.institutionName && account.institutionName !== account.name) {
+      subtitleParts.push(account.institutionName);
+    }
+    if (account.lastFourDigits) {
+      subtitleParts.push(`•••• ${account.lastFourDigits}`);
+    }
+    if (isCurrentDefault) {
+      subtitleParts.push('Default');
+    }
+    return (
+      <View key={account.id} style={styles.manageRow}>
+        <Pressable style={styles.transactionDescription} onPress={onOpenTransactions}>
+          <Text style={styles.rowTitle}>
+            {account.name}
+            {account.isArchived ? ' · Archived' : ''}
+          </Text>
+          <Text style={styles.smallMuted}>{subtitleParts.join(' · ')}</Text>
+        </Pressable>
+        <MoneyAmount
+          amountPaise={balance}
+          hideAmounts={snapshot.hideAmounts}
+          style={styles.amount}
+        />
+        <Pressable
+          onPress={() => editAccount(account)}
+          style={styles.iconButton}
+          accessibilityLabel={`Edit ${account.name}`}
+        >
+          <MaterialCommunityIcons name="pencil-outline" size={19} color={colors.accent} />
+        </Pressable>
+        {canArchive ? (
+          <Pressable
+            onPress={() =>
+              Alert.alert(
+                `${account.isArchived ? 'Restore' : 'Archive'} account?`,
+                'Existing transactions remain unchanged.',
+                [
+                  { text: 'Cancel', style: 'cancel' },
+                  {
+                    text: account.isArchived ? 'Restore' : 'Archive',
+                    onPress: () =>
+                      void dbAction((db) =>
+                        archiveAccount(db, account.id, !account.isArchived),
+                      ),
+                  },
+                ],
+              )
+            }
+            style={styles.iconButton}
+            accessibilityLabel={`${account.isArchived ? 'Restore' : 'Archive'} ${account.name}`}
+          >
+            <MaterialCommunityIcons
+              name={account.isArchived ? 'archive-arrow-up-outline' : 'archive-outline'}
+              size={19}
+              color={colors.muted}
+            />
+          </Pressable>
+        ) : null}
+        {canDelete ? (
+          <Pressable
+            onPress={() =>
+              void (async () => {
+                try {
+                  const { account: fallback } = await getAccountDeletionFallback(
+                    await openDatabase(),
+                    account.id,
+                  );
+                  Alert.alert(
+                    `Delete ${account.name}?`,
+                    `This permanently deletes the ${account.type === 'bank' ? 'Bank Account' : 'Credit Card'} and moves its associated history to ${fallback.name}. Historical transactions are preserved.`,
+                    [
+                      { text: 'Cancel', style: 'cancel' },
+                      {
+                        text: 'Delete',
+                        style: 'destructive',
+                        onPress: () =>
+                          void dbAction(async (db) => {
+                            await deleteAccount(db, account.id);
+                          }),
+                      },
+                    ],
+                  );
+                } catch (cause) {
+                  Alert.alert(
+                    'Could not prepare account deletion',
+                    cause instanceof Error ? cause.message : 'Please try again.',
+                  );
+                }
+              })()
+            }
+            style={styles.iconButton}
+            accessibilityLabel={`Delete ${account.name}`}
+          >
+            <MaterialCommunityIcons name="delete-outline" size={19} color={colors.danger} />
+          </Pressable>
+        ) : null}
+      </View>
+    );
+  };
+
+  const cashAccounts = snapshot.accounts.filter((item) => item.type === 'cash');
+  const bankAccounts = snapshot.accounts.filter((item) => item.type === 'bank');
+  const creditCardAccounts = snapshot.accounts.filter((item) => item.type === 'credit_card');
+
   return (
     <Card styles={styles}>
       <SectionHeading title="Accounts" actionLabel="Add" onAction={addAccount} styles={styles} />
       {snapshot.accounts.length === 0 ? (
         <EmptyState title="No accounts" body="Add a cash or bank account to record transactions." />
       ) : (
-        snapshot.accounts.map((account) => {
-          const balance =
-            accountBalances.find((item) => item.account.id === account.id)?.balance ?? 0;
-          const isDefaultAccount = snapshot.defaultAccountId === account.id;
-          const isDefaultCreditCard = snapshot.defaultCreditCardId === account.id;
-          const isCurrentDefault = isDefaultAccount || isDefaultCreditCard;
-          const activeNonCardCount = snapshot.accounts.filter(
-            (item) => !item.isArchived && item.type !== 'credit_card',
-          ).length;
-          const activeCardCount = snapshot.accounts.filter(
-            (item) => !item.isArchived && item.type === 'credit_card',
-          ).length;
-          const isLastOfKind =
-            account.type === 'credit_card' ? activeCardCount <= 1 : activeNonCardCount <= 1;
-          const canDelete = account.type !== 'cash' && !isCurrentDefault && !isLastOfKind;
-          const canArchive = account.isArchived || (!isCurrentDefault && !isLastOfKind);
-          const subtitleParts = [account.type.replace('_', ' ')];
-          if (account.institutionName && account.institutionName !== account.name) {
-            subtitleParts.push(account.institutionName);
-          }
-          if (account.lastFourDigits) {
-            subtitleParts.push(`•••• ${account.lastFourDigits}`);
-          }
-          if (isCurrentDefault) {
-            subtitleParts.push('Default');
-          }
-          return (
-            <View key={account.id} style={styles.manageRow}>
-              <Pressable style={styles.transactionDescription} onPress={onOpenTransactions}>
-                <Text style={styles.rowTitle}>
-                  {account.name}
-                  {account.isArchived ? ' · Archived' : ''}
-                </Text>
-                <Text style={styles.smallMuted}>{subtitleParts.join(' · ')}</Text>
-              </Pressable>
-              <MoneyAmount
-                amountPaise={balance}
-                hideAmounts={snapshot.hideAmounts}
-                style={styles.amount}
-              />
-              <Pressable
-                onPress={() => editAccount(account)}
-                style={styles.iconButton}
-                accessibilityLabel={`Edit ${account.name}`}
-              >
-                <MaterialCommunityIcons name="pencil-outline" size={19} color={colors.accent} />
-              </Pressable>
-              {canArchive ? (
-                <Pressable
-                  onPress={() =>
-                    Alert.alert(
-                      `${account.isArchived ? 'Restore' : 'Archive'} account?`,
-                      'Existing transactions remain unchanged.',
-                      [
-                        { text: 'Cancel', style: 'cancel' },
-                        {
-                          text: account.isArchived ? 'Restore' : 'Archive',
-                          onPress: () =>
-                            void dbAction((db) =>
-                              archiveAccount(db, account.id, !account.isArchived),
-                            ),
-                        },
-                      ],
-                    )
-                  }
-                  style={styles.iconButton}
-                  accessibilityLabel={`${account.isArchived ? 'Restore' : 'Archive'} ${account.name}`}
-                >
-                  <MaterialCommunityIcons
-                    name={account.isArchived ? 'archive-arrow-up-outline' : 'archive-outline'}
-                    size={19}
-                    color={colors.muted}
-                  />
-                </Pressable>
-              ) : null}
-              {canDelete ? (
-                <Pressable
-                  onPress={() =>
-                    void (async () => {
-                      try {
-                        const { account: fallback } = await getAccountDeletionFallback(
-                          await openDatabase(),
-                          account.id,
-                        );
-                        Alert.alert(
-                          `Delete ${account.name}?`,
-                          `This permanently deletes the ${account.type === 'bank' ? 'Bank Account' : 'Credit Card'} and moves its associated history to ${fallback.name}. Historical transactions are preserved.`,
-                          [
-                            { text: 'Cancel', style: 'cancel' },
-                            {
-                              text: 'Delete',
-                              style: 'destructive',
-                              onPress: () =>
-                                void dbAction(async (db) => {
-                                  await deleteAccount(db, account.id);
-                                }),
-                            },
-                          ],
-                        );
-                      } catch (cause) {
-                        Alert.alert(
-                          'Could not prepare account deletion',
-                          cause instanceof Error ? cause.message : 'Please try again.',
-                        );
-                      }
-                    })()
-                  }
-                  style={styles.iconButton}
-                  accessibilityLabel={`Delete ${account.name}`}
-                >
-                  <MaterialCommunityIcons name="delete-outline" size={19} color={colors.danger} />
-                </Pressable>
-              ) : null}
-            </View>
-          );
-        })
+        <>
+          {cashAccounts.length > 0 ? (
+            <>
+              <Text style={styles.formLabel}>Cash</Text>
+              {cashAccounts.map(renderAccountRow)}
+            </>
+          ) : null}
+          {bankAccounts.length > 0 ? (
+            <>
+              <Text style={styles.formLabel}>Bank accounts</Text>
+              {bankAccounts.map(renderAccountRow)}
+            </>
+          ) : null}
+          {creditCardAccounts.length > 0 ? (
+            <>
+              <Text style={styles.formLabel}>Credit cards</Text>
+              {creditCardAccounts.map(renderAccountRow)}
+            </>
+          ) : null}
+        </>
       )}
-      <Text style={styles.formLabel}>Default account</Text>
+      <Text style={styles.formLabel}>Default bank account</Text>
       {(() => {
-        const activeNonCardAccounts = snapshot.accounts.filter(
-          (item) => !item.isArchived && item.type !== 'credit_card',
+        const activeBankAccounts = snapshot.accounts.filter(
+          (item) => !item.isArchived && item.type === 'bank',
         );
-        const currentDefault = activeNonCardAccounts.find(
+        const currentDefault = activeBankAccounts.find(
           (item) => item.id === snapshot.defaultAccountId,
         );
         return (
           <>
-            <Text style={styles.smallMuted}>
-              {currentDefault
-                ? `Current default: ${currentDefault.name}`
-                : 'Select an active default account below.'}
-            </Text>
-            {activeNonCardAccounts.length <= 1 ? (
+            {activeBankAccounts.length === 0 ? (
               <Text style={styles.smallMuted}>
-                At least one account must exist. The default account cannot be deleted.
+                Add at least one bank account to select a default bank account.
               </Text>
-            ) : null}
-            <ChoiceRow
-              choices={activeNonCardAccounts.map((item) => ({ label: item.name, value: item.id }))}
-              selected={currentDefault?.id ?? ''}
-              onSelect={(value) => {
-                if (value) {
-                  void dbAction((db) => setDefaultAccount(db, value));
-                }
-              }}
-              styles={styles}
-            />
+            ) : (
+              <>
+                <Text style={styles.smallMuted}>
+                  {currentDefault
+                    ? `Current default: ${currentDefault.name}`
+                    : 'Select an active default bank account below.'}
+                </Text>
+                {activeBankAccounts.length <= 1 ? (
+                  <Text style={styles.smallMuted}>
+                    At least one bank account must exist to select a default. The default bank
+                    account cannot be deleted.
+                  </Text>
+                ) : null}
+                <ChoiceRow
+                  choices={activeBankAccounts.map((item) => ({
+                    label: item.name,
+                    value: item.id,
+                  }))}
+                  selected={currentDefault?.id ?? ''}
+                  onSelect={(value) => {
+                    if (value) {
+                      void dbAction((db) => setDefaultAccount(db, value));
+                    }
+                  }}
+                  styles={styles}
+                />
+              </>
+            )}
           </>
         );
       })()}
