@@ -5,7 +5,7 @@ import { migrate } from '../src/core/database/initialization/migrate';
 import { seedIfEmpty } from '../src/core/database/initialization/seed';
 import * as notifyModule from '../src/core/database/initialization/notify';
 import * as databaseReadiness from '../src/core/database/connection/databaseReadiness';
-import { clearFinancialData } from '../src/core/database/repositories/clearData';
+import { clearAllFinanceData } from '../src/core/database/repositories/clearData';
 import {
   isInvestmentPendingSyncNeeded,
   markInvestmentPendingSynced,
@@ -961,20 +961,20 @@ describe('C3 Safe Backup Merge Restore', () => {
     await restoreBackup(db, validBackup);
     expect(isInvestmentPendingSyncNeeded(db, today)).toBe(true);
 
-    // Successful clearFinancialData invalidates the cache directly even without FinanceDataProvider
+    // Successful clearAllFinanceData invalidates the cache directly even without FinanceDataProvider
     markInvestmentPendingSynced(db, today);
     expect(isInvestmentPendingSyncNeeded(db, today)).toBe(false);
-    await clearFinancialData(db);
+    await clearAllFinanceData(db);
     expect(isInvestmentPendingSyncNeeded(db, today)).toBe(true);
 
-    // clearFinancialData invalidates the cache immediately after DB commit even if clearDeferredSmsQueue fails
+    // clearAllFinanceData invalidates the cache immediately after DB commit even if clearDeferredSmsQueue fails
     markInvestmentPendingSynced(db, today);
     expect(isInvestmentPendingSyncNeeded(db, today)).toBe(false);
     const smsQueueSpy = jest
       .spyOn(databaseReadiness, 'clearDeferredSmsQueue')
       .mockRejectedValueOnce(new Error('SMS queue cleanup failed'));
     try {
-      await expect(clearFinancialData(db)).rejects.toThrow('SMS queue cleanup failed');
+      await expect(clearAllFinanceData(db)).rejects.toThrow('SMS queue cleanup failed');
       expect(isInvestmentPendingSyncNeeded(db, today)).toBe(true);
     } finally {
       smsQueueSpy.mockRestore();

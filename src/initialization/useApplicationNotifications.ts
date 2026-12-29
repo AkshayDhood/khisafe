@@ -3,11 +3,7 @@ import { AppState } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import { getDatabase as openDatabase } from '../core/database/connection/expoClient';
 import { onDataChanged } from '../core/database/initialization/notify';
-import {
-  removeLegacyGenericNotifications,
-  syncNotifications,
-  LegacyNotificationCleanupError,
-} from '../core/notifications/notifications';
+import { syncNotifications } from '../core/notifications/notifications';
 import {
   getAppSettings,
   generateDueLoanEmiEntries,
@@ -66,21 +62,6 @@ export function useApplicationNotifications(
       invalidateVaultWorkRef.current?.();
     };
   }, [active]);
-
-  useEffect(() => {
-    let mounted = true;
-    const cleanup = async () => {
-      try {
-        await removeLegacyGenericNotifications();
-      } catch {
-        if (mounted) setError('Could not remove generic reminder schedules');
-      }
-    };
-    void cleanup();
-    return () => {
-      mounted = false;
-    };
-  }, [setError]);
 
   useEffect(() => {
     if (!active) return;
@@ -206,27 +187,20 @@ export function useApplicationNotifications(
               if (!result) break;
               const data = result.value;
               if (data) {
-                const birthDate = data.fields.birth_date ?? data.fields.date_of_birth ?? '';
-                const legacyReminderDays = parseInt(data.fields.reminder_days_before ?? '0', 10);
-                const legacyReminderEnabled = data.fields.reminder_enabled !== '0';
+                const birthDate = data.fields.birth_date ?? '';
+                const parsedReminderDays = parseInt(data.fields.reminder_days_before ?? '1', 10);
                 const reminderDaysBefore =
-                  Number.isFinite(legacyReminderDays) && legacyReminderDays >= 1
-                    ? legacyReminderDays
+                  Number.isFinite(parsedReminderDays) && parsedReminderDays >= 1
+                    ? parsedReminderDays
                     : 1;
-                const reminderEnabled =
-                  data.fields.reminder_enabled !== undefined
-                    ? legacyReminderEnabled && legacyReminderDays !== 0
-                    : true;
-                const birthdayDayEnabled =
-                  data.fields.birthday_day_enabled !== undefined
-                    ? data.fields.birthday_day_enabled !== '0'
-                    : legacyReminderEnabled && legacyReminderDays === 0;
+                const reminderEnabled = data.fields.reminder_enabled !== '0';
+                const birthdayDayEnabled = data.fields.birthday_day_enabled === '1';
                 if (birthDate) {
                   reminders.push({
                     birthdayId: item.id,
                     name: item.title,
                     birthDate,
-                    reminderDaysBefore: isNaN(reminderDaysBefore) ? 0 : reminderDaysBefore,
+                    reminderDaysBefore,
                     reminderEnabled,
                     birthdayDayEnabled,
                   });
@@ -275,42 +249,35 @@ export function useApplicationNotifications(
           }
         }
 
-        let notificationError: unknown = null;
-        try {
-          await syncNotifications(
-            db,
-            loans,
-            repayments,
-            recurring,
-            categoryNames,
-            settings.notificationsEnabled,
-            settings.notificationTime,
-            buildRecurringDepositReminders({
-              deposits: recurringDeposits,
-              pending: rdPending,
-              today,
-              globalEnabled: settings.notificationsEnabled,
-            }),
-            buildMutualFundReminders({
-              funds: mutualFunds,
-              schedules: mfSchedules,
-              pending: mfPending,
-              today,
-              globalEnabled: settings.notificationsEnabled,
-            }),
-            birthdayReminders,
-            settings.notificationsEnabled,
-            emiReminders,
-            vaultReminders,
-            isVaultContentCurrent,
-            creditCardBillReminders,
-          );
-        } catch (cause) {
-          if (!(cause instanceof LegacyNotificationCleanupError)) throw cause;
-          notificationError = cause;
-        }
+        await syncNotifications(
+          db,
+          loans,
+          repayments,
+          recurring,
+          categoryNames,
+          settings.notificationsEnabled,
+          settings.notificationTime,
+          buildRecurringDepositReminders({
+            deposits: recurringDeposits,
+            pending: rdPending,
+            today,
+            globalEnabled: settings.notificationsEnabled,
+          }),
+          buildMutualFundReminders({
+            funds: mutualFunds,
+            schedules: mfSchedules,
+            pending: mfPending,
+            today,
+            globalEnabled: settings.notificationsEnabled,
+          }),
+          birthdayReminders,
+          settings.notificationsEnabled,
+          emiReminders,
+          vaultReminders,
+          isVaultContentCurrent,
+          creditCardBillReminders,
+        );
         await generateDueLoanEmiEntries(db);
-        if (notificationError) throw notificationError;
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : 'Could not schedule reminders');
       } finally {

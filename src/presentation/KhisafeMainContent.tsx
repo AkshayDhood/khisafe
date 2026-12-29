@@ -607,7 +607,7 @@ export default function KhisafeMainContent({
           if (!isCurrent()) return;
           try {
             const data = await getVaultItemWithDecryptedFields(db, item.id);
-            const rawBirthDate = data?.fields.birth_date ?? data?.fields.date_of_birth;
+            const rawBirthDate = data?.fields.birth_date;
             let normalizedBirthDate = rawBirthDate;
             if (rawBirthDate?.trim()) {
               try {
@@ -629,15 +629,9 @@ export default function KhisafeMainContent({
               reminderDaysBefore:
                 data?.fields.reminder_days_before !== undefined
                   ? parseInt(data.fields.reminder_days_before, 10)
-                  : 0,
-              reminderEnabled:
-                data?.fields.reminder_enabled !== '0' &&
-                parseInt(data?.fields.reminder_days_before ?? '0', 10) !== 0,
-              birthdayDayEnabled:
-                data?.fields.birthday_day_enabled !== undefined
-                  ? data.fields.birthday_day_enabled !== '0'
-                  : data?.fields.reminder_enabled !== '0' &&
-                    parseInt(data?.fields.reminder_days_before ?? '0', 10) === 0,
+                  : 1,
+              reminderEnabled: data?.fields.reminder_enabled !== '0',
+              birthdayDayEnabled: data?.fields.birthday_day_enabled === '1',
               reminderDate: data?.fields.reminder_date,
               reminderTime: data?.fields.reminder_time,
               notificationEnabled: data?.fields.notification_enabled !== '0',

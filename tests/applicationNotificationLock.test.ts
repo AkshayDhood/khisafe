@@ -83,41 +83,6 @@ describe('notification lock lifecycle', () => {
     jest.clearAllMocks();
   });
 
-  it('still generates due EMIs when notification cleanup fails', async () => {
-    const db = await createSqlJsClient();
-    await migrate(db);
-    await seedIfEmpty(db);
-    await setNotificationsEnabled(db, true);
-    jest.spyOn(expoClient, 'getDatabase').mockResolvedValue(db);
-    const mockedVault = jest.requireMock<typeof import('../src/core/vault')>('../src/core/vault');
-    jest.spyOn(mockedVault, 'listVaultItems').mockResolvedValue([]);
-    jest.spyOn(mockedVault, 'isVaultUnlocked').mockResolvedValue(false);
-    jest
-      .spyOn(notificationService, 'syncNotifications')
-      .mockRejectedValue(
-        new notificationService.LegacyNotificationCleanupError('Generic reminder cleanup failed'),
-      );
-    const generated = deferred<void>();
-    const generate = jest
-      .spyOn(loanEmi, 'generateDueLoanEmiEntries')
-      .mockImplementation(async () => {
-        generated.resolve();
-        return 0;
-      });
-
-    const reported = deferred<void>();
-    const onError = jest.fn((_message: string | null) => reported.resolve());
-    const harness = createHookHarness(() => useApplicationNotifications(true, onError), undefined);
-    try {
-      await generated.promise;
-      await reported.promise;
-      expect(generate).toHaveBeenCalledTimes(1);
-      expect(onError).toHaveBeenCalledWith('Generic reminder cleanup failed');
-    } finally {
-      harness.unmount();
-    }
-  });
-
   it('discards reminder loading across lock and schedules a fresh result after unlock', async () => {
     const db = await createSqlJsClient();
     await migrate(db);

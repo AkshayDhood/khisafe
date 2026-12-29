@@ -29,7 +29,6 @@ CREATE TABLE IF NOT EXISTS loan_activities (
   local_date TEXT NOT NULL,
   note TEXT,
   account_id TEXT,
-  legacy_transaction_id TEXT,
   created_at TEXT NOT NULL
 );
 

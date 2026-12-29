@@ -292,12 +292,6 @@ const EXCLUDED_DEVICE_LOCAL_SETTING_KEYS = new Set<string>([
 ]);
 
 const EXCLUDED_DEVICE_LOCAL_SETTING_PREFIXES = ['sms_auto_added_fingerprint:'] as const;
-const RUNTIME_NOTIFICATION_SETTING_PREFIXES = [
-  'loan_due_notified_',
-  'reminder_window_notified_',
-  'reminder_notification_notified_',
-  'birthday_notified_',
-] as const;
 
 const PRESERVED_DEVICE_LOCAL_SETTING_KEYS = new Set<string>([
   'theme_mode',
@@ -332,10 +326,6 @@ function isReplacePreservedDeviceSetting(key: string): boolean {
 function isExcludedSmsDeviceSetting(key: string): boolean {
   if (EXCLUDED_DEVICE_LOCAL_SETTING_KEYS.has(key)) return true;
   return EXCLUDED_DEVICE_LOCAL_SETTING_PREFIXES.some((prefix) => key.startsWith(prefix));
-}
-
-function isRuntimeNotificationSetting(key: string): boolean {
-  return RUNTIME_NOTIFICATION_SETTING_PREFIXES.some((prefix) => key.startsWith(prefix));
 }
 
 function isGoogleIntegrationRuntimeSetting(key: string): boolean {
@@ -471,11 +461,7 @@ async function exportPortableVaultItems(db: DbClient): Promise<PortableVaultItem
 export async function createBackup(db: DbClient): Promise<BackupPayload> {
   const settings = await getAllSettingsMap(db);
   for (const key of Object.keys(settings)) {
-    if (
-      isExcludedSmsDeviceSetting(key) ||
-      isRuntimeNotificationSetting(key) ||
-      isGoogleIntegrationRuntimeSetting(key)
-    ) {
+    if (isExcludedSmsDeviceSetting(key) || isGoogleIntegrationRuntimeSetting(key)) {
       delete settings[key];
     }
   }
@@ -2714,9 +2700,8 @@ export async function restoreBackup(
       for (const row of backup.data.loan_activities ?? []) {
         await transactionDb.run(
           `INSERT INTO loan_activities (
-            id, loan_id, kind, amount_paise, local_date, note, account_id,
-            legacy_transaction_id, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            id, loan_id, kind, amount_paise, local_date, note, account_id, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(id) DO UPDATE SET
             loan_id = excluded.loan_id,
             kind = excluded.kind,
@@ -2724,7 +2709,6 @@ export async function restoreBackup(
             local_date = excluded.local_date,
             note = excluded.note,
             account_id = excluded.account_id,
-            legacy_transaction_id = excluded.legacy_transaction_id,
             created_at = excluded.created_at`,
           [
             row.id,
@@ -2734,7 +2718,6 @@ export async function restoreBackup(
             row.local_date,
             row.note ?? null,
             mapBackupAccountId(row.account_id, accountIdMap),
-            row.legacy_transaction_id,
             row.created_at,
           ],
         );
@@ -3093,12 +3076,7 @@ export async function restoreBackup(
       const restoredKeys = new Set<string>();
       for (const row of backup.data.app_settings) {
         const key = row.key;
-        if (
-          isExcludedSmsDeviceSetting(key) ||
-          isRuntimeNotificationSetting(key) ||
-          isGoogleIntegrationRuntimeSetting(key)
-        )
-          continue;
+        if (isExcludedSmsDeviceSetting(key) || isGoogleIntegrationRuntimeSetting(key)) continue;
         if (restoredKeys.has(key)) continue;
         restoredKeys.add(key);
 

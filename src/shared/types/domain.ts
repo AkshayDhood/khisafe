@@ -139,7 +139,6 @@ export type LoanActivity = {
   localDate: string;
   accountId: string | null;
   note: string | null;
-  legacyTransactionId: string | null;
   createdAt: string;
 };
 

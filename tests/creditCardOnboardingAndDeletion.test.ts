@@ -108,7 +108,7 @@ describe('credit card onboarding', () => {
     ).toHaveLength(1);
   });
 
-  it('grandfathers existing completed Bank onboarding without rerunning card setup', async () => {
+  it('initializes credit card onboarding independently and preserves existing completion', async () => {
     const db = await createSqlJsClient();
     await migrate(db);
     await db.run(
@@ -117,6 +117,13 @@ describe('credit card onboarding', () => {
     );
     await db.run(
       "INSERT INTO app_settings (key, value) VALUES ('bank_account_onboarding_completed', '1')",
+    );
+    await seedIfEmpty(db);
+    expect((await getAppSettings(db)).bankAccountOnboardingCompleted).toBe(true);
+    expect((await getAppSettings(db)).creditCardOnboardingCompleted).toBe(false);
+
+    await db.run(
+      "UPDATE app_settings SET value = '1' WHERE key = 'credit_card_onboarding_completed'",
     );
     await seedIfEmpty(db);
     expect((await getAppSettings(db)).creditCardOnboardingCompleted).toBe(true);

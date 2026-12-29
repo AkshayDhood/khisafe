@@ -169,8 +169,8 @@ export async function addLoanAmount(
     );
     await transactionDb.run(
       `INSERT INTO loan_activities (
-        id, loan_id, kind, amount_paise, local_date, note, account_id, legacy_transaction_id, created_at
-      ) VALUES (?, ?, 'additional_amount', ?, ?, ?, ?, NULL, ?)`,
+        id, loan_id, kind, amount_paise, local_date, note, account_id, created_at
+      ) VALUES (?, ?, 'additional_amount', ?, ?, ?, ?, ?)`,
       [
         createId(),
         loan.id,

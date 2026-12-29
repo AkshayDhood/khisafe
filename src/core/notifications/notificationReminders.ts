@@ -201,11 +201,7 @@ export function buildBirthdayReminderSchedules(input: {
   const schedules: BirthdayReminderSchedule[] = [];
 
   for (const item of input.birthdays) {
-    const legacyBirthdayDay =
-      item.birthdayDayEnabled === undefined &&
-      item.reminderEnabled &&
-      item.reminderDaysBefore === 0;
-    const birthdayDayEnabled = item.birthdayDayEnabled === true || legacyBirthdayDay;
+    const birthdayDayEnabled = item.birthdayDayEnabled === true;
     const advanceEnabled = item.reminderEnabled && item.reminderDaysBefore > 0;
     if (!advanceEnabled && !birthdayDayEnabled) continue;
     const daysBefore = advanceEnabled ? validateBirthdayReminderDays(item.reminderDaysBefore) : 1;

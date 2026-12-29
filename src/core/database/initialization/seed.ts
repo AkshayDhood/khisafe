@@ -50,15 +50,7 @@ export async function seedFinanceIfEmpty(db: DbClient): Promise<void> {
   await ensureSetting(db, 'default_account_id', '');
   await ensureSetting(db, 'default_credit_card_id', '');
   await ensureSetting(db, 'bank_account_onboarding_completed', '0');
-  const bankOnboarding = await db.get<{ value: string }>(
-    'SELECT value FROM app_settings WHERE key = ?',
-    ['bank_account_onboarding_completed'],
-  );
-  await ensureSetting(
-    db,
-    'credit_card_onboarding_completed',
-    bankOnboarding?.value === '1' ? '1' : '0',
-  );
+  await ensureSetting(db, 'credit_card_onboarding_completed', '0');
   await ensureSetting(db, 'sms_detection_enabled', '0');
   await ensureSetting(db, 'sms_auto_add_transactions_enabled', '0');
 }

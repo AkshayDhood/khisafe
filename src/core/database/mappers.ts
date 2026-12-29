@@ -115,7 +115,6 @@ export type LoanActivityRow = {
   local_date: string;
   account_id: string | null;
   note: string | null;
-  legacy_transaction_id: string | null;
   created_at: string;
 };
 
@@ -348,7 +347,6 @@ export function mapLoanActivity(row: LoanActivityRow): LoanActivity {
     localDate: row.local_date,
     accountId: row.account_id,
     note: row.note,
-    legacyTransactionId: row.legacy_transaction_id,
     createdAt: row.created_at,
   };
 }

@@ -135,7 +135,6 @@ const EXPECTED_COLUMNS: Record<string, string[]> = {
     'local_date',
     'note',
     'account_id',
-    'legacy_transaction_id',
     'created_at',
   ],
   loan_emi_schedules: [

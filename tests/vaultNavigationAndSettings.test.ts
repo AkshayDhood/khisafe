@@ -12,7 +12,7 @@ import {
   listTransactions,
   getAppSettings,
   setThemeMode,
-  clearFinancialData,
+  clearAllFinanceData,
 } from '../src/core/database/repositories';
 import {
   DEFAULT_VAULT_CATEGORIES,
@@ -44,11 +44,7 @@ import {
   buildBirthdayReminderSchedules,
   type BirthdayReminderInput,
 } from '../src/core/notifications/notificationReminders';
-import {
-  removeLegacyGenericNotifications,
-  nativeBirthdayRecords,
-  syncNotifications,
-} from '../src/core/notifications/notifications';
+import { nativeBirthdayRecords, syncNotifications } from '../src/core/notifications/notifications';
 import { createBackup, restoreBackup, type BackupPayload } from '../src/services/backup/backup';
 import { useAppNavigation } from '../src/navigation/useAppNavigation';
 import SettingsScreen from '../src/features/settings/screens/SettingsScreen';
@@ -606,6 +602,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
         birthDate: '1995-01-10',
         reminderEnabled: true,
         reminderDaysBefore: 0,
+        birthdayDayEnabled: true,
       },
     ];
 
@@ -740,6 +737,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
         birthDate: '1994-09-10',
         reminderEnabled: true,
         reminderDaysBefore: 0,
+        birthdayDayEnabled: true,
       },
     ];
 
@@ -1105,10 +1103,6 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
       createdAt: '',
       updatedAt: '',
     };
-    await db.run('INSERT INTO app_settings (key, value) VALUES (?, ?)', [
-      'reminder_notification_notified_loan_due:2099-12-20',
-      '09:00',
-    ]);
 
     await syncNotifications(db, [loan], [], [], new Map(), true, '09:00');
     expect(
@@ -1118,11 +1112,6 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
           notification.content.data?.planKey === 'loan_due:2099-12-20',
       ),
     ).toBe(true);
-    expect(
-      await db.get('SELECT value FROM app_settings WHERE key = ?', [
-        'reminder_notification_notified_loan_due:2099-12-20',
-      ]),
-    ).toBeUndefined();
 
     await syncNotifications(db, [loan], [], [], new Map(), true, '09:00');
     expect(
@@ -1186,38 +1175,6 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     );
     expect(requests).toHaveLength(1);
     expect(requests[0]?.content.body).toContain('New category');
-  });
-
-  it('13g. excludes runtime notification markers from portable backups', async () => {
-    await db.run(
-      `INSERT INTO app_settings (key, value) VALUES
-       ('reminder_notification_notified_loan_due:2099-12-20', '09:00'),
-       ('birthday_notified_bday:birthday_day:2099-12-20', '09:00'),
-       ('loan_due_notified_old', '09:00'),
-       ('reminder_window_notified_old', '09:00')`,
-    );
-    const backup = await createBackup(db);
-    const keys = backup.data.app_settings.map((setting) => setting.key);
-    expect(keys.some((key) => key.startsWith('reminder_notification_notified_'))).toBe(false);
-    expect(keys.some((key) => key.startsWith('birthday_notified_'))).toBe(false);
-    expect(keys.some((key) => key.startsWith('loan_due_notified_'))).toBe(false);
-    expect(keys.some((key) => key.startsWith('reminder_window_notified_'))).toBe(false);
-  });
-
-  it('13h. ignores runtime notification markers from older backups', async () => {
-    const backup = await createBackup(db);
-    backup.data.app_settings.push({
-      key: 'reminder_notification_notified_loan_due:2099-12-20',
-      value: '09:00',
-    });
-    const restored = await createSqlJsClient();
-    await migrate(restored);
-    await restoreBackup(restored, backup);
-    expect(
-      await restored.get('SELECT value FROM app_settings WHERE key = ?', [
-        'reminder_notification_notified_loan_due:2099-12-20',
-      ]),
-    ).toBeUndefined();
   });
 
   it('13i. schedules Vault Reminder main and advance with their original content', async () => {
@@ -1302,91 +1259,6 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
         (notification) => notification.content.data?.reminderType === 'vault_reminder',
       ),
     ).toHaveLength(0);
-  });
-
-  it('cancels generic schedules until unlock without touching rich or finance notifications', async () => {
-    mockScheduledNotifications.push(
-      {
-        identifier: 'generic-vault',
-        content: {
-          body: 'Open your Vault',
-          data: { reminderType: 'vault_reminder', privacyVersion: 2 },
-        },
-        trigger: null,
-      },
-      {
-        identifier: 'generic-birthday',
-        content: { body: 'Open your Vault', data: { reminderType: 'birthday', privacyVersion: 2 } },
-        trigger: null,
-      },
-      {
-        identifier: 'generic-v1',
-        content: {
-          body: 'Open your Vault to view this reminder.',
-          data: { reminderType: 'vault_reminder', privacyVersion: 1 },
-        },
-        trigger: null,
-      },
-      {
-        identifier: 'rich-vault',
-        content: { body: 'Renew insurance – Due today', data: { reminderType: 'vault_reminder' } },
-        trigger: null,
-      },
-      {
-        identifier: 'finance',
-        content: { body: 'Finance reminder', data: { reminderType: 'loan_due' } },
-        trigger: null,
-      },
-    );
-    await removeLegacyGenericNotifications();
-    await removeLegacyGenericNotifications();
-    expect(mockScheduledNotifications.map((request) => request.identifier)).toEqual([
-      'rich-vault',
-      'finance',
-    ]);
-  });
-
-  it('recreates cancelled generic reminders with their content after Vault unlock', async () => {
-    mockScheduledNotifications.push({
-      identifier: 'generic-vault',
-      content: {
-        body: 'Open your Vault',
-        data: { reminderType: 'vault_reminder', privacyVersion: 2 },
-      },
-      trigger: null,
-    });
-    await removeLegacyGenericNotifications();
-    expect(mockScheduledNotifications).toHaveLength(0);
-    await syncNotifications(
-      db,
-      [],
-      [],
-      [],
-      new Map(),
-      true,
-      '09:00',
-      [],
-      [],
-      null,
-      true,
-      [],
-      [
-        {
-          reminderId: 'restored',
-          title: 'Renew insurance',
-          reminderDate: '2099-12-20',
-          reminderTime: '09:00',
-          notificationEnabled: true,
-          advanceNotificationEnabled: false,
-          advanceDays: 1,
-          completedAt: null,
-        },
-      ],
-    );
-    expect(mockScheduledNotifications[0]?.content).toMatchObject({
-      title: 'Renew insurance',
-      body: 'Renew insurance – Due today',
-    });
   });
 
   it('13j. reconciles Reminder content changes and preserves schedules while Vault is locked', async () => {
@@ -1918,7 +1790,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     });
 
     // Run Clear All Finance Transactions
-    await clearFinancialData(db);
+    await clearAllFinanceData(db);
 
     // Finance transactions cleared
     expect((await listTransactions(db)).length).toBe(0);
@@ -2758,6 +2630,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
       birthDate: '1992-08-20',
       reminderDaysBefore: 0,
       reminderEnabled: true,
+      birthdayDayEnabled: true,
     };
 
     // Initial sync with unlocked vault

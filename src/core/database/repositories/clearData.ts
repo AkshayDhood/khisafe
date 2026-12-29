@@ -89,9 +89,6 @@ export async function clearAllFinanceData(db: DbClient): Promise<void> {
   await notifyDataChanged(FINANCE_SCOPES);
 }
 
-/** Backwards-compatible alias for clearAllFinanceData. */
-export const clearFinancialData = clearAllFinanceData;
-
 /**
  * Atomically deletes ALL Vault user data (encrypted fields, items, reminders, categories,
  * and Vault settings), clears in-memory decrypted Vault cache, and re-seeds the clean

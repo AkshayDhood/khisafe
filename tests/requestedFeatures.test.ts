@@ -5,7 +5,7 @@ import { migrate } from '../src/core/database/initialization/migrate';
 import { seedIfEmpty } from '../src/core/database/initialization/seed';
 import {
   addRepayment,
-  clearFinancialData,
+  clearAllFinanceData,
   createAccount,
   createCategory,
   createLoan,
@@ -598,7 +598,7 @@ describe('requested app improvements', () => {
       ['recurring-clear', expense.id, account.id, today, today, today],
     );
 
-    await clearFinancialData(db);
+    await clearAllFinanceData(db);
 
     expect(await listTransactions(db)).toHaveLength(0);
     expect(await listLoans(db)).toHaveLength(0);

@@ -28,15 +28,7 @@ const CHANNEL_ID = 'loan-due-reminders';
 const CREDIT_CARD_CHANNEL_ID = 'credit-card-reminders';
 const BIRTHDAY_CHANNEL_ID = 'birthday-reminders';
 const VAULT_REMINDER_CHANNEL_ID = 'vault-reminders';
-const LEGACY_RUNTIME_PREFIXES = [
-  'loan_due_notified_',
-  'reminder_window_notified_',
-  'reminder_notification_notified_',
-  'birthday_notified_',
-];
 let syncQueue: Promise<void> = Promise.resolve();
-
-export class LegacyNotificationCleanupError extends Error {}
 
 function recordNotificationFailure(
   failures: string[],
@@ -106,11 +98,7 @@ export function nativeBirthdayRecords(
     const month = Number(parts[parts.length - 2]);
     const day = Number(parts[parts.length - 1]);
     if (!month || !day || month < 1 || month > 12 || day < 1 || day > 31) continue;
-    const birthdayDayEnabled =
-      birthday.birthdayDayEnabled === true ||
-      (birthday.birthdayDayEnabled === undefined &&
-        birthday.reminderEnabled &&
-        birthday.reminderDaysBefore === 0);
+    const birthdayDayEnabled = birthday.birthdayDayEnabled === true;
     const advanceEnabled = birthday.reminderEnabled && birthday.reminderDaysBefore > 0;
     if (birthdayDayEnabled) {
       records.push({
@@ -271,15 +259,6 @@ function financePlanSignature(
   });
 }
 
-async function clearLegacyRuntimeMarkers(db: DbClient): Promise<void> {
-  await db.run(
-    `DELETE FROM app_settings WHERE ${LEGACY_RUNTIME_PREFIXES.map(() => 'key LIKE ?').join(
-      ' OR ',
-    )}`,
-    LEGACY_RUNTIME_PREFIXES.map((prefix) => `${prefix}%`),
-  );
-}
-
 async function ensureAndroidNotificationChannels(failures: string[]): Promise<void> {
   if (Platform.OS !== 'android') return;
   for (const [channelId, channel] of [
@@ -345,41 +324,6 @@ function normalizeVaultReminderReconciliation(
   if (input === null) return { status: 'unavailable' };
   if (Array.isArray(input)) return { status: 'complete', reminders: input };
   return input;
-}
-
-async function removeGenericSchedules(
-  scheduled: Notifications.NotificationRequest[],
-  failures: string[],
-): Promise<boolean> {
-  let removed = false;
-  for (const notification of scheduled) {
-    const data = notification.content.data;
-    if (data?.reminderType !== 'vault_reminder' && data?.reminderType !== 'birthday') continue;
-    if (
-      data.privacyVersion !== 2 &&
-      notification.content.body !== 'Open your Vault to view this reminder.' &&
-      notification.content.body !== 'Open your Vault to view this birthday reminder.'
-    )
-      continue;
-    if (
-      await cancelScheduledNotification(notification.identifier, 'legacy_schedule_cancel', failures)
-    )
-      removed = true;
-  }
-  return removed;
-}
-
-export function removeLegacyGenericNotifications(): Promise<void> {
-  const operation = syncQueue.then(async () => {
-    const scheduled = await Notifications.getAllScheduledNotificationsAsync();
-    const failures: string[] = [];
-    await removeGenericSchedules(scheduled, failures);
-    if (failures.length > 0) {
-      throw new LegacyNotificationCleanupError('Could not remove all generic reminder schedules');
-    }
-  });
-  syncQueue = operation.catch(() => undefined);
-  return operation;
 }
 
 export function clearVaultDerivedNotifications(): Promise<void> {
@@ -620,18 +564,7 @@ async function syncNotificationsNow(
     }
   }
 
-  const legacyCleanupFailures: string[] = [];
-  let removed = false;
-  removed = await removeGenericSchedules(scheduled, legacyCleanupFailures);
-  failures.push(...legacyCleanupFailures);
-  if (removed) {
-    try {
-      scheduled = await Notifications.getAllScheduledNotificationsAsync();
-    } catch (cause) {
-      recordNotificationFailure(failures, 'scheduled_list', 'after_legacy_cleanup', cause);
-    }
-  }
-  const canSyncVault = () => legacyCleanupFailures.length === 0 && isVaultContentCurrent();
+  const canSyncVault = isVaultContentCurrent;
   const existing = scheduled.filter(
     (notification) =>
       typeof notification.content.data?.loanDueKey === 'string' ||
@@ -660,11 +593,6 @@ async function syncNotificationsNow(
     }
     for (const notification of existing) {
       await cancelScheduledNotification(notification.identifier, 'schedule_cancel', failures);
-    }
-    try {
-      await clearLegacyRuntimeMarkers(db);
-    } catch (cause) {
-      recordNotificationFailure(failures, 'runtime_marker_cleanup', 'all', cause);
     }
     throwNotificationFailures(failures);
     return;
@@ -911,11 +839,5 @@ async function syncNotificationsNow(
   }
 
   await reconcileVaultReminderNotifications(existing, vaultReminders, true, canSyncVault, failures);
-
-  try {
-    await clearLegacyRuntimeMarkers(db);
-  } catch (cause) {
-    recordNotificationFailure(failures, 'runtime_marker_cleanup', 'all', cause);
-  }
   throwNotificationFailures(failures);
 }
