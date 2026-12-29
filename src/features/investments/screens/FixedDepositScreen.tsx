@@ -219,20 +219,31 @@ export default function FixedDepositScreen({
         </View>
 
         <View style={featureStyles.summaryCard}>
-          <Text style={featureStyles.summaryLabel}>Total investment value</Text>
-          <Text style={featureStyles.summaryTotal}>
+          <View style={featureStyles.summaryTopRow}>
+            <Text style={featureStyles.summaryLabel}>Total investment value</Text>
+            <View style={featureStyles.heroBadge}>
+              <Text style={featureStyles.heroBadgeText}>{`${summary.activeCount} active`}</Text>
+            </View>
+          </View>
+          <Text
+            style={featureStyles.summaryTotal}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.7}
+          >
             {formatPaise(summary.totalValuePaise, hideAmounts)}
           </Text>
+          <View style={featureStyles.summaryDivider} />
           <View style={featureStyles.summaryValues}>
             <View style={featureStyles.summaryColumn}>
               <Text style={featureStyles.summarySubLabel}>Principal invested</Text>
-              <Text style={featureStyles.summarySubValue}>
+              <Text style={featureStyles.summarySubValue} numberOfLines={1} adjustsFontSizeToFit>
                 {formatPaise(summary.principalPaise, hideAmounts)}
               </Text>
             </View>
             <View style={[featureStyles.summaryColumn, featureStyles.summaryRight]}>
               <Text style={featureStyles.summarySubLabel}>Accumulated interest</Text>
-              <Text style={featureStyles.summarySubValue}>
+              <Text style={featureStyles.summarySubValue} numberOfLines={1} adjustsFontSizeToFit>
                 {formatPaise(summary.accumulatedInterestPaise, hideAmounts)}
               </Text>
             </View>
@@ -269,7 +280,7 @@ export default function FixedDepositScreen({
                   const status = calculateFixedDeposit(deposit, today).status;
                   return status === 'active' || status === 'upcoming';
                 })
-                .map((deposit) =>
+                .map((deposit, index) =>
                   renderDepositCard(
                     deposit,
                     today,
@@ -278,6 +289,7 @@ export default function FixedDepositScreen({
                     colors,
                     styles,
                     featureStyles,
+                    index === 0,
                   ),
                 )}
             </View>
@@ -294,7 +306,7 @@ export default function FixedDepositScreen({
                 const status = calculateFixedDeposit(deposit, today).status;
                 return status === 'matured' || status === 'closed_early' || status === 'reinvested';
               })
-              .map((deposit) =>
+              .map((deposit, index) =>
                 renderDepositCard(
                   deposit,
                   today,
@@ -303,6 +315,7 @@ export default function FixedDepositScreen({
                   colors,
                   styles,
                   featureStyles,
+                  index === 0,
                 ),
               )}
           </Card>
@@ -340,6 +353,7 @@ function renderDepositCard(
   colors: Palette,
   styles: ReturnType<typeof makeStyles>,
   featureStyles: ReturnType<typeof makeInvestmentStyles>,
+  isFirst = false,
 ) {
   const calculation = calculateFixedDeposit(deposit, today);
   return (
@@ -347,10 +361,17 @@ function renderDepositCard(
       key={deposit.id}
       accessibilityRole="button"
       accessibilityLabel={`${deposit.bankName} fixed deposit. ${calculation.status}. Tap for details.`}
-      style={featureStyles.depositCard}
+      style={({ pressed }) => [
+        featureStyles.depositCard,
+        isFirst && featureStyles.depositCardFirst,
+        pressed && { opacity: 0.72 },
+      ]}
       onPress={() => selectDeposit(deposit.id)}
     >
       <View style={featureStyles.depositHeader}>
+        <View style={featureStyles.itemIcon}>
+          <MaterialCommunityIcons name="bank-outline" size={20} color={colors.accent} />
+        </View>
         <View style={featureStyles.depositName}>
           <Text numberOfLines={1} style={styles.rowTitle}>
             {deposit.bankName}
@@ -373,7 +394,19 @@ function renderDepositCard(
         </View>
         <View style={featureStyles.depositValueGroupRight}>
           <Text style={featureStyles.depositMetricLabel}>Interest accumulated</Text>
-          <Text style={featureStyles.interestValue}>
+          <Text
+            style={[
+              featureStyles.interestValue,
+              {
+                color:
+                  calculation.accumulatedInterestPaise > 0
+                    ? colors.positive
+                    : calculation.accumulatedInterestPaise < 0
+                      ? colors.danger
+                      : colors.muted,
+              },
+            ]}
+          >
             {formatPaise(calculation.accumulatedInterestPaise, hideAmounts)}
           </Text>
         </View>

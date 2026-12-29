@@ -22,6 +22,7 @@ import { makeInvestmentStyles } from '../utils/investmentStyles';
 import InvestmentStatusTag from './InvestmentStatusTag';
 import MfInvestmentForm from './MfInvestmentForm';
 import MfPendingCard from './MfPendingCard';
+import MfValuationChart from './MfValuationChart';
 import MfValuationForm from './MfValuationForm';
 
 export default function MutualFundDetails({
@@ -119,8 +120,8 @@ export default function MutualFundDetails({
     );
   };
 
-  const detail = (label: string, value: string, accent = false, danger = false) => (
-    <View style={featureStyles.detailValueItem}>
+  const detail = (label: string, value: string, accent = false, danger = false, isTop = false) => (
+    <View style={[featureStyles.detailValueItem, isTop && featureStyles.detailValueItemTop]}>
       <Text style={featureStyles.detailLabel}>{label}</Text>
       <Text
         style={[
@@ -173,8 +174,8 @@ export default function MutualFundDetails({
 
         <Card styles={styles}>
           <View style={featureStyles.detailBankRow}>
-            <View style={featureStyles.bankIcon}>
-              <MaterialCommunityIcons name="chart-pie" size={24} color={colors.accent} />
+            <View style={[featureStyles.bankIcon, { backgroundColor: colors.positiveSoft }]}>
+              <MaterialCommunityIcons name="chart-pie" size={24} color={colors.positive} />
             </View>
             <View style={featureStyles.flex}>
               <Text style={styles.sectionTitle}>{fund.name}</Text>
@@ -191,18 +192,32 @@ export default function MutualFundDetails({
             />
           </View>
 
-          <Text style={featureStyles.detailValueLabel}>Current portfolio value</Text>
-          <Text style={featureStyles.detailValue}>
-            {formatPaise(fund.currentValuePaise, hideAmounts)}
-          </Text>
+          <View style={featureStyles.detailValueBlock}>
+            <Text style={featureStyles.detailValueLabel}>Current portfolio value</Text>
+            <Text
+              style={featureStyles.detailValue}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.75}
+            >
+              {formatPaise(fund.currentValuePaise, hideAmounts)}
+            </Text>
+          </View>
 
           <View style={featureStyles.detailsGrid}>
-            {detail('Total invested', formatPaise(calculation.totalInvestedPaise, hideAmounts))}
+            {detail(
+              'Total invested',
+              formatPaise(calculation.totalInvestedPaise, hideAmounts),
+              false,
+              false,
+              true,
+            )}
             {detail(
               'Absolute returns',
               hideAmounts ? '••••' : `${returnSign}${formatPaise(calculation.returnsPaise, false)}`,
               calculation.returnsPaise > 0,
               calculation.returnsPaise < 0,
+              true,
             )}
             {detail(
               'Return %',
@@ -377,6 +392,11 @@ export default function MutualFundDetails({
         {sortedValuations.length > 0 ? (
           <Card styles={styles}>
             <SectionHeading title="Valuation History" styles={styles} />
+            <MfValuationChart
+              valuations={sortedValuations}
+              hideAmounts={hideAmounts}
+              colors={colors}
+            />
             {sortedValuations.map((val, idx) => {
               const returnsPaise = val.currentValuePaise - val.totalInvestedPaise;
               const returnPct =
@@ -401,9 +421,10 @@ export default function MutualFundDetails({
                       style={[
                         styles.rowTitle,
                         {
+                          fontVariant: ['tabular-nums'],
                           color:
                             returnsPaise > 0
-                              ? colors.accent
+                              ? colors.positive
                               : returnsPaise < 0
                                 ? colors.danger
                                 : colors.muted,

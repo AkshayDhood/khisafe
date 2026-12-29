@@ -1,3 +1,4 @@
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { ScrollView, Text, View } from 'react-native';
 import SmsPageHeader from '../../sms-import/screens/SmsPageHeader';
 import Card from '../../../shared/components/Card/Card';
@@ -30,10 +31,18 @@ export default function InvestmentActivityScreen({
         styles={styles}
         colors={colors}
       />
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <Card styles={styles}>
           {activities.length === 0 ? (
-            <Text style={styles.smallMuted}>No investment activity yet.</Text>
+            <View style={featureStyles.emptyState}>
+              <View style={featureStyles.emptyIcon}>
+                <MaterialCommunityIcons name="history" size={26} color={colors.accent} />
+              </View>
+              <Text style={featureStyles.emptyTitle}>No investment activity yet</Text>
+              <Text style={featureStyles.emptyBody}>
+                Deposits, installments, valuations, and closures will appear here.
+              </Text>
+            </View>
           ) : (
             activities.map((activity, index) => (
               <InvestmentActivityRow

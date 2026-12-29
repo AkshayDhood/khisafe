@@ -234,7 +234,7 @@ export default function MutualFundsScreen(props: Props) {
     );
   }
 
-  const renderFundCard = (fund: MutualFund) => {
+  const renderFundCard = (fund: MutualFund, index: number) => {
     const fundTxs = transactions.filter((t) => t.mfId === fund.id);
     const calc = calculateMutualFund(fund, fundTxs);
     const sign = calc.returnsPaise > 0 ? '+' : '';
@@ -245,10 +245,17 @@ export default function MutualFundsScreen(props: Props) {
         key={fund.id}
         accessibilityRole="button"
         accessibilityLabel={`${fund.name}. Tap for details.`}
-        style={featureStyles.depositCard}
+        style={({ pressed }) => [
+          featureStyles.depositCard,
+          index === 0 && featureStyles.depositCardFirst,
+          pressed && { opacity: 0.72 },
+        ]}
         onPress={() => setSelectedId(fund.id)}
       >
         <View style={featureStyles.depositHeader}>
+          <View style={[featureStyles.itemIcon, { backgroundColor: colors.positiveSoft }]}>
+            <MaterialCommunityIcons name="chart-pie" size={20} color={colors.positive} />
+          </View>
           <View style={featureStyles.depositName}>
             <Text numberOfLines={1} style={styles.rowTitle}>
               {fund.name}
@@ -283,7 +290,7 @@ export default function MutualFundsScreen(props: Props) {
                 {
                   color:
                     calc.returnsPaise > 0
-                      ? colors.accent
+                      ? colors.positive
                       : calc.returnsPaise < 0
                         ? colors.danger
                         : colors.muted,
@@ -343,37 +350,52 @@ export default function MutualFundsScreen(props: Props) {
         </View>
 
         <View style={featureStyles.summaryCard}>
-          <Text style={featureStyles.summaryLabel}>Total portfolio value</Text>
-          <Text style={featureStyles.summaryTotal}>
+          <View style={featureStyles.summaryTopRow}>
+            <Text style={featureStyles.summaryLabel}>Total portfolio value</Text>
+            {!hideAmounts && summary.totalInvestedPaise > 0 ? (
+              <View style={featureStyles.heroBadge}>
+                <Text style={featureStyles.heroBadgeText}>
+                  {`${returnSign}${summary.returnPercentage.toFixed(1)}%`}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+          <Text
+            style={featureStyles.summaryTotal}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.7}
+          >
             {formatPaise(summary.totalCurrentValuePaise, hideAmounts)}
           </Text>
+          <View style={featureStyles.summaryDivider} />
           <View style={featureStyles.summaryValues}>
             <View style={featureStyles.summaryColumn}>
               <Text style={featureStyles.summarySubLabel}>Total invested</Text>
-              <Text style={featureStyles.summarySubValue}>
+              <Text style={featureStyles.summarySubValue} numberOfLines={1} adjustsFontSizeToFit>
                 {formatPaise(summary.totalInvestedPaise, hideAmounts)}
               </Text>
             </View>
             <View style={[featureStyles.summaryColumn, featureStyles.summaryRight]}>
               <Text style={featureStyles.summarySubLabel}>Absolute returns</Text>
-              <Text style={featureStyles.summarySubValue}>
+              <Text style={featureStyles.summarySubValue} numberOfLines={1} adjustsFontSizeToFit>
                 {hideAmounts
                   ? '••••'
                   : `${returnSign}${formatPaise(summary.absoluteReturnsPaise, false)} (${returnSign}${summary.returnPercentage.toFixed(2)}%)`}
               </Text>
             </View>
           </View>
-          <View style={[featureStyles.summaryValues, { marginTop: 10 }]}>
+          <View style={featureStyles.summaryMetaRow}>
             <View style={featureStyles.summaryColumn}>
               <Text style={featureStyles.summarySubLabel}>Active SIPs</Text>
-              <Text style={featureStyles.summarySubValue}>
+              <Text style={featureStyles.summarySubValue} numberOfLines={1} adjustsFontSizeToFit>
                 {summary.activeSipCount} (
                 {formatPaise(summary.monthlySipCommitmentPaise, hideAmounts)}/mo)
               </Text>
             </View>
             <View style={[featureStyles.summaryColumn, featureStyles.summaryRight]}>
               <Text style={featureStyles.summarySubLabel}>Pending SIPs</Text>
-              <Text style={featureStyles.summarySubValue}>
+              <Text style={featureStyles.summarySubValue} numberOfLines={1} adjustsFontSizeToFit>
                 {summary.pendingSipCount > 0
                   ? `${summary.pendingSipCount} (${formatPaise(summary.pendingSipAmountPaise, hideAmounts)})`
                   : 'None'}

@@ -1,5 +1,7 @@
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { ScrollView, Text, View } from 'react-native';
 import SmsPageHeader from '../../sms-import/screens/SmsPageHeader';
+import Card from '../../../shared/components/Card/Card';
 import type { Palette } from '../../../shared/theme/makeStyles';
 import { makeStyles } from '../../../shared/theme/makeStyles';
 import type {
@@ -39,9 +41,23 @@ export default function RdPendingScreen({
         styles={styles}
         colors={colors}
       />
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         {pending.length === 0 ? (
-          <Text style={styles.smallMuted}>No pending installments.</Text>
+          <Card styles={styles}>
+            <View style={featureStyles.emptyState}>
+              <View style={featureStyles.emptyIcon}>
+                <MaterialCommunityIcons
+                  name="check-circle-outline"
+                  size={28}
+                  color={colors.positive}
+                />
+              </View>
+              <Text style={featureStyles.emptyTitle}>All caught up</Text>
+              <Text style={featureStyles.emptyBody}>
+                No pending recurring deposit installments right now.
+              </Text>
+            </View>
+          </Card>
         ) : (
           <RdPendingCard
             pending={pending}

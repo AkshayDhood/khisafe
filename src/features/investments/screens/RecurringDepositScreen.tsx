@@ -198,17 +198,24 @@ export default function RecurringDepositScreen(props: Props) {
     );
   }
 
-  const card = (rd: RecurringDeposit) => {
+  const card = (rd: RecurringDeposit, index: number) => {
     const calc = calcFor(rd);
     return (
       <Pressable
         key={rd.id}
         accessibilityRole="button"
         accessibilityLabel={`${rd.bankName} recurring deposit. ${calc.status}. Tap for details.`}
-        style={featureStyles.depositCard}
+        style={({ pressed }) => [
+          featureStyles.depositCard,
+          index === 0 && featureStyles.depositCardFirst,
+          pressed && { opacity: 0.72 },
+        ]}
         onPress={() => setSelectedId(rd.id)}
       >
         <View style={featureStyles.depositHeader}>
+          <View style={[featureStyles.itemIcon, { backgroundColor: colors.warningSoft }]}>
+            <MaterialCommunityIcons name="calendar-sync-outline" size={20} color={colors.warning} />
+          </View>
           <View style={featureStyles.depositName}>
             <Text numberOfLines={1} style={styles.rowTitle}>
               {rd.bankName}
@@ -233,7 +240,19 @@ export default function RecurringDepositScreen(props: Props) {
           </View>
           <View style={featureStyles.depositValueGroupRight}>
             <Text style={featureStyles.depositMetricLabel}>Interest accumulated</Text>
-            <Text style={featureStyles.interestValue}>
+            <Text
+              style={[
+                featureStyles.interestValue,
+                {
+                  color:
+                    calc.accumulatedInterestPaise > 0
+                      ? colors.positive
+                      : calc.accumulatedInterestPaise < 0
+                        ? colors.danger
+                        : colors.muted,
+                },
+              ]}
+            >
               {formatPaise(calc.accumulatedInterestPaise, hideAmounts)}
             </Text>
           </View>
@@ -274,20 +293,31 @@ export default function RecurringDepositScreen(props: Props) {
           ) : null}
         </View>
         <View style={featureStyles.summaryCard}>
-          <Text style={featureStyles.summaryLabel}>Portfolio value</Text>
-          <Text style={featureStyles.summaryTotal}>
+          <View style={featureStyles.summaryTopRow}>
+            <Text style={featureStyles.summaryLabel}>Portfolio value</Text>
+            <View style={featureStyles.heroBadge}>
+              <Text style={featureStyles.heroBadgeText}>{`${summary.activeCount} active`}</Text>
+            </View>
+          </View>
+          <Text
+            style={featureStyles.summaryTotal}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.7}
+          >
             {formatPaise(summary.portfolioValuePaise, hideAmounts)}
           </Text>
+          <View style={featureStyles.summaryDivider} />
           <View style={featureStyles.summaryValues}>
             <View style={featureStyles.summaryColumn}>
               <Text style={featureStyles.summarySubLabel}>Total invested</Text>
-              <Text style={featureStyles.summarySubValue}>
+              <Text style={featureStyles.summarySubValue} numberOfLines={1} adjustsFontSizeToFit>
                 {formatPaise(summary.investedPaise, hideAmounts)}
               </Text>
             </View>
             <View style={[featureStyles.summaryColumn, featureStyles.summaryRight]}>
               <Text style={featureStyles.summarySubLabel}>Accumulated interest</Text>
-              <Text style={featureStyles.summarySubValue}>
+              <Text style={featureStyles.summarySubValue} numberOfLines={1} adjustsFontSizeToFit>
                 {formatPaise(summary.interestPaise, hideAmounts)}
               </Text>
             </View>

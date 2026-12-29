@@ -88,8 +88,8 @@ export default function RecurringDepositDetails({
       },
     ]);
 
-  const detail = (label: string, value: string, accent = false) => (
-    <View style={featureStyles.detailValueItem}>
+  const detail = (label: string, value: string, accent = false, isTop = false) => (
+    <View style={[featureStyles.detailValueItem, isTop && featureStyles.detailValueItemTop]}>
       <Text style={featureStyles.detailLabel}>{label}</Text>
       <Text style={[featureStyles.detailValueText, accent && { color: colors.accent }]}>
         {value}
@@ -139,8 +139,8 @@ export default function RecurringDepositDetails({
       </View>
       <Card styles={styles}>
         <View style={featureStyles.detailBankRow}>
-          <View style={featureStyles.bankIcon}>
-            <MaterialCommunityIcons name="calendar-sync-outline" size={24} color={colors.accent} />
+          <View style={[featureStyles.bankIcon, { backgroundColor: colors.warningSoft }]}>
+            <MaterialCommunityIcons name="calendar-sync-outline" size={24} color={colors.warning} />
           </View>
           <View style={featureStyles.flex}>
             <Text style={styles.sectionTitle}>{deposit.bankName}</Text>
@@ -152,15 +152,28 @@ export default function RecurringDepositDetails({
             styles={featureStyles}
           />
         </View>
-        <Text style={featureStyles.detailValueLabel}>Portfolio value</Text>
-        <Text style={featureStyles.detailValue}>
-          {formatPaise(calculation.portfolioValuePaise, hideAmounts)}
-        </Text>
+        <View style={featureStyles.detailValueBlock}>
+          <Text style={featureStyles.detailValueLabel}>Portfolio value</Text>
+          <Text
+            style={featureStyles.detailValue}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.75}
+          >
+            {formatPaise(calculation.portfolioValuePaise, hideAmounts)}
+          </Text>
+        </View>
         <View style={featureStyles.detailsGrid}>
-          {detail('Total principal', formatPaise(calculation.principalPaise, hideAmounts))}
+          {detail(
+            'Total principal',
+            formatPaise(calculation.principalPaise, hideAmounts),
+            false,
+            true,
+          )}
           {detail(
             'Interest accumulated',
             formatPaise(calculation.accumulatedInterestPaise, hideAmounts),
+            true,
             true,
           )}
           {detail('Instalment', formatPaise(deposit.instalmentPaise, hideAmounts))}
@@ -238,9 +251,12 @@ export default function RecurringDepositDetails({
             </Pressable>
           </>
         ) : null}
-        <Text style={featureStyles.estimateNote}>
-          Values are estimates. Actual bank calculations and payout dates may vary.
-        </Text>
+        <View style={featureStyles.estimateNoteBox}>
+          <MaterialCommunityIcons name="information-outline" size={16} color={colors.muted} />
+          <Text style={[featureStyles.flex, featureStyles.estimateNote]}>
+            Values are estimates. Actual bank calculations and payout dates may vary.
+          </Text>
+        </View>
       </Card>
       {!closed ? (
         <RdPendingCard
@@ -262,12 +278,21 @@ export default function RecurringDepositDetails({
         {sortedTransactions.length === 0 ? (
           <Text style={styles.smallMuted}>No instalments recorded yet.</Text>
         ) : (
-          sortedTransactions.map((tx) => (
-            <View key={tx.id} style={[styles.rowBetween, featureStyles.depositFooter]}>
+          sortedTransactions.map((tx, idx) => (
+            <View
+              key={tx.id}
+              style={[
+                featureStyles.depositCard,
+                idx === 0 && featureStyles.depositCardFirst,
+                { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+              ]}
+            >
               <View style={featureStyles.flex}>
                 <Text style={styles.rowTitle}>{formatDisplayDate(tx.localDate)}</Text>
               </View>
-              <Text style={styles.rowTitle}>{formatPaise(tx.amountPaise, hideAmounts)}</Text>
+              <Text style={[styles.rowTitle, { fontVariant: ['tabular-nums'], marginRight: 8 }]}>
+                {formatPaise(tx.amountPaise, hideAmounts)}
+              </Text>
               <Pressable
                 style={styles.iconButton}
                 accessibilityRole="button"

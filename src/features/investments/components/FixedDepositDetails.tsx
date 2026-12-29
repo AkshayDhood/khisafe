@@ -82,20 +82,28 @@ export default function FixedDepositDetails({
           </View>
           <InvestmentStatusTag status={calculation.status} colors={colors} styles={featureStyles} />
         </View>
-        <Text style={featureStyles.detailValueLabel}>
-          {calculation.status === 'closed_early'
-            ? 'Final closure amount'
-            : calculation.status === 'matured' || calculation.status === 'reinvested'
-              ? 'Maturity amount'
-              : 'Current estimated value'}
-        </Text>
-        <Text style={featureStyles.detailValue}>
-          {formatPaise(calculation.currentValuePaise, hideAmounts)}
-        </Text>
+        <View style={featureStyles.detailValueBlock}>
+          <Text style={featureStyles.detailValueLabel}>
+            {calculation.status === 'closed_early'
+              ? 'Final closure amount'
+              : calculation.status === 'matured' || calculation.status === 'reinvested'
+                ? 'Maturity amount'
+                : 'Current estimated value'}
+          </Text>
+          <Text
+            style={featureStyles.detailValue}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.75}
+          >
+            {formatPaise(calculation.currentValuePaise, hideAmounts)}
+          </Text>
+        </View>
         <View style={featureStyles.detailsGrid}>
           <DetailValue
             label="Original principal"
             value={formatPaise(deposit.principalPaise, hideAmounts)}
+            isTop
             styles={featureStyles}
             colors={colors}
           />
@@ -103,6 +111,7 @@ export default function FixedDepositDetails({
             label="Interest accumulated"
             value={formatPaise(calculation.accumulatedInterestPaise, hideAmounts)}
             accent
+            isTop
             styles={featureStyles}
             colors={colors}
           />
@@ -285,10 +294,13 @@ export default function FixedDepositDetails({
         {calculation.status === 'matured' ? (
           <Button label="Reinvest FD" onPress={onReinvest} styles={styles} colors={colors} />
         ) : null}
-        <Text style={featureStyles.estimateNote}>
-          Values are estimates. Paid interest is not reinvested; actual bank calculations and payout
-          dates may vary.
-        </Text>
+        <View style={featureStyles.estimateNoteBox}>
+          <MaterialCommunityIcons name="information-outline" size={16} color={colors.muted} />
+          <Text style={[featureStyles.flex, featureStyles.estimateNote]}>
+            Values are estimates. Paid interest is not reinvested; actual bank calculations and
+            payout dates may vary.
+          </Text>
+        </View>
       </Card>
     </ScrollView>
   );
@@ -298,17 +310,19 @@ function DetailValue({
   label,
   value,
   accent = false,
+  isTop = false,
   styles,
   colors,
 }: {
   label: string;
   value: string;
   accent?: boolean;
+  isTop?: boolean;
   styles: ReturnType<typeof makeInvestmentStyles>;
   colors: Palette;
 }) {
   return (
-    <View style={styles.detailValueItem}>
+    <View style={[styles.detailValueItem, isTop && styles.detailValueItemTop]}>
       <Text style={styles.detailLabel}>{label}</Text>
       <Text style={[styles.detailValueText, accent && { color: colors.accent }]}>{value}</Text>
     </View>
