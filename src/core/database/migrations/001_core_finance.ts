@@ -20,7 +20,12 @@ CREATE TABLE IF NOT EXISTS accounts (
   updated_at TEXT NOT NULL,
   institution_code TEXT,
   institution_name TEXT,
-  last_four_digits TEXT
+  last_four_digits TEXT,
+  billing_cycle_closing_day INTEGER CHECK (billing_cycle_closing_day IS NULL OR (billing_cycle_closing_day BETWEEN 1 AND 31)),
+  payment_due_day INTEGER CHECK (payment_due_day IS NULL OR (payment_due_day BETWEEN 1 AND 31)),
+  advance_reminder_enabled INTEGER NOT NULL DEFAULT 0 CHECK (advance_reminder_enabled IN (0, 1)),
+  reminder_days_before INTEGER NOT NULL DEFAULT 3 CHECK (reminder_days_before BETWEEN 1 AND 7),
+  due_date_reminder_enabled INTEGER NOT NULL DEFAULT 0 CHECK (due_date_reminder_enabled IN (0, 1))
 );
 
 CREATE TABLE IF NOT EXISTS categories (

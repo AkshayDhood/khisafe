@@ -859,6 +859,43 @@ function validateBackupPayload(backup: BackupPayload): BackupPayload {
       }
       validateLastFourDigits(account.last_four_digits);
     }
+    if (account.billing_cycle_closing_day !== null) {
+      if (
+        !Number.isInteger(account.billing_cycle_closing_day) ||
+        account.billing_cycle_closing_day < 1 ||
+        account.billing_cycle_closing_day > 31
+      ) {
+        throw new ValidationError(
+          'Backup account billing_cycle_closing_day must be null or an integer between 1 and 31',
+        );
+      }
+    }
+    if (account.payment_due_day !== null) {
+      if (
+        !Number.isInteger(account.payment_due_day) ||
+        account.payment_due_day < 1 ||
+        account.payment_due_day > 31
+      ) {
+        throw new ValidationError(
+          'Backup account payment_due_day must be null or an integer between 1 and 31',
+        );
+      }
+    }
+    if (account.advance_reminder_enabled !== 0 && account.advance_reminder_enabled !== 1) {
+      throw new ValidationError('Backup account advance_reminder_enabled must be 0 or 1');
+    }
+    if (
+      !Number.isInteger(account.reminder_days_before) ||
+      account.reminder_days_before < 1 ||
+      account.reminder_days_before > 7
+    ) {
+      throw new ValidationError(
+        'Backup account reminder_days_before must be an integer between 1 and 7',
+      );
+    }
+    if (account.due_date_reminder_enabled !== 0 && account.due_date_reminder_enabled !== 1) {
+      throw new ValidationError('Backup account due_date_reminder_enabled must be 0 or 1');
+    }
   }
 
   const categoryIds = collectUniqueRecordIds(backup.data.categories, 'category');
@@ -2284,6 +2321,12 @@ export async function restoreBackup(
         const institutionCode = normalizeInstitutionCode(row.institution_code);
         const institutionName = normalizeInstitutionName(row.institution_name);
         const lastFourDigits = validateLastFourDigits(row.last_four_digits);
+        const incomingIsCard = row.type === 'credit_card';
+        const incomingClosingDay = incomingIsCard ? row.billing_cycle_closing_day : null;
+        const incomingDueDay = incomingIsCard ? row.payment_due_day : null;
+        const incomingAdvanceEnabled = incomingIsCard ? row.advance_reminder_enabled : 0;
+        const incomingReminderDays = incomingIsCard ? row.reminder_days_before : 3;
+        const incomingDueDateEnabled = incomingIsCard ? row.due_date_reminder_enabled : 0;
 
         const matchedLocal = matchedLocalByBackupId.get(row.id) ?? null;
 
@@ -2299,6 +2342,11 @@ export async function restoreBackup(
                  institution_code = ?,
                  institution_name = ?,
                  last_four_digits = ?,
+                 billing_cycle_closing_day = ?,
+                 payment_due_day = ?,
+                 advance_reminder_enabled = ?,
+                 reminder_days_before = ?,
+                 due_date_reminder_enabled = ?,
                  updated_at = ?
                WHERE id = ?`,
               [
@@ -2310,11 +2358,48 @@ export async function restoreBackup(
                 institutionCode,
                 institutionName,
                 lastFourDigits,
+                incomingClosingDay,
+                incomingDueDay,
+                incomingAdvanceEnabled,
+                incomingReminderDays,
+                incomingDueDateEnabled,
                 row.updated_at,
                 matchedLocal.id,
               ],
             );
           } else {
+            const localIsCard = matchedLocal.type === 'credit_card';
+            const hasLocalBillingConfig =
+              localIsCard &&
+              (matchedLocal.billing_cycle_closing_day !== null ||
+                matchedLocal.payment_due_day !== null ||
+                matchedLocal.advance_reminder_enabled === 1 ||
+                matchedLocal.due_date_reminder_enabled === 1);
+            const mergedClosingDay = localIsCard
+              ? hasLocalBillingConfig
+                ? matchedLocal.billing_cycle_closing_day
+                : incomingClosingDay
+              : null;
+            const mergedDueDay = localIsCard
+              ? hasLocalBillingConfig
+                ? matchedLocal.payment_due_day
+                : incomingDueDay
+              : null;
+            const mergedAdvanceEnabled = localIsCard
+              ? hasLocalBillingConfig
+                ? matchedLocal.advance_reminder_enabled
+                : incomingAdvanceEnabled
+              : 0;
+            const mergedReminderDays = localIsCard
+              ? hasLocalBillingConfig
+                ? matchedLocal.reminder_days_before
+                : incomingReminderDays
+              : 3;
+            const mergedDueDateEnabled = localIsCard
+              ? hasLocalBillingConfig
+                ? matchedLocal.due_date_reminder_enabled
+                : incomingDueDateEnabled
+              : 0;
             await transactionDb.run(
               `UPDATE accounts SET
                  opening_balance_paise = ?,
@@ -2322,6 +2407,11 @@ export async function restoreBackup(
                  institution_code = ?,
                  institution_name = ?,
                  last_four_digits = ?,
+                 billing_cycle_closing_day = ?,
+                 payment_due_day = ?,
+                 advance_reminder_enabled = ?,
+                 reminder_days_before = ?,
+                 due_date_reminder_enabled = ?,
                  updated_at = ?
                WHERE id = ?`,
               [
@@ -2330,6 +2420,11 @@ export async function restoreBackup(
                 normalizeInstitutionCode(matchedLocal.institution_code) ?? institutionCode,
                 normalizeInstitutionName(matchedLocal.institution_name) ?? institutionName,
                 matchedLocal.last_four_digits?.trim() || lastFourDigits,
+                mergedClosingDay,
+                mergedDueDay,
+                mergedAdvanceEnabled,
+                mergedReminderDays,
+                mergedDueDateEnabled,
                 row.updated_at,
                 matchedLocal.id,
               ],
@@ -2341,9 +2436,12 @@ export async function restoreBackup(
         await transactionDb.run(
           `INSERT INTO accounts (
              id, name, type, opening_balance_paise, credit_limit_paise, is_archived,
-             institution_code, institution_name, last_four_digits, created_at, updated_at
+             institution_code, institution_name, last_four_digits,
+             billing_cycle_closing_day, payment_due_day, advance_reminder_enabled,
+             reminder_days_before, due_date_reminder_enabled,
+             created_at, updated_at
            )
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET
              name = excluded.name,
              type = excluded.type,
@@ -2353,6 +2451,11 @@ export async function restoreBackup(
              institution_code = excluded.institution_code,
              institution_name = excluded.institution_name,
              last_four_digits = excluded.last_four_digits,
+             billing_cycle_closing_day = excluded.billing_cycle_closing_day,
+             payment_due_day = excluded.payment_due_day,
+             advance_reminder_enabled = excluded.advance_reminder_enabled,
+             reminder_days_before = excluded.reminder_days_before,
+             due_date_reminder_enabled = excluded.due_date_reminder_enabled,
              created_at = excluded.created_at,
              updated_at = excluded.updated_at`,
           [
@@ -2365,6 +2468,11 @@ export async function restoreBackup(
             institutionCode,
             institutionName,
             lastFourDigits,
+            incomingClosingDay,
+            incomingDueDay,
+            incomingAdvanceEnabled,
+            incomingReminderDays,
+            incomingDueDateEnabled,
             row.created_at,
             row.updated_at,
           ],

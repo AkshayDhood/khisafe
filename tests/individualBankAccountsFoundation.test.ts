@@ -375,6 +375,11 @@ describe('Phase 1: Individual Bank Accounts Foundation', () => {
       institutionCode: null,
       institutionName: null,
       lastFourDigits: null,
+      billingCycleClosingDay: null,
+      paymentDueDay: null,
+      advanceReminderEnabled: false,
+      reminderDaysBefore: 3,
+      dueDateReminderEnabled: false,
       createdAt: '2026-11-01T00:00:00Z',
       updatedAt: '2026-11-01T00:00:00Z',
     });

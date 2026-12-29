@@ -26,6 +26,11 @@ function makeAccount(overrides: Partial<Account> & Pick<Account, 'id' | 'name' |
     institutionCode: null,
     institutionName: null,
     lastFourDigits: null,
+    billingCycleClosingDay: null,
+    paymentDueDay: null,
+    advanceReminderEnabled: false,
+    reminderDaysBefore: 3,
+    dueDateReminderEnabled: false,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
   };

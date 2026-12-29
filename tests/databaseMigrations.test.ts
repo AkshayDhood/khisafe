@@ -23,6 +23,11 @@ const EXPECTED_COLUMNS: Record<string, string[]> = {
     'institution_code',
     'institution_name',
     'last_four_digits',
+    'billing_cycle_closing_day',
+    'payment_due_day',
+    'advance_reminder_enabled',
+    'reminder_days_before',
+    'due_date_reminder_enabled',
   ],
   categories: [
     'id',

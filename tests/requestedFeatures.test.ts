@@ -637,6 +637,11 @@ describe('requested app improvements', () => {
       institutionCode: null,
       institutionName: null,
       lastFourDigits: null,
+      billingCycleClosingDay: null,
+      paymentDueDay: null,
+      advanceReminderEnabled: false,
+      reminderDaysBefore: 3,
+      dueDateReminderEnabled: false,
       createdAt: '',
       updatedAt: '',
     };
@@ -650,6 +655,11 @@ describe('requested app improvements', () => {
       institutionCode: 'HDFC',
       institutionName: 'HDFC Bank',
       lastFourDigits: null,
+      billingCycleClosingDay: null,
+      paymentDueDay: null,
+      advanceReminderEnabled: false,
+      reminderDaysBefore: 3,
+      dueDateReminderEnabled: false,
       createdAt: '',
       updatedAt: '',
     };

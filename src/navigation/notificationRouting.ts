@@ -5,6 +5,8 @@ type NotificationRoute =
   | '/recurring-reminders'
   | '/rd-pending'
   | '/loans'
+  | '/accounts'
+  | { pathname: '/account-details'; params: { id: string } }
   | '/investments'
   | { pathname: '/investments'; params: { open: string } }
   | '/vault'
@@ -31,6 +33,11 @@ export function getNotificationRoute(
     case 'loan_due':
     case 'loan_emi':
       return '/loans';
+    case 'credit_card_bill_advance':
+    case 'credit_card_bill_due': {
+      const accountId = typeof data?.accountId === 'string' ? data.accountId : null;
+      return accountId ? { pathname: '/account-details', params: { id: accountId } } : '/accounts';
+    }
     case 'mf_sip': {
       const mfId = typeof data?.mfId === 'string' ? data.mfId : null;
       return mfId ? { pathname: '/investments', params: { open: `mf:${mfId}` } } : '/investments';

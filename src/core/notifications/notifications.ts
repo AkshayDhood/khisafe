@@ -15,6 +15,7 @@ import {
 } from './notificationReminders';
 import type { RecurringDepositReminder } from '../../features/investments/services/recurringDeposits';
 import type {
+  CreditCardBillReminder,
   LoanEmiReminder,
   MutualFundReminder,
   Loan,
@@ -24,6 +25,7 @@ import type {
 import type { DbClient } from '../database/connection/adapter';
 
 const CHANNEL_ID = 'loan-due-reminders';
+const CREDIT_CARD_CHANNEL_ID = 'credit-card-reminders';
 const BIRTHDAY_CHANNEL_ID = 'birthday-reminders';
 const VAULT_REMINDER_CHANNEL_ID = 'vault-reminders';
 const LEGACY_RUNTIME_PREFIXES = [
@@ -150,7 +152,16 @@ function planReminderIds(plan: ReminderWindowSchedule): string {
     .join(',');
   const base = `${[...plan.loanIds].sort().join(',')}|${emiDetails}|${[...plan.recurringIds].sort().join(',')}`;
   const withRd = plan.rdIds.length ? `${base}|${[...plan.rdIds].sort().join(',')}` : base;
-  return plan.mfIds.length ? `${withRd}|${[...plan.mfIds].sort().join(',')}` : withRd;
+  const withMf = plan.mfIds.length ? `${withRd}|${[...plan.mfIds].sort().join(',')}` : withRd;
+  return plan.creditCardAccountIds.length
+    ? `${withMf}|cc:${plan.creditCardAccountIds
+        .map(
+          (id, index) =>
+            `${id}:${plan.creditCardDueDates[index] ?? ''}:${plan.creditCardReminderDays[index] ?? 0}`,
+        )
+        .sort()
+        .join(',')}`
+    : withMf;
 }
 
 function notificationKey(type: string, key: string): string {
@@ -195,16 +206,26 @@ function financeNotificationContent(
                   ? `Instalment for ${plan.mfFundNames[0] ?? 'your mutual fund'} is due.`
                   : `Instalments for ${plan.mfIds.length} mutual funds are due.`,
             }
-          : {
-              title: singleRecurring
-                ? recurring.find((item) => item.id === plan.recurringIds[0])?.type === 'expense'
-                  ? 'Recurring expense reminder'
-                  : 'Recurring income reminder'
-                : 'Recurring reminders',
-              body: singleRecurring
-                ? `${plan.recurringCategoryNames[0]} · Review and confirm to record it.`
-                : `${plan.recurringIds.length} recurring reminders are due.`,
-            };
+          : plan.type === 'credit_card_bill_advance'
+            ? {
+                title: 'Credit card bill reminder',
+                body: `${plan.creditCardAccountNames[0] ?? 'Credit card'} payment is due in ${plan.creditCardReminderDays[0] ?? 1} day${plan.creditCardReminderDays[0] === 1 ? '' : 's'}.`,
+              }
+            : plan.type === 'credit_card_bill_due'
+              ? {
+                  title: 'Credit card payment due',
+                  body: `${plan.creditCardAccountNames[0] ?? 'Credit card'} payment is due today.`,
+                }
+              : {
+                  title: singleRecurring
+                    ? recurring.find((item) => item.id === plan.recurringIds[0])?.type === 'expense'
+                      ? 'Recurring expense reminder'
+                      : 'Recurring income reminder'
+                    : 'Recurring reminders',
+                  body: singleRecurring
+                    ? `${plan.recurringCategoryNames[0]} · Review and confirm to record it.`
+                    : `${plan.recurringIds.length} recurring reminders are due.`,
+                };
 }
 
 function financePlanSignature(
@@ -236,6 +257,14 @@ function financePlanSignature(
     mf: plan.mfIds
       .map((id, index) => ({ id, name: plan.mfFundNames[index] }))
       .sort((left, right) => left.id.localeCompare(right.id)),
+    creditCards: plan.creditCardAccountIds
+      .map((id, index) => ({
+        id,
+        name: plan.creditCardAccountNames[index],
+        dueDate: plan.creditCardDueDates[index],
+        days: plan.creditCardReminderDays[index],
+      }))
+      .sort((left, right) => left.id.localeCompare(right.id)),
     time,
     triggerAt: plan.triggerDate.toISOString(),
     ...content,
@@ -259,6 +288,14 @@ async function ensureAndroidNotificationChannels(failures: string[]): Promise<vo
       {
         name: 'Loan due reminders',
         description: 'Reminders on the due date of active loans',
+        importance: AndroidImportance.DEFAULT,
+      },
+    ],
+    [
+      CREDIT_CARD_CHANNEL_ID,
+      {
+        name: 'Credit card reminders',
+        description: 'Advance and due-date reminders for credit card payments',
         importance: AndroidImportance.DEFAULT,
       },
     ],
@@ -507,6 +544,7 @@ export function syncNotifications(
   emiReminders: LoanEmiReminder[] = [],
   vaultReminders: VaultReminderSyncInput = null,
   isVaultContentCurrent: () => boolean = () => true,
+  creditCardBillReminders: CreditCardBillReminder[] = [],
 ): Promise<void> {
   const operation = syncQueue.then(() =>
     syncNotificationsNow(
@@ -524,6 +562,7 @@ export function syncNotifications(
       emiReminders,
       vaultReminders,
       isVaultContentCurrent,
+      creditCardBillReminders,
     ),
   );
   syncQueue = operation.catch(() => undefined);
@@ -545,6 +584,7 @@ async function syncNotificationsNow(
   emiReminders: LoanEmiReminder[] = [],
   vaultReminders: VaultReminderSyncInput = null,
   isVaultContentCurrent: () => boolean = () => true,
+  creditCardBillReminders: CreditCardBillReminder[] = [],
 ): Promise<void> {
   const failures: string[] = [];
   let scheduled = await Notifications.getAllScheduledNotificationsAsync();
@@ -656,6 +696,7 @@ async function syncNotificationsNow(
     rdReminders,
     mfReminders,
     emiReminders,
+    creditCardBillReminders,
     time,
     today: toLocalDateString(),
     now: new Date(),
@@ -721,9 +762,22 @@ async function syncNotificationsNow(
               ? { rdId: plan.rdIds[0] }
               : {}),
             ...(plan.type === 'mf_sip' && plan.mfIds.length === 1 ? { mfId: plan.mfIds[0] } : {}),
+            ...(plan.type === 'credit_card_bill_advance' || plan.type === 'credit_card_bill_due'
+              ? {
+                  accountId: plan.creditCardAccountIds[0],
+                  dueDate: plan.creditCardDueDates[0],
+                }
+              : {}),
             time,
           },
-          ...(Platform.OS === 'android' ? { channelId: CHANNEL_ID } : {}),
+          ...(Platform.OS === 'android'
+            ? {
+                channelId:
+                  plan.type === 'credit_card_bill_advance' || plan.type === 'credit_card_bill_due'
+                    ? CREDIT_CARD_CHANNEL_ID
+                    : CHANNEL_ID,
+              }
+            : {}),
         },
         trigger: {
           type: Notifications.SchedulableTriggerInputTypes.DATE,

@@ -135,6 +135,11 @@ describe('C3 Safe Backup Merge Restore', () => {
       opening_balance_paise: 25000,
       credit_limit_paise: null,
       is_archived: 0,
+      billing_cycle_closing_day: null,
+      payment_due_day: null,
+      advance_reminder_enabled: 0,
+      reminder_days_before: 3,
+      due_date_reminder_enabled: 0,
       created_at: '2026-11-15T00:00:00.000Z',
       updated_at: '2026-11-15T00:00:00.000Z',
     });

@@ -1,8 +1,9 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRef, useState } from 'react';
-import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, Switch, Text, TextInput, View } from 'react-native';
 import type { EdgeInsets } from 'react-native-safe-area-context';
 import type { DbClient } from '../../../core/database/connection/adapter';
+import NumericSelector from '../../../app/components/NumericSelector/NumericSelector';
 import Button from '../../../shared/components/Button/Button';
 import Card from '../../../shared/components/Card/Card';
 import type { Palette } from '../../../shared/theme/makeStyles';
@@ -19,6 +20,11 @@ type Draft = {
   openingBalance: string;
   creditLimit: string;
   lastFourDigits: string;
+  billingCycleClosingDay: string;
+  paymentDueDay: string;
+  advanceReminderEnabled: boolean;
+  reminderDaysBefore: string;
+  dueDateReminderEnabled: boolean;
 };
 
 const newDraft = (key: number): Draft => ({
@@ -27,6 +33,11 @@ const newDraft = (key: number): Draft => ({
   openingBalance: '',
   creditLimit: '',
   lastFourDigits: '',
+  billingCycleClosingDay: '',
+  paymentDueDay: '',
+  advanceReminderEnabled: false,
+  reminderDaysBefore: '3',
+  dueDateReminderEnabled: false,
 });
 
 export default function CreditCardOnboardingScreen({
@@ -51,7 +62,7 @@ export default function CreditCardOnboardingScreen({
   const submittingRef = useRef(false);
   const nextKey = useRef(2);
 
-  const update = (key: number, field: keyof Omit<Draft, 'key'>, value: string) => {
+  const update = <K extends keyof Omit<Draft, 'key'>>(key: number, field: K, value: Draft[K]) => {
     setError(null);
     setDrafts((current) =>
       current.map((draft) => (draft.key === key ? { ...draft, [field]: value } : draft)),
@@ -208,6 +219,77 @@ export default function CreditCardOnboardingScreen({
                 keyboardType="numeric"
                 maxLength={4}
               />
+              <Text style={styles.formLabel}>Statement closing day (optional, 1–31)</Text>
+              <NumericSelector
+                value={draft.billingCycleClosingDay}
+                onChange={(value) => update(draft.key, 'billingCycleClosingDay', value)}
+                min={1}
+                max={31}
+                label="Statement closing day"
+                unitLabel="of month"
+                colors={colors}
+                styles={styles}
+              />
+              <Text style={styles.formLabel}>Payment due day (optional, 1–31)</Text>
+              <NumericSelector
+                value={draft.paymentDueDay}
+                onChange={(value) => update(draft.key, 'paymentDueDay', value)}
+                min={1}
+                max={31}
+                label="Payment due day"
+                unitLabel="of month"
+                colors={colors}
+                styles={styles}
+              />
+              <View
+                style={[
+                  styles.rowBetween,
+                  {
+                    paddingVertical: 10,
+                    marginTop: 6,
+                    borderBottomWidth: 1,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                <View style={{ flex: 1, paddingRight: 12 }}>
+                  <Text style={styles.formLabel}>Advance payment reminder</Text>
+                  <Text style={styles.smallMuted}>Notify before the payment due day</Text>
+                </View>
+                <Switch
+                  value={draft.advanceReminderEnabled}
+                  onValueChange={(value) => update(draft.key, 'advanceReminderEnabled', value)}
+                  trackColor={{ false: colors.border, true: colors.accent }}
+                  thumbColor="#FFFFFF"
+                />
+              </View>
+              {draft.advanceReminderEnabled ? (
+                <>
+                  <Text style={styles.formLabel}>Days before due day (1–7)</Text>
+                  <NumericSelector
+                    value={draft.reminderDaysBefore}
+                    onChange={(value) => update(draft.key, 'reminderDaysBefore', value)}
+                    min={1}
+                    max={7}
+                    label="Days before due day"
+                    unitLabel="days before"
+                    colors={colors}
+                    styles={styles}
+                  />
+                </>
+              ) : null}
+              <View style={[styles.rowBetween, { paddingVertical: 10 }]}>
+                <View style={{ flex: 1, paddingRight: 12 }}>
+                  <Text style={styles.formLabel}>Payment due-date reminder</Text>
+                  <Text style={styles.smallMuted}>Notify on the actual payment due day</Text>
+                </View>
+                <Switch
+                  value={draft.dueDateReminderEnabled}
+                  onValueChange={(value) => update(draft.key, 'dueDateReminderEnabled', value)}
+                  trackColor={{ false: colors.border, true: colors.accent }}
+                  thumbColor="#FFFFFF"
+                />
+              </View>
             </Card>
           );
         })}

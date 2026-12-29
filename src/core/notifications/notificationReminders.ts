@@ -3,6 +3,7 @@ import { addDays, parseLocalDate } from '../../shared/utils/dates';
 import { validateBirthdayReminderDays } from '../vault/validation/vaultValidation';
 import type { RecurringDepositReminder } from '../../features/investments/services/recurringDeposits';
 import type {
+  CreditCardBillReminder,
   Loan,
   LoanEmiReminder,
   LoanRepayment,
@@ -266,7 +267,14 @@ export function buildBirthdayReminderSchedules(input: {
 
 export type ReminderWindowSchedule = {
   key: string;
-  type: 'loan_due' | 'loan_emi' | 'recurring_reminder' | 'rd_instalment' | 'mf_sip';
+  type:
+    | 'loan_due'
+    | 'loan_emi'
+    | 'recurring_reminder'
+    | 'rd_instalment'
+    | 'mf_sip'
+    | 'credit_card_bill_advance'
+    | 'credit_card_bill_due';
   triggerDate: Date;
   loanIds: string[];
   recurringIds: string[];
@@ -280,6 +288,10 @@ export type ReminderWindowSchedule = {
   loanEmiNames: string[];
   loanEmiDueDates: string[];
   loanEmiReminderDays: number[];
+  creditCardAccountIds: string[];
+  creditCardAccountNames: string[];
+  creditCardDueDates: string[];
+  creditCardReminderDays: number[];
 };
 
 export function parseReminderTime(value: string): { hour: number; minute: number } | null {
@@ -451,6 +463,47 @@ function buildLoanEmiSchedules(input: {
   });
 }
 
+type CreditCardBillSchedule = {
+  key: string;
+  type: 'credit_card_bill_advance' | 'credit_card_bill_due';
+  accountId: string;
+  accountName: string;
+  dueDate: string;
+  notificationDate: string;
+  reminderDays: number;
+  triggerDate: Date;
+};
+
+function buildCreditCardBillSchedules(input: {
+  reminders?: CreditCardBillReminder[];
+  time: string;
+  today: string;
+  now: Date;
+}): CreditCardBillSchedule[] {
+  const parsedTime = parseReminderTime(input.time);
+  if (!parsedTime) return [];
+
+  return (input.reminders ?? []).flatMap((reminder) => {
+    if (reminder.notificationDate < input.today) return [];
+    const triggerDate = parseLocalDate(reminder.notificationDate);
+    triggerDate.setHours(parsedTime.hour, parsedTime.minute, 0, 0);
+    if (reminder.notificationDate === input.today && triggerDate.getTime() <= input.now.getTime())
+      return [];
+    return [
+      {
+        key: `${reminder.accountId}:${reminder.kind}:${reminder.dueDate}`,
+        type: reminder.kind === 'advance' ? 'credit_card_bill_advance' : 'credit_card_bill_due',
+        accountId: reminder.accountId,
+        accountName: reminder.accountName,
+        dueDate: reminder.dueDate,
+        notificationDate: reminder.notificationDate,
+        reminderDays: reminder.reminderDays,
+        triggerDate,
+      },
+    ];
+  });
+}
+
 export function buildReminderWindowSchedules(input: {
   loans: Loan[];
   repayments: LoanRepayment[];
@@ -459,6 +512,7 @@ export function buildReminderWindowSchedules(input: {
   rdReminders?: RecurringDepositReminder[];
   mfReminders?: MutualFundReminder[];
   emiReminders?: LoanEmiReminder[];
+  creditCardBillReminders?: CreditCardBillReminder[];
   time: string;
   today: string;
   now: Date;
@@ -519,6 +573,36 @@ export function buildReminderWindowSchedules(input: {
     );
   }
 
+  for (const reminder of buildCreditCardBillSchedules({
+    reminders: input.creditCardBillReminders,
+    time: input.time,
+    today: input.today,
+    now: input.now,
+  })) {
+    const windowKey = `${reminder.type}:${reminder.key}`;
+    windows.set(windowKey, {
+      key: reminder.key,
+      type: reminder.type,
+      triggerDate: reminder.triggerDate,
+      loanIds: [],
+      recurringIds: [],
+      recurringCategoryNames: [],
+      rdIds: [],
+      rdBankNames: [],
+      mfIds: [],
+      mfFundNames: [],
+      loanEmiIds: [],
+      loanEmiKinds: [],
+      loanEmiNames: [],
+      loanEmiDueDates: [],
+      loanEmiReminderDays: [],
+      creditCardAccountIds: [reminder.accountId],
+      creditCardAccountNames: [reminder.accountName],
+      creditCardDueDates: [reminder.dueDate],
+      creditCardReminderDays: [reminder.reminderDays],
+    });
+  }
+
   return [...windows.values()].sort(
     (left, right) => left.key.localeCompare(right.key) || left.type.localeCompare(right.type),
   );
@@ -554,6 +638,10 @@ function addToWindow(
     loanEmiNames: [],
     loanEmiDueDates: [],
     loanEmiReminderDays: [],
+    creditCardAccountIds: [],
+    creditCardAccountNames: [],
+    creditCardDueDates: [],
+    creditCardReminderDays: [],
   };
 
   if (kind === 'loan_due') {

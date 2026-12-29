@@ -10,12 +10,21 @@ import type { Account } from '../../../shared/types/domain';
 import type { KhisafeSnapshot } from '../../../shared/types/appTypes';
 import { parseRupeeInput } from '../../../shared/utils/money';
 import { ValidationError } from '../../../shared/utils/validation';
+import {
+  DEFAULT_CREDIT_CARD_REMINDER_DAYS,
+  normalizeCreditCardBillingConfig,
+} from '../../accounts/services/creditCardBilling';
 
 export type OnboardingCreditCardEntry = {
   name: string;
   openingBalancePaise: number;
   creditLimitPaise: number | null;
   lastFourDigits: string | null;
+  billingCycleClosingDay?: number | null;
+  paymentDueDay?: number | null;
+  advanceReminderEnabled?: boolean;
+  reminderDaysBefore?: number;
+  dueDateReminderEnabled?: boolean;
 };
 
 export function shouldShowCreditCardOnboarding(input: {
@@ -40,11 +49,42 @@ function parseOptionalCreditLimit(raw: string): number | null {
   return trimmed ? parseRupeeInput(trimmed, true) : null;
 }
 
+function parseOptionalBillingDay(raw: string | undefined, label: string): number | null {
+  const trimmed = raw?.trim() ?? '';
+  if (!trimmed) return null;
+  if (!/^\d+$/.test(trimmed)) {
+    throw new ValidationError(`${label} must be between 1 and 31`);
+  }
+  const value = Number(trimmed);
+  if (!Number.isInteger(value) || value < 1 || value > 31) {
+    throw new ValidationError(`${label} must be between 1 and 31`);
+  }
+  return value;
+}
+
+function parseReminderDays(raw: string | undefined): number {
+  const trimmed = raw?.trim() ?? '';
+  if (!trimmed) return DEFAULT_CREDIT_CARD_REMINDER_DAYS;
+  if (!/^\d+$/.test(trimmed)) {
+    throw new ValidationError('Advance reminder interval must be between 1 and 7 days');
+  }
+  const value = Number(trimmed);
+  if (!Number.isInteger(value) || value < 1 || value > 7) {
+    throw new ValidationError('Advance reminder interval must be between 1 and 7 days');
+  }
+  return value;
+}
+
 export function parseOnboardingCreditCardEntry(input: {
   name: string;
   openingBalance: string;
   creditLimit: string;
   lastFourDigits: string;
+  billingCycleClosingDay?: string;
+  paymentDueDay?: string;
+  advanceReminderEnabled?: boolean;
+  reminderDaysBefore?: string;
+  dueDateReminderEnabled?: boolean;
 }): OnboardingCreditCardEntry {
   const name = input.name.trim();
   if (!name) throw new ValidationError('Enter a card name');
@@ -52,11 +92,24 @@ export function parseOnboardingCreditCardEntry(input: {
   if (lastFourDigits && !/^\d{4}$/.test(lastFourDigits)) {
     throw new ValidationError('Last 4 digits must contain exactly 4 numbers');
   }
+  const billingCycleClosingDay = parseOptionalBillingDay(
+    input.billingCycleClosingDay,
+    'Statement closing day',
+  );
+  const paymentDueDay = parseOptionalBillingDay(input.paymentDueDay, 'Payment due day');
+  const advanceReminderEnabled = Boolean(input.advanceReminderEnabled);
+  const reminderDaysBefore = parseReminderDays(input.reminderDaysBefore);
+  const dueDateReminderEnabled = Boolean(input.dueDateReminderEnabled);
   return {
     name,
     openingBalancePaise: parseRupeeInput(input.openingBalance.trim() || '0', true),
     creditLimitPaise: parseOptionalCreditLimit(input.creditLimit),
     lastFourDigits,
+    billingCycleClosingDay,
+    paymentDueDay,
+    advanceReminderEnabled,
+    reminderDaysBefore,
+    dueDateReminderEnabled,
   };
 }
 
@@ -85,7 +138,14 @@ export async function completeCreditCardOnboarding(
     if (entry.lastFourDigits && !/^\d{4}$/.test(entry.lastFourDigits)) {
       throw new ValidationError('Last 4 digits must contain exactly 4 numbers');
     }
-    return { ...entry, name: entry.name.trim() };
+    const billing = normalizeCreditCardBillingConfig('credit_card', {
+      billingCycleClosingDay: entry.billingCycleClosingDay,
+      paymentDueDay: entry.paymentDueDay,
+      advanceReminderEnabled: entry.advanceReminderEnabled,
+      reminderDaysBefore: entry.reminderDaysBefore,
+      dueDateReminderEnabled: entry.dueDateReminderEnabled,
+    });
+    return { ...entry, ...billing, name: entry.name.trim() };
   });
 
   const created = await db.withExclusiveTransaction(async (txDb) => {
@@ -104,6 +164,11 @@ export async function completeCreditCardOnboarding(
             openingBalancePaise: entry.openingBalancePaise,
             creditLimitPaise: entry.creditLimitPaise,
             lastFourDigits: entry.lastFourDigits,
+            billingCycleClosingDay: entry.billingCycleClosingDay,
+            paymentDueDay: entry.paymentDueDay,
+            advanceReminderEnabled: entry.advanceReminderEnabled,
+            reminderDaysBefore: entry.reminderDaysBefore,
+            dueDateReminderEnabled: entry.dueDateReminderEnabled,
           },
           { notify: false },
         ),

@@ -374,6 +374,11 @@ describe('Phase 8: Backup, Restore & Data Integrity Verification', () => {
       institution_code: 'SBI',
       institution_name: 'State Bank of India',
       last_four_digits: '0001',
+      billing_cycle_closing_day: null,
+      payment_due_day: null,
+      advance_reminder_enabled: 0,
+      reminder_days_before: 3,
+      due_date_reminder_enabled: 0,
       created_at: '2026-11-20T00:00:00Z',
       updated_at: '2026-11-20T00:00:00Z',
     });
@@ -441,6 +446,11 @@ describe('Phase 8: Backup, Restore & Data Integrity Verification', () => {
       institution_code: 'SBI',
       institution_name: 'State Bank of India',
       last_four_digits: '9999',
+      billing_cycle_closing_day: null,
+      payment_due_day: null,
+      advance_reminder_enabled: 0,
+      reminder_days_before: 3,
+      due_date_reminder_enabled: 0,
       created_at: '2026-11-20T00:00:00Z',
       updated_at: '2026-11-20T00:00:00Z',
     });

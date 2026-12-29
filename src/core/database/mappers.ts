@@ -41,6 +41,11 @@ export type AccountRow = {
   institution_code?: string | null;
   institution_name?: string | null;
   last_four_digits?: string | null;
+  billing_cycle_closing_day: number | null;
+  payment_due_day: number | null;
+  advance_reminder_enabled: number;
+  reminder_days_before: number;
+  due_date_reminder_enabled: number;
   created_at: string;
   updated_at: string;
 };
@@ -259,6 +264,11 @@ export function mapAccount(row: AccountRow): Account {
     institutionCode: row.institution_code ?? null,
     institutionName: row.institution_name ?? null,
     lastFourDigits: row.last_four_digits ?? null,
+    billingCycleClosingDay: row.billing_cycle_closing_day,
+    paymentDueDay: row.payment_due_day,
+    advanceReminderEnabled: Boolean(row.advance_reminder_enabled),
+    reminderDaysBefore: row.reminder_days_before,
+    dueDateReminderEnabled: Boolean(row.due_date_reminder_enabled),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

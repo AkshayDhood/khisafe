@@ -7,6 +7,7 @@ import {
 import type { Account, AccountType, PaymentMethod } from '../../../shared/types/domain';
 import { PREDEFINED_INDIAN_BANKS } from '../../../shared/constants/indianBanks';
 import { assertPaise } from '../../../shared/utils/money';
+import { normalizeCreditCardBillingConfig } from '../../../features/accounts/services/creditCardBilling';
 import type { DbClient } from '../connection/adapter';
 import { mapAccount, type AccountRow } from '../mappers';
 import { notifyDataChanged } from '../initialization/notify';
@@ -101,6 +102,11 @@ export async function createAccount(
     institutionCode?: string | null;
     institutionName?: string | null;
     lastFourDigits?: string | null;
+    billingCycleClosingDay?: number | null;
+    paymentDueDay?: number | null;
+    advanceReminderEnabled?: boolean;
+    reminderDaysBefore?: number;
+    dueDateReminderEnabled?: boolean;
   },
   options: { notify?: boolean } = {},
 ): Promise<Account> {
@@ -118,6 +124,13 @@ export async function createAccount(
   const institutionCode = normalizeInstitutionCode(input.institutionCode);
   const institutionName = normalizeInstitutionName(input.institutionName);
   const lastFourDigits = validateLastFourDigits(input.lastFourDigits);
+  const billing = normalizeCreditCardBillingConfig(input.type, {
+    billingCycleClosingDay: input.billingCycleClosingDay,
+    paymentDueDay: input.paymentDueDay,
+    advanceReminderEnabled: input.advanceReminderEnabled,
+    reminderDaysBefore: input.reminderDaysBefore,
+    dueDateReminderEnabled: input.dueDateReminderEnabled,
+  });
   await assertNoActiveDuplicateInstitution(db, institutionCode, input.type);
   const timestamp = nowIso();
   const account: Account = {
@@ -130,15 +143,23 @@ export async function createAccount(
     institutionCode,
     institutionName,
     lastFourDigits,
+    billingCycleClosingDay: billing.billingCycleClosingDay,
+    paymentDueDay: billing.paymentDueDay,
+    advanceReminderEnabled: billing.advanceReminderEnabled,
+    reminderDaysBefore: billing.reminderDaysBefore,
+    dueDateReminderEnabled: billing.dueDateReminderEnabled,
     createdAt: timestamp,
     updatedAt: timestamp,
   };
   await db.run(
     `INSERT INTO accounts (
        id, name, type, opening_balance_paise, credit_limit_paise, is_archived,
-       institution_code, institution_name, last_four_digits, created_at, updated_at
+       institution_code, institution_name, last_four_digits,
+       billing_cycle_closing_day, payment_due_day, advance_reminder_enabled,
+       reminder_days_before, due_date_reminder_enabled,
+       created_at, updated_at
      )
-     VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       account.id,
       account.name,
@@ -148,6 +169,11 @@ export async function createAccount(
       account.institutionCode,
       account.institutionName,
       account.lastFourDigits,
+      account.billingCycleClosingDay,
+      account.paymentDueDay,
+      account.advanceReminderEnabled ? 1 : 0,
+      account.reminderDaysBefore,
+      account.dueDateReminderEnabled ? 1 : 0,
       timestamp,
       timestamp,
     ],
@@ -168,6 +194,11 @@ export async function updateAccount(
     institutionCode?: string | null;
     institutionName?: string | null;
     lastFourDigits?: string | null;
+    billingCycleClosingDay?: number | null;
+    paymentDueDay?: number | null;
+    advanceReminderEnabled?: boolean;
+    reminderDaysBefore?: number;
+    dueDateReminderEnabled?: boolean;
   },
 ): Promise<void> {
   if (!input.name.trim()) {
@@ -193,6 +224,25 @@ export async function updateAccount(
     input.lastFourDigits !== undefined
       ? validateLastFourDigits(input.lastFourDigits)
       : (existing?.last_four_digits ?? null);
+  const billing = normalizeCreditCardBillingConfig(
+    existing?.type ?? 'cash',
+    {
+      billingCycleClosingDay: input.billingCycleClosingDay,
+      paymentDueDay: input.paymentDueDay,
+      advanceReminderEnabled: input.advanceReminderEnabled,
+      reminderDaysBefore: input.reminderDaysBefore,
+      dueDateReminderEnabled: input.dueDateReminderEnabled,
+    },
+    existing
+      ? {
+          billingCycleClosingDay: existing.billing_cycle_closing_day,
+          paymentDueDay: existing.payment_due_day,
+          advanceReminderEnabled: Boolean(existing.advance_reminder_enabled),
+          reminderDaysBefore: existing.reminder_days_before,
+          dueDateReminderEnabled: Boolean(existing.due_date_reminder_enabled),
+        }
+      : undefined,
+  );
   if (existing && existing.is_archived === 0) {
     await assertNoActiveDuplicateInstitution(
       db,
@@ -204,7 +254,10 @@ export async function updateAccount(
   await db.run(
     `UPDATE accounts
      SET name = ?, opening_balance_paise = ?, credit_limit_paise = ?,
-         institution_code = ?, institution_name = ?, last_four_digits = ?, updated_at = ?
+         institution_code = ?, institution_name = ?, last_four_digits = ?,
+         billing_cycle_closing_day = ?, payment_due_day = ?,
+         advance_reminder_enabled = ?, reminder_days_before = ?,
+         due_date_reminder_enabled = ?, updated_at = ?
      WHERE id = ?`,
     [
       input.name.trim(),
@@ -213,6 +266,11 @@ export async function updateAccount(
       institutionCode,
       institutionName,
       lastFourDigits,
+      billing.billingCycleClosingDay,
+      billing.paymentDueDay,
+      billing.advanceReminderEnabled ? 1 : 0,
+      billing.reminderDaysBefore,
+      billing.dueDateReminderEnabled ? 1 : 0,
       nowIso(),
       id,
     ],
@@ -349,6 +407,11 @@ export async function repairAccountAndCreditCardDefaults(
           institution_code: created.institutionCode,
           institution_name: created.institutionName,
           last_four_digits: created.lastFourDigits,
+          billing_cycle_closing_day: created.billingCycleClosingDay,
+          payment_due_day: created.paymentDueDay,
+          advance_reminder_enabled: created.advanceReminderEnabled ? 1 : 0,
+          reminder_days_before: created.reminderDaysBefore,
+          due_date_reminder_enabled: created.dueDateReminderEnabled ? 1 : 0,
           is_archived: 0,
           created_at: created.createdAt,
           updated_at: created.updatedAt,
@@ -395,6 +458,11 @@ export async function repairAccountAndCreditCardDefaults(
           institution_code: created.institutionCode,
           institution_name: created.institutionName,
           last_four_digits: created.lastFourDigits,
+          billing_cycle_closing_day: created.billingCycleClosingDay,
+          payment_due_day: created.paymentDueDay,
+          advance_reminder_enabled: created.advanceReminderEnabled ? 1 : 0,
+          reminder_days_before: created.reminderDaysBefore,
+          due_date_reminder_enabled: created.dueDateReminderEnabled ? 1 : 0,
           is_archived: 0,
           created_at: created.createdAt,
           updated_at: created.updatedAt,

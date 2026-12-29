@@ -1755,12 +1755,53 @@ export default function KhisafeMainContent({
           keyboardType: 'decimal-pad',
           isVisible: (values) => values.type === 'credit_card',
         },
+        {
+          key: 'billingCycleClosingDay',
+          label: 'Statement closing day (optional)',
+          numericRange: { min: 1, max: 31, unitLabel: 'of month' },
+          isVisible: (values) => values.type === 'credit_card',
+        },
+        {
+          key: 'paymentDueDay',
+          label: 'Payment due day (optional)',
+          numericRange: { min: 1, max: 31, unitLabel: 'of month' },
+          isVisible: (values) => values.type === 'credit_card',
+        },
+        {
+          key: 'advanceReminderEnabled',
+          label: 'Advance payment reminder',
+          placeholder: 'Notify before the payment due day',
+          isToggle: true,
+          isVisible: (values) => values.type === 'credit_card',
+        },
+        {
+          key: 'ccReminderDaysBefore',
+          label: 'Days before due day',
+          numericRange: { min: 1, max: 7, unitLabel: 'days before' },
+          isVisible: (values) =>
+            values.type === 'credit_card' && values.advanceReminderEnabled === '1',
+        },
+        {
+          key: 'dueDateReminderEnabled',
+          label: 'Payment due-date reminder',
+          placeholder: 'Notify on the actual payment due day',
+          isToggle: true,
+          isVisible: (values) => values.type === 'credit_card',
+        },
       ],
       async (values) => {
         const db = await openDatabase();
         const type = values.type as AccountType;
         const metadata = resolveAccountBankMetadata(type, values);
         const resolvedName = values.name?.trim() || metadata.institutionName || '';
+        const parseDay = (raw?: string) => {
+          const trimmed = raw?.trim() ?? '';
+          return trimmed ? Number(trimmed) : null;
+        };
+        const parseDaysBefore = (raw?: string) => {
+          const trimmed = raw?.trim() ?? '';
+          return trimmed ? Number(trimmed) : 3;
+        };
         await createAccount(db, {
           name: resolvedName,
           type,
@@ -1772,6 +1813,13 @@ export default function KhisafeMainContent({
           institutionCode: metadata.institutionCode,
           institutionName: metadata.institutionName,
           lastFourDigits: metadata.lastFourDigits,
+          billingCycleClosingDay:
+            type === 'credit_card' ? parseDay(values.billingCycleClosingDay) : null,
+          paymentDueDay: type === 'credit_card' ? parseDay(values.paymentDueDay) : null,
+          advanceReminderEnabled: type === 'credit_card' && values.advanceReminderEnabled === '1',
+          reminderDaysBefore:
+            type === 'credit_card' ? parseDaysBefore(values.ccReminderDaysBefore) : 3,
+          dueDateReminderEnabled: type === 'credit_card' && values.dueDateReminderEnabled === '1',
         });
       },
       {
@@ -1783,6 +1831,11 @@ export default function KhisafeMainContent({
           lastFourDigits: '',
           openingBalance: '0',
           creditLimit: '',
+          billingCycleClosingDay: '',
+          paymentDueDay: '',
+          advanceReminderEnabled: '0',
+          ccReminderDaysBefore: '3',
+          dueDateReminderEnabled: '0',
         },
       },
     );
@@ -3004,12 +3057,49 @@ export default function KhisafeMainContent({
                 label: 'Credit limit (₹)',
                 keyboardType: 'decimal-pad' as const,
               },
+              {
+                key: 'billingCycleClosingDay',
+                label: 'Statement closing day (optional)',
+                numericRange: { min: 1, max: 31, unitLabel: 'of month' },
+              },
+              {
+                key: 'paymentDueDay',
+                label: 'Payment due day (optional)',
+                numericRange: { min: 1, max: 31, unitLabel: 'of month' },
+              },
+              {
+                key: 'advanceReminderEnabled',
+                label: 'Advance payment reminder',
+                placeholder: 'Notify before the payment due day',
+                isToggle: true,
+              },
+              {
+                key: 'ccReminderDaysBefore',
+                label: 'Days before due day',
+                numericRange: { min: 1, max: 7, unitLabel: 'days before' },
+                isVisible: (values: Record<string, string>) =>
+                  values.advanceReminderEnabled === '1',
+              },
+              {
+                key: 'dueDateReminderEnabled',
+                label: 'Payment due-date reminder',
+                placeholder: 'Notify on the actual payment due day',
+                isToggle: true,
+              },
             ]
           : []),
       ],
       async (values) => {
         const db = await openDatabase();
         const metadata = resolveAccountBankMetadata(account.type, values);
+        const parseDay = (raw?: string) => {
+          const trimmed = raw?.trim() ?? '';
+          return trimmed ? Number(trimmed) : null;
+        };
+        const parseDaysBefore = (raw?: string) => {
+          const trimmed = raw?.trim() ?? '';
+          return trimmed ? Number(trimmed) : 3;
+        };
         await updateAccount(db, account.id, {
           name: values.name,
           openingBalancePaise: parseRupeeInput(values.openingBalance, true),
@@ -3022,6 +3112,15 @@ export default function KhisafeMainContent({
           institutionName:
             account.type === 'bank' ? metadata.institutionName : account.institutionName,
           lastFourDigits: metadata.lastFourDigits,
+          billingCycleClosingDay:
+            account.type === 'credit_card' ? parseDay(values.billingCycleClosingDay) : null,
+          paymentDueDay: account.type === 'credit_card' ? parseDay(values.paymentDueDay) : null,
+          advanceReminderEnabled:
+            account.type === 'credit_card' && values.advanceReminderEnabled === '1',
+          reminderDaysBefore:
+            account.type === 'credit_card' ? parseDaysBefore(values.ccReminderDaysBefore) : 3,
+          dueDateReminderEnabled:
+            account.type === 'credit_card' && values.dueDateReminderEnabled === '1',
         });
       },
       {
@@ -3035,6 +3134,12 @@ export default function KhisafeMainContent({
           openingBalance: paiseToRupeeInput(account.openingBalancePaise),
           creditLimit:
             account.creditLimitPaise == null ? '' : paiseToRupeeInput(account.creditLimitPaise),
+          billingCycleClosingDay:
+            account.billingCycleClosingDay == null ? '' : String(account.billingCycleClosingDay),
+          paymentDueDay: account.paymentDueDay == null ? '' : String(account.paymentDueDay),
+          advanceReminderEnabled: account.advanceReminderEnabled ? '1' : '0',
+          ccReminderDaysBefore: String(account.reminderDaysBefore),
+          dueDateReminderEnabled: account.dueDateReminderEnabled ? '1' : '0',
         },
       },
     );

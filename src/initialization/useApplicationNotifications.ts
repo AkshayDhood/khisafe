@@ -11,6 +11,7 @@ import {
 import {
   getAppSettings,
   generateDueLoanEmiEntries,
+  listAccounts,
   listCategories,
   listNotificationLoans,
   listNotificationLoanEmiSchedules,
@@ -23,6 +24,7 @@ import {
   listNotificationRecurringDeposits,
   listNotificationRepayments,
 } from '../core/database/repositories';
+import { buildCreditCardBillReminders } from '../features/accounts/services/creditCardBilling';
 import { buildRecurringDepositReminders } from '../features/investments/services/recurringDeposits';
 import { buildMutualFundReminders } from '../features/investments/services/mutualFunds';
 import { buildLoanEmiReminders } from '../core/database/repositories/loanEmi';
@@ -136,6 +138,7 @@ export function useApplicationNotifications(
             })
           : Promise.resolve(null);
         const [
+          accounts,
           categories,
           loans,
           repayments,
@@ -148,6 +151,7 @@ export function useApplicationNotifications(
           emiSchedules,
           emiEntries,
         ] = await Promise.all([
+          listAccounts(db, false),
           listCategories(db),
           listNotificationLoans(db, toLocalDateString()),
           listNotificationRepayments(db, toLocalDateString()),
@@ -163,12 +167,20 @@ export function useApplicationNotifications(
 
         const categoryNames = new Map(categories.map((c) => [c.id, c.name]));
         const today = toLocalDateString();
+        const now = new Date();
         const emiReminders = buildLoanEmiReminders({
           loans,
           schedules: emiSchedules,
           entries: emiEntries,
           repayments,
           today,
+          globalEnabled: settings.notificationsEnabled,
+        });
+        const creditCardBillReminders = buildCreditCardBillReminders({
+          accounts,
+          today,
+          now,
+          time: settings.notificationTime,
           globalEnabled: settings.notificationsEnabled,
         });
 
@@ -291,6 +303,7 @@ export function useApplicationNotifications(
             emiReminders,
             vaultReminders,
             isVaultContentCurrent,
+            creditCardBillReminders,
           );
         } catch (cause) {
           if (!(cause instanceof LegacyNotificationCleanupError)) throw cause;
@@ -322,7 +335,7 @@ export function useApplicationNotifications(
       debounceTimer = setTimeout(() => {
         void performSync();
       }, 300);
-    }, ['loans', 'recurring', 'investments', 'settings', 'all', 'vault']);
+    }, ['accounts', 'loans', 'recurring', 'investments', 'settings', 'all', 'vault']);
     const appStateSubscription = AppState.addEventListener('change', (state) => {
       if (state === 'active') void performSync();
     });

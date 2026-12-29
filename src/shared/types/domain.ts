@@ -37,6 +37,11 @@ export type Account = {
   institutionCode: string | null;
   institutionName: string | null;
   lastFourDigits: string | null;
+  billingCycleClosingDay: number | null;
+  paymentDueDay: number | null;
+  advanceReminderEnabled: boolean;
+  reminderDaysBefore: number;
+  dueDateReminderEnabled: boolean;
   createdAt: string;
   updatedAt: string;
 };
@@ -180,6 +185,16 @@ export type LoanEmiReminder = {
   notificationDate: string;
   kind: 'on_day' | 'advance';
   amountPaise: number;
+  reminderDays: number;
+};
+
+export type CreditCardBillReminder = {
+  accountId: string;
+  accountName: string;
+  statementClosingDate: string;
+  dueDate: string;
+  notificationDate: string;
+  kind: 'on_day' | 'advance';
   reminderDays: number;
 };
 

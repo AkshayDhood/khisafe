@@ -16,6 +16,13 @@ describe('notification routing', () => {
     );
     expect(getNotificationRoute({ reminderType: 'loan_due' })).toBe('/loans');
     expect(
+      getNotificationRoute({ reminderType: 'credit_card_bill_advance', accountId: 'card-1' }),
+    ).toEqual({ pathname: '/account-details', params: { id: 'card-1' } });
+    expect(
+      getNotificationRoute({ reminderType: 'credit_card_bill_due', accountId: 'card-2' }),
+    ).toEqual({ pathname: '/account-details', params: { id: 'card-2' } });
+    expect(getNotificationRoute({ reminderType: 'credit_card_bill_due' })).toBe('/accounts');
+    expect(
       getNotificationRoute({ reminderType: 'vault_reminder', reminderId: 'reminder-1' }),
     ).toEqual({ pathname: '/vault', params: { id: 'reminder-1' } });
     expect(getNotificationRoute({ type: 'bank_sms_transaction_added' })).toBe('/transactions');
