@@ -3,6 +3,8 @@ import { parseDateInput, toLocalDateString } from '../../shared/utils/dates';
 import type { PaymentMethod, PendingTransactionType } from '../../shared/types/domain';
 import { identifyGmailSender } from './gmailBankRegistry';
 
+export const GMAIL_PARSER_VERSION = 1;
+
 export type GmailMaskedAccount = {
   lastFour: string;
   kind: 'bank' | 'card' | 'unknown';
@@ -82,12 +84,50 @@ export function identifyGmailInstitution(sender: string): string | null {
   return identifyGmailSender(sender)?.institutionCode ?? null;
 }
 
+function hasIndependentTransactionSubjectHint(subject: string): boolean {
+  const withoutNonTransactionPhrases = subject.replace(
+    new RegExp(NON_TRANSACTION_SUBJECT_PATTERN.source, 'gi'),
+    ' ',
+  );
+  return SUBJECT_TRANSACTION_HINT_PATTERN.test(withoutNonTransactionPhrases);
+}
+
+export function isConfirmedNonTransactionGmailEmail(
+  sender: string,
+  subject: string,
+  body = '',
+): boolean {
+  const senderInfo = identifyGmailSender(sender);
+  if (!senderInfo) return true;
+  if (senderInfo.isPromotionalHint) return true;
+  const hasTransactionSubjectHint = hasIndependentTransactionSubjectHint(subject);
+  if (NON_TRANSACTION_SUBJECT_PATTERN.test(subject) && !hasTransactionSubjectHint) return true;
+  if (OTP_PATTERN.test(subject) && !hasTransactionSubjectHint) return true;
+  if (body) {
+    const bodyWithoutDisclaimers = body.replace(SECURITY_DISCLAIMER_PATTERN, ' ');
+    if (
+      OTP_PATTERN.test(bodyWithoutDisclaimers) &&
+      !COMPLETED_TRANSACTION_PATTERN.test(bodyWithoutDisclaimers)
+    ) {
+      return true;
+    }
+    if (
+      BALANCE_ONLY_PATTERN.test(bodyWithoutDisclaimers) &&
+      !COMPLETED_TRANSACTION_PATTERN.test(bodyWithoutDisclaimers)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function isLikelyGmailTransactionEmail(sender: string, subject: string, body = ''): boolean {
   const senderInfo = identifyGmailSender(sender);
   if (!senderInfo) return false;
   if (senderInfo.isPromotionalHint) return false;
-  if (NON_TRANSACTION_SUBJECT_PATTERN.test(subject)) return false;
-  if (OTP_PATTERN.test(subject)) return false;
+  const hasTransactionSubjectHint = hasIndependentTransactionSubjectHint(subject);
+  if (NON_TRANSACTION_SUBJECT_PATTERN.test(subject) && !hasTransactionSubjectHint) return false;
+  if (OTP_PATTERN.test(subject) && !hasTransactionSubjectHint) return false;
 
   if (body) {
     const bodyWithoutDisclaimers = body.replace(SECURITY_DISCLAIMER_PATTERN, ' ');

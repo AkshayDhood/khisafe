@@ -768,15 +768,36 @@ export default function SettingsScreen({
                     let summary: string;
                     if (result.partial) {
                       title = 'Gmail sync partially completed';
-                      summary = `Added ${result.insertedTransactions} pending item(s), skipped ${result.duplicateTransactions} duplicate(s). ${result.failedMessages} email(s) could not be fetched and will be retried on the next sync.`;
+                      const pendingParts: string[] = [];
+                      if (result.failedMessages > 0) {
+                        pendingParts.push(`${result.failedMessages} email(s) could not be fetched`);
+                      }
+                      if (result.retryPendingMessages > 0) {
+                        pendingParts.push(
+                          `${result.retryPendingMessages} bank email(s) are queued for retry`,
+                        );
+                      }
+                      if (result.recoveryScanFailed) {
+                        pendingParts.push('the 30-day recovery scan could not complete');
+                      }
+                      const attentionNote =
+                        result.attentionMessages > 0
+                          ? ` ${result.attentionMessages} bank email(s) need attention.`
+                          : '';
+                      summary = `Added ${result.insertedTransactions} pending item(s), skipped ${result.duplicateTransactions} duplicate(s). ${pendingParts.join('; ')} and will be retried on the next sync.${attentionNote}`;
+                    } else if (result.attentionMessages > 0) {
+                      title = 'Gmail sync completed with attention needed';
+                      summary = `Added ${result.insertedTransactions} pending item(s), skipped ${result.duplicateTransactions} duplicate(s). ${result.attentionMessages} bank email(s) could not be parsed after retries and need attention.`;
                     } else if (
                       result.insertedTransactions > 0 ||
                       result.duplicateTransactions > 0
                     ) {
-                      summary = `Parsed ${result.parsedTransactions} transaction(s): added ${result.insertedTransactions} pending item(s), skipped ${result.duplicateTransactions} duplicate(s).`;
+                      const recoveryNote = result.recoveryScanRan
+                        ? ` 30-day recovery checked ${result.recoveryDiscoveredMessages} older message(s).`
+                        : '';
+                      summary = `Parsed ${result.parsedTransactions} transaction(s): added ${result.insertedTransactions} pending item(s), skipped ${result.duplicateTransactions} duplicate(s).${recoveryNote}`;
                     } else if (eligibleCount <= 0) {
-                      const hours = gmail.syncIntervalHours;
-                      summary = `Checked ${result.checkedMessages} message(s). No eligible bank transaction emails were found in the last ${hours} ${hours === 1 ? 'hour' : 'hours'}.`;
+                      summary = `Checked ${result.checkedMessages} message(s). No new eligible bank transaction emails were found since the last sync checkpoint (up to 30-day recovery scan).`;
                     } else {
                       summary = `Found ${eligibleCount} bank email(s), but none were recognized as transactions (${result.attachmentsSkipped} attachment(s), ${result.parserSkippedMessages} unparsed).`;
                     }

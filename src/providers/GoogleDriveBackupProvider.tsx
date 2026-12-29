@@ -99,6 +99,13 @@ export function GoogleDriveBackupProvider({
   const operationInProgress = useRef(false);
   const pendingAutoAttempt = useRef<string | null>(null);
   const gmailOperationCount = useRef(0);
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
   const tokenManager = useMemo(
     () => (oauthConfig ? new GoogleTokenManager(oauthConfig) : null),
     [oauthConfig],
@@ -242,38 +249,44 @@ export function GoogleDriveBackupProvider({
       }
       if (!oauthConfig) {
         const message = configurationError ?? 'Google OAuth is not configured for this build.';
-        setGmailUiError(message);
+        if (isMountedRef.current) setGmailUiError(message);
         throw new Error(message);
       }
-      if (mode !== 'manual' && gmailOperationCount.current > 0) {
-        throw new Error('Gmail synchronization is already running.');
-      }
+      // Delegate overlapping automatic/manual calls to synchronizeGmailTransactions(),
+      // which coalesces same-mode callers onto the in-flight promise and queues
+      // different-mode callers without launching duplicate concurrent syncs.
       gmailOperationCount.current += 1;
-      setGmailSyncing(true);
-      setGmailUiError(null);
+      if (isMountedRef.current) {
+        setGmailSyncing(true);
+        setGmailUiError(null);
+      }
       try {
         const result = await synchronizeGmailTransactions(await getDatabase(), oauthConfig, mode);
-        setGmailState(await getGmailSyncState());
+        const latestState = await getGmailSyncState();
+        if (isMountedRef.current) setGmailState(latestState);
         try {
           await syncGoogleBackgroundScheduler();
         } catch (cause) {
-          setGmailUiError(
-            cause instanceof Error
-              ? `Gmail synced, but background synchronization could not be scheduled: ${cause.message}`
-              : 'Gmail synced, but background synchronization could not be scheduled.',
-          );
+          if (isMountedRef.current) {
+            setGmailUiError(
+              cause instanceof Error
+                ? `Gmail synced, but background synchronization could not be scheduled: ${cause.message}`
+                : 'Gmail synced, but background synchronization could not be scheduled.',
+            );
+          }
         }
         return result;
       } catch (cause) {
         let message = cause instanceof Error ? cause.message : 'Gmail synchronization failed.';
         try {
-          setGmailState(await getGmailSyncState());
+          const latestState = await getGmailSyncState();
+          if (isMountedRef.current) setGmailState(latestState);
         } catch (stateCause) {
           message = `${message} Gmail connection state could not be refreshed: ${
             stateCause instanceof Error ? stateCause.message : 'unknown state error'
           }`;
         }
-        setGmailUiError(message);
+        if (isMountedRef.current) setGmailUiError(message);
         try {
           await syncGoogleBackgroundScheduler();
         } catch {
@@ -282,7 +295,7 @@ export function GoogleDriveBackupProvider({
         throw cause;
       } finally {
         gmailOperationCount.current = Math.max(0, gmailOperationCount.current - 1);
-        setGmailSyncing(gmailOperationCount.current > 0);
+        if (isMountedRef.current) setGmailSyncing(gmailOperationCount.current > 0);
       }
     },
     [appUnlocked, configurationError, oauthConfig],
