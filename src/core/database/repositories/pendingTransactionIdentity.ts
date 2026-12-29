@@ -87,7 +87,8 @@ function merchantsMatch(existing: string | null, incoming: string | null): boole
     return localPart.length >= 4 && other === localPart;
   }
 
-  const [shorter, longer] = existing.length <= incoming.length ? [existing, incoming] : [incoming, existing];
+  const [shorter, longer] =
+    existing.length <= incoming.length ? [existing, incoming] : [incoming, existing];
   // Allow whole-token prefix match for formatting variations like "SWIGGY" vs "SWIGGY BANGALORE".
   return shorter.length >= 4 && longer.startsWith(`${shorter} `);
 }
