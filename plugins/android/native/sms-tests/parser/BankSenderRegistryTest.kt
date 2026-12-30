@@ -56,9 +56,8 @@ class BankSenderRegistryTest {
     val pixelAlt = SmsAccountCandidate("cc-pixel-alt", "HDFC Pixel", "credit_card", false, "HDFC", "9999")
     val all = listOf(hdfcBank, pixelCard, coralCard)
 
-    // Explicit Pixel Play beats conflicting Coral last-four
-    assertEquals(
-            "cc-pixel",
+    // Conflicting institution + last-four with product name remains unresolved (never guess)
+    assertNull(
             SmsAccountMatcher.suggestCreditCardAccountId(
                     all,
                     "XXXX4000",
@@ -181,6 +180,77 @@ class BankSenderRegistryTest {
     // Bank account is never selected as credit card default
     assertNull(
             SmsAccountMatcher.suggestCreditCardAccountId(all, null, null, null, "bank-hdfc-1"),
+    )
+  }
+
+  @Test
+  fun bankAccountMatchingParityCoversNameRefinementAndLastFourConflicts() {
+    val hdfcSavings = SmsAccountCandidate("bank-hdfc-sav", "HDFC Savings", "bank", false, "HDFC", "0662")
+    val hdfcSalary = SmsAccountCandidate("bank-hdfc-sal", "HDFC Salary", "bank", false, "HDFC", "5555")
+    val iciciShared = SmsAccountCandidate("bank-icici-dup", "ICICI Main", "bank", false, "ICICI", "5555")
+    val cash = SmsAccountCandidate("cash-1", "Cash", "cash", false, null, null)
+    val all = listOf(hdfcSavings, hdfcSalary, iciciShared, cash)
+
+    // 1. Multiple accounts under same bank, uniquely resolved by account name
+    assertEquals(
+            "bank-hdfc-sal",
+            SmsAccountMatcher.suggestAccountId(
+                    all,
+                    "expense",
+                    "upi",
+                    null,
+                    "HDFC",
+                    null,
+                    "Debit from HDFC Salary account",
+            ),
+    )
+
+    // 2. Ambiguous account-name match remains unresolved
+    assertNull(
+            SmsAccountMatcher.suggestAccountId(
+                    all,
+                    "expense",
+                    "upi",
+                    null,
+                    "HDFC",
+                    null,
+                    "Debit from HDFC account",
+            ),
+    )
+
+    // 3. Account name conflicting with explicit last-four digits still matches compatible inst+last4
+    assertEquals(
+            "bank-hdfc-sav",
+            SmsAccountMatcher.suggestAccountId(
+                    all,
+                    "expense",
+                    "upi",
+                    "XXXX0662",
+                    "HDFC",
+                    null,
+                    "Debit from HDFC Salary account XXXX0662",
+            ),
+    )
+
+    // 4. Exact last-four match without institution code
+    assertEquals(
+            "bank-hdfc-sav",
+            SmsAccountMatcher.suggestAccountId(all, "expense", "upi", "XXXX0662", null, null),
+    )
+
+    // 5. Last-four match with conflicting institution code remains unresolved
+    assertNull(
+            SmsAccountMatcher.suggestAccountId(all, "expense", "upi", "XXXX0662", "AXIS", "bank-hdfc-sav"),
+    )
+
+    // 6. Multiple accounts sharing same last-four without institution remains unresolved
+    assertNull(
+            SmsAccountMatcher.suggestAccountId(all, "expense", "upi", "XXXX5555", null, "bank-hdfc-sal"),
+    )
+
+    // 7. Cash is never selected as fallback
+    assertNull(
+            SmsAccountMatcher.suggestAccountId(all, "expense", "upi", null, null, "cash-1"),
     )
   }
 }

@@ -473,7 +473,7 @@ describe('Phase 5: SMS Bank Account Identification', () => {
       }),
     ).toBe('cc-icici-coral-4000');
 
-    // 3. Explicit Pixel Play with conflicting last-four matching Coral must NOT select Coral
+    // 3. Conflicting institution + last-four with product name must remain unresolved (never guess)
     expect(
       suggestCreditCardAccountId(
         [pixelCard, coralCard],
@@ -481,7 +481,7 @@ describe('Phase 5: SMS Bank Account Identification', () => {
         'HDFC',
         'VM-HDFCBK Transaction on your Pixel Play Credit Card ending 4000',
       ),
-    ).toBe('cc-hdfc-pixel-0178');
+    ).toBeNull();
 
     // 4. Last-four matching works when product names are absent
     expect(suggestCreditCardAccountId([pixelCard, coralCard], 'XXXX0178', 'HDFC', null)).toBe(

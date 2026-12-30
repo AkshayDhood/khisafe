@@ -3148,14 +3148,15 @@ export async function restoreBackup(
         ]);
       }
 
-      // Reconcile pending_tx_sources:* and pending_tx_fingerprint:* metadata so restores never leave orphans.
+      // Reconcile pending_tx_sources:* and pending_tx_fingerprint:* metadata so restores never leave orphans,
+      // while preserving metadata linked to active pending items and dismissed tombstones.
       await transactionDb.run(
         `DELETE FROM app_settings
          WHERE key LIKE 'pending_tx_sources:%'
            AND NOT EXISTS (
              SELECT 1 FROM pending_transactions
              WHERE id = substr(app_settings.key, length('pending_tx_sources:') + 1)
-               AND status = 'pending'
+               AND status IN ('pending', 'dismissed')
            )`,
       );
       await transactionDb.run(
@@ -3163,7 +3164,15 @@ export async function restoreBackup(
          WHERE key LIKE 'pending_tx_fingerprint:%'
            AND NOT EXISTS (
              SELECT 1 FROM pending_transactions
-             WHERE id = app_settings.value AND status = 'pending'
+             WHERE id = app_settings.value AND status IN ('pending', 'dismissed')
+           )`,
+      );
+      await transactionDb.run(
+        `DELETE FROM app_settings
+         WHERE key LIKE 'ledger_tx_fingerprint:%'
+           AND NOT EXISTS (
+             SELECT 1 FROM transactions
+             WHERE id = app_settings.value
            )`,
       );
 

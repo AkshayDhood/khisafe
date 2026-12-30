@@ -662,7 +662,7 @@ describe('local SMS transaction review', () => {
     });
   });
 
-  it('scrubs prior dismissed records while retaining their deduplication fingerprint', async () => {
+  it('scrubs prior dismissed records while preserving cross-source deduplication identity', async () => {
     await setSmsDetectionEnabled(db, true);
     await insertPendingSmsFixture(
       db,
@@ -679,6 +679,8 @@ describe('local SMS transaction review', () => {
         status: string;
         reference_id: string | null;
         masked_account: string | null;
+        reference_hmac: string | null;
+        dedupe_key: string | null;
         merchant: string | null;
         amount_paise: number;
       }>('SELECT * FROM pending_transactions WHERE id = ?', [pending.id]),
@@ -686,9 +688,10 @@ describe('local SMS transaction review', () => {
       fingerprint: pending.fingerprint,
       status: 'dismissed',
       reference_id: null,
-      masked_account: null,
-      merchant: null,
-      amount_paise: 1,
+      masked_account: 'XXXX1234',
+      reference_hmac: pending.referenceHmac,
+      dedupe_key: pending.dedupeKey,
+      amount_paise: pending.amountPaise,
     });
   });
 
@@ -1082,9 +1085,9 @@ describe('local SMS transaction review', () => {
       fingerprint: pending.fingerprint,
       reference_id: null,
       masked_account: null,
-      merchant: null,
-      amount_paise: 1,
-      local_date: '1970-01-01',
+      merchant: 'Edited source',
+      amount_paise: 7500,
+      local_date: '2026-10-13',
     });
   });
 

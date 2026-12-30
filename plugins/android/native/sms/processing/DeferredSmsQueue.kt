@@ -230,6 +230,7 @@ internal class DeferredSmsQueue(
                             BankSmsParser.sanitizeMerchantForPersistence(
                                     parsed.merchant,
                                     parsed.referenceId,
+                                    allowVpaMerchant = true,
                             ),
                     ),
                     encodeNullable(parsed.paymentMethod),
@@ -270,6 +271,7 @@ internal class DeferredSmsQueue(
                             BankSmsParser.sanitizeMerchantForPersistence(
                                     transaction.parsed.merchant,
                                     rawReference,
+                                    allowVpaMerchant = true,
                             ),
                     referenceId = rawReference,
             ),
@@ -326,6 +328,7 @@ internal class DeferredSmsQueue(
                             BankSmsParser.sanitizeMerchantForPersistence(
                                     transaction.parsed.merchant,
                                     rawReference,
+                                    allowVpaMerchant = true,
                             ),
                     referenceId = maskSmsReferenceId(rawReference),
             ),

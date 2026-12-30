@@ -187,7 +187,9 @@ function parseBankSpecificTemplates(
         const referenceId = refMatch?.[1]?.toUpperCase() ?? null;
         const rawBeneficiary = upiMatch[4]?.trim() ?? '';
         const merchant =
-          sanitizeMerchantForPersistence(rawBeneficiary || 'VPA', referenceId) ?? 'VPA';
+          sanitizeMerchantForPersistence(rawBeneficiary || 'VPA', referenceId, {
+            allowVpaMerchant: true,
+          }) ?? 'VPA';
         const lastFour = upiMatch[2];
         return [
           {

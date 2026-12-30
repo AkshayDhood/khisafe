@@ -736,13 +736,13 @@ describe('End-to-end HDFC Pixel Play UPI deduplication, VPA survival, and metada
     );
 
     const backup = await createBackup(db);
-    // Reject cleans up its own metadata
+    // Reject retains pending_tx_sources:* linked to the dismissed tombstone for cross-source deduplication
     await rejectPendingTransaction(db, 'pending-to-keep');
     expect(
-      await db.get('SELECT value FROM app_settings WHERE key = ?', [
+      await db.get<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', [
         'pending_tx_sources:pending-to-keep',
       ]),
-    ).toBeUndefined();
+    ).toEqual({ value: 'sms' });
 
     // Restore into a fresh DB -> orphan key pruned, valid VPA preserved
     const dest = await createSqlJsClient();

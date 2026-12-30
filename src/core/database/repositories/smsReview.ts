@@ -92,6 +92,7 @@ let confirmationQueue: Promise<void> = Promise.resolve();
 const AUTO_ADDED_FINGERPRINT_PREFIX = 'sms_auto_added_fingerprint:';
 const PENDING_TX_SOURCES_PREFIX = 'pending_tx_sources:';
 const PENDING_TX_FINGERPRINT_PREFIX = 'pending_tx_fingerprint:';
+const LEDGER_TX_FINGERPRINT_PREFIX = 'ledger_tx_fingerprint:';
 const SUPPORTED_PAYMENT_METHODS: readonly PaymentMethod[] = [
   'cash',
   'upi',
@@ -107,25 +108,14 @@ const REQUIRED_PAYMENT_METHOD_TYPES: readonly PendingTransactionType[] = [
 ];
 const PENDING_TOMBSTONE_ASSIGNMENTS = `
   status = 'dismissed',
-  suggested_type = 'expense',
-  amount_paise = 1,
-  local_date = '1970-01-01',
-  local_time = NULL,
-  transaction_datetime = NULL,
-  merchant = NULL,
   reference_id = NULL,
-  masked_account = NULL,
+  transaction_datetime = NULL,
   payment_method = NULL,
   confidence = 0,
   category_id = NULL,
-  account_id = NULL,
   counterparty_account_id = NULL,
   linked_transaction_id = NULL,
   transaction_id = NULL,
-  sms_reference_hash = NULL,
-  reference_hmac = NULL,
-  dedupe_key = NULL,
-  institution_code = NULL,
   created_at = '1970-01-01T00:00:00.000Z',
   updated_at = '1970-01-01T00:00:00.000Z'
 `;
@@ -256,8 +246,6 @@ export async function rejectPendingTransaction(db: DbClient, id: string): Promis
         [id],
       );
       await requirePendingRowChange(transactionDb);
-      await deletePendingTransactionSources(transactionDb, id);
-      await deletePendingTransactionFingerprints(transactionDb, id);
     }),
   );
   await notifyDataChanged('pending');
@@ -273,13 +261,10 @@ export async function scrubPendingTransactionData(db: DbClient): Promise<void> {
   await db.run(
     `UPDATE pending_transactions SET ${PENDING_TOMBSTONE_ASSIGNMENTS}
      WHERE status = 'dismissed' AND (
-       suggested_type != 'expense' OR amount_paise != 1 OR local_date != '1970-01-01' OR
-       local_time IS NOT NULL OR transaction_datetime IS NOT NULL OR merchant IS NOT NULL OR
-       reference_id IS NOT NULL OR masked_account IS NOT NULL OR payment_method IS NOT NULL OR
-       confidence != 0 OR category_id IS NOT NULL OR account_id IS NOT NULL OR
+       reference_id IS NOT NULL OR transaction_datetime IS NOT NULL OR
+       payment_method IS NOT NULL OR confidence != 0 OR category_id IS NOT NULL OR
        counterparty_account_id IS NOT NULL OR linked_transaction_id IS NOT NULL OR
-       transaction_id IS NOT NULL OR institution_code IS NOT NULL OR
-       sms_reference_hash IS NOT NULL OR reference_hmac IS NOT NULL OR dedupe_key IS NOT NULL OR
+       transaction_id IS NOT NULL OR
        created_at != '1970-01-01T00:00:00.000Z' OR
        updated_at != '1970-01-01T00:00:00.000Z'
      )`,
@@ -290,7 +275,7 @@ export async function scrubPendingTransactionData(db: DbClient): Promise<void> {
        AND NOT EXISTS (
          SELECT 1 FROM pending_transactions
          WHERE id = substr(app_settings.key, length('pending_tx_sources:') + 1)
-           AND status = 'pending'
+           AND status IN ('pending', 'dismissed')
        )`,
   );
   await db.run(
@@ -298,7 +283,7 @@ export async function scrubPendingTransactionData(db: DbClient): Promise<void> {
      WHERE key LIKE 'pending_tx_fingerprint:%'
        AND NOT EXISTS (
          SELECT 1 FROM pending_transactions
-         WHERE id = app_settings.value AND status = 'pending'
+         WHERE id = app_settings.value AND status IN ('pending', 'dismissed')
        )`,
   );
 }
@@ -359,27 +344,29 @@ export async function approvePendingTransaction(
           pending.reference_hmac,
           pending.dedupe_key,
         );
-        if (pending.source === 'sms') {
-          if (!isEmailFingerprint(pending.fingerprint)) {
-            await recordProcessedSmsFingerprint(transactionDb, pending.fingerprint, transaction.id);
-          }
-          const secondaryFingerprints = await transactionDb.all<{ key: string }>(
-            'SELECT key FROM app_settings WHERE key LIKE ? AND value = ?',
-            [`${PENDING_TX_FINGERPRINT_PREFIX}%`, id],
+        if (pending.source === 'sms' && !isEmailFingerprint(pending.fingerprint)) {
+          await recordProcessedSmsFingerprint(transactionDb, pending.fingerprint, transaction.id);
+        }
+        const secondaryFingerprints = await transactionDb.all<{ key: string }>(
+          'SELECT key FROM app_settings WHERE key LIKE ? AND value = ?',
+          [`${PENDING_TX_FINGERPRINT_PREFIX}%`, id],
+        );
+        for (const row of secondaryFingerprints) {
+          const secondaryFp = row.key.slice(PENDING_TX_FINGERPRINT_PREFIX.length).trim();
+          if (!secondaryFp || secondaryFp === pending.fingerprint) continue;
+          // Preserve all secondary source fingerprints (SMS, Gmail, or future sources)
+          // under a source-neutral ledger alias that survives backup & restore.
+          await transactionDb.run(
+            `INSERT INTO app_settings (key, value) VALUES (?, ?)
+             ON CONFLICT(key) DO NOTHING`,
+            [`${LEDGER_TX_FINGERPRINT_PREFIX}${secondaryFp}`, transaction.id],
           );
-          for (const row of secondaryFingerprints) {
-            const secondaryFp = row.key.slice(PENDING_TX_FINGERPRINT_PREFIX.length).trim();
-            if (
-              secondaryFp &&
-              secondaryFp !== pending.fingerprint &&
-              secondaryFp.startsWith('sms-')
-            ) {
-              await transactionDb.run(
-                `INSERT INTO app_settings (key, value) VALUES (?, ?)
-                 ON CONFLICT(key) DO NOTHING`,
-                [`${AUTO_ADDED_FINGERPRINT_PREFIX}${secondaryFp}`, transaction.id],
-              );
-            }
+          if (pending.source === 'sms' && secondaryFp.startsWith('sms-')) {
+            await transactionDb.run(
+              `INSERT INTO app_settings (key, value) VALUES (?, ?)
+               ON CONFLICT(key) DO NOTHING`,
+              [`${AUTO_ADDED_FINGERPRINT_PREFIX}${secondaryFp}`, transaction.id],
+            );
           }
         }
         await transactionDb.run(
@@ -441,7 +428,7 @@ export async function createPendingTransaction(
       );
       if (exact) {
         duplicateLookupFound = true;
-        if (exact.table === 'pending') {
+        if (exact.table === 'pending' && exact.status === 'pending') {
           mergedExistingPending = await enrichPendingTransaction(transactionDb, exact.id, {
             source: input.source,
             fingerprint: input.fingerprint,
@@ -480,28 +467,30 @@ export async function createPendingTransaction(
       });
       if (crossSourcePending) {
         duplicateLookupFound = true;
-        mergedExistingPending = await enrichPendingTransaction(
-          transactionDb,
-          crossSourcePending.id,
-          {
-            source: input.source,
-            fingerprint: input.fingerprint,
-            merchant,
-            accountId: input.accountId,
-            counterpartyAccountId: input.counterpartyAccountId,
-            categoryId: input.categoryId,
-            paymentMethod: input.paymentMethod,
-            localDate: input.localDate,
-            localTime: input.localTime,
-            maskedAccount: input.maskedAccount ?? null,
-            institutionCode: input.institutionCode ?? null,
-            confidence: input.confidence ?? 0,
-            maskedReference: referenceFingerprints.maskedReference,
-            referenceHmac: normalizedReferenceHmac,
-            legacyReferenceHash,
-            dedupeKey,
-          },
-        );
+        if (crossSourcePending.status === 'pending') {
+          mergedExistingPending = await enrichPendingTransaction(
+            transactionDb,
+            crossSourcePending.id,
+            {
+              source: input.source,
+              fingerprint: input.fingerprint,
+              merchant,
+              accountId: input.accountId,
+              counterpartyAccountId: input.counterpartyAccountId,
+              categoryId: input.categoryId,
+              paymentMethod: input.paymentMethod,
+              localDate: input.localDate,
+              localTime: input.localTime,
+              maskedAccount: input.maskedAccount ?? null,
+              institutionCode: input.institutionCode ?? null,
+              confidence: input.confidence ?? 0,
+              maskedReference: referenceFingerprints.maskedReference,
+              referenceHmac: normalizedReferenceHmac,
+              legacyReferenceHash,
+              dedupeKey,
+            },
+          );
+        }
         result = { outcome: 'duplicate', id: crossSourcePending.id };
         return;
       }
@@ -577,24 +566,30 @@ export async function createPendingTransaction(
             input.id,
           );
           if (conflicting?.table === 'pending') {
-            mergedExistingPending = await enrichPendingTransaction(transactionDb, conflicting.id, {
-              source: input.source,
-              fingerprint: input.fingerprint,
-              merchant,
-              accountId: input.accountId,
-              counterpartyAccountId: input.counterpartyAccountId,
-              categoryId: input.categoryId,
-              paymentMethod: input.paymentMethod,
-              localDate: input.localDate,
-              localTime: input.localTime,
-              maskedAccount: input.maskedAccount ?? null,
-              institutionCode: input.institutionCode ?? null,
-              confidence: input.confidence ?? 0,
-              maskedReference: referenceFingerprints.maskedReference,
-              referenceHmac: normalizedReferenceHmac,
-              legacyReferenceHash,
-              dedupeKey,
-            });
+            if (conflicting.status === 'pending') {
+              mergedExistingPending = await enrichPendingTransaction(
+                transactionDb,
+                conflicting.id,
+                {
+                  source: input.source,
+                  fingerprint: input.fingerprint,
+                  merchant,
+                  accountId: input.accountId,
+                  counterpartyAccountId: input.counterpartyAccountId,
+                  categoryId: input.categoryId,
+                  paymentMethod: input.paymentMethod,
+                  localDate: input.localDate,
+                  localTime: input.localTime,
+                  maskedAccount: input.maskedAccount ?? null,
+                  institutionCode: input.institutionCode ?? null,
+                  confidence: input.confidence ?? 0,
+                  maskedReference: referenceFingerprints.maskedReference,
+                  referenceHmac: normalizedReferenceHmac,
+                  legacyReferenceHash,
+                  dedupeKey,
+                },
+              );
+            }
             result = { outcome: 'duplicate', id: conflicting.id };
             return;
           }
@@ -691,24 +686,26 @@ export async function autoAddSmsTransaction(
             crossSourceCandidate,
           );
           if (crossSourcePending) {
-            await enrichPendingTransaction(transactionDb, crossSourcePending.id, {
-              source: 'sms',
-              fingerprint,
-              merchant: sanitizedMerchant,
-              accountId: input.accountId,
-              counterpartyAccountId: input.counterpartyAccountId,
-              categoryId: input.categoryId,
-              paymentMethod: input.paymentMethod,
-              localDate: input.localDate,
-              localTime: input.localTime,
-              maskedAccount: normalizedMaskedAccount,
-              institutionCode: normalizedInstitutionCode,
-              confidence: 100,
-              maskedReference: referenceFingerprints.maskedReference,
-              referenceHmac: normalizedReferenceHmac,
-              legacyReferenceHash: referenceFingerprints.legacyReferenceHash,
-              dedupeKey,
-            });
+            if (crossSourcePending.status === 'pending') {
+              await enrichPendingTransaction(transactionDb, crossSourcePending.id, {
+                source: 'sms',
+                fingerprint,
+                merchant: sanitizedMerchant,
+                accountId: input.accountId,
+                counterpartyAccountId: input.counterpartyAccountId,
+                categoryId: input.categoryId,
+                paymentMethod: input.paymentMethod,
+                localDate: input.localDate,
+                localTime: input.localTime,
+                maskedAccount: normalizedMaskedAccount,
+                institutionCode: normalizedInstitutionCode,
+                confidence: 100,
+                maskedReference: referenceFingerprints.maskedReference,
+                referenceHmac: normalizedReferenceHmac,
+                legacyReferenceHash: referenceFingerprints.legacyReferenceHash,
+                dedupeKey,
+              });
+            }
             return;
           }
           const crossSourceLedger = await findCrossSourceLedgerMatch(
@@ -835,7 +832,11 @@ async function findStrongDuplicate(
   legacyReferenceHash: string | null = null,
   referenceHmac: string | null = null,
   candidatePendingId: string | null = null,
-): Promise<{ id: string; table: 'pending' | 'transactions' } | undefined> {
+): Promise<
+  | { id: string; table: 'pending'; status: PendingTransaction['status'] }
+  | { id: string; table: 'transactions' }
+  | undefined
+> {
   // Build WHERE clauses dynamically so no null values are ever passed to Android
   // SQLCipher's rawQuery(String, String[]), which rejects null entries in selectionArgs.
   const pendingMatchClauses: string[] = ['fingerprint = ?'];
@@ -862,25 +863,28 @@ async function findStrongDuplicate(
     pendingMatchClauses.push('sms_reference_hash = ?');
     pendingParams.push(legacyReferenceHash);
   }
-  const pending = await db.get<{ id: string }>(
-    `SELECT id FROM pending_transactions
+  const pending = await db.get<{ id: string; status: PendingTransaction['status'] }>(
+    `SELECT id, status FROM pending_transactions
      WHERE ${pendingWhere}(${pendingMatchClauses.join(' OR ')})
      LIMIT 1`,
     pendingParams,
   );
-  if (pending) return { id: pending.id, table: 'pending' };
+  if (pending) return { id: pending.id, table: 'pending', status: pending.status };
 
-  // Consult secondary fingerprints retained during cross-source SMS/email merges.
+  // Consult secondary fingerprints retained during cross-source SMS/email merges
+  // for both active pending items and dismissed tombstones.
   const aliasRow = await db.get<{ value: string }>(
     'SELECT value FROM app_settings WHERE key = ? LIMIT 1',
     [`${PENDING_TX_FINGERPRINT_PREFIX}${fingerprint}`],
   );
   if (aliasRow?.value && aliasRow.value !== excludedPendingId) {
-    const aliasPending = await db.get<{ id: string }>(
-      `SELECT id FROM pending_transactions WHERE id = ? AND status = 'pending' LIMIT 1`,
+    const aliasPending = await db.get<{ id: string; status: PendingTransaction['status'] }>(
+      `SELECT id, status FROM pending_transactions WHERE id = ? AND status IN ('pending', 'dismissed') LIMIT 1`,
       [aliasRow.value],
     );
-    if (aliasPending) return { id: aliasPending.id, table: 'pending' };
+    if (aliasPending) {
+      return { id: aliasPending.id, table: 'pending', status: aliasPending.status };
+    }
   }
 
   const ledgerMatchClauses: string[] = ['source_fingerprint = ?', 'sms_fingerprint = ?'];
@@ -903,7 +907,17 @@ async function findStrongDuplicate(
      LIMIT 1`,
     ledgerParams,
   );
-  return ledger ? { id: ledger.id, table: 'transactions' } : undefined;
+  if (ledger) return { id: ledger.id, table: 'transactions' };
+
+  // Consult source-neutral secondary fingerprint aliases retained on approval.
+  const ledgerAliasRow = await db.get<{ value: string }>(
+    `SELECT s.value FROM app_settings s
+     WHERE s.key = ?
+       AND EXISTS(SELECT 1 FROM transactions t WHERE t.id = s.value)
+     LIMIT 1`,
+    [`${LEDGER_TX_FINGERPRINT_PREFIX}${fingerprint}`],
+  );
+  return ledgerAliasRow ? { id: ledgerAliasRow.value, table: 'transactions' } : undefined;
 }
 
 type PendingEnrichmentInput = {
@@ -928,19 +942,19 @@ type PendingEnrichmentInput = {
 async function findCrossSourcePendingMatch(
   db: DbClient,
   incoming: CrossSourceCandidate,
-): Promise<{ id: string } | undefined> {
-  const rows = await db.all<CrossSourceRow>(
-    `SELECT id, local_time, merchant, account_id, masked_account,
+): Promise<{ id: string; status: PendingTransaction['status'] } | undefined> {
+  const rows = await db.all<CrossSourceRow & { status: PendingTransaction['status'] }>(
+    `SELECT id, status, local_time, merchant, account_id, masked_account,
             institution_code, reference_hmac, sms_reference_hash
      FROM pending_transactions
-     WHERE status = 'pending'
+     WHERE status IN ('pending', 'dismissed')
        AND suggested_type = ?
        AND amount_paise = ?
        AND local_date = ?`,
     [incoming.type, incoming.amountPaise, incoming.localDate],
   );
   const match = rows.find((row) => matchCrossSourceRow(row, incoming) !== null);
-  return match ? { id: match.id } : undefined;
+  return match ? { id: match.id, status: match.status } : undefined;
 }
 
 async function findCrossSourceLedgerMatch(
@@ -1119,10 +1133,10 @@ async function recordPendingTransactionFingerprint(
   if (row?.value === pendingId) return false;
   if (row?.value) {
     const activeOwner = await db.get<{ id: string }>(
-      `SELECT id FROM pending_transactions WHERE id = ? AND status = 'pending' LIMIT 1`,
+      `SELECT id FROM pending_transactions WHERE id = ? AND status IN ('pending', 'dismissed') LIMIT 1`,
       [row.value],
     );
-    // Never overwrite a fingerprint mapping owned by another active pending transaction.
+    // Never overwrite a fingerprint mapping owned by another active or dismissed pending transaction.
     if (activeOwner) return false;
   }
   await db.run(
