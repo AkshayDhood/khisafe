@@ -1,4 +1,4 @@
-import { nowIso, safeLocalDate, transactionDatetime } from '../../../shared/utils/dates';
+import { nowIso, transactionDatetime } from '../../../shared/utils/dates';
 import type {
   LedgerTransaction,
   PaymentMethod,
@@ -27,6 +27,22 @@ import {
   type CrossSourceCandidate,
   type CrossSourceRow,
 } from './pendingTransactionIdentity';
+import {
+  isDuplicateConstraintError,
+  maskReferenceId,
+  normalizeLegacyReferenceHash,
+  requireNonEmpty,
+  requireTransactionTime,
+  requireValidPendingSource,
+  requireValidReferenceHmac,
+  validatePendingInput,
+} from './smsReviewValidation';
+import {
+  isEmailFingerprint,
+  mapPendingTransaction,
+  parsePendingTransactionSources,
+  type PendingTransactionRow,
+} from './smsReviewMapping';
 
 export { CROSS_SOURCE_TIME_TOLERANCE_SECONDS };
 
@@ -61,33 +77,6 @@ export type CreatePendingTransactionResult =
   | { outcome: 'possible_duplicate'; id: string; matchingId: string };
 export type ApprovePendingTransactionResult = 'approved' | 'possible_duplicate';
 
-type PendingTransactionRow = {
-  id: string;
-  source: PendingTransactionSource;
-  fingerprint: string;
-  sms_reference_hash: string | null;
-  reference_hmac: string | null;
-  dedupe_key: string | null;
-  reference_id: string | null;
-  masked_account: string | null;
-  suggested_type: PendingTransactionType;
-  amount_paise: number;
-  local_date: string;
-  local_time: string | null;
-  merchant: string | null;
-  payment_method: PaymentMethod | null;
-  confidence: number;
-  category_id: string | null;
-  account_id: string | null;
-  counterparty_account_id: string | null;
-  linked_transaction_id: string | null;
-  status: PendingTransaction['status'];
-  transaction_id: string | null;
-  institution_code?: string | null;
-  created_at: string;
-  updated_at: string;
-};
-
 let confirmationQueue: Promise<void> = Promise.resolve();
 const AUTO_ADDED_FINGERPRINT_PREFIX = 'sms_auto_added_fingerprint:';
 const PENDING_TX_SOURCES_PREFIX = 'pending_tx_sources:';
@@ -120,35 +109,6 @@ const PENDING_TOMBSTONE_ASSIGNMENTS = `
   updated_at = '1970-01-01T00:00:00.000Z'
 `;
 
-function mapPendingTransaction(row: PendingTransactionRow): PendingTransaction {
-  return {
-    id: row.id,
-    source: row.source,
-    fingerprint: row.fingerprint,
-    smsReferenceHash: row.sms_reference_hash,
-    referenceHmac: row.reference_hmac,
-    dedupeKey: row.dedupe_key,
-    referenceId: row.reference_id,
-    maskedAccount: row.masked_account,
-    type: row.suggested_type,
-    amountPaise: row.amount_paise,
-    localDate: safeLocalDate(row.local_date),
-    localTime: row.local_time,
-    merchant: row.merchant,
-    paymentMethod: row.payment_method,
-    confidence: row.confidence,
-    categoryId: row.category_id,
-    accountId: row.account_id,
-    counterpartyAccountId: row.counterparty_account_id,
-    linkedTransactionId: row.linked_transaction_id,
-    status: row.status,
-    transactionId: row.transaction_id,
-    institutionCode: row.institution_code ?? null,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  };
-}
-
 export async function listPendingTransactions(db: DbClient): Promise<PendingTransaction[]> {
   const rows = await db.all<PendingTransactionRow>(
     `SELECT * FROM pending_transactions
@@ -165,10 +125,7 @@ export async function listPendingTransactions(db: DbClient): Promise<PendingTran
   const sourcesByPendingId = new Map<string, PendingTransactionSource[]>();
   for (const sourceRow of sourceRows) {
     const pendingId = sourceRow.key.slice(PENDING_TX_SOURCES_PREFIX.length);
-    const parsed = sourceRow.value
-      .split(',')
-      .map((item) => item.trim())
-      .filter((item): item is PendingTransactionSource => item === 'sms' || item === 'email');
+    const parsed = parsePendingTransactionSources(sourceRow.value);
     if (parsed.length > 0) {
       sourcesByPendingId.set(pendingId, [...new Set(parsed)].sort());
     }
@@ -1147,10 +1104,6 @@ async function recordPendingTransactionFingerprint(
   return true;
 }
 
-function isEmailFingerprint(fingerprint: string): boolean {
-  return fingerprint.startsWith('gmail:') || fingerprint.startsWith('gmail-');
-}
-
 async function deletePendingTransactionFingerprints(
   db: DbClient,
   pendingId: string,
@@ -1170,12 +1123,7 @@ async function recordPendingTransactionSources(
   const row = await db.get<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', [
     key,
   ]);
-  const existingSet = new Set(
-    (row?.value ?? '')
-      .split(',')
-      .map((item) => item.trim())
-      .filter((item): item is PendingTransactionSource => item === 'sms' || item === 'email'),
-  );
+  const existingSet = new Set(parsePendingTransactionSources(row?.value));
   const previousValue = [...existingSet].sort().join(',');
   for (const source of newSources) {
     existingSet.add(source);
@@ -1194,42 +1142,6 @@ async function deletePendingTransactionSources(db: DbClient, pendingId: string):
   await db.run('DELETE FROM app_settings WHERE key = ?', [
     `${PENDING_TX_SOURCES_PREFIX}${pendingId}`,
   ]);
-}
-
-const PENDING_DUPLICATE_CONSTRAINT_PATTERN =
-  /\bUNIQUE\s+constraint\s+failed:\s*pending_transactions\.(?:id|fingerprint|dedupe_key)\b/i;
-const LEDGER_DUPLICATE_CONSTRAINT_PATTERN =
-  /\bUNIQUE\s+constraint\s+failed:\s*transactions\.(?:source_fingerprint|dedupe_key|sms_fingerprint)\b/i;
-
-function isDuplicateConstraintError(
-  error: unknown,
-  table: 'pending_transactions' | 'transactions',
-): boolean {
-  const pattern =
-    table === 'pending_transactions'
-      ? PENDING_DUPLICATE_CONSTRAINT_PATTERN
-      : LEDGER_DUPLICATE_CONSTRAINT_PATTERN;
-  let current: unknown = error;
-  for (let depth = 0; depth < 3 && current; depth += 1) {
-    if (typeof current === 'object') {
-      const record = current as { message?: unknown; code?: unknown; cause?: unknown };
-      const code = typeof record.code === 'string' ? record.code.toUpperCase() : '';
-      const message = typeof record.message === 'string' ? record.message : '';
-      if (
-        (code === 'SQLITE_CONSTRAINT_UNIQUE' || code === 'SQLITE_CONSTRAINT_PRIMARYKEY') &&
-        (!message || pattern.test(message))
-      ) {
-        return true;
-      }
-      if (pattern.test(message)) return true;
-      current = record.cause;
-    } else if (typeof current === 'string') {
-      return pattern.test(current);
-    } else {
-      break;
-    }
-  }
-  return false;
 }
 
 async function findFallbackDuplicate(
@@ -1265,13 +1177,6 @@ async function findFallbackDuplicate(
   );
 }
 
-function validatePendingInput(input: ConfirmPendingTransactionInput): void {
-  requirePositivePaise(input.amountPaise);
-  requireLocalDate(input.localDate);
-  requireNotFutureTransactionDate(input.type, input.localDate);
-  requireTransactionTime(input.localTime);
-}
-
 async function validateEmailApprovalInput(
   db: DbClient,
   input: ConfirmPendingTransactionInput,
@@ -1304,18 +1209,6 @@ async function validateEmailApprovalInput(
   }
 }
 
-function requireValidPendingSource(source: string): asserts source is PendingTransactionSource {
-  if (source !== 'sms' && source !== 'email') {
-    throw new ValidationError('Unsupported pending transaction source');
-  }
-}
-
-function requireValidReferenceHmac(value: string | null | undefined): void {
-  if (value != null && !/^[a-f0-9]{64}$/i.test(value)) {
-    throw new ValidationError('Reference fingerprint is invalid');
-  }
-}
-
 async function createReferenceFingerprints(referenceId: string | null | undefined): Promise<{
   referenceHmac: string | null;
   legacyReferenceHash: string | null;
@@ -1340,24 +1233,6 @@ async function createReferenceFingerprints(referenceId: string | null | undefine
   };
 }
 
-function normalizeLegacyReferenceHash(value: string | null | undefined): string | null {
-  if (value == null) return null;
-  if (!/^[a-f0-9]{64}$/i.test(value)) {
-    throw new ValidationError('Legacy reference fingerprint is invalid');
-  }
-  return value.toLowerCase();
-}
-
-function requireNonEmpty(value: string, message: string): void {
-  if (!value.trim()) throw new ValidationError(message);
-}
-
-function maskReferenceId(value: string | null): string | null {
-  if (!value) return null;
-  const digitsAndLetters = value.replace(/[^a-z0-9]/gi, '');
-  return `XXXX${digitsAndLetters.slice(-4)}`;
-}
-
 async function recordProcessedSmsFingerprint(
   db: DbClient,
   fingerprint: string,
@@ -1379,11 +1254,5 @@ async function requireDatabaseRowChange(db: DbClient, message: string): Promise<
   const result = await db.get<{ count: number }>('SELECT changes() AS count');
   if (result?.count !== 1) {
     throw new ValidationError(message);
-  }
-}
-
-function requireTransactionTime(value: string | null): void {
-  if (value !== null && !/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(value)) {
-    throw new ValidationError('Transaction time must be HH:mm or HH:mm:ss');
   }
 }

@@ -14,14 +14,7 @@ import {
   groupActiveAccountsForHome,
 } from '../../home/services/accountOverview';
 import { shouldShowOverallBudget } from '../../budgets/helpers/budgetPresentation';
-import {
-  addMonths,
-  endOfMonth,
-  formatDisplayDate,
-  parseDateInput,
-  parseLocalDate,
-  startOfMonth,
-} from '../../../shared/utils/dates';
+import { formatDisplayDate, parseLocalDate } from '../../../shared/utils/dates';
 import { methodLabel } from '../../../shared/presentation';
 import type { ReportsData } from '../hooks/useReportsData';
 import Card from '../../../shared/components/Card/Card';
@@ -35,6 +28,13 @@ import IncomeExpenseBarChart from '../../../shared/components/Charts/IncomeExpen
 import SpendingTrendChart from '../../../shared/components/Charts/SpendingTrendChart';
 import CategoryBreakdownChart from '../../../shared/components/Charts/CategoryDonutChart';
 import ProgressBar from '../../../shared/components/Charts/ProgressBar';
+import {
+  buildReportMonthlySeries,
+  calculateAverageMonthlySavings,
+  calculateSavingsRate,
+  computeDeltaPercent,
+  isValidReportCustomRange,
+} from '../utils/reportPresentation';
 
 export type ReportPeriod =
   'day' | 'week' | 'month' | 'last_month' | 'last_3_months' | 'last_6_months' | 'year' | 'custom';
@@ -68,11 +68,6 @@ type Props = {
   onOpenVault?: () => void;
   onOpenSettings?: () => void;
 };
-
-function computeDeltaPercent(current: number, previous: number): number | null {
-  if (previous === 0) return null;
-  return Math.round(((current - previous) / Math.abs(previous)) * 100);
-}
 
 const PERIOD_CHOICES: { value: ReportPeriod; label: string }[] = [
   { value: 'month', label: 'This month' },
@@ -179,37 +174,15 @@ export default function ReportsScreen({
     custom: 'Custom period',
   };
 
-  const customValid = useMemo(() => {
-    try {
-      const start = parseDateInput(customStart);
-      const end = parseDateInput(customEnd);
-      return start <= end && start <= currentDate && end <= currentDate;
-    } catch {
-      return false;
-    }
-  }, [customStart, customEnd, currentDate]);
+  const customValid = useMemo(
+    () => isValidReportCustomRange(customStart, customEnd, currentDate),
+    [customStart, customEnd, currentDate],
+  );
 
-  const monthlySeries = useMemo(() => {
-    if (reportData?.monthlySeries?.length) return reportData.monthlySeries;
-    return Array.from({ length: 6 }, (_, index) => {
-      const monthStart = addMonths(startOfMonth(currentDate), index - 5);
-      const monthEnd = endOfMonth(monthStart);
-      const totals = incomeExpenseTotals(transactions, {
-        start: monthStart,
-        end: monthEnd,
-      });
-      return {
-        label: new Intl.DateTimeFormat('en-IN', { month: 'short' }).format(
-          parseLocalDate(monthStart),
-        ),
-        start: monthStart,
-        end: monthEnd,
-        incomePaise: totals.incomePaise,
-        expensePaise: totals.expensePaise,
-        netPaise: totals.netPaise,
-      };
-    });
-  }, [reportData, transactions, currentDate]);
+  const monthlySeries = useMemo(
+    () => buildReportMonthlySeries(reportData, transactions, currentDate),
+    [reportData, transactions, currentDate],
+  );
 
   const trend = useMemo(
     () =>
@@ -222,21 +195,15 @@ export default function ReportsScreen({
     [reportData, monthlySeries],
   );
 
-  const averageMonthlySavings = useMemo(() => {
-    const activeMonths = monthlySeries.filter(
-      (item) => item.incomePaise > 0 || item.expensePaise > 0,
-    );
-    if (activeMonths.length === 0) return null;
-    const totalNet = activeMonths.reduce((sum, item) => sum + item.netPaise, 0);
-    return Math.round(totalNet / activeMonths.length);
-  }, [monthlySeries]);
+  const averageMonthlySavings = useMemo(
+    () => calculateAverageMonthlySavings(monthlySeries),
+    [monthlySeries],
+  );
 
-  const savingsRate = useMemo(() => {
-    if (reportTotals.incomePaise <= 0) return null;
-    return Math.round(
-      ((reportTotals.incomePaise - reportTotals.expensePaise) / reportTotals.incomePaise) * 100,
-    );
-  }, [reportTotals]);
+  const savingsRate = useMemo(
+    () => calculateSavingsRate(reportTotals.incomePaise, reportTotals.expensePaise),
+    [reportTotals.incomePaise, reportTotals.expensePaise],
+  );
 
   const incomeDelta = useMemo(
     () =>

@@ -24,6 +24,11 @@ import { createSqlJsClient } from '../src/core/database/transactions/sqljs';
 import { migrate } from '../src/core/database/initialization/migrate';
 import { seedIfEmpty } from '../src/core/database/initialization/seed';
 import { softwareResetVault, softwareVaultDriver } from './mocks/softwareVaultCipher';
+import {
+  AppLockedScreen,
+  DatabaseLoadingScreen,
+  SnapshotErrorScreen,
+} from '../src/presentation/components/AppStatusViews';
 
 let mockFinanceStore: FinanceDataStore | null = null;
 
@@ -306,9 +311,7 @@ describe('First-Launch Home Screen Flash & Onboarding Gating', () => {
     expect(findElements(tree, (el) => el.type === HomeScreen)).toHaveLength(0);
     expect(findElements(tree, (el) => el.type === BottomNavigation)).toHaveLength(0);
     expect(findElements(tree, (el) => el.type === BankOnboardingScreen)).toHaveLength(0);
-    expect(
-      findElements(tree, (el) => el.props.accessibilityLabel === 'Loading Khisafe'),
-    ).toHaveLength(1);
+    expect(findElements(tree, (el) => el.type === DatabaseLoadingScreen)).toHaveLength(1);
   });
 
   describe('Vault refresh lifecycle', () => {
@@ -814,7 +817,7 @@ describe('First-Launch Home Screen Flash & Onboarding Gating', () => {
     expect(findElements(tree, (el) => el.type === HomeScreen)).toHaveLength(0);
     expect(findElements(tree, (el) => el.type === HomeLoading)).toHaveLength(0);
     expect(findElements(tree, (el) => el.type === BankOnboardingScreen)).toHaveLength(0);
-    expect(findElements(tree, (el) => el.props.children === 'Khisafe is locked')).toHaveLength(1);
+    expect(findElements(tree, (el) => el.type === AppLockedScreen)).toHaveLength(1);
   });
 
   it('5. initialization failure shows error/retry state rather than HomeScreen or HomeLoading', () => {
@@ -827,9 +830,7 @@ describe('First-Launch Home Screen Flash & Onboarding Gating', () => {
 
     expect(findElements(tree, (el) => el.type === HomeScreen)).toHaveLength(0);
     expect(findElements(tree, (el) => el.type === HomeLoading)).toHaveLength(0);
-    expect(
-      findElements(tree, (el) => el.props.children === 'Could not open your data'),
-    ).toHaveLength(1);
+    expect(findElements(tree, (el) => el.type === SnapshotErrorScreen)).toHaveLength(1);
   });
 
   it('6. PersistentTabBar in TabsLayout returns null until snapshot resolves and onboarding is complete', () => {

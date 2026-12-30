@@ -777,9 +777,6 @@ export default function SettingsScreen({
                           `${result.retryPendingMessages} bank email(s) are queued for retry`,
                         );
                       }
-                      if (result.recoveryScanFailed) {
-                        pendingParts.push('the 30-day recovery scan could not complete');
-                      }
                       const attentionNote =
                         result.attentionMessages > 0
                           ? ` ${result.attentionMessages} bank email(s) need attention.`
@@ -792,12 +789,9 @@ export default function SettingsScreen({
                       result.insertedTransactions > 0 ||
                       result.duplicateTransactions > 0
                     ) {
-                      const recoveryNote = result.recoveryScanRan
-                        ? ` 30-day recovery checked ${result.recoveryDiscoveredMessages} older message(s).`
-                        : '';
-                      summary = `Parsed ${result.parsedTransactions} transaction(s): added ${result.insertedTransactions} pending item(s), skipped ${result.duplicateTransactions} duplicate(s).${recoveryNote}`;
+                      summary = `Parsed ${result.parsedTransactions} transaction(s): added ${result.insertedTransactions} pending item(s), skipped ${result.duplicateTransactions} duplicate(s).`;
                     } else if (eligibleCount <= 0) {
-                      summary = `Checked ${result.checkedMessages} message(s). No new eligible bank transaction emails were found since the last sync checkpoint (up to 30-day recovery scan).`;
+                      summary = `Checked ${result.checkedMessages} message(s). No new eligible bank transaction emails were found in the last 7 days.`;
                     } else {
                       summary = `Found ${eligibleCount} bank email(s), but none were recognized as transactions (${result.attachmentsSkipped} attachment(s), ${result.parserSkippedMessages} unparsed).`;
                     }

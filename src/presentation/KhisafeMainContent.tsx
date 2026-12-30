@@ -4,14 +4,12 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import {
   ActivityIndicator,
   Alert,
-  FlatList,
   Modal,
   PermissionsAndroid,
   Platform,
   Pressable,
   ScrollView,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -87,13 +85,23 @@ import {
   accountsForTransactionKind,
   getInitialTransactionFilters,
   normalizeTransactionAccountFilter,
-  transactionAccountDisplay,
-  transactionDisplaySign,
   type TransactionKindFilter,
 } from '../features/transactions/utils/transactionFilters';
-import { CATEGORY_COLORS, ICON_IDS } from '../shared/utils/icons';
+import { CATEGORY_COLORS } from '../shared/utils/icons';
 import { parseRupeeInput, paiseToRupeeInput } from '../shared/utils/money';
-import { monthlyBudgetFormValues } from '../features/budgets/helpers/budgetPresentation';
+import {
+  buildBudgetFields,
+  buildBudgetInitialValues,
+} from '../features/budgets/configuration/budgetFormConfiguration';
+import {
+  buildAddCategoryFields,
+  buildEditCategoryFields,
+  buildEditCategoryInitialValues,
+} from '../features/categories/configuration/categoryFormConfiguration';
+import {
+  buildBankPresetChoices,
+  buildEditAccountInitialValues,
+} from '../features/accounts/configuration/accountFormConfiguration';
 import {
   isPendingTransactionReady,
   resolvePendingTransactionTarget,
@@ -151,9 +159,8 @@ import {
   executeRetryVaultUnlock,
   type useBiometricLock,
 } from '../core/security/hooks/useBiometricLock';
-import { iconForCategory, labelForType, smsStatusMessage } from '../shared/presentation';
+import { smsStatusMessage } from '../shared/presentation';
 import { useWidgetAddNavigation, type useAppNavigation } from '../navigation/useAppNavigation';
-import HeaderActions from '../shared/components/HeaderActions/HeaderActions';
 import {
   sortLoansByLatestActivity,
   visibleLoanHistory,
@@ -167,21 +174,16 @@ import { usePendingTransactions } from '../features/pending-transactions/hooks/u
 import { makeStyles } from '../shared/theme/makeStyles';
 import { useTheme } from '../shared/theme/ThemeProvider';
 import { showAppAlert } from '../shared/components/AppDialog';
-import Button from '../shared/components/Button/Button';
-import Card from '../shared/components/Card/Card';
-import CalendarDateField from '../app/components/CalendarDateField/CalendarDateField';
-import Chip from '../shared/components/Chip/Chip';
-import EmptyState from '../shared/components/EmptyState/EmptyState';
 import FormSheet from '../app/components/FormSheet/FormSheet';
-import MetricCard from '../shared/components/MetricCard/MetricCard';
-import MoneyAmount from '../shared/components/MoneyAmount/MoneyAmount';
-import SectionHeading from '../shared/components/SectionHeading/SectionHeading';
 import HomeScreen, { HomeLoading } from '../features/home/screens/HomeScreen';
-import InvestmentsScreen from '../features/investments/screens/InvestmentsScreen';
-import RdPendingScreen from '../features/investments/screens/RdPendingScreen';
-import InvestmentActivityScreen from '../features/investments/screens/InvestmentActivityScreen';
 import { makeInvestmentStyles } from '../features/investments/utils/investmentStyles';
 import { investmentMutations } from '../features/investments/services/investmentMutations';
+import { InvestmentPresentationView } from '../features/investments/components/InvestmentPresentationView';
+import {
+  LoanPresentationView,
+  type LoanCardView,
+  type LoanGroupView,
+} from '../features/loans/components/LoanPresentationView';
 import { saveExport } from '../services/export/saveExport';
 import {
   exportKhisafeBackup,
@@ -189,12 +191,10 @@ import {
   toUserReadableLocalRestoreError,
 } from './backupOperations';
 import ReportsScreen, { type ReportPeriod } from '../features/reports/screens/ReportsScreen';
-import ProgressBar from '../shared/components/Charts/ProgressBar';
 import SettingsScreen from '../features/settings/screens/SettingsScreen';
 import {
   AccountsSettingsCard,
   CategoriesSettingsCard,
-  RecurringRemindersList,
 } from '../features/settings/screens/SettingsManagementCards';
 import VaultHomeScreen, {
   type VaultItemWithDetails,
@@ -226,16 +226,12 @@ import {
 } from '../core/vault';
 import { onDataChanged, notifyDataChanged } from '../core/database/initialization/notify';
 import { PAYMENT_OPTIONS, ACCOUNT_OPTIONS, TRANSACTION_OPTIONS } from '../shared/utils/constants';
-import { PREDEFINED_INDIAN_BANKS, findPredefinedBankByCode } from '../shared/constants/indianBanks';
+import { findPredefinedBankByCode } from '../shared/constants/indianBanks';
 import BottomNavigation from '../shared/components/BottomNavigation/BottomNavigation';
 import BankOnboardingScreen from '../features/onboarding/screens/BankOnboardingScreen';
 import { shouldShowBankOnboarding } from '../features/onboarding/services/bankOnboardingService';
 import CreditCardOnboardingScreen from '../features/onboarding/screens/CreditCardOnboardingScreen';
 import { shouldShowCreditCardOnboarding } from '../features/onboarding/services/creditCardOnboardingService';
-import {
-  formatAccountSubtitle,
-  formatAccountTransactionDirection,
-} from '../features/home/services/accountOverview';
 import { useFinanceDataStore } from '../providers/FinanceDataContext';
 import { useGoogleDriveBackup } from '../providers/GoogleDriveBackupContext';
 import { useGoogleGmail } from '../providers/GoogleGmailContext';
@@ -244,6 +240,21 @@ import {
   getVaultCacheGeneration,
   subscribeToVaultCacheInvalidation,
 } from '../core/vault/services/vaultCacheService';
+import { getAppPagePresentation } from '../navigation/routeState';
+import {
+  AppLockedScreen,
+  DatabaseLoadingScreen,
+  InvestmentLoadErrorScreen,
+  SnapshotErrorScreen,
+} from './components/AppStatusViews';
+import { TransactionListView } from './components/TransactionListView';
+import { AccountDetailView } from './components/AccountDetailView';
+import { RecurringRemindersView } from './components/RecurringRemindersView';
+import { TransactionScreenView } from '../features/transactions/screens/TransactionScreenView';
+import {
+  PendingTransactionsView,
+  type PendingTransactionCardViewModel,
+} from '../features/transactions/screens/PendingTransactionsView';
 
 let didCleanStaleExportFiles = false;
 
@@ -1610,14 +1621,7 @@ export default function KhisafeMainContent({
     return { institutionCode: preset, institutionName: preset, lastFourDigits };
   };
 
-  const bankPresetOptions = [
-    { label: 'Generic (no bank)', value: '' },
-    ...PREDEFINED_INDIAN_BANKS.map((bank) => ({
-      label: bank.shortName,
-      value: bank.institutionCode,
-    })),
-    { label: 'Other bank', value: '__CUSTOM__' },
-  ];
+  const bankPresetOptions = buildBankPresetChoices();
 
   const addAccount = () =>
     openForm(
@@ -1745,23 +1749,7 @@ export default function KhisafeMainContent({
   const addCategory = () =>
     openForm(
       'Add category',
-      [
-        { key: 'name', label: 'Category name', placeholder: 'Enter a name' },
-        {
-          key: 'kind',
-          label: 'Category type',
-          options: [
-            { label: 'Expense', value: 'expense' },
-            { label: 'Income', value: 'income' },
-          ],
-        },
-        { key: 'icon', label: 'Icon', options: ICON_IDS.map((value) => ({ label: value, value })) },
-        {
-          key: 'color',
-          label: 'Color',
-          options: CATEGORY_COLORS.map((value) => ({ label: value, value })),
-        },
-      ],
+      buildAddCategoryFields(),
       async (values) => {
         const db = await openDatabase();
         await createCategory(db, {
@@ -1785,20 +1773,7 @@ export default function KhisafeMainContent({
     );
     openForm(
       'Edit monthly budget',
-      [
-        {
-          key: 'overall',
-          label: 'Overall monthly cap (₹)',
-          placeholder: 'Optional',
-          keyboardType: 'decimal-pad',
-        },
-        ...expenseCategories.map((category) => ({
-          key: `budget:${category.id}`,
-          label: `${category.name}${category.isArchived ? ' (archived)' : ''} budget (₹)`,
-          placeholder: 'Optional',
-          keyboardType: 'decimal-pad' as const,
-        })),
-      ],
+      buildBudgetFields(expenseCategories),
       async (values) => {
         const db = await openDatabase();
         const overall = values.overall?.trim();
@@ -1817,7 +1792,7 @@ export default function KhisafeMainContent({
       {
         description: `Budget for ${new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numeric' }).format(new Date())}. Leave a field blank to remove its limit.`,
         submitLabel: 'Save budget',
-        initialValues: monthlyBudgetFormValues(
+        initialValues: buildBudgetInitialValues(
           snapshot.budgets,
           snapshot.overallMonthlyBudgetPaise,
         ),
@@ -2624,8 +2599,7 @@ export default function KhisafeMainContent({
     const targetWasRemoved = Boolean(routeItemId && !pendingTransactionsData.loading && !target);
     const smsPendingItems = pendingItems.filter((item) => item.source === 'sms');
     const emailPendingItems = pendingItems.filter((item) => item.source === 'email');
-
-    const renderPendingItemCard = (item: (typeof pendingItems)[number]) => {
+    const cardViewModels: PendingTransactionCardViewModel[] = pendingItems.map((item) => {
       const input = pendingTransactionInput(item);
       const duplicate =
         (homeData.data?.recentTransactions ?? snapshot.transactions).some(
@@ -2647,180 +2621,51 @@ export default function KhisafeMainContent({
       const category = input.categoryId
         ? snapshot.categories.find((candidate) => candidate.id === input.categoryId)
         : undefined;
-      const isProcessing = processingPendingIds.has(item.id);
-      return (
-        <Card key={item.id} styles={styles}>
-          <View style={styles.rowBetween}>
-            <MoneyAmount
-              amountPaise={item.amountPaise}
-              hideAmounts={snapshot.hideAmounts}
-              style={styles.sectionTitle}
-            />
-            <Text style={styles.smallMuted}>
-              {formatDisplayDate(item.localDate)}
-              {item.localTime ? ` · ${item.localTime}` : ''}
-            </Text>
-          </View>
-          <Text style={styles.smallMuted}>
-            {(() => {
-              const sources = item.sources?.length ? item.sources : [item.source];
-              const hasSms = sources.includes('sms');
-              const hasEmail = sources.includes('email');
-              if (hasSms && hasEmail) return 'SMS + Email';
-              return hasSms ? 'SMS' : 'Email';
-            })()}
-          </Text>
-          <Text style={styles.bodyText}>{item.merchant ?? labelForType(item.type)}</Text>
-          <Text style={styles.smallMuted}>
-            Suggested: {labelForType(item.type)} · {account?.name ?? 'Choose an account'} ·
-            Confidence {item.confidence}%
-            {item.maskedAccount ? ` · Account ${item.maskedAccount}` : ''}
-            {item.referenceId ? ` · Ref ${item.referenceId}` : ''}
-            {duplicate ? ' · Possible duplicate' : ''}
-          </Text>
-          <Text style={styles.smallMuted}>
-            {category ? `${category.name} · ` : ''}
-            {input.paymentMethod?.replace('_', ' ') ?? 'Choose payment method'}
-          </Text>
-          {item.confidence < 75 ? (
-            <Text style={styles.smallMuted}>
-              Low confidence — verify the details before confirming.
-            </Text>
-          ) : null}
-          <View style={styles.loanActions}>
-            <Button
-              label="Accept"
-              // This handler runs on user interaction; the ref prevents duplicate processing.
-              // eslint-disable-next-line react-hooks/refs
-              onPress={() => confirmPendingTransaction(item)}
-              disabled={isProcessing}
-              styles={styles}
-              colors={colors}
-            />
-            <Button
-              label="Edit"
-              secondary
-              onPress={() => editPendingTransaction(item)}
-              disabled={isProcessing}
-              styles={styles}
-              colors={colors}
-            />
-            <Button
-              label="Delete"
-              secondary
-              onPress={() =>
-                runPendingTransactionAction(item.id, (db) => rejectPendingTransaction(db, item.id))
-              }
-              disabled={isProcessing}
-              styles={styles}
-              colors={colors}
-            />
-          </View>
-        </Card>
-      );
-    };
+      return {
+        item,
+        accountName: account?.name ?? 'Choose an account',
+        categoryName: category?.name ?? null,
+        paymentMethodLabel: input.paymentMethod?.replace('_', ' ') ?? 'Choose payment method',
+        duplicate,
+        isProcessing: processingPendingIds.has(item.id),
+      };
+    });
+
+    const smsStatus = smsStatusMessage(snapshot.smsLastProcessingStatus);
+    const emailStatus =
+      !gmail || !gmail.state.account
+        ? 'Reconnect required'
+        : !gmail.detectionEnabled
+          ? 'Off (disabled)'
+          : gmail.state.status === 'reconnect_required'
+            ? 'Permission required'
+            : gmail.syncing
+              ? 'Syncing…'
+              : gmail.state.status === 'failed'
+                ? `Last sync failed${gmail.state.lastErrorCategory ? ` (${gmail.state.lastErrorCategory})` : ''}`
+                : gmail.state.lastSuccessfulAt
+                  ? `Last synced ${new Date(gmail.state.lastSuccessfulAt).toLocaleString()}`
+                  : 'Active (read-only)';
 
     return (
-      <View style={styles.flex}>
-        <SmsPageHeader
-          title="Pending Transactions"
-          backLabel="Back to settings"
-          styles={styles}
-          colors={colors}
-        />
-        <ScrollView contentContainerStyle={styles.content}>
-          <Text style={styles.bodyText}>
-            Review detected transactions before they enter your ledger. Message bodies and
-            attachments are not stored.
-          </Text>
-          {targetWasRemoved ? (
-            <Text style={styles.smallMuted}>
-              This pending transaction has already been reviewed or removed.
-            </Text>
-          ) : null}
-          {pendingItems.length === 0 ? (
-            <>
-              <Text style={styles.smallMuted}>
-                SMS status: {smsStatusMessage(snapshot.smsLastProcessingStatus)}
-              </Text>
-              <Text style={styles.smallMuted}>
-                Email status:{' '}
-                {!gmail || !gmail.state.account
-                  ? 'Reconnect required'
-                  : !gmail.detectionEnabled
-                    ? 'Off (disabled)'
-                    : gmail.state.status === 'reconnect_required'
-                      ? 'Permission required'
-                      : gmail.syncing
-                        ? 'Syncing…'
-                        : gmail.state.status === 'failed'
-                          ? `Last sync failed${gmail.state.lastErrorCategory ? ` (${gmail.state.lastErrorCategory})` : ''}`
-                          : gmail.state.lastSuccessfulAt
-                            ? `Last synced ${new Date(gmail.state.lastSuccessfulAt).toLocaleString()}`
-                            : 'Active (read-only)'}
-              </Text>
-              <EmptyState
-                title={targetWasRemoved ? 'Review item unavailable' : 'No transactions to review'}
-                body={
-                  targetWasRemoved
-                    ? 'It is no longer in the pending review queue.'
-                    : 'New detected transactions will appear here for review.'
-                }
-              />
-            </>
-          ) : (
-            <>
-              <SectionHeading
-                title={`SMS Transactions (${smsPendingItems.length})`}
-                styles={styles}
-              />
-              <Text style={styles.smallMuted}>
-                SMS status: {smsStatusMessage(snapshot.smsLastProcessingStatus)}
-              </Text>
-              {smsPendingItems.length === 0 ? (
-                <Text style={styles.smallMuted}>No pending SMS transactions.</Text>
-              ) : (
-                smsPendingItems.map(renderPendingItemCard)
-              )}
-
-              <SectionHeading
-                title={`Email Transactions (${emailPendingItems.length})`}
-                styles={styles}
-              />
-              <Text style={styles.smallMuted}>
-                Email status:{' '}
-                {!gmail || !gmail.state.account
-                  ? 'Reconnect required'
-                  : !gmail.detectionEnabled
-                    ? 'Off (disabled)'
-                    : gmail.state.status === 'reconnect_required'
-                      ? 'Permission required'
-                      : gmail.syncing
-                        ? 'Syncing…'
-                        : gmail.state.status === 'failed'
-                          ? `Last sync failed${gmail.state.lastErrorCategory ? ` (${gmail.state.lastErrorCategory})` : ''}`
-                          : gmail.state.lastSuccessfulAt
-                            ? `Last synced ${new Date(gmail.state.lastSuccessfulAt).toLocaleString()}`
-                            : 'Active (read-only)'}
-              </Text>
-              {emailPendingItems.length === 0 ? (
-                <Text style={styles.smallMuted}>No pending email transactions.</Text>
-              ) : (
-                emailPendingItems.map(renderPendingItemCard)
-              )}
-            </>
-          )}
-          {targetWasRemoved ? (
-            <Button
-              label="View all pending transactions"
-              secondary
-              onPress={navigation.showAllPendingTransactions}
-              styles={styles}
-              colors={colors}
-            />
-          ) : null}
-        </ScrollView>
-      </View>
+      <PendingTransactionsView
+        styles={styles}
+        colors={colors}
+        hideAmounts={snapshot.hideAmounts}
+        pendingItems={pendingItems}
+        smsPendingItems={smsPendingItems}
+        emailPendingItems={emailPendingItems}
+        targetWasRemoved={targetWasRemoved}
+        smsStatus={smsStatus}
+        emailStatus={emailStatus}
+        cardViewModels={cardViewModels}
+        onAccept={confirmPendingTransaction}
+        onEdit={editPendingTransaction}
+        onDelete={(item) =>
+          runPendingTransactionAction(item.id, (db) => rejectPendingTransaction(db, item.id))
+        }
+        onShowAll={navigation.showAllPendingTransactions}
+      />
     );
   };
 
@@ -3027,22 +2872,7 @@ export default function KhisafeMainContent({
       },
       {
         submitLabel: 'Save account',
-        initialValues: {
-          name: account.name,
-          bankPreset: initialBankPreset,
-          customInstitutionName:
-            initialBankPreset === '__CUSTOM__' ? (account.institutionName ?? '') : '',
-          lastFourDigits: account.lastFourDigits ?? '',
-          openingBalance: paiseToRupeeInput(account.openingBalancePaise),
-          creditLimit:
-            account.creditLimitPaise == null ? '' : paiseToRupeeInput(account.creditLimitPaise),
-          billingCycleClosingDay:
-            account.billingCycleClosingDay == null ? '' : String(account.billingCycleClosingDay),
-          paymentDueDay: account.paymentDueDay == null ? '' : String(account.paymentDueDay),
-          advanceReminderEnabled: account.advanceReminderEnabled ? '1' : '0',
-          ccReminderDaysBefore: String(account.reminderDaysBefore),
-          dueDateReminderEnabled: account.dueDateReminderEnabled ? '1' : '0',
-        },
+        initialValues: buildEditAccountInitialValues(account, initialBankPreset),
       },
     );
   };
@@ -3050,15 +2880,7 @@ export default function KhisafeMainContent({
   const editCategory = (category: Category) =>
     openForm(
       `Edit ${category.name}`,
-      [
-        { key: 'name', label: 'Category name' },
-        { key: 'icon', label: 'Icon', options: ICON_IDS.map((value) => ({ label: value, value })) },
-        {
-          key: 'color',
-          label: 'Color',
-          options: CATEGORY_COLORS.map((value) => ({ label: value, value })),
-        },
-      ],
+      buildEditCategoryFields(),
       async (values) => {
         const db = await openDatabase();
         await updateCategory(db, category.id, {
@@ -3069,7 +2891,7 @@ export default function KhisafeMainContent({
       },
       {
         submitLabel: 'Save category',
-        initialValues: { name: category.name, icon: category.icon, color: category.color },
+        initialValues: buildEditCategoryInitialValues(category),
       },
     );
 
@@ -3877,34 +3699,13 @@ export default function KhisafeMainContent({
 
   if (locked) {
     return (
-      <View
-        style={[
-          styles.centered,
-          !inTabNavigator && {
-            paddingTop: insets.top + 28,
-            paddingBottom: insets.bottom + 28,
-            paddingLeft: insets.left + 28,
-            paddingRight: insets.right + 28,
-          },
-        ]}
-      >
-        <View
-          style={{
-            width: 84,
-            height: 84,
-            borderRadius: 28,
-            backgroundColor: colors.accentSoft,
-            alignItems: 'center',
-            justifyContent: 'center',
-            marginBottom: 4,
-          }}
-        >
-          <MaterialCommunityIcons name="shield-lock-outline" size={44} color={colors.accent} />
-        </View>
-        <Text style={styles.title}>Khisafe is locked</Text>
-        <Text style={styles.muted}>Authenticate to see your financial information.</Text>
-        <Button label="Unlock" onPress={() => void unlock()} styles={styles} colors={colors} />
-      </View>
+      <AppLockedScreen
+        inTabNavigator={inTabNavigator}
+        insets={insets}
+        styles={styles}
+        colors={colors}
+        onUnlock={() => void unlock()}
+      />
     );
   }
 
@@ -3914,28 +3715,16 @@ export default function KhisafeMainContent({
     investmentsData.data === null
   ) {
     return (
-      <View
-        style={[
-          styles.centered,
-          !inTabNavigator && {
-            paddingTop: insets.top + 28,
-            paddingBottom: insets.bottom + 28,
-            paddingLeft: insets.left + 28,
-            paddingRight: insets.right + 28,
-          },
-        ]}
-      >
-        <Text style={styles.title}>Could not load investments</Text>
-        <Text style={styles.errorText}>{investmentsData.error}</Text>
-        <Button
-          label="Retry"
-          onPress={() => {
-            void investmentsData.refresh();
-          }}
-          styles={styles}
-          colors={colors}
-        />
-      </View>
+      <InvestmentLoadErrorScreen
+        inTabNavigator={inTabNavigator}
+        insets={insets}
+        styles={styles}
+        colors={colors}
+        error={investmentsData.error}
+        onRetry={() => {
+          void investmentsData.refresh();
+        }}
+      />
     );
   }
 
@@ -3950,56 +3739,40 @@ export default function KhisafeMainContent({
 
   if (shouldBlockForLoading(busy, snapshot !== null)) {
     return (
-      <View
-        style={[
-          styles.centered,
-          !inTabNavigator && {
-            paddingTop: insets.top + 28,
-            paddingBottom: insets.bottom + 28,
-            paddingLeft: insets.left + 28,
-            paddingRight: insets.right + 28,
-          },
-        ]}
-        accessibilityLabel="Loading Khisafe"
-        accessibilityState={{ busy: true }}
-      >
-        <ActivityIndicator size="large" color={colors.accent} />
-        <Text style={styles.muted}>Preparing Khisafe...</Text>
-      </View>
+      <DatabaseLoadingScreen
+        inTabNavigator={inTabNavigator}
+        insets={insets}
+        styles={styles}
+        colors={colors}
+      />
     );
   }
 
   if (snapshot !== null && widgetAddScreen && isWidgetAddRoute && !form) {
     const showHomeLoading = pathname === '/';
 
-    const detailRoutes = [
-      { condition: isWidgetAddRoute, title: 'Add transaction' },
-      { condition: showTransactions, title: 'Transactions' },
-      { condition: showAccountDetails, title: 'Account Details' },
-      { condition: showLoansDetails, title: 'Loan Details' },
-      { condition: showPendingTransactions, title: 'Pending Transactions' },
-      { condition: showRecurringReminders, title: 'Recurring Reminders' },
-      { condition: showRdPending, title: 'Pending installments' },
-      { condition: showInvestmentActivity, title: 'Recent Activity' },
-    ];
-
-    const detailTitle = detailRoutes.find(({ condition }) => condition)?.title;
-    const isDetailPage = detailRoutes.some(({ condition }) => condition);
-    const tabTitles: Record<string, string> = {
-      reports: 'Reports',
-      loans: 'Loans',
-      investments: 'Investments',
-      settings: 'Settings',
-    };
-
-    const title = detailTitle ?? tabTitles[tab] ?? tabTitles.settings;
-    const tabEyebrows: Record<string, string> = {
-      reports: 'INSIGHTS',
-      loans: 'LENDING & BORROWING',
-      investments: 'WEALTH & GROWTH',
-    };
-
-    const eyebrow = tabEyebrows[tab] ?? 'PREFERENCES';
+    const pagePresentation = getAppPagePresentation({
+      tab,
+      isWidgetAddRoute,
+      showTransactions,
+      showAccountDetails,
+      showLoansDetails,
+      showPendingTransactions,
+      showRecurringReminders,
+      showRdPending,
+      showInvestmentActivity,
+    });
+    const title = pagePresentation.title;
+    const eyebrow = pagePresentation.eyebrow;
+    const isDetailPage =
+      isWidgetAddRoute ||
+      showTransactions ||
+      showAccountDetails ||
+      showLoansDetails ||
+      showPendingTransactions ||
+      showRecurringReminders ||
+      showRdPending ||
+      showInvestmentActivity;
     return (
       <View style={[styles.appRoot, safeAreaInsetsStyle]}>
         {showHomeLoading ? (
@@ -4090,21 +3863,14 @@ export default function KhisafeMainContent({
 
   if (!snapshot) {
     return (
-      <View
-        style={[
-          styles.centered,
-          !inTabNavigator && {
-            paddingTop: insets.top + 28,
-            paddingBottom: insets.bottom + 28,
-            paddingLeft: insets.left + 28,
-            paddingRight: insets.right + 28,
-          },
-        ]}
-      >
-        <Text style={styles.title}>Could not open your data</Text>
-        <Text style={styles.errorText}>{error ?? 'Please try again.'}</Text>
-        <Button label="Retry" onPress={() => void refresh()} styles={styles} colors={colors} />
-      </View>
+      <SnapshotErrorScreen
+        inTabNavigator={inTabNavigator}
+        insets={insets}
+        styles={styles}
+        colors={colors}
+        error={error}
+        onRetry={() => void refresh()}
+      />
     );
   }
 
@@ -4158,108 +3924,42 @@ export default function KhisafeMainContent({
     compact = false,
     scopedAccountId?: string,
   ) => (
-    <View>
-      {items.length === 0 ? (
-        <EmptyState title="No transactions yet" body="Your income and spending will appear here." />
-      ) : (
-        items.map((item) => {
-          const category = item.categoryId ? categoryMap.get(item.categoryId) : undefined;
-          const loanDirection = item.loanId ? loanDirectionMap.get(item.loanId) : undefined;
-          const scopedDirection = scopedAccountId
-            ? formatAccountTransactionDirection(item, scopedAccountId, accountMap)
-            : { label: null };
-          const sign =
-            scopedDirection.signOverride ?? transactionDisplaySign(item.type, loanDirection);
-          return (
-            <Pressable
-              key={item.id}
-              accessibilityRole="button"
-              accessibilityLabel={`${labelForType(item.type)}, ${formatPaise(item.amountPaise, snapshot.hideAmounts)}. Tap to edit.`}
-              style={({ pressed }) => [
-                styles.transactionRow,
-                compact && styles.compactRow,
-                pressed && { opacity: 0.78 },
-              ]}
-              onPress={() => {
-                if (
-                  item.type === 'loan_given' ||
-                  item.type === 'loan_received' ||
-                  item.type === 'loan_repayment'
-                ) {
-                  Alert.alert(
-                    'Loan record',
-                    'Manage loan records and repayments from the Loans tab.',
-                  );
-                } else {
-                  startTransactionForm(item);
-                }
-              }}
-            >
-              <View
-                style={[styles.categoryDot, { backgroundColor: category?.color ?? colors.accent }]}
-              >
-                <MaterialCommunityIcons
-                  name={iconForCategory(category?.icon)}
-                  size={18}
-                  color="#FFFFFF"
-                />
-              </View>
-              <View style={styles.transactionDescription}>
-                <Text numberOfLines={1} style={styles.rowTitle}>
-                  {scopedDirection.label ??
-                    category?.name ??
-                    item.merchant ??
-                    labelForType(item.type)}
-                </Text>
-                <Text numberOfLines={1} style={styles.smallMuted}>
-                  {formatDisplayDate(item.localDate)} ·{' '}
-                  {transactionAccountDisplay(item, accountMap)}
-                  {item.localTime ? ` · ${item.localTime}` : ''}
-                  {item.merchant && item.merchant !== category?.name ? ` · ${item.merchant}` : ''}
-                  {item.note ? ` · ${item.note}` : ''}
-                </Text>
-              </View>
-              <MoneyAmount
-                amountPaise={item.amountPaise}
-                hideAmounts={snapshot.hideAmounts}
-                prefix={sign === '-' ? '−' : sign}
-                style={[
-                  styles.amount,
-                  sign === '+' && styles.positive,
-                  sign === '-' && styles.negative,
-                ]}
-              />
-              {item.type !== 'loan_given' &&
-                item.type !== 'loan_received' &&
-                item.type !== 'loan_repayment' && (
-                  <Pressable
-                    style={styles.iconButton}
-                    accessibilityRole="button"
-                    accessibilityLabel="Delete transaction"
-                    onPress={(event) => {
-                      event.stopPropagation();
-                      Alert.alert(
-                        'Delete transaction?',
-                        'This cannot be undone. Linked refunds and loan records are protected.',
-                        [
-                          { text: 'Cancel', style: 'cancel' },
-                          {
-                            text: 'Delete',
-                            style: 'destructive',
-                            onPress: () => void dbAction((db) => deleteTransaction(db, item.id)),
-                          },
-                        ],
-                      );
-                    }}
-                  >
-                    <MaterialCommunityIcons name="delete-outline" size={18} color={colors.muted} />
-                  </Pressable>
-                )}
-            </Pressable>
-          );
-        })
-      )}
-    </View>
+    <TransactionListView
+      items={items}
+      compact={compact}
+      scopedAccountId={scopedAccountId}
+      hideAmounts={snapshot.hideAmounts}
+      accountMap={accountMap}
+      categoryMap={categoryMap}
+      loanDirectionMap={loanDirectionMap}
+      styles={styles}
+      colors={colors}
+      onEdit={(item) => {
+        if (
+          item.type === 'loan_given' ||
+          item.type === 'loan_received' ||
+          item.type === 'loan_repayment'
+        ) {
+          Alert.alert('Loan record', 'Manage loan records and repayments from the Loans tab.');
+        } else {
+          startTransactionForm(item);
+        }
+      }}
+      onDelete={(item) => {
+        Alert.alert(
+          'Delete transaction?',
+          'This cannot be undone. Linked refunds and loan records are protected.',
+          [
+            { text: 'Cancel', style: 'cancel' },
+            {
+              text: 'Delete',
+              style: 'destructive',
+              onPress: () => void dbAction((db) => deleteTransaction(db, item.id)),
+            },
+          ],
+        );
+      }}
+    />
   );
 
   const renderLoans = () => {
@@ -4268,19 +3968,21 @@ export default function KhisafeMainContent({
     const activeLoanActivities = loansData.data?.loanActivities ?? [];
     const activeEmiSchedules = loansData.data?.emiSchedules ?? [];
     const activeEmiEntries = loansData.data?.emiEntries ?? [];
-    const renderLoanGroup = (direction: Loan['direction'] | 'settled', title: string) => {
+
+    const buildGroup = (direction: Loan['direction'] | 'settled', title: string): LoanGroupView => {
       const loans = sortLoansByLatestActivity(
-        activeLoans.filter((item) => {
-          return direction === 'settled'
+        activeLoans.filter((item) =>
+          direction === 'settled'
             ? item.isSettled
-            : item.direction === direction && !item.isSettled;
-        }),
+            : item.direction === direction && !item.isSettled,
+        ),
         activeRepayments,
         activeLoanActivities,
       );
       const shownLoans = showLoansDetails || direction === 'settled' ? loans : loans.slice(0, 3);
 
-      let loansEmptyTitle: string, loansEmptyBody: string;
+      let loansEmptyTitle: string;
+      let loansEmptyBody: string;
       switch (direction) {
         case 'settled':
           loansEmptyTitle = 'No settled loans';
@@ -4296,334 +3998,92 @@ export default function KhisafeMainContent({
           break;
       }
 
-      return (
-        <Card styles={styles} style={styles.loanSectionCard}>
-          <SectionHeading
-            title={title}
-            divider
-            compact
-            actionLabel={
-              !showLoansDetails && direction !== 'settled' && loans.length > 3
-                ? 'See all'
-                : undefined
-            }
-            onAction={() => navigateToLoansDetails(direction)}
-            onAdd={
-              direction === 'lent' || direction === 'borrowed'
-                ? () => addLoan(direction)
-                : undefined
-            }
-            addAccessibilityLabel={
-              direction === 'lent'
-                ? 'Add Money Lent'
-                : direction === 'borrowed'
-                  ? 'Add Money Borrowed'
-                  : undefined
-            }
-            styles={styles}
-          />
-          {loans.length === 0 ? (
-            <EmptyState title={loansEmptyTitle} body={loansEmptyBody} />
-          ) : (
-            shownLoans.map((loan, loanIndex) => {
-              const repayments = activeRepayments.filter((item) => item.loanId === loan.id);
-              const repaymentsWithBalance = repaymentsWithRemainingBalance(loan, repayments);
-              const outstanding = loanOutstanding(loan, repayments);
-              const addedAmountTransactions = activeLoanActivities.filter(
-                (activity) => activity.loanId === loan.id,
-              );
-              const emiSchedule = activeEmiSchedules.find(
-                (schedule) => schedule.loanId === loan.id && schedule.isActive,
-              );
-              const emiEntries = activeEmiEntries.filter((entry) => entry.loanId === loan.id);
-              const missedEntries = emiEntries.filter((entry) => entry.isConsolidated);
-              const overdue = loan.dueDate && loan.dueDate < currentDate && outstanding > 0;
-              const settled = loan.isSettled;
-              const historyExpanded = expandedRepaymentLoans.has(loan.id);
-              const additionalExpanded = expandedAdditionalLoans.has(loan.id);
-              const shownAdditional = visibleLoanHistory(
-                addedAmountTransactions,
-                additionalExpanded,
-              );
-              const shownRepayments = visibleLoanHistory(repaymentsWithBalance, historyExpanded);
-              const settledAmount = repayments.reduce(
-                (total, repayment) => total + repayment.amountPaise,
-                0,
-              );
-              return (
-                <View
-                  key={loan.id}
-                  style={[styles.loanCard, loanIndex === 0 ? { borderTopWidth: 0 } : null]}
-                >
-                  <View style={styles.rowBetween}>
-                    <View>
-                      <Text style={styles.rowTitle}>{loan.personName}</Text>
-                      {direction === 'settled' ? (
-                        <Text style={styles.smallMuted}>
-                          {loan.direction === 'lent' ? 'Loaned' : 'Borrowed'}
-                        </Text>
-                      ) : null}
-                      <Text style={styles.smallMuted}>
-                        Started {formatDisplayDate(loan.localDate)}
-                        {loan.dueDate ? ` · Due ${formatDisplayDate(loan.dueDate)}` : ''}
-                      </Text>
-                      {emiSchedule ? (
-                        <Text style={styles.smallMuted}>
-                          EMI{' '}
-                          {formatPaise(
-                            Math.min(emiSchedule.amountPaise, outstanding),
-                            snapshot.hideAmounts,
-                          )}{' '}
-                          · Monthly · Next {formatDisplayDate(emiSchedule.nextDueDate)}
-                        </Text>
-                      ) : null}
-                    </View>
-                    <Text
-                      style={[
-                        styles.statusTag,
-                        settled
-                          ? styles.settledTag
-                          : overdue
-                            ? styles.overdueTag
-                            : styles.activeTag,
-                      ]}
-                    >
-                      {settled ? 'Settled' : overdue ? 'Overdue' : 'Active'}
-                    </Text>
-                  </View>
-                  <View style={styles.rowBetween}>
-                    <View>
-                      <Text style={styles.smallMuted}>
-                        {settled ? 'Original amount' : 'Outstanding'}
-                      </Text>
-                      <MoneyAmount
-                        amountPaise={settled ? loan.principalPaise : outstanding}
-                        hideAmounts={snapshot.hideAmounts}
-                        align="start"
-                        style={styles.loanAmount}
-                      />
-                    </View>
-                    <View style={styles.loanActions}>
-                      <Button
-                        compact
-                        secondary
-                        label="+ Add Amount"
-                        onPress={() => addLoanAmountForm(loan)}
-                        styles={styles}
-                        colors={colors}
-                      />
-                      <Button
-                        compact
-                        secondary
-                        label="Edit"
-                        onPress={() => editLoanForm(loan)}
-                        styles={styles}
-                        colors={colors}
-                      />
-                      {outstanding > 0 && !loan.isSettled && (
-                        <Button
-                          small
-                          label="Repayment"
-                          onPress={() => addRepaymentForm(loan)}
-                          styles={styles}
-                          colors={colors}
-                        />
-                      )}
-                      {settled && (
-                        <Button
-                          small
-                          secondary
-                          label="Reopen"
-                          onPress={() => void dbAction((db) => setLoanSettled(db, loan.id, false))}
-                          styles={styles}
-                          colors={colors}
-                        />
-                      )}
-                    </View>
-                  </View>
-                  {settled ? (
-                    <Text style={styles.smallMuted}>
-                      Settled amount: {formatPaise(settledAmount, snapshot.hideAmounts)}
-                    </Text>
-                  ) : null}
-                  {loan.notes ? <Text style={styles.smallMuted}>{loan.notes}</Text> : null}
-                  {emiSchedule ? (
-                    <Text style={styles.smallMuted}>
-                      Due-date notification: {emiSchedule.onDayNotification ? 'On' : 'Off'} ·
-                      Advance reminder:{' '}
-                      {emiSchedule.advanceNotification
-                        ? `${emiSchedule.advanceDays} day${emiSchedule.advanceDays === 1 ? '' : 's'} before`
-                        : 'Off'}
-                    </Text>
-                  ) : null}
-                  {missedEntries.length > 0 ? (
-                    <Text style={styles.smallMuted}>
-                      Consolidated missed EMI:{' '}
-                      {formatPaise(
-                        missedEntries.reduce((total, entry) => total + entry.amountPaise, 0),
-                        snapshot.hideAmounts,
-                      )}{' '}
-                      across{' '}
-                      {missedEntries.reduce((total, entry) => total + entry.instalmentCount, 0)}{' '}
-                      instalments
-                    </Text>
-                  ) : null}
-                  {!showLoansDetails &&
-                  (repayments.length > 0 || addedAmountTransactions.length > 0) ? (
-                    <Pressable
-                      style={styles.cancelButton}
-                      accessibilityRole="button"
-                      onPress={() => navigateToLoansDetails(direction)}
-                    >
-                      <Text style={styles.cancelText}>View history</Text>
-                    </Pressable>
-                  ) : null}
-                  {showLoansDetails && addedAmountTransactions.length > 0 ? (
-                    <View style={styles.repaymentHistory}>
-                      <Text style={styles.formLabel}>
-                        {loan.direction === 'borrowed'
-                          ? 'Additional borrowed history'
-                          : 'Additional amount history'}
-                      </Text>
-                      {shownAdditional.map((transaction) => (
-                        <View key={transaction.id} style={styles.repaymentRow}>
-                          <View style={styles.transactionDescription}>
-                            <Text style={styles.rowTitle}>
-                              {formatDisplayDate(transaction.localDate)}
-                            </Text>
-                            <Text style={styles.smallMuted}>
-                              {transaction.note?.replace(/^Additional amount:?\s*/, '') ||
-                                accountMap.get(transaction.accountId ?? '')?.name ||
-                                'Additional amount'}
-                            </Text>
-                          </View>
-                          <MoneyAmount
-                            amountPaise={transaction.amountPaise}
-                            hideAmounts={snapshot.hideAmounts}
-                            style={styles.amount}
-                          />
-                        </View>
-                      ))}
-                      {addedAmountTransactions.length > 2 ? (
-                        <Pressable
-                          style={styles.cancelButton}
-                          onPress={() =>
-                            setExpandedAdditionalLoans((current) => {
-                              const next = new Set(current);
-                              if (next.has(loan.id)) next.delete(loan.id);
-                              else next.add(loan.id);
-                              return next;
-                            })
-                          }
-                          accessibilityRole="button"
-                        >
-                          <Text style={styles.cancelText}>
-                            {additionalExpanded ? 'Show less' : 'See All'}
-                          </Text>
-                        </Pressable>
-                      ) : null}
-                    </View>
-                  ) : null}
-                  {showLoansDetails && repayments.length > 0 && (
-                    <View style={styles.repaymentHistory}>
-                      <Text style={styles.formLabel}>Repayment history</Text>
-                      {shownRepayments.map((repayment) => (
-                        <View key={repayment.id} style={styles.repaymentRow}>
-                          <View style={styles.transactionDescription}>
-                            <Text style={styles.rowTitle}>
-                              {formatDisplayDate(repayment.localDate)}
-                            </Text>
-                            <Text style={styles.smallMuted}>
-                              {repayment.note ||
-                                (repayment.accountId
-                                  ? accountMap.get(repayment.accountId)?.name
-                                  : undefined) ||
-                                'Repayment account'}
-                            </Text>
-                            <Text style={styles.smallMuted}>
-                              Remaining balance:{' '}
-                              {formatPaise(repayment.remainingBalancePaise, snapshot.hideAmounts)}
-                            </Text>
-                          </View>
-                          <MoneyAmount
-                            amountPaise={repayment.amountPaise}
-                            hideAmounts={snapshot.hideAmounts}
-                            style={styles.amount}
-                          />
-                          <Pressable
-                            style={styles.iconButton}
-                            accessibilityLabel="Delete repayment"
-                            onPress={() =>
-                              Alert.alert(
-                                'Delete repayment?',
-                                'The outstanding loan balance will be recalculated.',
-                                [
-                                  { text: 'Cancel', style: 'cancel' },
-                                  {
-                                    text: 'Delete',
-                                    style: 'destructive',
-                                    onPress: () =>
-                                      void dbAction((db) => deleteRepayment(db, repayment.id)),
-                                  },
-                                ],
-                              )
-                            }
-                          >
-                            <MaterialCommunityIcons
-                              name="delete-outline"
-                              size={19}
-                              color={colors.danger}
-                            />
-                          </Pressable>
-                        </View>
-                      ))}
-                      {repaymentsWithBalance.length > 2 ? (
-                        <Pressable
-                          style={styles.cancelButton}
-                          onPress={() =>
-                            setExpandedRepaymentLoans((current) => {
-                              const next = new Set(current);
-                              if (next.has(loan.id)) next.delete(loan.id);
-                              else next.add(loan.id);
-                              return next;
-                            })
-                          }
-                          accessibilityRole="button"
-                        >
-                          <Text style={styles.cancelText}>
-                            {historyExpanded ? 'Show less' : 'See All'}
-                          </Text>
-                        </Pressable>
-                      ) : null}
-                    </View>
-                  )}
-                  <Pressable
-                    style={styles.loanDelete}
-                    onPress={() =>
-                      Alert.alert(
-                        'Delete loan?',
-                        'Loans with repayment or EMI history cannot be deleted.',
-                        [
-                          { text: 'Cancel', style: 'cancel' },
-                          {
-                            text: 'Delete',
-                            style: 'destructive',
-                            onPress: () => void dbAction((db) => deleteLoan(db, loan.id)),
-                          },
-                        ],
-                      )
-                    }
-                    accessibilityRole="button"
-                  >
-                    <Text style={styles.smallMuted}>Delete loan</Text>
-                  </Pressable>
-                </View>
-              );
-            })
-          )}
-        </Card>
-      );
+      const loanCards: LoanCardView[] = shownLoans.map((loan) => {
+        const repayments = activeRepayments.filter((item) => item.loanId === loan.id);
+        const repaymentsWithBalance = repaymentsWithRemainingBalance(loan, repayments);
+        const outstanding = loanOutstanding(loan, repayments);
+        const addedAmountTransactions = activeLoanActivities.filter(
+          (activity) => activity.loanId === loan.id,
+        );
+        const emiSchedule =
+          activeEmiSchedules.find((schedule) => schedule.loanId === loan.id && schedule.isActive) ??
+          null;
+        const emiEntries = activeEmiEntries.filter((entry) => entry.loanId === loan.id);
+        const missedEntries = emiEntries.filter((entry) => entry.isConsolidated);
+        const overdue = Boolean(loan.dueDate && loan.dueDate < currentDate && outstanding > 0);
+        const settled = loan.isSettled;
+        const historyExpanded = expandedRepaymentLoans.has(loan.id);
+        const additionalExpanded = expandedAdditionalLoans.has(loan.id);
+        const shownAdditional = visibleLoanHistory(addedAmountTransactions, additionalExpanded);
+        const shownRepayments = visibleLoanHistory(repaymentsWithBalance, historyExpanded);
+        const settledAmount = repayments.reduce(
+          (total, repayment) => total + repayment.amountPaise,
+          0,
+        );
+
+        return {
+          loan,
+          direction,
+          outstandingPaise: outstanding,
+          settledAmountPaise: settledAmount,
+          emiSchedule,
+          missedEntriesAmountPaise: missedEntries.reduce(
+            (total, entry) => total + entry.amountPaise,
+            0,
+          ),
+          missedInstalmentCount: missedEntries.reduce(
+            (total, entry) => total + entry.instalmentCount,
+            0,
+          ),
+          overdue,
+          settled,
+          historyExpanded,
+          additionalExpanded,
+          additionalHistory: shownAdditional.map((transaction) => ({
+            id: transaction.id,
+            localDate: transaction.localDate,
+            note:
+              transaction.note?.replace(/^Additional amount:?\s*/, '') ||
+              accountMap.get(transaction.accountId ?? '')?.name ||
+              'Additional amount',
+            amountPaise: transaction.amountPaise,
+          })),
+          repaymentHistory: shownRepayments.map((repayment) => ({
+            id: repayment.id,
+            localDate: repayment.localDate,
+            note:
+              repayment.note ||
+              (repayment.accountId ? accountMap.get(repayment.accountId)?.name : undefined) ||
+              'Repayment account',
+            remainingBalancePaise: repayment.remainingBalancePaise,
+            amountPaise: repayment.amountPaise,
+          })),
+          additionalHistoryCount: addedAmountTransactions.length,
+          repaymentHistoryCount: repaymentsWithBalance.length,
+        };
+      });
+
+      return {
+        direction,
+        title,
+        emptyTitle: loansEmptyTitle,
+        emptyBody: loansEmptyBody,
+        loans: loanCards,
+        showSeeAll: !showLoansDetails && direction !== 'settled' && loans.length > 3,
+      };
     };
+
+    const groups: LoanGroupView[] = showLoansDetails
+      ? redirectionPath === 'lent'
+        ? [buildGroup('lent', 'Money lent')]
+        : redirectionPath === 'borrowed'
+          ? [buildGroup('borrowed', 'Money borrowed')]
+          : [buildGroup('settled', 'Settled')]
+      : [
+          buildGroup('lent', 'Money lent'),
+          buildGroup('borrowed', 'Money borrowed'),
+          buildGroup('settled', 'Settled'),
+        ];
 
     const loansDetailsTitle =
       redirectionPath === 'lent'
@@ -4631,99 +4091,65 @@ export default function KhisafeMainContent({
         : redirectionPath === 'borrowed'
           ? 'Money borrowed'
           : 'Settled';
+
     return (
-      <View style={styles.flex}>
-        {showLoansDetails ? (
-          <View style={styles.transactionHeader}>
-            <Pressable
-              style={styles.headerIcon}
-              onPress={navigation.goBack}
-              accessibilityLabel="Back"
-            >
-              <MaterialCommunityIcons name="arrow-left" size={22} color={colors.text} />
-            </Pressable>
-            <Text style={styles.pageTitle}>{loansDetailsTitle}</Text>
-            <HeaderActions
-              styles={styles}
-              colors={colors}
-              onOpenVault={navigation.openVault}
-              onOpenSettings={() => navigation.openSettings('finance')}
-            />
-          </View>
-        ) : null}
-        <ScrollView contentContainerStyle={styles.content}>
-          {!showLoansDetails ? (
-            <>
-              <View style={styles.header}>
-                <View>
-                  <Text style={styles.eyebrow}>LENDING & BORROWING</Text>
-                  <Text style={styles.pageTitle}>Loans</Text>
-                </View>
-                <HeaderActions
-                  styles={styles}
-                  colors={colors}
-                  onOpenVault={navigation.openVault}
-                  onOpenSettings={() => navigation.openSettings('finance')}
-                />
-              </View>
-              <View style={styles.metricGrid}>
-                <MetricCard
-                  title="Money lent"
-                  amountPaise={lentAndBorrowed.lentPaise}
-                  hideAmounts={snapshot.hideAmounts}
-                  icon="arrow-up-right"
-                  styles={styles}
-                />
-                <MetricCard
-                  title="Money borrowed"
-                  amountPaise={lentAndBorrowed.borrowedPaise}
-                  hideAmounts={snapshot.hideAmounts}
-                  icon="arrow-down-left"
-                  styles={styles}
-                />
-              </View>
-            </>
-          ) : null}
-          {loansData.loading && !loansData.data ? (
-            [0, 1].map((item) => (
-              <Card key={item} styles={styles}>
-                <View
-                  style={{
-                    backgroundColor: colors.surfaceAlt,
-                    borderRadius: 6,
-                    width: '70%',
-                    height: 16,
-                  }}
-                />
-                <View
-                  style={{
-                    backgroundColor: colors.surfaceAlt,
-                    borderRadius: 6,
-                    width: '45%',
-                    height: 12,
-                    marginTop: 10,
-                  }}
-                />
-              </Card>
-            ))
-          ) : (
-            <>
-              {showLoansDetails
-                ? redirectionPath === 'lent' && renderLoanGroup('lent', 'Money lent')
-                : renderLoanGroup('lent', 'Money lent')}
-              {showLoansDetails
-                ? redirectionPath === 'borrowed' && renderLoanGroup('borrowed', 'Money borrowed')
-                : renderLoanGroup('borrowed', 'Money borrowed')}
-              {showLoansDetails
-                ? redirectionPath === 'settled' && renderLoanGroup('settled', 'Settled')
-                : renderLoanGroup('settled', 'Settled')}
-            </>
-          )}
-        </ScrollView>
-      </View>
+      <LoanPresentationView
+        styles={styles}
+        colors={colors}
+        hideAmounts={snapshot.hideAmounts}
+        showLoansDetails={showLoansDetails}
+        loansDetailsTitle={loansDetailsTitle}
+        lentAndBorrowed={lentAndBorrowed}
+        loading={loansData.loading && !loansData.data}
+        groups={groups}
+        onBack={navigation.goBack}
+        onNavigateToDetails={navigateToLoansDetails}
+        onNavigateVault={navigation.openVault}
+        onNavigateSettings={() => navigation.openSettings('finance')}
+        onAddLoan={addLoan}
+        onAddAmount={addLoanAmountForm}
+        onEditLoan={editLoanForm}
+        onRecordRepayment={addRepaymentForm}
+        onReopenLoan={(loan) => void dbAction((db) => setLoanSettled(db, loan.id, false))}
+        onToggleAdditionalHistory={(loanId) =>
+          setExpandedAdditionalLoans((current) => {
+            const next = new Set(current);
+            if (next.has(loanId)) next.delete(loanId);
+            else next.add(loanId);
+            return next;
+          })
+        }
+        onToggleRepaymentHistory={(loanId) =>
+          setExpandedRepaymentLoans((current) => {
+            const next = new Set(current);
+            if (next.has(loanId)) next.delete(loanId);
+            else next.add(loanId);
+            return next;
+          })
+        }
+        onDeleteRepayment={(repaymentId) =>
+          Alert.alert('Delete repayment?', 'The outstanding loan balance will be recalculated.', [
+            { text: 'Cancel', style: 'cancel' },
+            {
+              text: 'Delete',
+              style: 'destructive',
+              onPress: () => void dbAction((db) => deleteRepayment(db, repaymentId)),
+            },
+          ])
+        }
+        onDeleteLoan={(loan) =>
+          Alert.alert('Delete loan?', 'Loans with repayment or EMI history cannot be deleted.', [
+            { text: 'Cancel', style: 'cancel' },
+            {
+              text: 'Delete',
+              style: 'destructive',
+              onPress: () => void dbAction((db) => deleteLoan(db, loan.id)),
+            },
+          ])
+        }
+      />
     );
   };
-
   const rdActions = {
     onAcceptPending: (id: string) =>
       investmentMutations.acceptRdPending(id, () => investmentsData.refreshIfStale()),
@@ -4734,89 +4160,33 @@ export default function KhisafeMainContent({
   };
 
   const renderRdPending = () => {
-    const activeInvestments = investmentsData.data ?? snapshot?.investments;
-    if (!activeInvestments) {
-      return (
-        <View style={styles.flex}>
-          <SmsPageHeader
-            title="Pending installments"
-            backLabel="Back to investments"
-            styles={styles}
-            colors={colors}
-          />
-          <ScrollView contentContainerStyle={styles.content}>
-            {[0, 1].map((item) => (
-              <Card key={item} styles={styles}>
-                <View
-                  style={{
-                    backgroundColor: colors.surfaceAlt,
-                    borderRadius: 6,
-                    width: '70%',
-                    height: 16,
-                  }}
-                />
-              </Card>
-            ))}
-          </ScrollView>
-        </View>
-      );
-    }
     const rdId = Array.isArray(routeItemId) ? routeItemId[0] : routeItemId;
     return (
-      <RdPendingScreen
-        pending={
-          rdId
-            ? activeInvestments.rdPending.filter((item) => item.rdId === rdId)
-            : activeInvestments.rdPending
-        }
-        deposits={activeInvestments.recurringDeposits}
-        hideAmounts={snapshot.hideAmounts}
-        colors={colors}
+      <InvestmentPresentationView
+        mode="rd-pending"
         styles={styles}
+        colors={colors}
         featureStyles={investmentFeatureStyles}
-        onAccept={rdActions.onAcceptPending}
-        onEdit={rdActions.onEditPending}
-        onSkip={rdActions.onSkipPending}
+        investmentData={investmentsData.data}
+        snapshotData={snapshot?.investments}
+        hideAmounts={snapshot.hideAmounts}
+        rdRouteId={rdId}
+        rdActions={rdActions}
       />
     );
   };
 
   const renderInvestmentActivity = () => {
-    const activeInvestments = investmentsData.data ?? snapshot?.investments;
-    if (!activeInvestments) {
-      return (
-        <View style={styles.flex}>
-          <SmsPageHeader
-            title="Recent Activity"
-            backLabel="Back to investments"
-            styles={styles}
-            colors={colors}
-          />
-          <ScrollView contentContainerStyle={styles.content}>
-            {[0, 1].map((item) => (
-              <Card key={item} styles={styles}>
-                <View
-                  style={{
-                    backgroundColor: colors.surfaceAlt,
-                    borderRadius: 6,
-                    width: '70%',
-                    height: 16,
-                  }}
-                />
-              </Card>
-            ))}
-          </ScrollView>
-        </View>
-      );
-    }
     return (
-      <InvestmentActivityScreen
-        activities={activeInvestments.investmentActivities}
-        hideAmounts={snapshot.hideAmounts}
-        colors={colors}
+      <InvestmentPresentationView
+        mode="activity"
         styles={styles}
+        colors={colors}
         featureStyles={investmentFeatureStyles}
-        onSelect={navigation.openInvestment}
+        investmentData={investmentsData.data}
+        snapshotData={snapshot?.investments}
+        hideAmounts={snapshot.hideAmounts}
+        onSelectActivity={navigation.openInvestment}
       />
     );
   };
@@ -4825,165 +4195,101 @@ export default function KhisafeMainContent({
   const refreshInvestments = async () => {
     await investmentsData.refreshIfStale();
   };
-  const renderInvestments = () =>
-    investments ? (
-      <InvestmentsScreen
-        key={Array.isArray(investmentOpen) ? investmentOpen[0] : (investmentOpen ?? 'home')}
-        openTarget={Array.isArray(investmentOpen) ? investmentOpen[0] : investmentOpen}
-        onNestedChange={setNestedInvestment}
-        modules={investments.investmentModules}
-        activities={investments.investmentActivities}
-        recurringDeposits={investments.recurringDeposits}
-        rdTransactions={investments.rdTransactions}
-        rdPending={investments.rdPending}
-        mutualFunds={investments.mutualFunds}
-        mfTransactions={investments.mfTransactions}
-        mfSchedules={investments.mfSchedules}
-        mfPending={investments.mfPending}
-        mfValuations={investments.mfValuations}
-        globalNotificationsEnabled={snapshot.notificationsEnabled}
-        onOpenVault={navigation.openVault}
-        onOpenSettings={() => navigation.openSettings('finance')}
-        onAddModule={(module) => investmentMutations.addModule(module, refreshInvestments)}
-        onSeeAllActivity={navigation.openInvestmentActivity}
-        onSelectActivity={navigation.openInvestment}
-        onCreateRd={(input) => investmentMutations.createRd(input, refreshInvestments)}
-        onUpdateRd={(id, input) => investmentMutations.updateRd(id, input, refreshInvestments)}
-        onDeleteRd={(id) => investmentMutations.deleteRd(id, refreshInvestments)}
-        onCloseRd={(id) => investmentMutations.closeRd(id, refreshInvestments)}
-        onTogglePause={(id, paused) => investmentMutations.pauseRd(id, paused, refreshInvestments)}
-        onAddInstalment={(id, input) =>
-          investmentMutations.addRdInstalment(id, input, refreshInvestments)
-        }
-        onToggleNotifications={(id, enabled) =>
-          investmentMutations.toggleRdNotifications(id, enabled, refreshInvestments)
-        }
-        onDeleteTransaction={(id) =>
-          investmentMutations.deleteRdTransaction(id, refreshInvestments)
-        }
-        onSeeAllPending={navigation.openRdPending}
-        {...rdActions}
-        onCreateMf={(input) => investmentMutations.createMf(input, refreshInvestments)}
-        onDeleteMf={(id) => investmentMutations.deleteMf(id, refreshInvestments)}
-        onCloseMf={(id) => investmentMutations.closeMf(id, refreshInvestments)}
-        onToggleMfPause={(id, paused) =>
-          investmentMutations.pauseMf(id, paused, refreshInvestments)
-        }
-        onToggleMfNotifications={(id, enabled) =>
-          investmentMutations.toggleMfNotifications(id, enabled, refreshInvestments)
-        }
-        onAddMfInvestment={(id, input) =>
-          investmentMutations.addMfInvestment(id, input, refreshInvestments)
-        }
-        onUpdateMfValuation={(id, currentValuePaise, valuationDate) =>
+  const renderInvestments = () => (
+    <InvestmentPresentationView
+      mode="investments"
+      styles={styles}
+      colors={colors}
+      featureStyles={investmentFeatureStyles}
+      investmentData={investments}
+      snapshotData={snapshot.investments}
+      hideAmounts={snapshot.hideAmounts}
+      mainKey={Array.isArray(investmentOpen) ? investmentOpen[0] : (investmentOpen ?? 'home')}
+      mainProps={{
+        openTarget: Array.isArray(investmentOpen) ? investmentOpen[0] : investmentOpen,
+        onNestedChange: setNestedInvestment,
+        modules: investments?.investmentModules ?? [],
+        activities: investments?.investmentActivities ?? [],
+        recurringDeposits: investments?.recurringDeposits ?? [],
+        rdTransactions: investments?.rdTransactions ?? [],
+        rdPending: investments?.rdPending ?? [],
+        mutualFunds: investments?.mutualFunds ?? [],
+        mfTransactions: investments?.mfTransactions ?? [],
+        mfSchedules: investments?.mfSchedules ?? [],
+        mfPending: investments?.mfPending ?? [],
+        mfValuations: investments?.mfValuations ?? [],
+        globalNotificationsEnabled: snapshot.notificationsEnabled,
+        onOpenVault: navigation.openVault,
+        onOpenSettings: () => navigation.openSettings('finance'),
+        onAddModule: (module) => investmentMutations.addModule(module, refreshInvestments),
+        onSeeAllActivity: navigation.openInvestmentActivity,
+        onSelectActivity: navigation.openInvestment,
+        onCreateRd: (input) => investmentMutations.createRd(input, refreshInvestments),
+        onUpdateRd: (id, input) => investmentMutations.updateRd(id, input, refreshInvestments),
+        onDeleteRd: (id) => investmentMutations.deleteRd(id, refreshInvestments),
+        onCloseRd: (id) => investmentMutations.closeRd(id, refreshInvestments),
+        onTogglePause: (id, paused) => investmentMutations.pauseRd(id, paused, refreshInvestments),
+        onAddInstalment: (id, input) =>
+          investmentMutations.addRdInstalment(id, input, refreshInvestments),
+        onToggleNotifications: (id, enabled) =>
+          investmentMutations.toggleRdNotifications(id, enabled, refreshInvestments),
+        onDeleteTransaction: (id) =>
+          investmentMutations.deleteRdTransaction(id, refreshInvestments),
+        onSeeAllPending: navigation.openRdPending,
+        ...rdActions,
+        onCreateMf: (input) => investmentMutations.createMf(input, refreshInvestments),
+        onDeleteMf: (id) => investmentMutations.deleteMf(id, refreshInvestments),
+        onCloseMf: (id) => investmentMutations.closeMf(id, refreshInvestments),
+        onToggleMfPause: (id, paused) =>
+          investmentMutations.pauseMf(id, paused, refreshInvestments),
+        onToggleMfNotifications: (id, enabled) =>
+          investmentMutations.toggleMfNotifications(id, enabled, refreshInvestments),
+        onAddMfInvestment: (id, input) =>
+          investmentMutations.addMfInvestment(id, input, refreshInvestments),
+        onUpdateMfValuation: (id, currentValuePaise, valuationDate) =>
           investmentMutations.updateMfValuation(
             id,
             currentValuePaise,
             valuationDate,
             refreshInvestments,
-          )
-        }
-        onDeleteMfTransaction={(id) =>
-          investmentMutations.deleteMfTransaction(id, refreshInvestments)
-        }
-        onAcceptMfPending={(id) => investmentMutations.acceptMfPending(id, refreshInvestments)}
-        onEditMfPending={(id, input) =>
-          investmentMutations.updateMfPending(id, input, refreshInvestments)
-        }
-        onDeleteMfPending={(id) => investmentMutations.deleteMfPending(id, refreshInvestments)}
-        onSkipMfPending={(id) => investmentMutations.skipMfPending(id, refreshInvestments)}
-        onUpdateMf={(id, input) => investmentMutations.updateMf(id, input, refreshInvestments)}
-        deposits={investments.fixedDeposits}
-        hideAmounts={snapshot.hideAmounts}
-        colors={colors}
-        styles={styles}
-        onCreate={(input: FixedDepositInput) =>
-          investmentMutations.createFd(input, refreshInvestments)
-        }
-        onUpdate={(id, input) => investmentMutations.updateFd(id, input, refreshInvestments)}
-        onDelete={(id) => investmentMutations.deleteFd(id, refreshInvestments)}
-        onCloseEarly={(id, input: FixedDepositForeclosureInput) =>
-          investmentMutations.closeFdEarly(id, input, refreshInvestments)
-        }
-        onReinvest={(id, input: FixedDepositInput) =>
-          investmentMutations.reinvestFd(id, input, refreshInvestments)
-        }
-      />
-    ) : (
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <View style={styles.header}>
-          <View>
-            <Text style={styles.eyebrow}>WEALTH & GROWTH</Text>
-            <Text style={styles.pageTitle}>Investments</Text>
-          </View>
-        </View>
-        {[0, 1, 2].map((item) => (
-          <View key={item} style={styles.card}>
-            <View
-              style={{
-                backgroundColor: colors.surfaceAlt,
-                borderRadius: 6,
-                width: '75%',
-                height: 16,
-              }}
-            />
-            <View
-              style={{
-                backgroundColor: colors.surfaceAlt,
-                borderRadius: 6,
-                width: '50%',
-                height: 12,
-                marginTop: 10,
-              }}
-            />
-          </View>
-        ))}
-      </ScrollView>
-    );
+          ),
+        onDeleteMfTransaction: (id) =>
+          investmentMutations.deleteMfTransaction(id, refreshInvestments),
+        onAcceptMfPending: (id) => investmentMutations.acceptMfPending(id, refreshInvestments),
+        onEditMfPending: (id, input) =>
+          investmentMutations.updateMfPending(id, input, refreshInvestments),
+        onDeleteMfPending: (id) => investmentMutations.deleteMfPending(id, refreshInvestments),
+        onSkipMfPending: (id) => investmentMutations.skipMfPending(id, refreshInvestments),
+        onUpdateMf: (id, input) => investmentMutations.updateMf(id, input, refreshInvestments),
+        deposits: investments?.fixedDeposits ?? [],
+        hideAmounts: snapshot.hideAmounts,
+        colors,
+        styles,
+        onCreate: (input: FixedDepositInput) =>
+          investmentMutations.createFd(input, refreshInvestments),
+        onUpdate: (id, input) => investmentMutations.updateFd(id, input, refreshInvestments),
+        onDelete: (id) => investmentMutations.deleteFd(id, refreshInvestments),
+        onCloseEarly: (id, input: FixedDepositForeclosureInput) =>
+          investmentMutations.closeFdEarly(id, input, refreshInvestments),
+        onReinvest: (id, input: FixedDepositInput) =>
+          investmentMutations.reinvestFd(id, input, refreshInvestments),
+      }}
+    />
+  );
 
   const renderRecurringReminders = () => (
-    <View style={styles.flex}>
-      <View style={styles.transactionHeader}>
-        <Pressable style={styles.headerIcon} onPress={navigation.goBack} accessibilityLabel="Back">
-          <MaterialCommunityIcons name="arrow-left" size={22} color={colors.text} />
-        </Pressable>
-        <Text style={styles.pageTitle}>Recurring Reminders</Text>
-        <Pressable
-          style={styles.headerIcon}
-          onPress={addRecurring}
-          accessibilityLabel="Add recurring reminder"
-        >
-          <MaterialCommunityIcons name="plus" size={24} color={colors.accent} />
-        </Pressable>
-      </View>
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        {snapshot.recurring.length === 0 ? (
-          <RecurringRemindersList
-            items={snapshot.recurring}
-            categories={snapshot.categories}
-            hideAmounts={snapshot.hideAmounts}
-            currentDate={currentDate}
-            styles={styles}
-            colors={colors}
-            dbAction={dbAction}
-            onConfirmRecurring={confirmRecurring}
-          />
-        ) : (
-          <Card styles={styles}>
-            <RecurringRemindersList
-              items={snapshot.recurring}
-              categories={snapshot.categories}
-              hideAmounts={snapshot.hideAmounts}
-              currentDate={currentDate}
-              styles={styles}
-              colors={colors}
-              dbAction={dbAction}
-              onConfirmRecurring={confirmRecurring}
-            />
-          </Card>
-        )}
-      </ScrollView>
-    </View>
+    <RecurringRemindersView
+      items={snapshot.recurring}
+      categories={snapshot.categories}
+      hideAmounts={snapshot.hideAmounts}
+      currentDate={currentDate}
+      styles={styles}
+      colors={colors}
+      dbAction={dbAction}
+      onBack={navigation.goBack}
+      onAdd={addRecurring}
+      onConfirmRecurring={confirmRecurring}
+    />
   );
 
   return (
@@ -5044,407 +4350,59 @@ export default function KhisafeMainContent({
         ) : showPendingTransactions ? (
           renderPendingTransactions()
         ) : showAccountDetails ? (
-          (() => {
-            const selectedAccount = selectedAccountId
-              ? accountMap.get(selectedAccountId)
-              : undefined;
-            const selectedBalanceRaw =
-              accountBalances.find((item) => item.account.id === selectedAccountId)?.balance ?? 0;
-            const isCreditCard = selectedAccount?.type === 'credit_card';
-            const displayBalance = isCreditCard
-              ? Math.max(0, selectedBalanceRaw)
-              : selectedBalanceRaw;
-            return (
-              <View style={styles.flex}>
-                <View style={styles.transactionHeader}>
-                  <Pressable
-                    style={styles.headerIcon}
-                    onPress={navigation.goBack}
-                    accessibilityLabel="Back"
-                  >
-                    <MaterialCommunityIcons name="arrow-left" size={22} color={colors.text} />
-                  </Pressable>
-                  <Text numberOfLines={1} style={styles.pageTitle}>
-                    {selectedAccount?.name ?? 'Account Details'}
-                  </Text>
-                  <Pressable
-                    style={styles.headerIcon}
-                    onPress={() => startTransactionForm()}
-                    accessibilityLabel="Add transaction"
-                  >
-                    <MaterialCommunityIcons name="plus" size={24} color={colors.accent} />
-                  </Pressable>
-                </View>
-                <FlatList
-                  data={paginatedTransactions.transactions}
-                  keyExtractor={(item) => item.id}
-                  contentContainerStyle={[styles.content, { paddingBottom: 32 }]}
-                  ListHeaderComponent={
-                    selectedAccount ? (
-                      <Card styles={styles} style={{ gap: 12 }}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                          <View
-                            style={{
-                              width: 44,
-                              height: 44,
-                              borderRadius: 14,
-                              backgroundColor: colors.accentSoft,
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                            }}
-                          >
-                            <MaterialCommunityIcons
-                              name={
-                                isCreditCard
-                                  ? 'credit-card-outline'
-                                  : selectedAccount.type === 'cash'
-                                    ? 'wallet-outline'
-                                    : 'bank-outline'
-                              }
-                              size={22}
-                              color={colors.accent}
-                            />
-                          </View>
-                          <View style={styles.transactionDescription}>
-                            <Text style={styles.sectionTitle} numberOfLines={1}>
-                              {selectedAccount.name}
-                              {selectedAccount.isArchived ? ' · Archived' : ''}
-                            </Text>
-                            <Text style={styles.smallMuted}>
-                              {formatAccountSubtitle(selectedAccount)}
-                            </Text>
-                          </View>
-                        </View>
-                        <View
-                          style={{
-                            borderTopWidth: 1,
-                            borderTopColor: colors.border,
-                            paddingTop: 12,
-                            gap: 8,
-                          }}
-                        >
-                          <View style={styles.rowBetween}>
-                            <Text style={styles.smallMuted}>
-                              {isCreditCard ? 'Outstanding due' : 'Current balance'}
-                            </Text>
-                            <MoneyAmount
-                              amountPaise={displayBalance}
-                              hideAmounts={snapshot.hideAmounts}
-                              style={[styles.pageTitle, { fontSize: 22 }]}
-                            />
-                          </View>
-                          {isCreditCard && (selectedAccount.creditLimitPaise ?? 0) > 0
-                            ? (() => {
-                                const limit = selectedAccount.creditLimitPaise!;
-                                const available = Math.max(0, limit - displayBalance);
-                                const ratio = displayBalance / limit;
-                                return (
-                                  <View style={{ gap: 6, marginTop: 2 }}>
-                                    <ProgressBar
-                                      ratio={ratio}
-                                      trackColor={colors.surfaceAlt}
-                                      fillColor={
-                                        ratio >= 0.8
-                                          ? colors.danger
-                                          : ratio >= 0.5
-                                            ? colors.warning
-                                            : colors.accent
-                                      }
-                                      height={6}
-                                    />
-                                    <View style={styles.rowBetween}>
-                                      <Text style={styles.smallMuted}>
-                                        {Math.round(ratio * 100)}% used of{' '}
-                                        {formatPaise(limit, snapshot.hideAmounts)}
-                                      </Text>
-                                      <Text style={styles.smallMuted}>
-                                        Avail {formatPaise(available, snapshot.hideAmounts)}
-                                      </Text>
-                                    </View>
-                                  </View>
-                                );
-                              })()
-                            : null}
-                        </View>
-                      </Card>
-                    ) : (
-                      <EmptyState
-                        title="Account not found"
-                        body="This account is no longer available."
-                      />
-                    )
-                  }
-                  renderItem={({ item }) => (
-                    <Card styles={styles}>
-                      {renderTransactionList([item], false, selectedAccountId)}
-                    </Card>
-                  )}
-                  ListEmptyComponent={
-                    paginatedTransactions.loading ? (
-                      <Card styles={styles}>
-                        <Text style={styles.muted}>Loading account history...</Text>
-                      </Card>
-                    ) : selectedAccount ? (
-                      <Card styles={styles}>
-                        <EmptyState
-                          title="No transactions yet"
-                          body="Transactions involving this account will appear here."
-                        />
-                      </Card>
-                    ) : undefined
-                  }
-                  onEndReached={() => {
-                    if (paginatedTransactions.hasMore && !paginatedTransactions.loading) {
-                      void paginatedTransactions.loadMore();
-                    }
-                  }}
-                  onEndReachedThreshold={0.4}
-                />
-              </View>
-            );
-          })()
+          <AccountDetailView
+            account={selectedAccountId ? accountMap.get(selectedAccountId) : undefined}
+            balancePaise={
+              accountBalances.find((item) => item.account.id === selectedAccountId)?.balance ?? 0
+            }
+            hideAmounts={snapshot.hideAmounts}
+            paginatedTransactions={paginatedTransactions}
+            styles={styles}
+            colors={colors}
+            onGoBack={navigation.goBack}
+            onAddTransaction={() => startTransactionForm()}
+            renderTransactionList={renderTransactionList}
+          />
         ) : showLoansDetails ? (
           renderLoans()
         ) : showTransactions ? (
-          <View style={styles.flex}>
-            <View style={styles.transactionHeader}>
-              <Pressable
-                style={styles.headerIcon}
-                onPress={navigation.goBack}
-                accessibilityLabel="Back"
-              >
-                <MaterialCommunityIcons name="arrow-left" size={22} color={colors.text} />
-              </Pressable>
-              <Text style={styles.pageTitle}>Transactions</Text>
-              <Pressable
-                style={styles.headerIcon}
-                onPress={() => startTransactionForm()}
-                accessibilityLabel="Add transaction"
-              >
-                <MaterialCommunityIcons name="plus" size={24} color={colors.accent} />
-              </Pressable>
-            </View>
-            <View style={styles.transactionFilters}>
-              <View style={{ position: 'relative', justifyContent: 'center' }}>
-                <TextInput
-                  style={[styles.searchInput, { paddingRight: search ? 42 : 14 }]}
-                  value={search}
-                  onChangeText={setSearch}
-                  placeholder="Search notes, merchants, categories, accounts"
-                  placeholderTextColor={colors.muted}
-                  accessibilityLabel="Search transactions"
-                />
-                {search ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Clear transaction search"
-                    onPress={() => setSearch('')}
-                    style={{
-                      position: 'absolute',
-                      right: 6,
-                      width: 34,
-                      height: 34,
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                  >
-                    <MaterialCommunityIcons name="close-circle" size={18} color={colors.muted} />
-                  </Pressable>
-                ) : null}
-              </View>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.filterRow}
-              >
-                <Chip
-                  label="All"
-                  selected={transactionTypeFilter === 'all'}
-                  onPress={() => {
-                    setTransactionTypeFilter('all');
-                    setTransactionAccountFilter((current) =>
-                      normalizeTransactionAccountFilter(current, snapshot.accounts, 'all'),
-                    );
-                  }}
-                  styles={styles}
-                />
-                <Chip
-                  label="Expense"
-                  selected={transactionTypeFilter === 'expense'}
-                  onPress={() => {
-                    setTransactionTypeFilter('expense');
-                    setTransactionAccountFilter((current) =>
-                      normalizeTransactionAccountFilter(current, snapshot.accounts, 'expense'),
-                    );
-                  }}
-                  styles={styles}
-                />
-                <Chip
-                  label="Income"
-                  selected={transactionTypeFilter === 'income'}
-                  onPress={() => {
-                    setTransactionTypeFilter('income');
-                    setTransactionAccountFilter((current) =>
-                      normalizeTransactionAccountFilter(current, snapshot.accounts, 'income'),
-                    );
-                  }}
-                  styles={styles}
-                />
-                <Chip
-                  label="Loans"
-                  selected={transactionTypeFilter === 'loans'}
-                  onPress={() => {
-                    setTransactionTypeFilter('loans');
-                    setTransactionAccountFilter((current) =>
-                      normalizeTransactionAccountFilter(current, snapshot.accounts, 'loans'),
-                    );
-                  }}
-                  styles={styles}
-                />
-                <Chip
-                  label="Credit card dues"
-                  selected={transactionTypeFilter === 'credit_card_dues'}
-                  onPress={() => {
-                    setTransactionTypeFilter('credit_card_dues');
-                    setTransactionAccountFilter((current) =>
-                      normalizeTransactionAccountFilter(
-                        current,
-                        snapshot.accounts,
-                        'credit_card_dues',
-                      ),
-                    );
-                  }}
-                  styles={styles}
-                />
-              </ScrollView>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.filterRow}
-              >
-                <Chip
-                  label="All accounts"
-                  selected={transactionAccountFilter === 'all'}
-                  onPress={() => setTransactionAccountFilter('all')}
-                  styles={styles}
-                />
-                {accountFilterOptions.map((account) => (
-                  <Chip
-                    key={account.id}
-                    label={account.name}
-                    selected={transactionAccountFilter === account.id}
-                    onPress={() => setTransactionAccountFilter(account.id)}
-                    styles={styles}
-                  />
-                ))}
-              </ScrollView>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.filterRow}
-              >
-                <Chip
-                  label="Any category"
-                  selected={transactionCategoryFilter === 'all'}
-                  onPress={() => setTransactionCategoryFilter('all')}
-                  styles={styles}
-                />
-                {snapshot.categories.map((category) => (
-                  <Chip
-                    key={category.id}
-                    label={category.name}
-                    selected={transactionCategoryFilter === category.id}
-                    onPress={() => setTransactionCategoryFilter(category.id)}
-                    styles={styles}
-                  />
-                ))}
-              </ScrollView>
-              <View style={styles.amountFilterRow}>
-                <TextInput
-                  style={[styles.searchInput, styles.amountFilterInput]}
-                  value={minimumAmount}
-                  onChangeText={setMinimumAmount}
-                  placeholder="Min ₹"
-                  placeholderTextColor={colors.muted}
-                  keyboardType="decimal-pad"
-                  accessibilityLabel="Minimum transaction amount"
-                />
-                <TextInput
-                  style={[styles.searchInput, styles.amountFilterInput]}
-                  value={maximumAmount}
-                  onChangeText={setMaximumAmount}
-                  placeholder="Max ₹"
-                  placeholderTextColor={colors.muted}
-                  keyboardType="decimal-pad"
-                  accessibilityLabel="Maximum transaction amount"
-                />
-              </View>
-              <View style={styles.dateFilterRow}>
-                <CalendarDateField
-                  value={transactionStart}
-                  onChange={setTransactionStart}
-                  label="From"
-                  allowClear={false}
-                  colors={colors}
-                  styles={styles}
-                />
-                <CalendarDateField
-                  value={transactionEnd}
-                  onChange={setTransactionEnd}
-                  label="To"
-                  allowClear={false}
-                  colors={colors}
-                  styles={styles}
-                />
-              </View>
-            </View>
-            <FlatList
-              data={activeTransactions}
-              keyExtractor={(item) => item.id}
-              renderItem={({ item, index }) => {
-                const showDateHeader =
-                  index === 0 || activeTransactions[index - 1]?.localDate !== item.localDate;
-                return (
-                  <View>
-                    {showDateHeader ? (
-                      <View style={styles.dateSeparator}>
-                        <Text style={styles.dateSeparatorText}>
-                          {item.localDate === currentDate
-                            ? 'Today'
-                            : item.localDate === addDays(currentDate, -1)
-                              ? 'Yesterday'
-                              : formatDisplayDate(item.localDate)}
-                        </Text>
-                      </View>
-                    ) : null}
-                    {renderTransactionList([item])}
-                  </View>
-                );
-              }}
-              ListEmptyComponent={
-                paginatedTransactions.loading ? (
-                  <View style={{ paddingTop: 12 }}>
-                    <View style={[styles.card, { padding: 24, alignItems: 'center', gap: 10 }]}>
-                      <Text style={styles.muted}>Loading transactions…</Text>
-                    </View>
-                  </View>
-                ) : (
-                  renderTransactionList([])
-                )
-              }
-              contentContainerStyle={styles.transactionResults}
-              initialNumToRender={15}
-              maxToRenderPerBatch={10}
-              windowSize={7}
-              removeClippedSubviews={false}
-              onEndReached={() => {
-                if (paginatedTransactions.hasMore && !paginatedTransactions.loading) {
-                  void paginatedTransactions.loadMore();
-                }
-              }}
-              onEndReachedThreshold={0.5}
-            />
-          </View>
+          <TransactionScreenView
+            styles={styles}
+            colors={colors}
+            onBack={navigation.goBack}
+            onAdd={() => startTransactionForm()}
+            search={search}
+            onSearchChange={setSearch}
+            minimumAmount={minimumAmount}
+            onMinimumAmountChange={setMinimumAmount}
+            maximumAmount={maximumAmount}
+            onMaximumAmountChange={setMaximumAmount}
+            transactionTypeFilter={transactionTypeFilter}
+            onSelectType={(kind) => {
+              setTransactionTypeFilter(kind);
+              setTransactionAccountFilter((current) =>
+                normalizeTransactionAccountFilter(current, snapshot.accounts, kind),
+              );
+            }}
+            transactionAccountFilter={transactionAccountFilter}
+            onSelectAccount={setTransactionAccountFilter}
+            accountFilterOptions={accountFilterOptions}
+            transactionCategoryFilter={transactionCategoryFilter}
+            onSelectCategory={setTransactionCategoryFilter}
+            categories={snapshot.categories}
+            transactionStart={transactionStart}
+            onTransactionStartChange={setTransactionStart}
+            transactionEnd={transactionEnd}
+            onTransactionEndChange={setTransactionEnd}
+            activeTransactions={activeTransactions}
+            paginatedLoading={paginatedTransactions.loading}
+            paginatedHasMore={paginatedTransactions.hasMore}
+            onLoadMore={() => {
+              void paginatedTransactions.loadMore();
+            }}
+            currentDate={currentDate}
+            renderTransactionList={renderTransactionList}
+          />
         ) : (
           <View style={styles.flex}>
             {showVault ? (

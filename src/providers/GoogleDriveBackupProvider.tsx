@@ -595,6 +595,12 @@ export function GoogleDriveBackupProvider({
   );
 
   const disconnectUnified = useCallback(async () => {
+    let previousConnectionId: string | null = null;
+    try {
+      previousConnectionId = (await getGmailSyncState()).connectionId;
+    } catch {
+      previousConnectionId = gmailState.connectionId;
+    }
     let revocationError: unknown;
     if (tokenManager) {
       try {
@@ -604,6 +610,17 @@ export function GoogleDriveBackupProvider({
       }
     }
     await Promise.all([clearDriveBackupMetadata(), clearGmailSyncState()]);
+    if (previousConnectionId) {
+      try {
+        const db = await getDatabase();
+        await db.run('DELETE FROM app_settings WHERE key IN (?, ?)', [
+          `gmail_msg_retry_state:${previousConnectionId}`,
+          `gmail_recovery_last_scan_at:${previousConnectionId}`,
+        ]);
+      } catch {
+        console.warn('[gmail-sync] disconnect_runtime_state_cleanup_failed');
+      }
+    }
     setMetadata({ ...DEFAULT_DRIVE_BACKUP_METADATA });
     setGmailState({ ...DEFAULT_GMAIL_SYNC_STATE });
 
@@ -618,7 +635,7 @@ export function GoogleDriveBackupProvider({
     setUiError(message);
     setGmailUiError(message);
     if (disconnectError) throw disconnectError;
-  }, [tokenManager]);
+  }, [gmailState.connectionId, tokenManager]);
 
   const connectGmail = useCallback(async () => {
     beginGoogleAuthorization();

@@ -7,10 +7,11 @@ import { listPendingTransactions } from '../src/core/database/repositories/smsRe
 import { GoogleApiClient, GoogleApiError } from '../src/core/google/googleApiClient';
 import type { GoogleOAuthConfig } from '../src/core/google/googleOAuthConfig';
 import {
+  GMAIL_CHECKPOINT_OVERLAP_MS,
   GMAIL_INITIAL_LOOKBACK_MS,
   GMAIL_MAX_LOOKBACK_MS,
   GMAIL_MESSAGE_MAX_RETRY_ATTEMPTS,
-  GMAIL_RECOVERY_LOOKBACK_MS,
+  GMAIL_NETWORK_RETRY_DELAYS_MINUTES,
   GmailRetryStateCorruptError,
   synchronizeGmailTransactions,
 } from '../src/services/gmail/gmailSyncCoordinator';
@@ -224,7 +225,7 @@ describe('Gmail sync coordinator reliability', () => {
     expect(result.partial).toBe(false);
     expect(await listPendingTransactions(db)).toHaveLength(4);
     expect(harness.listedQueries[0]).toBe(
-      `after:${Math.floor((now - 3 * dayMs) / 1000) - 1} {in:inbox in:trash}`,
+      `after:${Math.floor((now - 3 * dayMs - GMAIL_CHECKPOINT_OVERLAP_MS) / 1000)} {in:inbox in:trash}`,
     );
   });
 
@@ -251,7 +252,7 @@ describe('Gmail sync coordinator reliability', () => {
     expect(result.insertedTransactions).toBe(2);
     expect(result.partial).toBe(false);
     expect(harness.listedQueries[0]).toBe(
-      `after:${Math.floor((now - 3 * dayMs) / 1000) - 1} {in:inbox in:trash}`,
+      `after:${Math.floor((now - 3 * dayMs - GMAIL_CHECKPOINT_OVERLAP_MS) / 1000)} {in:inbox in:trash}`,
     );
 
     const updated = await getGmailSyncState();
@@ -271,8 +272,9 @@ describe('Gmail sync coordinator reliability', () => {
     });
     const harness = createFakeGmailHarness([[]], new Map());
     await synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic');
+    expect(harness.listedQueries).toHaveLength(1);
     expect(harness.listedQueries[0]).toBe(
-      `after:${Math.floor((now - GMAIL_MAX_LOOKBACK_MS) / 1000) - 1} {in:inbox in:trash}`,
+      `after:${Math.floor((now - GMAIL_MAX_LOOKBACK_MS) / 1000)} {in:inbox in:trash}`,
     );
   });
 
@@ -431,13 +433,10 @@ describe('Gmail sync coordinator reliability', () => {
       synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic'),
     ]);
     expect(r1).toEqual(r2);
-    // Single sync issues 1 incremental query + 1 initial 30-day recovery query (not duplicated by the 2nd caller).
-    expect(harness.listedQueries).toHaveLength(2);
+    // Single sync issues exactly 1 incremental query (no 30-day recovery query).
+    expect(harness.listedQueries).toHaveLength(1);
     expect(harness.listedQueries[0]).toBe(
-      `after:${Math.floor((now - 3 * dayMs) / 1000) - 1} {in:inbox in:trash}`,
-    );
-    expect(harness.listedQueries[1]).toBe(
-      `after:${Math.floor((now - GMAIL_RECOVERY_LOOKBACK_MS) / 1000) - 1} {in:inbox in:trash}`,
+      `after:${Math.floor((now - 3 * dayMs - GMAIL_CHECKPOINT_OVERLAP_MS) / 1000)} {in:inbox in:trash}`,
     );
   });
 
@@ -571,15 +570,21 @@ describe('Gmail sync coordinator reliability', () => {
   });
 
   it('retains more than 200 unresolved retry/attention entries without silent eviction', async () => {
-    const seeded = Array.from({ length: 205 }, (_, i) => ({
-      messageId: `unresolved-${i}`,
-      reason: 'unparsed',
-      attempts: 3,
-      firstSeenAt: new Date(now - (i + 1) * hourMs).toISOString(),
-      lastAttemptAt: new Date(now - (i + 1) * hourMs).toISOString(),
-      status: 'attention',
-      parserVersion: GMAIL_PARSER_VERSION,
-    }));
+    const seeded = Array.from({ length: 205 }, (_, i) => {
+      // Keep all 205 entries within the strict 7-day retention window (1–205 minutes ago).
+      const timestampMs = now - (i + 1) * 60_000;
+      const timestampIso = new Date(timestampMs).toISOString();
+      return {
+        messageId: `unresolved-${i}`,
+        reason: 'unparsed',
+        attempts: 3,
+        firstSeenAt: timestampIso,
+        lastAttemptAt: timestampIso,
+        status: 'attention',
+        parserVersion: GMAIL_PARSER_VERSION,
+        internalDateMs: timestampMs,
+      };
+    });
     await db.run(
       `INSERT INTO app_settings (key, value) VALUES (?, ?)
        ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
@@ -596,7 +601,7 @@ describe('Gmail sync coordinator reliability', () => {
     expect(parsed).toHaveLength(205);
   });
 
-  it('retains pending_retry and attention entries beyond 7 days and allows manual attention reprocessing', async () => {
+  it('purges expired retry entries older than 7 days before any API fetch or parser-version re-queue', async () => {
     const tenDaysAgo = new Date(now - 10 * dayMs).toISOString();
     await db.run(
       `INSERT INTO app_settings (key, value) VALUES (?, ?)
@@ -612,6 +617,7 @@ describe('Gmail sync coordinator reliability', () => {
             lastAttemptAt: tenDaysAgo,
             status: 'pending_retry',
             parserVersion: GMAIL_PARSER_VERSION,
+            internalDateMs: now - 10 * dayMs,
           },
           {
             messageId: 'old-attention-1',
@@ -620,7 +626,8 @@ describe('Gmail sync coordinator reliability', () => {
             firstSeenAt: tenDaysAgo,
             lastAttemptAt: tenDaysAgo,
             status: 'attention',
-            parserVersion: GMAIL_PARSER_VERSION,
+            parserVersion: GMAIL_PARSER_VERSION - 1,
+            internalDateMs: now - 10 * dayMs,
           },
         ]),
       ],
@@ -639,7 +646,7 @@ describe('Gmail sync coordinator reliability', () => {
       subject: 'Transaction alert',
       body: buildBankTxBody('410.00', 'Old Attention', 'REFOLDATT1'),
     };
-    createFakeGmailHarness(
+    const harness = createFakeGmailHarness(
       [[]],
       new Map([
         [oldPendingMsg.id, oldPendingMsg],
@@ -647,29 +654,32 @@ describe('Gmail sync coordinator reliability', () => {
       ]),
     );
 
-    // Automatic sync processes the 10-day-old pending_retry directly by ID and preserves attention entry.
     const autoRes = await synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic');
-    expect(autoRes.insertedTransactions).toBe(1);
-    expect(autoRes.attentionMessages).toBe(1);
+    expect(autoRes.insertedTransactions).toBe(0);
+    expect(autoRes.attentionMessages).toBe(0);
     expect(autoRes.retryPendingMessages).toBe(0);
+    expect(autoRes.partial).toBe(false);
+    expect(harness.requestedMessageIds).toEqual([]);
+    expect((await getGmailSyncState()).checkpointAt).toBe(new Date(now).toISOString());
 
-    // Manual sync explicitly reprocesses the retained 10-day-old attention entry.
-    const manualRes = await synchronizeGmailTransactions(db, TEST_CONFIG, 'manual');
-    expect(manualRes.insertedTransactions).toBe(1);
-    expect(manualRes.attentionMessages).toBe(0);
-    expect(await listPendingTransactions(db)).toHaveLength(2);
+    const stored = await db.get<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', [
+      'gmail_msg_retry_state:conn-1',
+    ]);
+    expect(stored).toBeUndefined();
   });
 
-  it('automatically re-queues attention entries written under an older parserVersion', async () => {
+  it('automatically re-queues in-window attention entries written under an older parserVersion', async () => {
+    const twoDaysAgoMs = now - 2 * dayMs;
     const oldEntry = [
       {
         messageId: 'upgraded-parser-1',
         reason: 'unparsed',
         attempts: 3,
-        firstSeenAt: new Date(now - 10 * dayMs).toISOString(),
-        lastAttemptAt: new Date(now - 10 * dayMs).toISOString(),
+        firstSeenAt: new Date(twoDaysAgoMs).toISOString(),
+        lastAttemptAt: new Date(twoDaysAgoMs).toISOString(),
         status: 'attention',
         parserVersion: GMAIL_PARSER_VERSION - 1,
+        internalDateMs: twoDaysAgoMs,
       },
     ];
     await db.run(
@@ -679,7 +689,7 @@ describe('Gmail sync coordinator reliability', () => {
     );
     const recoveredMsg: FakeMessage = {
       id: 'upgraded-parser-1',
-      internalDate: now - 10 * dayMs,
+      internalDate: twoDaysAgoMs,
       from: 'HDFC Alerts <alerts@hdfcbank.net>',
       subject: 'Transaction alert',
       body: buildBankTxBody('880.00', 'Recovered Store', 'REFUPG880'),
@@ -689,6 +699,159 @@ describe('Gmail sync coordinator reliability', () => {
     const res = await synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic');
     expect(res.insertedTransactions).toBe(1);
     expect(res.attentionMessages).toBe(0);
+  });
+
+  it('clamps checkpoint overlap and long inactivity strictly to the 7-day cutoff', async () => {
+    // Checkpoint just 2 minutes inside 7 days: overlap must clamp to exactly 7 days.
+    const nearCutoff = new Date(now - GMAIL_MAX_LOOKBACK_MS + 2 * 60_000).toISOString();
+    await saveGmailSyncState({
+      ...DEFAULT_GMAIL_SYNC_STATE,
+      account: { id: 'acct-1', email: 'user@example.com' },
+      connectionId: 'conn-1',
+      status: 'success',
+      checkpointAt: nearCutoff,
+      lastSuccessfulAt: nearCutoff,
+    });
+    const nearHarness = createFakeGmailHarness([[]], new Map());
+    await synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic');
+    expect(nearHarness.listedQueries).toEqual([
+      `after:${Math.floor((now - GMAIL_MAX_LOOKBACK_MS) / 1000)} {in:inbox in:trash}`,
+    ]);
+
+    // 45 days of inactivity: strictly clamped to 7 days.
+    const longAgo = new Date(now - 45 * dayMs).toISOString();
+    await saveGmailSyncState({
+      ...DEFAULT_GMAIL_SYNC_STATE,
+      account: { id: 'acct-1', email: 'user@example.com' },
+      connectionId: 'conn-1',
+      status: 'success',
+      checkpointAt: longAgo,
+      lastSuccessfulAt: longAgo,
+    });
+    const longHarness = createFakeGmailHarness([[]], new Map());
+    await synchronizeGmailTransactions(db, TEST_CONFIG, 'manual');
+    expect(longHarness.listedQueries).toEqual([
+      `after:${Math.floor((now - GMAIL_MAX_LOOKBACK_MS) / 1000)} {in:inbox in:trash}`,
+    ]);
+  });
+
+  it('falls back safely to the 7-day cutoff when checkpoint is in the future', async () => {
+    const futureCheckpoint = new Date(now + 2 * dayMs).toISOString();
+    await saveGmailSyncState({
+      ...DEFAULT_GMAIL_SYNC_STATE,
+      account: { id: 'acct-1', email: 'user@example.com' },
+      connectionId: 'conn-1',
+      status: 'success',
+      checkpointAt: futureCheckpoint,
+      lastSuccessfulAt: futureCheckpoint,
+    });
+    const harness = createFakeGmailHarness([[]], new Map());
+    const result = await synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic');
+    expect(result.partial).toBe(false);
+    expect(harness.listedQueries).toEqual([
+      `after:${Math.floor((now - GMAIL_MAX_LOOKBACK_MS) / 1000)} {in:inbox in:trash}`,
+    ]);
+  });
+
+  it('keeps deferred transient entries deferred until nextEligibleAt, then allows one fresh retry cycle', async () => {
+    const twoDaysAgoMs = now - 2 * dayMs;
+    const futureEligibleIso = new Date(now + 6 * hourMs).toISOString();
+    await db.run(
+      `INSERT INTO app_settings (key, value) VALUES (?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      [
+        'gmail_msg_retry_state:conn-1',
+        JSON.stringify([
+          {
+            messageId: 'deferred-transient-1',
+            reason: 'transient_api',
+            attempts: 3,
+            firstSeenAt: new Date(twoDaysAgoMs).toISOString(),
+            lastAttemptAt: new Date(now - 60_000).toISOString(),
+            status: 'deferred',
+            parserVersion: GMAIL_PARSER_VERSION,
+            internalDateMs: twoDaysAgoMs,
+            nextEligibleAt: futureEligibleIso,
+          },
+        ]),
+      ],
+    );
+    const recoveredMsg: FakeMessage = {
+      id: 'deferred-transient-1',
+      internalDate: twoDaysAgoMs,
+      from: 'HDFC Alerts <alerts@hdfcbank.net>',
+      subject: 'Transaction alert',
+      body: buildBankTxBody('450.00', 'Recovered Transient', 'REFDEF450'),
+    };
+    const earlyHarness = createFakeGmailHarness(
+      [[recoveredMsg]],
+      new Map([[recoveredMsg.id, recoveredMsg]]),
+    );
+
+    // Before nextEligibleAt: manual or automatic sync must NOT reset or fetch the deferred message.
+    const earlyManual = await synchronizeGmailTransactions(db, TEST_CONFIG, 'manual');
+    expect(earlyManual.insertedTransactions).toBe(0);
+    expect(earlyHarness.requestedMessageIds).toEqual([]);
+    const storedAfterEarly = await db.get<{ value: string }>(
+      'SELECT value FROM app_settings WHERE key = ?',
+      ['gmail_msg_retry_state:conn-1'],
+    );
+    const parsedAfterEarly = JSON.parse(storedAfterEarly?.value ?? '[]') as {
+      status: string;
+      attempts: number;
+      nextEligibleAt?: string;
+    }[];
+    expect(parsedAfterEarly[0]?.status).toBe('deferred');
+    expect(parsedAfterEarly[0]?.attempts).toBe(3);
+    expect(parsedAfterEarly[0]?.nextEligibleAt).toBe(futureEligibleIso);
+
+    // Advance clock to nextEligibleAt: entry becomes eligible for one fresh retry cycle and succeeds.
+    jest.spyOn(Date, 'now').mockReturnValue(now + 6 * hourMs);
+    createFakeGmailHarness([[]], new Map([[recoveredMsg.id, recoveredMsg]]));
+    const eligibleRes = await synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic');
+    expect(eligibleRes.insertedTransactions).toBe(1);
+    expect(eligibleRes.retryPendingMessages).toBe(0);
+    expect(eligibleRes.partial).toBe(false);
+    const storedAfterSuccess = await db.get<{ value: string }>(
+      'SELECT value FROM app_settings WHERE key = ?',
+      ['gmail_msg_retry_state:conn-1'],
+    );
+    expect(storedAfterSuccess).toBeUndefined();
+  });
+
+  it('purges expired deferred entries regardless of a future nextEligibleAt', async () => {
+    const tenDaysAgoMs = now - 10 * dayMs;
+    await db.run(
+      `INSERT INTO app_settings (key, value) VALUES (?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      [
+        'gmail_msg_retry_state:conn-1',
+        JSON.stringify([
+          {
+            messageId: 'expired-deferred-1',
+            reason: 'transient_api',
+            attempts: 3,
+            firstSeenAt: new Date(tenDaysAgoMs).toISOString(),
+            lastAttemptAt: new Date(now - hourMs).toISOString(),
+            status: 'deferred',
+            parserVersion: GMAIL_PARSER_VERSION,
+            internalDateMs: tenDaysAgoMs,
+            nextEligibleAt: new Date(now + 6 * hourMs).toISOString(),
+          },
+        ]),
+      ],
+    );
+    const harness = createFakeGmailHarness([[]], new Map());
+    await synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic');
+    expect(harness.requestedMessageIds).toEqual([]);
+    const stored = await db.get<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', [
+      'gmail_msg_retry_state:conn-1',
+    ]);
+    expect(stored).toBeUndefined();
+  });
+
+  it('preserves the 1/2/3-minute whole-sync network retry constants', () => {
+    expect(GMAIL_NETWORK_RETRY_DELAYS_MINUTES).toEqual([1, 2, 3]);
   });
 
   it('fails safely on corrupt retry state without overwriting it or advancing checkpoint', async () => {
@@ -761,182 +924,5 @@ describe('Gmail sync coordinator reliability', () => {
     expect(
       isConfirmedNonTransactionGmailEmail('alerts@hdfcbank.net', 'Your monthly statement is ready'),
     ).toBe(true);
-  });
-
-  it('discovers a 10-day-old Inbox message via the 30-day recovery scan without moving checkpoint backwards', async () => {
-    const recentCheckpoint = new Date(now - 1 * hourMs).toISOString();
-    await saveGmailSyncState({
-      ...DEFAULT_GMAIL_SYNC_STATE,
-      account: { id: 'acct-1', email: 'user@example.com' },
-      connectionId: 'conn-1',
-      status: 'success',
-      checkpointAt: recentCheckpoint,
-      lastSuccessfulAt: recentCheckpoint,
-    });
-    const tenDayOldMsg: FakeMessage = {
-      id: 'recovery-10d',
-      internalDate: now - 10 * dayMs,
-      from: 'HDFC Alerts <alerts@hdfcbank.net>',
-      subject: 'Transaction alert',
-      body: buildBankTxBody('1200.00', 'Old Recovery Shop', 'REFREC10D'),
-    };
-    const listedQueries: string[] = [];
-    jest.spyOn(GoogleApiClient.prototype, 'requestJson').mockImplementation(async (url: string) => {
-      const parsed = new URL(url);
-      if (parsed.pathname === '/gmail/v1/users/me/messages') {
-        const q = parsed.searchParams.get('q') ?? '';
-        listedQueries.push(q);
-        const expectedRecoveryAfter = Math.floor((now - GMAIL_RECOVERY_LOOKBACK_MS) / 1000) - 1;
-        if (q.startsWith(`after:${expectedRecoveryAfter}`)) {
-          return { messages: [{ id: tenDayOldMsg.id }] };
-        }
-        return { messages: [] };
-      }
-      const id = decodeURIComponent(parsed.pathname.split('/').pop() ?? '');
-      if (parsed.searchParams.get('format') === 'metadata' && id === tenDayOldMsg.id) {
-        return {
-          id: tenDayOldMsg.id,
-          labelIds: ['INBOX'],
-          internalDate: String(tenDayOldMsg.internalDate),
-          payload: {
-            mimeType: 'text/plain',
-            headers: [
-              { name: 'From', value: tenDayOldMsg.from },
-              { name: 'Subject', value: tenDayOldMsg.subject },
-            ],
-          },
-        };
-      }
-      return {
-        id: tenDayOldMsg.id,
-        labelIds: ['INBOX'],
-        internalDate: String(tenDayOldMsg.internalDate),
-        payload: { mimeType: 'text/plain', body: { data: toBase64Url(tenDayOldMsg.body) } },
-      };
-    });
-
-    const result = await synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic');
-    expect(result.recoveryScanRan).toBe(true);
-    expect(result.recoveryScanFailed).toBe(false);
-    expect(result.recoveryDiscoveredMessages).toBe(1);
-    expect(result.insertedTransactions).toBe(1);
-    expect(
-      listedQueries.some((q) =>
-        q.startsWith(`after:${Math.floor((now - GMAIL_RECOVERY_LOOKBACK_MS) / 1000) - 1}`),
-      ),
-    ).toBe(true);
-    expect((await getGmailSyncState()).checkpointAt).toBe(new Date(now).toISOString());
-
-    const lastScan = await db.get<{ value: string }>(
-      'SELECT value FROM app_settings WHERE key = ?',
-      ['gmail_recovery_last_scan_at:conn-1'],
-    );
-    expect(lastScan?.value).toBe(new Date(now).toISOString());
-  });
-
-  it('does not mark recovery scan complete when recovery listing fails transiently', async () => {
-    jest.spyOn(GoogleApiClient.prototype, 'requestJson').mockImplementation(async (url: string) => {
-      const parsed = new URL(url);
-      if (parsed.pathname === '/gmail/v1/users/me/messages') {
-        const q = parsed.searchParams.get('q') ?? '';
-        const expectedRecoveryAfter = Math.floor((now - GMAIL_RECOVERY_LOOKBACK_MS) / 1000) - 1;
-        if (q.startsWith(`after:${expectedRecoveryAfter}`)) {
-          throw new GoogleApiError('server', 'Server busy', 503, true);
-        }
-        return { messages: [] };
-      }
-      return {};
-    });
-
-    const result = await synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic');
-    expect(result.recoveryScanRan).toBe(true);
-    expect(result.recoveryScanFailed).toBe(true);
-    expect(result.partial).toBe(true);
-    const lastScan = await db.get<{ value: string }>(
-      'SELECT value FROM app_settings WHERE key = ?',
-      ['gmail_recovery_last_scan_at:conn-1'],
-    );
-    expect(lastScan).toBeUndefined();
-  });
-
-  it('skips existing attention entries during automatic 30-day recovery while still processing other discovered messages', async () => {
-    const attentionTimestamp = new Date(now - 10 * dayMs).toISOString();
-    const attentionEntry = {
-      messageId: 'att-skip-1',
-      reason: 'unparsed',
-      attempts: 3,
-      firstSeenAt: attentionTimestamp,
-      lastAttemptAt: attentionTimestamp,
-      status: 'attention',
-      parserVersion: GMAIL_PARSER_VERSION,
-    };
-    await db.run(
-      `INSERT INTO app_settings (key, value) VALUES (?, ?)
-       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-      ['gmail_msg_retry_state:conn-1', JSON.stringify([attentionEntry])],
-    );
-    const otherMsg: FakeMessage = {
-      id: 'rec-other-1',
-      internalDate: now - 10 * dayMs,
-      from: 'HDFC Alerts <alerts@hdfcbank.net>',
-      subject: 'Transaction alert',
-      body: buildBankTxBody('525.00', 'Discovery Cafe', 'REFDISC525'),
-    };
-    const requestedIds: string[] = [];
-    jest.spyOn(GoogleApiClient.prototype, 'requestJson').mockImplementation(async (url: string) => {
-      const parsed = new URL(url);
-      if (parsed.pathname === '/gmail/v1/users/me/messages') {
-        const q = parsed.searchParams.get('q') ?? '';
-        const expectedRecoveryAfter = Math.floor((now - GMAIL_RECOVERY_LOOKBACK_MS) / 1000) - 1;
-        if (q.startsWith(`after:${expectedRecoveryAfter}`)) {
-          return { messages: [{ id: attentionEntry.messageId }, { id: otherMsg.id }] };
-        }
-        return { messages: [] };
-      }
-      const id = decodeURIComponent(parsed.pathname.split('/').pop() ?? '');
-      requestedIds.push(id);
-      if (parsed.searchParams.get('format') === 'metadata' && id === otherMsg.id) {
-        return {
-          id: otherMsg.id,
-          labelIds: ['INBOX'],
-          internalDate: String(otherMsg.internalDate),
-          payload: {
-            mimeType: 'text/plain',
-            headers: [
-              { name: 'From', value: otherMsg.from },
-              { name: 'Subject', value: otherMsg.subject },
-            ],
-          },
-        };
-      }
-      return {
-        id: otherMsg.id,
-        labelIds: ['INBOX'],
-        internalDate: String(otherMsg.internalDate),
-        payload: { mimeType: 'text/plain', body: { data: toBase64Url(otherMsg.body) } },
-      };
-    });
-
-    const result = await synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic');
-    expect(requestedIds).not.toContain(attentionEntry.messageId);
-    expect(requestedIds).toContain(otherMsg.id);
-    expect(result.recoveryScanRan).toBe(true);
-    expect(result.recoveryScanFailed).toBe(false);
-    expect(result.recoveryDiscoveredMessages).toBe(1);
-    expect(result.insertedTransactions).toBe(1);
-    expect(result.attentionMessages).toBe(1);
-    expect(result.partial).toBe(false);
-    expect((await getGmailSyncState()).checkpointAt).toBe(new Date(now).toISOString());
-
-    const storedRetry = await db.get<{ value: string }>(
-      'SELECT value FROM app_settings WHERE key = ?',
-      ['gmail_msg_retry_state:conn-1'],
-    );
-    expect(JSON.parse(storedRetry?.value ?? '[]')).toEqual([attentionEntry]);
-    const lastScan = await db.get<{ value: string }>(
-      'SELECT value FROM app_settings WHERE key = ?',
-      ['gmail_recovery_last_scan_at:conn-1'],
-    );
-    expect(lastScan?.value).toBe(new Date(now).toISOString());
   });
 });

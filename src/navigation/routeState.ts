@@ -80,3 +80,49 @@ export function getAppRouteState(pathname: string): AppRouteState {
     tab,
   };
 }
+
+export type AppPagePresentation = {
+  title: string;
+  eyebrow: string;
+};
+
+export function getAppPagePresentation(input: {
+  tab: AppTab;
+  isWidgetAddRoute: boolean;
+  showTransactions: boolean;
+  showAccountDetails: boolean;
+  showLoansDetails: boolean;
+  showPendingTransactions: boolean;
+  showRecurringReminders: boolean;
+  showRdPending: boolean;
+  showInvestmentActivity: boolean;
+}): AppPagePresentation {
+  const detailRoutes = [
+    { condition: input.isWidgetAddRoute, title: 'Add transaction' },
+    { condition: input.showTransactions, title: 'Transactions' },
+    { condition: input.showAccountDetails, title: 'Account Details' },
+    { condition: input.showLoansDetails, title: 'Loan Details' },
+    { condition: input.showPendingTransactions, title: 'Pending Transactions' },
+    { condition: input.showRecurringReminders, title: 'Recurring Reminders' },
+    { condition: input.showRdPending, title: 'Pending installments' },
+    { condition: input.showInvestmentActivity, title: 'Recent Activity' },
+  ];
+  const tabTitles: Record<AppTab, string> = {
+    home: 'Settings',
+    reports: 'Reports',
+    loans: 'Loans',
+    investments: 'Investments',
+    settings: 'Settings',
+  };
+  const tabEyebrows: Record<AppTab, string> = {
+    home: 'PREFERENCES',
+    reports: 'INSIGHTS',
+    loans: 'LENDING & BORROWING',
+    investments: 'WEALTH & GROWTH',
+    settings: 'PREFERENCES',
+  };
+  return {
+    title: detailRoutes.find(({ condition }) => condition)?.title ?? tabTitles[input.tab],
+    eyebrow: tabEyebrows[input.tab],
+  };
+}
