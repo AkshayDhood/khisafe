@@ -525,7 +525,10 @@ export function matchBankAccount(input: BankAccountMatchInput): AccountMatchResu
 
   // Priority 4: Context name refinement across allowed types (e.g., named Cash accounts)
   if (input.matchText?.trim()) {
-    const byName = refineByAccountName(candidates, input.matchText);
+    const compatibleByInstitution = candidates.filter(
+      (account) => !hasInstitutionConflict(account, institutionCode),
+    );
+    const byName = refineByAccountName(compatibleByInstitution, input.matchText);
     if (byName.length === 1 && byName.length < candidates.length) {
       return {
         accountId: byName[0].id,

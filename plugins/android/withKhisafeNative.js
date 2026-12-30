@@ -48,6 +48,7 @@ const SMS_SOURCE_FILES = [
 
 const SMS_TEST_FILES = [
     ["parser", "BankSmsParserTest.kt"],
+    ["parser", "BankSenderRegistryTest.kt"],
     ["receiver", "BankSmsDatabasePathTest.kt"],
     ["receiver", "BankSmsNotificationTest.kt"],
     ["receiver", "IncomingSmsDecisionTest.kt"],

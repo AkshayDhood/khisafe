@@ -114,7 +114,8 @@ describe('Release blocker regressions (P0-3, P0-4)', () => {
       receiverKt.indexOf('fun suggestAccountId('),
     );
     expect(matcherCardBlock).not.toContain('activeCards.singleOrNull()');
-    expect(matcherCardBlock).toContain('return scopedCards.singleOrNull()?.id');
+    expect(matcherCardBlock).toContain('if (lastFour == null && scopedCards.size == 1)');
+    expect(matcherCardBlock).toContain('return scopedCards[0].id');
     expect(matcherCardBlock).toContain('return null');
 
     // JS suggestion helper enforces the same no-guess rule for mismatched card digits

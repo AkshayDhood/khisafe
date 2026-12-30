@@ -49,7 +49,7 @@ const REFUND_PATTERN = /\b(?:refund(?:ed)?|reversal|reversed|chargeback)\b/i;
 const REFUND_COMPLETION_PATTERN =
   /\b(?:refund|reversal|chargeback)\b.{0,35}\b(?:processed|completed|successful|reversed|credited|initiated)\b/i;
 const CARD_PAYMENT_PATTERN =
-  /\b(?:credit\s+card\s+(?:bill|payment|due)|payment\s+(?:for|towards|to|of|received\s+(?:for|towards|on))\s+(?:your\s+)?(?:[\w\s]{0,25})?credit\s+card|paid\s+(?:your\s+)?credit\s+card|bill\s+payment\s+received)\b/i;
+  /\b(?:credit\s+card\s+(?:bill|payment|due)|payment\s+(?:of\s+(?:₹|\binr\b|\brs\.?)\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?\s+)?(?:received\s+)?(?:for|towards|to|of|against)\s+(?:your\s+)?(?:[\w\s]{0,25})?credit\s+card|paid\s+(?:your\s+)?credit\s+card|bill\s+payment\s+received)\b/i;
 const CARD_PAYMENT_COMPLETION_PATTERN =
   /\b(?:paid|made|debited|charged|completed|processed|successful|received|settled|credited)\b/i;
 const CARD_USAGE_EXPENSE_PATTERN =
@@ -62,7 +62,7 @@ const DATE_PATTERN =
   /\b(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{1,2}[- ](?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[- ]\d{2,4}|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2},?\s+\d{2,4})\b/i;
 const TIME_PATTERN = /\b(?:at|time)?\s*(\d{1,2}):([0-5]\d)(?::([0-5]\d))?\s*(am|pm)?\b/i;
 const REFERENCE_PATTERN =
-  /\b(?:UPI\s+(?:transaction\s+)?reference(?:\s*(?:number|no\.?))?|UTR|RRN|auth(?:orization|orisation)?(?:\s*(?:code|id|number|no\.?))?|approval\s*code|(?:transaction\s+)?reference(?:\s*(?:number|no\.?))?|ref(?:\s*(?:number|no\.?))?|txn(?:\s*(?:id|number|no\.?))|transaction\s*(?:id|number|no\.?))\s*\.?\s*[:#=-]?\s*([A-Z0-9-]{4,30})\b/i;
+  /\b(?:UPI\s+(?:transaction\s+)?reference(?:\s*(?:number|no\.?))?|UTR|RRN|auth(?:orization|orisation)?(?:\s*(?:code|id|number|no\.?))?|approval\s*code|(?:transaction\s+)?reference(?:\s*(?:number|no\.?))?|ref(?:\s*(?:number|no\.?))?|txn(?:\s*(?:id|number|no\.?))|transaction\s*(?:id|number|no\.?))\s*\.?\s*(?:[:#=-]|\bis\b|\bwas\b)?\s*((?=[A-Z0-9-]*\d)[A-Z0-9-]{4,30})\b/i;
 const MASKED_CARD_PATTERN =
   /\b(?:credit\s+|debit\s+)?card\b(?:\s+(?:ending(?:\s+(?:with|in))?|last\s+(?:4|four)(?:\s+digits)?|no\.?|number|#|:|is)){0,2}[^.\n₹0-9]{0,20}?(?:(?:[xX*•.-]{1,12}\s*)|(?:ending(?:\s+(?:with|in))?|last\s+(?:4|four)(?:\s+digits)?|no\.?|number|#|:)\s*)(\d{4})(?!\d)/gi;
 const MASKED_BANK_PATTERN =

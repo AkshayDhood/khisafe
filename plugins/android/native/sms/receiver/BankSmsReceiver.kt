@@ -452,7 +452,8 @@ internal object SmsAccountMatcher {
 
     // Priority 4: Context account-name refinement across eligible types (e.g., named Cash accounts).
     if (!matchText.isNullOrBlank()) {
-      val byName = refineByAccountName(eligible, matchText)
+      val compatibleByInstitution = eligible.filter { !hasInstitutionConflict(it, normalizedCode) }
+      val byName = refineByAccountName(compatibleByInstitution, matchText)
       if (byName.size == 1 && byName.size < eligible.size) {
         return byName[0].id
       }

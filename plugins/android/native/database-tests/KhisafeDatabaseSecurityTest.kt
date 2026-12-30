@@ -321,6 +321,92 @@ class KhisafeDatabaseSecurityTest {
     }
   }
 
+  @Test
+  fun ledgerFingerprintAliasValidationRejectsOrphansAndHonorsLiveAndLegacyKeys() {
+    manager.withDatabase { db ->
+      db.execSQL("PRAGMA foreign_keys = ON")
+      db.execSQL("CREATE TABLE accounts (id TEXT PRIMARY KEY NOT NULL)")
+      db.execSQL(
+              """CREATE TABLE transactions (
+                 id TEXT PRIMARY KEY NOT NULL,
+                 account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE RESTRICT
+              )""",
+      )
+      db.execSQL("CREATE TABLE app_settings (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)")
+      db.execSQL("INSERT INTO accounts(id) VALUES('acc-1')")
+
+      // Foreign-key constraint must reject invalid account reference
+      var fkRejected = false
+      try {
+        db.execSQL("INSERT INTO transactions(id, account_id) VALUES('tx-bad', 'missing-acc')")
+      } catch (_: Exception) {
+        fkRejected = true
+      }
+      assertTrue("Foreign key constraint must reject missing account", fkRejected)
+
+      // Atomic rollback: failed alias write rolls back the ledger transaction insert too
+      try {
+        db.beginTransaction()
+        db.execSQL("INSERT INTO transactions(id, account_id) VALUES('tx-rolled-back', 'acc-1')")
+        db.execSQL("INSERT INTO app_settings(key, value) VALUES('k', 'v1')")
+        db.execSQL("INSERT INTO app_settings(key, value) VALUES('k', 'v2')") // PK conflict
+        db.setTransactionSuccessful()
+      } catch (_: Exception) {
+        Unit
+      } finally {
+        if (db.inTransaction()) db.endTransaction()
+      }
+      assertEquals("0", pragma(db, "SELECT COUNT(*) FROM transactions WHERE id = 'tx-rolled-back'"))
+
+      // Live transaction + alias persisted atomically
+      db.beginTransaction()
+      try {
+        db.execSQL("INSERT INTO transactions(id, account_id) VALUES('tx-live', 'acc-1')")
+        db.execSQL(
+                "INSERT INTO app_settings(key, value) VALUES('ledger_tx_fingerprint:fp-live', 'tx-live')",
+        )
+        db.execSQL(
+                "INSERT INTO app_settings(key, value) VALUES('ledger_tx_fingerprint:fp-orphan', 'tx-deleted')",
+        )
+        db.execSQL(
+                "INSERT INTO app_settings(key, value) VALUES('sms_auto_added_fingerprint:fp-legacy', '1')",
+        )
+        db.setTransactionSuccessful()
+      } finally {
+        if (db.inTransaction()) db.endTransaction()
+      }
+    }
+
+    // Close and reopen encrypted SQLCipher DB to confirm durability
+    manager.closeConnection()
+    manager.withDatabase { db ->
+      fun existsDuplicate(fingerprint: String): Boolean =
+              db.rawQuery(
+                              """SELECT 1 FROM app_settings WHERE key = ?
+                                 UNION ALL
+                                 SELECT 1 FROM app_settings s
+                                 WHERE s.key = ?
+                                   AND EXISTS(SELECT 1 FROM transactions t WHERE t.id = s.value)
+                                 LIMIT 1""",
+                              arrayOf(
+                                      "sms_auto_added_fingerprint:$fingerprint",
+                                      "ledger_tx_fingerprint:$fingerprint",
+                              ),
+                      )
+                      .use { it.moveToFirst() }
+
+      assertTrue("Live alias must match", existsDuplicate("fp-live"))
+      assertFalse("Orphan alias must NEVER suppress new ingestion", existsDuplicate("fp-orphan"))
+      assertTrue("Legacy marker must match", existsDuplicate("fp-legacy"))
+      assertFalse("Missing alias must not match", existsDuplicate("fp-missing"))
+
+      // Deleting the referenced transaction turns its alias into a harmless orphan
+      db.execSQL("DELETE FROM transactions WHERE id = 'tx-live'")
+      assertFalse("Alias to deleted tx must become ignored orphan", existsDuplicate("fp-live"))
+      assertEquals("ok", pragma(db, "PRAGMA integrity_check"))
+    }
+  }
+
   private fun pragma(db: SQLiteDatabase, sql: String): String =
           db.rawQuery(sql, null).use {
             assertTrue(it.moveToFirst())

@@ -253,4 +253,75 @@ class BankSenderRegistryTest {
             SmsAccountMatcher.suggestAccountId(all, "expense", "upi", null, null, "cash-1"),
     )
   }
+
+  @Test
+  fun priority4AccountNameRefinementNeverOverridesExplicitInstitutionConflict() {
+    val hdfcSalary = SmsAccountCandidate("hdfc-1", "Salary Saver", "bank", false, "HDFC", null)
+    val iciciDaily = SmsAccountCandidate("icici-1", "Daily Spend", "bank", false, "ICICI", null)
+    val accounts = listOf(hdfcSalary, iciciDaily)
+
+    // Explicit institution conflict (SBI vs HDFC) must NOT match "Salary Saver"
+    assertNull(
+            SmsAccountMatcher.suggestAccountId(
+                    accounts,
+                    "expense",
+                    "upi",
+                    null,
+                    "SBI",
+                    null,
+                    "Debit from Salary Saver account",
+            ),
+    )
+
+    // Missing institution uniquely matches by account name
+    assertEquals(
+            "hdfc-1",
+            SmsAccountMatcher.suggestAccountId(
+                    accounts,
+                    "expense",
+                    "upi",
+                    null,
+                    null,
+                    null,
+                    "Debit from Salary Saver account",
+            ),
+    )
+
+    // Matching institution with unique product name matches cleanly
+    assertEquals(
+            "hdfc-1",
+            SmsAccountMatcher.suggestAccountId(
+                    listOf(hdfcSalary, SmsAccountCandidate("hdfc-2", "Travel Fund", "bank", false, "HDFC", null)),
+                    "expense",
+                    "upi",
+                    null,
+                    "HDFC",
+                    null,
+                    "Debit from Salary Saver account",
+            ),
+    )
+
+    // Multiple accounts sharing the same product name remain ambiguous (null)
+    val dupA = SmsAccountCandidate("b1", "Salary", "bank", false, "HDFC", null)
+    val dupB = SmsAccountCandidate("b2", "Salary", "bank", false, "ICICI", null)
+    assertNull(
+            SmsAccountMatcher.suggestAccountId(
+                    listOf(dupA, dupB),
+                    "expense",
+                    "upi",
+                    null,
+                    null,
+                    null,
+                    "Salary account debit",
+            ),
+    )
+  }
+
+  @Test
+  fun senderRegistryNormalizesCaseAndWhitespaceWithoutFalsePositives() {
+    assertEquals("HDFC", BankSenderRegistry.identifyDetailed("  vm-hdfcbk-s  ")?.institutionCode)
+    assertEquals("ICICI", BankSenderRegistry.identifyDetailed("ad-icicib-t")?.institutionCode)
+    assertNull(BankSenderRegistry.identifyDetailed("VM-FAKEHDFC-S"))
+    assertNull(BankSenderRegistry.identifyDetailed("VM-HDFCXX-S"))
+  }
 }
