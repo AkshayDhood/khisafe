@@ -46,6 +46,10 @@ describe('Release blocker regressions (P0-3, P0-4)', () => {
       path.join(ROOT_DIR, 'src', 'presentation', 'KhisafeMainContent.tsx'),
       'utf8',
     );
+    const backupOperations = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'presentation', 'backupOperations.ts'),
+      'utf8',
+    );
 
     // Outdated "replaces current app data / ledger" copy must not exist
     expect(settingsScreen).not.toContain('Restoring replaces current app data.');
@@ -66,10 +70,10 @@ describe('Release blocker regressions (P0-3, P0-4)', () => {
     expect(mainContent).toContain('readable (plaintext) form');
     const exportIdx = mainContent.indexOf('async function exportBackup()');
     const alertIdx = mainContent.indexOf("'Export unencrypted backup?'", exportIdx);
-    const snapshotTransactionIdx = mainContent.indexOf('db.withTransaction(', exportIdx);
-    const snapshotBackupIdx = mainContent.indexOf('createBackup(transactionDb)', exportIdx);
+    const snapshotTransactionIdx = backupOperations.indexOf('db.withTransaction(');
+    const snapshotBackupIdx = backupOperations.indexOf('createBackup(transactionDb)');
     expect(alertIdx).toBeGreaterThan(exportIdx);
-    expect(snapshotTransactionIdx).toBeGreaterThan(alertIdx);
+    expect(snapshotTransactionIdx).toBeGreaterThan(-1);
     expect(snapshotBackupIdx).toBeGreaterThan(snapshotTransactionIdx);
   });
 

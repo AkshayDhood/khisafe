@@ -1,6 +1,5 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { File, Paths } from 'expo-file-system';
-import * as DocumentPicker from 'expo-document-picker';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -31,14 +30,11 @@ import {
   findMatchingRefundExpense,
   type RefundableExpenseItem,
   hasDuplicateTransaction,
-  createFixedDeposit,
-  closeFixedDepositEarly,
   clearAllFinanceData,
   clearAllVaultData,
   deleteLoan,
   deleteRepayment,
   deleteTransaction,
-  deleteFixedDeposit,
   recordRecurringOccurrence,
   setLoanSettled,
   LoanDeletionValidationError,
@@ -57,34 +53,8 @@ import {
   updateAccount,
   updateCategory,
   updateTransaction,
-  updateFixedDeposit,
   updateLoan,
   validateLoanEmiInput,
-  reinvestFixedDeposit,
-  addInvestmentModule,
-  createRecurringDeposit,
-  updateRecurringDeposit,
-  deleteRecurringDeposit,
-  closeRecurringDeposit,
-  setRecurringDepositNotificationsEnabled,
-  setRecurringDepositPaused,
-  addRecurringDepositInstalment,
-  acceptRecurringDepositPending,
-  updateRecurringDepositPending,
-  skipRecurringDepositPending,
-  deleteRecurringDepositTransaction,
-  createMutualFund,
-  deleteMutualFund,
-  closeMutualFund,
-  setMutualFundSipPaused,
-  setMutualFundNotificationsEnabled,
-  addMutualFundInvestment,
-  updateMutualFundValuation,
-  deleteMutualFundTransaction,
-  updateMutualFund,
-  acceptMutualFundPending,
-  updateMutualFundPending,
-  deleteMutualFundPending,
 } from '../core/database/repositories';
 import type { DbClient } from '../core/database/connection/adapter';
 import { getDatabase as openDatabase } from '../core/database/connection/expoClient';
@@ -161,14 +131,11 @@ import type {
 import type { ConfirmPendingTransactionInput } from '../core/database/repositories/smsReview';
 import {
   PostCommitCleanupError,
-  createBackup,
   hasPortableVaultItems,
-  parseAndValidateBackup,
   restoreBackup,
   restorePortableBackupWithVaultReset,
   type BackupPayload,
 } from '../services/backup/backup';
-import { saveExport } from '../services/export/saveExport';
 import { requestNotificationPermission } from '../core/notifications/notifications';
 import { requireNotFutureTransactionDate, ValidationError } from '../shared/utils/validation';
 import {
@@ -214,6 +181,13 @@ import InvestmentsScreen from '../features/investments/screens/InvestmentsScreen
 import RdPendingScreen from '../features/investments/screens/RdPendingScreen';
 import InvestmentActivityScreen from '../features/investments/screens/InvestmentActivityScreen';
 import { makeInvestmentStyles } from '../features/investments/utils/investmentStyles';
+import { investmentMutations } from '../features/investments/services/investmentMutations';
+import { saveExport } from '../services/export/saveExport';
+import {
+  exportKhisafeBackup,
+  pickAndParseLocalBackup,
+  toUserReadableLocalRestoreError,
+} from './backupOperations';
 import ReportsScreen, { type ReportPeriod } from '../features/reports/screens/ReportsScreen';
 import ProgressBar from '../shared/components/Charts/ProgressBar';
 import SettingsScreen from '../features/settings/screens/SettingsScreen';
@@ -1317,22 +1291,7 @@ export default function KhisafeMainContent({
           text: 'Export backup',
           onPress: () => {
             void (async () => {
-              try {
-                const db = await openDatabase();
-                const payload = await db.withTransaction((transactionDb) =>
-                  createBackup(transactionDb),
-                );
-                await exportFile(
-                  `khisafe-${currentDate}.json`,
-                  JSON.stringify(payload, null, 2),
-                  'application/json',
-                );
-              } catch (cause) {
-                Alert.alert(
-                  'Backup failed',
-                  cause instanceof Error ? cause.message : 'Could not create backup',
-                );
-              }
+              await exportKhisafeBackup(currentDate);
             })();
           },
         },
@@ -1340,48 +1299,12 @@ export default function KhisafeMainContent({
     );
   }
 
-  function toUserReadableLocalRestoreError(cause: unknown): string {
-    const raw = cause instanceof Error ? cause.message.trim() : '';
-    if (!raw) return 'The selected backup could not be restored. Please try again.';
-    const lower = raw.toLowerCase();
-    if (
-      lower.includes('sql') ||
-      lower.includes('sqlite') ||
-      lower.includes('pragma') ||
-      lower.includes('constraint failed') ||
-      lower.includes('syntax error') ||
-      lower.includes('cipher') ||
-      lower.includes('auth_tag') ||
-      lower.includes('wrapped_dek') ||
-      lower.includes('keystore') ||
-      raw.includes('\n    at ')
-    ) {
-      return 'The backup could not be restored due to a data or security check error. Your existing data was kept safe.';
-    }
-    return raw;
-  }
-
   async function importBackup(): Promise<void> {
     if (restoringLocalBackupRef.current || restoringDriveBackupRef.current) return;
     try {
-      const result = await DocumentPicker.getDocumentAsync({
-        type: ['application/json', 'text/json'],
-        copyToCacheDirectory: true,
-      });
-      if (result.canceled) return;
-      const selectedFile = new File(result.assets[0].uri);
-      let backup: ReturnType<typeof parseAndValidateBackup>;
-      try {
-        backup = parseAndValidateBackup(selectedFile.textSync());
-      } finally {
-        try {
-          if (selectedFile.uri.startsWith(Paths.cache.uri) && selectedFile.exists) {
-            selectedFile.delete();
-          }
-        } catch {
-          console.warn('[khisafe-import] temporary_file_cleanup_failed');
-        }
-      }
+      const picked = await pickAndParseLocalBackup();
+      if (picked.canceled) return;
+      const backup = picked.backup;
       showAppAlert(
         'Merge backup data?',
         'Restoring merges accounts, transactions, budgets, loans, investments, and Vault items from the backup: matching records are updated, backup-only records are added, and existing local-only records are preserved. Records absent from the backup are not deleted.',
@@ -1528,24 +1451,9 @@ export default function KhisafeMainContent({
     vaultRecoveryBusyRef.current = true;
     setVaultRecoveryBusy(true);
     try {
-      const result = await DocumentPicker.getDocumentAsync({
-        type: ['application/json', 'text/json'],
-        copyToCacheDirectory: true,
-      });
-      if (result.canceled) return;
-      const selectedFile = new File(result.assets[0].uri);
-      let backup: ReturnType<typeof parseAndValidateBackup>;
-      try {
-        backup = parseAndValidateBackup(selectedFile.textSync());
-      } finally {
-        try {
-          if (selectedFile.uri.startsWith(Paths.cache.uri) && selectedFile.exists) {
-            selectedFile.delete();
-          }
-        } catch {
-          console.warn('[khisafe-import] temporary_file_cleanup_failed');
-        }
-      }
+      const picked = await pickAndParseLocalBackup();
+      if (picked.canceled) return;
+      const backup = picked.backup;
 
       if (!hasPortableVaultItems(backup)) {
         Alert.alert(
@@ -4817,18 +4725,12 @@ export default function KhisafeMainContent({
   };
 
   const rdActions = {
-    onAcceptPending: async (id: string) => {
-      await acceptRecurringDepositPending(await openDatabase(), id);
-      await investmentsData.refreshIfStale();
-    },
-    onEditPending: async (id: string, input: RecurringDepositInstalmentInput) => {
-      await updateRecurringDepositPending(await openDatabase(), id, input);
-      await investmentsData.refreshIfStale();
-    },
-    onSkipPending: async (id: string) => {
-      await skipRecurringDepositPending(await openDatabase(), id);
-      await investmentsData.refreshIfStale();
-    },
+    onAcceptPending: (id: string) =>
+      investmentMutations.acceptRdPending(id, () => investmentsData.refreshIfStale()),
+    onEditPending: (id: string, input: RecurringDepositInstalmentInput) =>
+      investmentMutations.updateRdPending(id, input, () => investmentsData.refreshIfStale()),
+    onSkipPending: (id: string) =>
+      investmentMutations.skipRdPending(id, () => investmentsData.refreshIfStale()),
   };
 
   const renderRdPending = () => {
@@ -4942,127 +4844,70 @@ export default function KhisafeMainContent({
         globalNotificationsEnabled={snapshot.notificationsEnabled}
         onOpenVault={navigation.openVault}
         onOpenSettings={() => navigation.openSettings('finance')}
-        onAddModule={async (module) => {
-          await addInvestmentModule(await openDatabase(), module);
-          await refreshInvestments();
-        }}
+        onAddModule={(module) => investmentMutations.addModule(module, refreshInvestments)}
         onSeeAllActivity={navigation.openInvestmentActivity}
         onSelectActivity={navigation.openInvestment}
-        onCreateRd={async (input) => {
-          await createRecurringDeposit(await openDatabase(), input);
-          await refreshInvestments();
-        }}
-        onUpdateRd={async (id, input) => {
-          await updateRecurringDeposit(await openDatabase(), id, input);
-          await refreshInvestments();
-        }}
-        onDeleteRd={async (id) => {
-          await deleteRecurringDeposit(await openDatabase(), id);
-          await refreshInvestments();
-        }}
-        onCloseRd={async (id) => {
-          await closeRecurringDeposit(await openDatabase(), id);
-          await refreshInvestments();
-        }}
-        onTogglePause={async (id, paused) => {
-          await setRecurringDepositPaused(await openDatabase(), id, paused);
-          await refreshInvestments();
-        }}
-        onAddInstalment={async (id, input) => {
-          await addRecurringDepositInstalment(await openDatabase(), id, input);
-          await refreshInvestments();
-        }}
-        onToggleNotifications={async (id, enabled) => {
-          await setRecurringDepositNotificationsEnabled(await openDatabase(), id, enabled);
-          await refreshInvestments();
-        }}
-        onDeleteTransaction={async (id) => {
-          await deleteRecurringDepositTransaction(await openDatabase(), id);
-          await refreshInvestments();
-        }}
+        onCreateRd={(input) => investmentMutations.createRd(input, refreshInvestments)}
+        onUpdateRd={(id, input) => investmentMutations.updateRd(id, input, refreshInvestments)}
+        onDeleteRd={(id) => investmentMutations.deleteRd(id, refreshInvestments)}
+        onCloseRd={(id) => investmentMutations.closeRd(id, refreshInvestments)}
+        onTogglePause={(id, paused) => investmentMutations.pauseRd(id, paused, refreshInvestments)}
+        onAddInstalment={(id, input) =>
+          investmentMutations.addRdInstalment(id, input, refreshInvestments)
+        }
+        onToggleNotifications={(id, enabled) =>
+          investmentMutations.toggleRdNotifications(id, enabled, refreshInvestments)
+        }
+        onDeleteTransaction={(id) =>
+          investmentMutations.deleteRdTransaction(id, refreshInvestments)
+        }
         onSeeAllPending={navigation.openRdPending}
         {...rdActions}
-        onCreateMf={async (input) => {
-          await createMutualFund(await openDatabase(), input);
-          await refreshInvestments();
-        }}
-        onDeleteMf={async (id) => {
-          await deleteMutualFund(await openDatabase(), id);
-          await refreshInvestments();
-        }}
-        onCloseMf={async (id) => {
-          await closeMutualFund(await openDatabase(), id);
-          await refreshInvestments();
-        }}
-        onToggleMfPause={async (id, paused) => {
-          await setMutualFundSipPaused(await openDatabase(), id, paused);
-          await refreshInvestments();
-        }}
-        onToggleMfNotifications={async (id, enabled) => {
-          await setMutualFundNotificationsEnabled(await openDatabase(), id, enabled);
-          await refreshInvestments();
-        }}
-        onAddMfInvestment={async (id, input) => {
-          await addMutualFundInvestment(await openDatabase(), id, input);
-          await refreshInvestments();
-        }}
-        onUpdateMfValuation={async (id, currentValuePaise, valuationDate) => {
-          await updateMutualFundValuation(
-            await openDatabase(),
+        onCreateMf={(input) => investmentMutations.createMf(input, refreshInvestments)}
+        onDeleteMf={(id) => investmentMutations.deleteMf(id, refreshInvestments)}
+        onCloseMf={(id) => investmentMutations.closeMf(id, refreshInvestments)}
+        onToggleMfPause={(id, paused) =>
+          investmentMutations.pauseMf(id, paused, refreshInvestments)
+        }
+        onToggleMfNotifications={(id, enabled) =>
+          investmentMutations.toggleMfNotifications(id, enabled, refreshInvestments)
+        }
+        onAddMfInvestment={(id, input) =>
+          investmentMutations.addMfInvestment(id, input, refreshInvestments)
+        }
+        onUpdateMfValuation={(id, currentValuePaise, valuationDate) =>
+          investmentMutations.updateMfValuation(
             id,
             currentValuePaise,
             valuationDate,
-          );
-          await refreshInvestments();
-        }}
-        onDeleteMfTransaction={async (id) => {
-          await deleteMutualFundTransaction(await openDatabase(), id);
-          await refreshInvestments();
-        }}
-        onAcceptMfPending={async (id) => {
-          await acceptMutualFundPending(await openDatabase(), id);
-          await refreshInvestments();
-        }}
-        onEditMfPending={async (id, input) => {
-          await updateMutualFundPending(await openDatabase(), id, input);
-          await refreshInvestments();
-        }}
-        onDeleteMfPending={async (id) => {
-          await deleteMutualFundPending(await openDatabase(), id);
-          await refreshInvestments();
-        }}
-        onSkipMfPending={async (id) => {
-          await deleteMutualFundPending(await openDatabase(), id);
-          await refreshInvestments();
-        }}
-        onUpdateMf={async (id, input) => {
-          await updateMutualFund(await openDatabase(), id, input);
-          await refreshInvestments();
-        }}
+            refreshInvestments,
+          )
+        }
+        onDeleteMfTransaction={(id) =>
+          investmentMutations.deleteMfTransaction(id, refreshInvestments)
+        }
+        onAcceptMfPending={(id) => investmentMutations.acceptMfPending(id, refreshInvestments)}
+        onEditMfPending={(id, input) =>
+          investmentMutations.updateMfPending(id, input, refreshInvestments)
+        }
+        onDeleteMfPending={(id) => investmentMutations.deleteMfPending(id, refreshInvestments)}
+        onSkipMfPending={(id) => investmentMutations.skipMfPending(id, refreshInvestments)}
+        onUpdateMf={(id, input) => investmentMutations.updateMf(id, input, refreshInvestments)}
         deposits={investments.fixedDeposits}
         hideAmounts={snapshot.hideAmounts}
         colors={colors}
         styles={styles}
-        onCreate={async (input: FixedDepositInput) => {
-          await createFixedDeposit(await openDatabase(), input);
-          await refreshInvestments();
-        }}
-        onUpdate={async (id, input) => {
-          await updateFixedDeposit(await openDatabase(), id, input);
-          await refreshInvestments();
-        }}
-        onDelete={async (id) => {
-          await deleteFixedDeposit(await openDatabase(), id);
-          await refreshInvestments();
-        }}
-        onCloseEarly={async (id, input: FixedDepositForeclosureInput) => {
-          await closeFixedDepositEarly(await openDatabase(), id, input);
-          await refreshInvestments();
-        }}
-        onReinvest={async (id, input: FixedDepositInput) => {
-          await reinvestFixedDeposit(await openDatabase(), id, input);
-          await refreshInvestments();
-        }}
+        onCreate={(input: FixedDepositInput) =>
+          investmentMutations.createFd(input, refreshInvestments)
+        }
+        onUpdate={(id, input) => investmentMutations.updateFd(id, input, refreshInvestments)}
+        onDelete={(id) => investmentMutations.deleteFd(id, refreshInvestments)}
+        onCloseEarly={(id, input: FixedDepositForeclosureInput) =>
+          investmentMutations.closeFdEarly(id, input, refreshInvestments)
+        }
+        onReinvest={(id, input: FixedDepositInput) =>
+          investmentMutations.reinvestFd(id, input, refreshInvestments)
+        }
       />
     ) : (
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>

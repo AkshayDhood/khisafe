@@ -11,7 +11,6 @@ import type {
   LoanRepaymentRow,
   LoanRow,
   RecurringRow,
-  TransactionRow,
 } from '../../core/database/mappers';
 import { notifyDataChanged } from '../../core/database/initialization/notify';
 import { clearVaultDerivedNotifications } from '../../core/notifications/notifications';
@@ -28,22 +27,14 @@ import { sanitizeMerchantForPersistence } from '../../shared/utils/merchantSanit
 import { ValidationError } from '../../shared/utils/validation';
 import { refreshWidgetAfterCommit } from '../../core/database/repositories/transactions';
 import {
-  classifyVaultError,
   clearDecryptedVaultCache,
-  decryptVaultField,
-  encryptVaultField,
-  generateSafeFreshVaultKeyMetadata,
-  getActiveVaultKeyMetadata,
   insertVaultKeyMetadata,
   isVaultExplicitlyLocked,
   isVaultResetInProgress,
-  isVaultUnlocked,
-  listAllVaultKeyMetadata,
   lockVaultCrypto,
   resetVaultExplicitly,
   resetVaultSessionState,
   seedVaultCategoriesIfEmpty,
-  unlockVaultCrypto,
   validateVaultCategoryName,
   validateVaultFieldKey,
   validateVaultItemInput,
@@ -51,120 +42,35 @@ import {
   validateVaultSettingKey,
   type VaultCategoryRow,
   type VaultItemDataRow,
-  type VaultItemRow,
-  type VaultItemType,
-  type VaultKeyMetadata,
   type VaultSettingRow,
 } from '../../core/vault';
-import { createId } from '../../shared/utils/ids';
+import {
+  BACKUP_FORMAT,
+  BACKUP_VERSION,
+  type BackupPayload,
+  type BackupRestoreOptions,
+  type BackupTransactionRow,
+  type CustomSmsRuleBackupRow,
+  type PendingTransactionRow,
+  type PortableVaultItem,
+} from './backupTypes';
+import { exportPortableVaultItems } from './portableVaultExport';
+import { prepareVaultRestore } from './portableVaultRestore';
+import {
+  PRESERVED_DEVICE_LOCAL_SETTING_KEYS,
+  isExcludedSmsDeviceSetting,
+  isFinancialBudgetSettingKey,
+  isGoogleIntegrationRuntimeSetting,
+  isReplacePreservedDeviceSetting,
+} from './backupSettings';
 
-export const BACKUP_FORMAT = 'khisafe-backup';
-export const BACKUP_VERSION = 1;
-
-export class BackupRequiresVaultUnlockError extends Error {
-  constructor(message = 'Vault is locked. Unlock your Vault before continuing.') {
-    super(message);
-    this.name = 'BackupRequiresVaultUnlockError';
-  }
-}
-
-type PortableVaultItem = {
-  id: string;
-  type: VaultItemType;
-  title: string;
-  category_id: string | null;
-  is_archived: number;
-  is_deleted: number;
-  deleted_at: string | null;
-  created_at: string;
-  updated_at: string;
-  fields: Record<string, string>;
-};
-
-type BackupTransactionRow = TransactionRow & {
-  sms_fingerprint?: string | null;
-  sms_reference_hash?: string | null;
-  source_fingerprint?: string | null;
-  reference_hmac?: string | null;
-  dedupe_key?: string | null;
-};
-
-type PendingTransactionRow = {
-  id: string;
-  fingerprint: string;
-  reference_id: string | null;
-  masked_account: string | null;
-  suggested_type: string;
-  amount_paise: number;
-  local_date: string;
-  local_time: string | null;
-  transaction_datetime: string | null;
-  merchant: string | null;
-  payment_method: string | null;
-  confidence: number;
-  category_id: string | null;
-  account_id: string | null;
-  counterparty_account_id: string | null;
-  linked_transaction_id: string | null;
-  status: string;
-  transaction_id: string | null;
-  created_at: string;
-  updated_at: string;
-  institution_code: string | null;
-  sms_reference_hash: string | null;
-  source: string;
-  reference_hmac: string | null;
-  dedupe_key: string | null;
-};
-
-type CustomSmsRuleBackupRow = {
-  id: string;
-  name: string;
-  keyword: string;
-  match_type: string;
-  category_id: string;
-  transaction_type: string | null;
-  priority: number;
-  is_enabled: number;
-  created_at: string;
-  updated_at: string;
-};
-
-export type BackupPayload = {
-  format: typeof BACKUP_FORMAT;
-  version: number;
-  schemaVersion: number;
-  exportedAt: string;
-  data: {
-    accounts: AccountRow[];
-    categories: CategoryRow[];
-    loans: LoanRow[];
-    transactions: BackupTransactionRow[];
-    pending_transactions?: PendingTransactionRow[];
-    custom_sms_rules?: CustomSmsRuleBackupRow[];
-    loan_repayments: LoanRepaymentRow[];
-    loan_activities?: LoanActivityRow[];
-    loan_emi_schedules?: LoanEmiScheduleRow[];
-    loan_emi_entries?: LoanEmiEntryRow[];
-    monthly_budgets: BudgetRow[];
-    recurring_transactions: RecurringRow[];
-    fixed_deposits?: FixedDepositRow[];
-    investment_modules?: Record<string, unknown>[];
-    recurring_deposits?: Record<string, unknown>[];
-    recurring_deposit_transactions?: Record<string, unknown>[];
-    recurring_deposit_pending?: Record<string, unknown>[];
-    investment_activities?: Record<string, unknown>[];
-    mutual_funds?: Record<string, unknown>[];
-    mf_transactions?: Record<string, unknown>[];
-    mf_recurring_schedules?: Record<string, unknown>[];
-    mf_pending_entries?: Record<string, unknown>[];
-    mf_valuations?: Record<string, unknown>[];
-    vault_categories?: VaultCategoryRow[];
-    vault_items_portable?: PortableVaultItem[];
-    vault_settings?: VaultSettingRow[];
-    app_settings: { key: string; value: string }[];
-  };
-};
+export {
+  BACKUP_FORMAT,
+  BACKUP_VERSION,
+  BackupRequiresVaultUnlockError,
+  type BackupPayload,
+  type BackupRestoreOptions,
+} from './backupTypes';
 
 const INVESTMENT_TABLES = [
   'investment_modules',
@@ -284,58 +190,6 @@ const INVESTMENT_COLUMNS: Record<(typeof INVESTMENT_TABLES)[number], string[]> =
   ],
 };
 
-const EXCLUDED_DEVICE_LOCAL_SETTING_KEYS = new Set<string>([
-  'sms_detection_enabled',
-  'sms_last_received_at',
-  'sms_last_processing_status',
-  'sms_last_failure_reason',
-]);
-
-const EXCLUDED_DEVICE_LOCAL_SETTING_PREFIXES = ['sms_auto_added_fingerprint:'] as const;
-
-const PRESERVED_DEVICE_LOCAL_SETTING_KEYS = new Set<string>([
-  'theme_mode',
-  'hide_amounts',
-  'notifications_enabled',
-  'notification_time',
-  'default_account_id',
-  'default_credit_card_id',
-  'sms_auto_add_transactions_enabled',
-  'custom_sms_rules_enabled',
-]);
-
-const REPLACE_PRESERVED_DEVICE_SETTING_KEYS = new Set<string>([
-  'theme_mode',
-  'hide_amounts',
-  'notifications_enabled',
-  'notification_time',
-  'sms_detection_enabled',
-  'sms_last_received_at',
-  'sms_last_processing_status',
-  'sms_last_failure_reason',
-]);
-const REPLACE_PRESERVED_DEVICE_SETTING_PREFIXES = ['sms_auto_added_fingerprint:'] as const;
-
-function isReplacePreservedDeviceSetting(key: string): boolean {
-  return (
-    REPLACE_PRESERVED_DEVICE_SETTING_KEYS.has(key) ||
-    REPLACE_PRESERVED_DEVICE_SETTING_PREFIXES.some((prefix) => key.startsWith(prefix))
-  );
-}
-
-function isExcludedSmsDeviceSetting(key: string): boolean {
-  if (EXCLUDED_DEVICE_LOCAL_SETTING_KEYS.has(key)) return true;
-  return EXCLUDED_DEVICE_LOCAL_SETTING_PREFIXES.some((prefix) => key.startsWith(prefix));
-}
-
-function isGoogleIntegrationRuntimeSetting(key: string): boolean {
-  return key === 'drive_backup_runtime_lock' || key === 'gmail_sync_runtime_lock';
-}
-
-function isFinancialBudgetSettingKey(key: string): boolean {
-  return /^overall_monthly_budget_\d{4}-\d{2}$/.test(key);
-}
-
 function isValidBackfillDeviceSettingValue(
   key: string,
   value: string,
@@ -359,103 +213,6 @@ function isValidBackfillDeviceSettingValue(
     default:
       return false;
   }
-}
-
-async function exportPortableVaultItems(db: DbClient): Promise<PortableVaultItem[]> {
-  const vaultItems = await db.all<VaultItemRow>(
-    'SELECT * FROM vault_items ORDER BY created_at ASC, id ASC',
-  );
-  const vaultDataRows = await db.all<VaultItemDataRow>(
-    'SELECT * FROM vault_item_data ORDER BY item_id ASC, field_key ASC',
-  );
-
-  if (vaultItems.length === 0 && vaultDataRows.length === 0) {
-    return [];
-  }
-
-  if (isVaultExplicitlyLocked()) {
-    throw new BackupRequiresVaultUnlockError(
-      'Vault is locked. Unlock your Vault before creating a full backup.',
-    );
-  }
-
-  const itemIds = new Set(vaultItems.map((item) => item.id));
-  for (const row of vaultDataRows) {
-    if (!itemIds.has(row.item_id)) {
-      throw new Error(
-        `Vault data integrity error: encrypted field "${row.field_key}" references missing item "${row.item_id}".`,
-      );
-    }
-  }
-
-  const activeKey = await getActiveVaultKeyMetadata(db);
-  let unlocked = await isVaultUnlocked();
-  if (!unlocked) {
-    if (!activeKey) {
-      throw new Error(
-        'Vault encryption key metadata is missing. Cannot decrypt Vault data for backup.',
-      );
-    }
-    try {
-      unlocked = await unlockVaultCrypto(activeKey);
-    } catch (cause) {
-      const vaultError = classifyVaultError(cause);
-      if (vaultError.kind === 'auth_required' || vaultError.kind === 'locked') {
-        throw new BackupRequiresVaultUnlockError(
-          `Vault could not be unlocked for backup: ${
-            cause instanceof Error ? cause.message : 'unlock failed'
-          }`,
-        );
-      }
-      throw new Error(
-        `Vault could not be unlocked for backup: ${
-          cause instanceof Error ? cause.message : 'unlock failed'
-        }`,
-      );
-    }
-    if (!unlocked) {
-      throw new BackupRequiresVaultUnlockError(
-        'Vault could not be unlocked. Unlock your Vault before creating a backup.',
-      );
-    }
-    resetVaultSessionState('unlocked');
-  }
-
-  const fieldsByItem = new Map<string, Record<string, string>>();
-  for (const row of vaultDataRows) {
-    let plaintext: string;
-    try {
-      plaintext = await decryptVaultField(row.item_id, row.field_key, {
-        ciphertext: row.ciphertext,
-        iv: row.iv,
-        authTag: row.auth_tag,
-        keyVersion: row.key_version,
-        algorithm: row.algorithm,
-      });
-    } catch (cause) {
-      throw new Error(
-        `Failed to decrypt Vault field "${row.field_key}" for item "${row.item_id}": ${
-          cause instanceof Error ? cause.message : 'decryption failed'
-        }`,
-      );
-    }
-    const itemFields = fieldsByItem.get(row.item_id) ?? {};
-    itemFields[row.field_key] = plaintext;
-    fieldsByItem.set(row.item_id, itemFields);
-  }
-
-  return vaultItems.map((item) => ({
-    id: item.id,
-    type: item.type as VaultItemType,
-    title: item.title,
-    category_id: item.category_id ?? null,
-    is_archived: item.is_archived ?? 0,
-    is_deleted: item.is_deleted ?? 0,
-    deleted_at: item.deleted_at ?? null,
-    created_at: item.created_at,
-    updated_at: item.updated_at,
-    fields: fieldsByItem.get(item.id) ?? {},
-  }));
 }
 
 export async function createBackup(db: DbClient): Promise<BackupPayload> {
@@ -1444,155 +1201,6 @@ export function parseAndValidateBackup(raw: string): BackupPayload {
   return validateBackupPayload(parsed as BackupPayload);
 }
 
-type PreparedVaultRestore = {
-  shouldRestoreVault: boolean;
-  categories: VaultCategoryRow[];
-  items: VaultItemRow[];
-  encryptedDataRows: VaultItemDataRow[];
-  settings: VaultSettingRow[];
-  freshKeyMetadata: VaultKeyMetadata | null;
-};
-
-async function prepareVaultRestore(
-  db: DbClient,
-  backup: BackupPayload,
-  replaceMode = false,
-): Promise<PreparedVaultRestore> {
-  const hasVaultPayload =
-    replaceMode ||
-    (backup.data.vault_items_portable?.length ?? 0) > 0 ||
-    (backup.data.vault_categories?.length ?? 0) > 0 ||
-    (backup.data.vault_settings?.length ?? 0) > 0;
-
-  if (!hasVaultPayload) {
-    return {
-      shouldRestoreVault: false,
-      categories: [],
-      items: [],
-      encryptedDataRows: [],
-      settings: [],
-      freshKeyMetadata: null,
-    };
-  }
-
-  const allKeyMeta = await listAllVaultKeyMetadata(db);
-  const activeKeyMeta =
-    allKeyMeta.filter((key) => key.status === 'active').sort((a, b) => b.version - a.version)[0] ??
-    null;
-  const existingDataRow = await db.get<{ count: number }>(
-    'SELECT COUNT(*) AS count FROM vault_item_data',
-  );
-  const existingDataCount = existingDataRow?.count ?? 0;
-
-  if (existingDataCount > 0 && !activeKeyMeta) {
-    throw new Error(
-      'Vault recovery required: existing encrypted Vault records exist, but active key metadata is missing. Existing Vault data was preserved.',
-    );
-  }
-  if (allKeyMeta.length > 0 && !activeKeyMeta) {
-    throw new Error(
-      'Vault recovery required: existing Vault key metadata has no active key. Existing Vault key metadata was preserved.',
-    );
-  }
-
-  if (isVaultExplicitlyLocked()) {
-    throw new BackupRequiresVaultUnlockError(
-      'Vault is locked. Unlock your Vault before restoring Vault data.',
-    );
-  }
-
-  let wasDestUnlocked = await isVaultUnlocked();
-  if (activeKeyMeta && !wasDestUnlocked) {
-    let unlocked = false;
-    try {
-      unlocked = await unlockVaultCrypto(activeKeyMeta);
-    } catch (cause) {
-      const info = classifyVaultError(cause);
-      if (info.recoveryRequired) {
-        resetVaultSessionState('recovery_required', info);
-      }
-      throw new Error(
-        `Vault recovery or authentication required: existing Vault key could not be unlocked (${
-          cause instanceof Error ? cause.message : 'unlock failed'
-        }). Existing Vault data and key metadata were preserved.`,
-      );
-    }
-    if (!unlocked) {
-      throw new ValidationError(
-        'Vault authentication is required before restoring Vault data. Existing Vault data was preserved.',
-      );
-    }
-    resetVaultSessionState('unlocked');
-    wasDestUnlocked = true;
-  }
-
-  const portableItems = backup.data.vault_items_portable ?? [];
-
-  let freshKeyMetadata: VaultKeyMetadata | null = null;
-  if (!activeKeyMeta && portableItems.length > 0) {
-    // Case A: fresh installation with no key metadata and no existing encrypted Vault data.
-    freshKeyMetadata = await generateSafeFreshVaultKeyMetadata(db, 1);
-  }
-
-  const itemRows: VaultItemRow[] = [];
-  const encryptedDataRows: VaultItemDataRow[] = [];
-
-  try {
-    for (const item of portableItems) {
-      itemRows.push({
-        id: item.id,
-        type: item.type,
-        title: item.title.trim(),
-        category_id: item.category_id ?? null,
-        is_archived: item.is_archived ?? 0,
-        is_deleted: item.is_deleted ?? 0,
-        deleted_at: item.deleted_at ?? null,
-        created_at: item.created_at,
-        updated_at: item.updated_at,
-      });
-
-      for (const [fieldKey, plaintext] of Object.entries(item.fields)) {
-        const encrypted = await encryptVaultField(item.id, fieldKey, plaintext);
-        encryptedDataRows.push({
-          id: createId(),
-          item_id: item.id,
-          field_key: fieldKey,
-          ciphertext: encrypted.ciphertext,
-          iv: encrypted.iv,
-          auth_tag: encrypted.authTag,
-          key_version: encrypted.keyVersion,
-          algorithm: encrypted.algorithm,
-          created_at: item.created_at,
-          updated_at: item.updated_at,
-        });
-      }
-    }
-  } catch (cause) {
-    if (freshKeyMetadata) {
-      try {
-        await lockVaultCrypto();
-      } catch {
-        // Ignore lock cleanup error
-      }
-      resetVaultSessionState('auth_required');
-    }
-    throw new Error(
-      `Vault restore aborted while encrypting imported fields: ${
-        cause instanceof Error ? cause.message : 'encryption failed'
-      }`,
-    );
-  }
-
-  return {
-    shouldRestoreVault: true,
-    categories: backup.data.vault_categories ?? [],
-    items: itemRows,
-    encryptedDataRows,
-    settings: backup.data.vault_settings ?? [],
-    freshKeyMetadata,
-  };
-}
-
 const REPLACE_CLEAR_TABLES = [
   'pending_transactions',
   'custom_sms_rules',
@@ -1621,11 +1229,6 @@ const REPLACE_CLEAR_TABLES = [
   'loans',
   'app_settings',
 ] as const;
-
-export type BackupRestoreOptions = {
-  mode?: 'merge' | 'replace';
-  confirmed?: boolean;
-};
 
 async function clearApplicationDataForReplacement(db: DbClient): Promise<void> {
   const localSettings = (
