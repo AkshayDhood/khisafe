@@ -24,7 +24,38 @@ export type ParsedGmailTransaction = {
   institutionCode: string | null;
   cardProductHint?: string | null;
   templateId?: string;
+  confidence?: number;
 };
+
+export type GmailConfidenceInput = {
+  amountPaise: number;
+  type: PendingTransactionType | null;
+  hasExplicitDate: boolean;
+  usedStructuredTemplate: boolean;
+  referenceId: string | null;
+  merchant: string | null;
+  maskedAccount: string | null;
+  hasBalanceOnlyWarning?: boolean;
+};
+
+/**
+ * Pure deterministic Gmail parsing confidence score (integer 0–100).
+ * Separate from account-matching confidence; does not award points merely for a known sender.
+ */
+export function calculateGmailTransactionConfidence(input: GmailConfidenceInput): number {
+  const hasValidBase =
+    Number.isSafeInteger(input.amountPaise) && input.amountPaise > 0 && input.type !== null;
+  let score = hasValidBase ? 40 : 0;
+  if (hasValidBase) {
+    if (input.hasExplicitDate) score += 15;
+    if (input.usedStructuredTemplate) score += 10;
+    if (input.referenceId?.trim()) score += 15;
+    if (input.merchant?.trim()) score += 8;
+    if (input.maskedAccount?.trim()) score += 7;
+  }
+  if (input.hasBalanceOnlyWarning) score -= 8;
+  return Math.max(0, Math.min(100, Math.round(score)));
+}
 
 const CURRENCY_AMOUNT_PATTERN =
   /(?:₹|\bINR\b|\bRs\.?)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?![\d.,])/gi;
@@ -181,8 +212,8 @@ function parseBankSpecificTemplates(
     const upiMatch = HDFC_UPI_DEBIT_TEMPLATE.exec(flat);
     if (upiMatch) {
       const amountPaise = toPaise(upiMatch[1]);
-      const localDate = parseFlexibleDate(upiMatch[5], receivedAt);
-      if (amountPaise !== null && localDate) {
+      const parsedDate = parseFlexibleDate(upiMatch[5], receivedAt);
+      if (amountPaise !== null && parsedDate) {
         const refMatch = REFERENCE_PATTERN.exec(flat);
         const referenceId = refMatch?.[1]?.toUpperCase() ?? null;
         const rawBeneficiary = upiMatch[4]?.trim() ?? '';
@@ -191,20 +222,30 @@ function parseBankSpecificTemplates(
             allowVpaMerchant: true,
           }) ?? 'VPA';
         const lastFour = upiMatch[2];
+        const maskedAccount = `XXXX${lastFour}`;
         return [
           {
             occurrence: 0,
             type: 'expense',
             amountPaise,
-            localDate,
+            localDate: parsedDate.date,
             localTime: upiMatch[6] ? parseTimeString(upiMatch[6]) : null,
             merchant,
             paymentMethod: 'upi',
             referenceId,
-            maskedAccount: `XXXX${lastFour}`,
+            maskedAccount,
             maskedAccounts: [{ lastFour, kind: 'bank' }],
             institutionCode: 'HDFC',
             templateId: 'hdfc_upi_debit',
+            confidence: calculateGmailTransactionConfidence({
+              amountPaise,
+              type: 'expense',
+              hasExplicitDate: parsedDate.isExplicit,
+              usedStructuredTemplate: true,
+              referenceId,
+              merchant,
+              maskedAccount,
+            }),
           },
         ];
       }
@@ -216,28 +257,38 @@ function parseBankSpecificTemplates(
       const lastFour = pixelMatch[2];
       const amountPaise = toPaise(pixelMatch[3]);
       const rawMerchant = pixelMatch[4].trim().replace(/[.,;]+$/, '');
-      const localDate = parseFlexibleDate(pixelMatch[5], receivedAt);
-      if (amountPaise !== null && localDate) {
+      const parsedDate = parseFlexibleDate(pixelMatch[5], receivedAt);
+      if (amountPaise !== null && parsedDate) {
         const refMatch = REFERENCE_PATTERN.exec(flat);
         const referenceId = refMatch?.[1]?.toUpperCase() ?? null;
         const merchant = sanitizeMerchantForPersistence(rawMerchant, referenceId, {
           allowVpaMerchant: true,
         });
+        const maskedAccount = `XXXX${lastFour}`;
         return [
           {
             occurrence: 0,
             type: 'expense',
             amountPaise,
-            localDate,
+            localDate: parsedDate.date,
             localTime: pixelMatch[6] ? parseTimeString(pixelMatch[6]) : null,
             merchant,
             paymentMethod: 'credit_card',
             referenceId,
-            maskedAccount: `XXXX${lastFour}`,
+            maskedAccount,
             maskedAccounts: [{ lastFour, kind: 'card' }],
             institutionCode: 'HDFC',
             cardProductHint: cardProduct,
             templateId: 'hdfc_credit_card_notice',
+            confidence: calculateGmailTransactionConfidence({
+              amountPaise,
+              type: 'expense',
+              hasExplicitDate: parsedDate.isExplicit,
+              usedStructuredTemplate: true,
+              referenceId,
+              merchant,
+              maskedAccount,
+            }),
           },
         ];
       }
@@ -249,28 +300,38 @@ function parseBankSpecificTemplates(
     if (iciciCardMatch) {
       const lastFour = iciciCardMatch[1];
       const amountPaise = toPaise(iciciCardMatch[2]);
-      const localDate = parseFlexibleDate(iciciCardMatch[3], receivedAt);
-      if (amountPaise !== null && localDate) {
+      const parsedDate = parseFlexibleDate(iciciCardMatch[3], receivedAt);
+      if (amountPaise !== null && parsedDate) {
         const refMatch = REFERENCE_PATTERN.exec(flat);
         const referenceId = refMatch?.[1]?.toUpperCase() ?? null;
         const infoMatch = /\bInfo\s*:\s*([^.\n]{2,60})/i.exec(text);
         const merchant = sanitizeMerchantForPersistence(infoMatch?.[1]?.trim(), referenceId, {
           allowVpaMerchant: true,
         });
+        const maskedAccount = `XXXX${lastFour}`;
         return [
           {
             occurrence: 0,
             type: 'expense',
             amountPaise,
-            localDate,
+            localDate: parsedDate.date,
             localTime: parseTimeString(iciciCardMatch[4]),
             merchant,
             paymentMethod: 'credit_card',
             referenceId,
-            maskedAccount: `XXXX${lastFour}`,
+            maskedAccount,
             maskedAccounts: [{ lastFour, kind: 'card' }],
             institutionCode: 'ICICI',
             templateId: 'icici_credit_card_usage',
+            confidence: calculateGmailTransactionConfidence({
+              amountPaise,
+              type: 'expense',
+              hasExplicitDate: parsedDate.isExplicit,
+              usedStructuredTemplate: true,
+              referenceId,
+              merchant,
+              maskedAccount,
+            }),
           },
         ];
       }
@@ -327,8 +388,8 @@ function parseGenericTransactions(
     const amountPaise = toPaise(amounts[0]);
     if (amountPaise === null) continue;
 
-    const localDate = extractLocalDate(normalized, index, receivedAt);
-    if (!localDate) continue;
+    const parsedDate = extractLocalDate(normalized, index, receivedAt);
+    if (!parsedDate) continue;
     const localTime = extractLocalTime(context);
     const localMaskedAccounts = extractMaskedAccounts(context);
     const maskedAccounts =
@@ -338,20 +399,36 @@ function parseGenericTransactions(
       allowVpaMerchant: true,
     });
     const method = resolvePaymentMethod(context, type);
+    const maskedAccount = maskedAccounts[0] ? `XXXX${maskedAccounts[0].lastFour}` : null;
+    // Penalize only balance-alert wording lacking clear completed-transaction evidence,
+    // not ordinary transactions that also mention an account balance.
+    const hasBalanceOnlyWarning =
+      BALANCE_ONLY_PATTERN.test(contextWithoutDisclaimers) &&
+      !COMPLETED_TRANSACTION_PATTERN.test(contextWithoutDisclaimers);
 
     parsed.push({
       occurrence: parsed.length,
       type,
       amountPaise,
-      localDate,
+      localDate: parsedDate.date,
       localTime,
       merchant,
       paymentMethod: method,
       referenceId,
-      maskedAccount: maskedAccounts[0] ? `XXXX${maskedAccounts[0].lastFour}` : null,
+      maskedAccount,
       maskedAccounts,
       institutionCode,
       templateId: 'generic',
+      confidence: calculateGmailTransactionConfidence({
+        amountPaise,
+        type,
+        hasExplicitDate: parsedDate.isExplicit,
+        usedStructuredTemplate: false,
+        referenceId,
+        merchant,
+        maskedAccount,
+        hasBalanceOnlyWarning,
+      }),
     });
   }
 
@@ -408,19 +485,26 @@ function resolvePaymentMethod(context: string, type: PendingTransactionType): Pa
   return null;
 }
 
-function parseFlexibleDate(raw: string, receivedAt: number): string | null {
+function parseFlexibleDate(
+  raw: string,
+  receivedAt: number,
+): { date: string; isExplicit: boolean } | null {
   const monthFirst = /^([A-Za-z]{3,9})\s+(\d{1,2}),?\s+(\d{2,4})$/.exec(raw.trim());
   const normalizedRaw = monthFirst ? `${monthFirst[2]} ${monthFirst[1]} ${monthFirst[3]}` : raw;
   try {
     const date = parseDateInput(normalizedRaw);
-    return date <= toLocalDateString() ? date : null;
+    return date <= toLocalDateString() ? { date, isExplicit: true } : null;
   } catch {
     const fallback = toLocalDateString(new Date(receivedAt));
-    return fallback <= toLocalDateString() ? fallback : null;
+    return fallback <= toLocalDateString() ? { date: fallback, isExplicit: false } : null;
   }
 }
 
-function extractLocalDate(lines: string[], amountLine: number, receivedAt: number): string | null {
+function extractLocalDate(
+  lines: string[],
+  amountLine: number,
+  receivedAt: number,
+): { date: string; isExplicit: boolean } | null {
   const offsets = [0, -1, 1, -2, 2, -3, 3];
   for (const offset of offsets) {
     const line = lines[amountLine + offset];
@@ -431,13 +515,13 @@ function extractLocalDate(lines: string[], amountLine: number, receivedAt: numbe
     const candidate = monthFirst ? `${monthFirst[2]} ${monthFirst[1]} ${monthFirst[3]}` : match[0];
     try {
       const date = parseDateInput(candidate);
-      return date <= toLocalDateString() ? date : null;
+      return date <= toLocalDateString() ? { date, isExplicit: true } : null;
     } catch {
       return null;
     }
   }
   const receivedDate = toLocalDateString(new Date(receivedAt));
-  return receivedDate <= toLocalDateString() ? receivedDate : null;
+  return receivedDate <= toLocalDateString() ? { date: receivedDate, isExplicit: false } : null;
 }
 
 function parseTimeString(raw: string): string | null {

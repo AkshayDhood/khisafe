@@ -717,6 +717,7 @@ async function performGmailSync(
             referenceId: transaction.referenceId,
             maskedAccount: transaction.maskedAccount,
             institutionCode: transaction.institutionCode,
+            confidence: Math.max(0, Math.min(100, Math.round(transaction.confidence ?? 0))),
           });
         } catch (insertCause) {
           const errorRecord =
