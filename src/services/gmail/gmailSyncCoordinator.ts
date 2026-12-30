@@ -755,10 +755,7 @@ async function performGmailSync(
             if (mode === 'automatic' && retryState.get(reference.id)?.status === 'attention') {
               continue;
             }
-            if (
-              mode === 'automatic' &&
-              retryState.get(reference.id)?.status === 'attention'
-            ) {
+            if (mode === 'automatic' && retryState.get(reference.id)?.status === 'attention') {
               continue;
             }
             if (!seenMessageIds.has(reference.id)) {
