@@ -1,9 +1,4 @@
-import type {
-  Loan,
-  LoanActivity,
-  LoanEmiEntry,
-  LoanRepayment,
-} from '../../../shared/types/domain';
+import type { Loan, LoanActivity, LoanEmiEntry, LoanRepayment } from '../../../shared/types/domain';
 
 export function visibleLoanHistory<T>(records: T[], expanded: boolean): T[] {
   return expanded ? records : records.slice(0, 2);

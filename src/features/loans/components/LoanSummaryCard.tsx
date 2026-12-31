@@ -14,21 +14,15 @@ export const LoanSummaryCard = memo(function LoanSummaryCard({
   hideAmounts: boolean;
   colors: Palette;
 }) {
-  const netOutstanding =
-    summary.borrowedOutstandingPaise - summary.lentOutstandingPaise;
+  const netOutstanding = summary.borrowedOutstandingPaise - summary.lentOutstandingPaise;
 
   return (
     <View
-      style={[
-        summaryStyles.card,
-        { backgroundColor: colors.surface, borderColor: colors.border },
-      ]}
+      style={[summaryStyles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}
     >
       <View style={summaryStyles.topRow}>
         <View style={summaryStyles.totalBlock}>
-          <Text style={[summaryStyles.eyebrow, { color: colors.muted }]}>
-            NET OUTSTANDING
-          </Text>
+          <Text style={[summaryStyles.eyebrow, { color: colors.muted }]}>NET OUTSTANDING</Text>
           <MoneyAmount
             amountPaise={netOutstanding}
             hideAmounts={hideAmounts}
@@ -50,11 +44,7 @@ export const LoanSummaryCard = memo(function LoanSummaryCard({
           </Text>
         </View>
         <View style={[summaryStyles.iconBadge, { backgroundColor: colors.accentSoft }]}>
-          <MaterialCommunityIcons
-            name="scale-balance"
-            size={22}
-            color={colors.accent}
-          />
+          <MaterialCommunityIcons name="scale-balance" size={22} color={colors.accent} />
         </View>
       </View>
 
@@ -64,15 +54,9 @@ export const LoanSummaryCard = memo(function LoanSummaryCard({
         <View style={[summaryStyles.splitTile, { backgroundColor: colors.warningSoft }]}>
           <View style={summaryStyles.splitHeader}>
             <View style={[summaryStyles.miniIcon, { backgroundColor: colors.surface }]}>
-              <MaterialCommunityIcons
-                name="arrow-bottom-left"
-                size={14}
-                color={colors.warning}
-              />
+              <MaterialCommunityIcons name="arrow-bottom-left" size={14} color={colors.warning} />
             </View>
-            <Text style={[summaryStyles.splitLabel, { color: colors.warning }]}>
-              You Owe
-            </Text>
+            <Text style={[summaryStyles.splitLabel, { color: colors.warning }]}>You Owe</Text>
           </View>
           <MoneyAmount
             amountPaise={summary.borrowedOutstandingPaise}
@@ -88,15 +72,9 @@ export const LoanSummaryCard = memo(function LoanSummaryCard({
         <View style={[summaryStyles.splitTile, { backgroundColor: colors.positiveSoft }]}>
           <View style={summaryStyles.splitHeader}>
             <View style={[summaryStyles.miniIcon, { backgroundColor: colors.surface }]}>
-              <MaterialCommunityIcons
-                name="arrow-top-right"
-                size={14}
-                color={colors.positive}
-              />
+              <MaterialCommunityIcons name="arrow-top-right" size={14} color={colors.positive} />
             </View>
-            <Text style={[summaryStyles.splitLabel, { color: colors.positive }]}>
-              Owed to You
-            </Text>
+            <Text style={[summaryStyles.splitLabel, { color: colors.positive }]}>Owed to You</Text>
           </View>
           <MoneyAmount
             amountPaise={summary.lentOutstandingPaise}

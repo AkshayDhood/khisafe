@@ -132,10 +132,7 @@ export const LoanCard = memo(function LoanCard({
             amountPaise={isSettled ? loan.principalPaise : outstandingPaise}
             hideAmounts={hideAmounts}
             align="start"
-            style={[
-              cardStyles.primaryAmount,
-              { color: isOverdue ? colors.danger : colors.text },
-            ]}
+            style={[cardStyles.primaryAmount, { color: isOverdue ? colors.danger : colors.text }]}
           />
         </View>
         <View style={cardStyles.principalBlock}>
@@ -180,10 +177,7 @@ export const LoanCard = memo(function LoanCard({
             color={isOverdue ? colors.danger : colors.accent}
           />
           <Text
-            style={[
-              cardStyles.emiText,
-              { color: isOverdue ? colors.danger : colors.text },
-            ]}
+            style={[cardStyles.emiText, { color: isOverdue ? colors.danger : colors.text }]}
             numberOfLines={1}
           >
             Next EMI {formatPaise(effectiveEmiAmount, hideAmounts)} ·{' '}

@@ -56,11 +56,7 @@ export type LoanEmiSummaryView = {
 };
 
 export type LoanTimelineEventKind =
-  | 'created'
-  | 'additional_amount'
-  | 'repayment'
-  | 'emi_payment'
-  | 'settled';
+  'created' | 'additional_amount' | 'repayment' | 'emi_payment' | 'settled';
 
 export type LoanTimelineEvent = {
   id: string;
@@ -295,9 +291,7 @@ export function buildLoanTimeline(
     id: `created:${loan.id}`,
     kind: 'created',
     title: loan.direction === 'borrowed' ? 'Loan borrowed' : 'Loan lent',
-    subtitle: createdAccount
-      ? `${loan.personName} · ${createdAccount}`
-      : loan.personName,
+    subtitle: createdAccount ? `${loan.personName} · ${createdAccount}` : loan.personName,
     localDate: loan.localDate,
     sortKey: `${loan.localDate}T${loan.createdAt.slice(11) || '00:00:00.000Z'}`,
     amountPaise: loan.principalPaise,
@@ -312,7 +306,8 @@ export function buildLoanTimeline(
     events.push({
       id: `activity:${activity.id}`,
       kind: 'additional_amount',
-      title: loan.direction === 'borrowed' ? 'Additional amount borrowed' : 'Additional amount lent',
+      title:
+        loan.direction === 'borrowed' ? 'Additional amount borrowed' : 'Additional amount lent',
       subtitle: cleanNote || accountName || null,
       localDate: activity.localDate,
       sortKey: `${activity.localDate}T${activity.createdAt.slice(11) || '12:00:00.000Z'}`,

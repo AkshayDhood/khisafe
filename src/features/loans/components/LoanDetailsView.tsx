@@ -111,7 +111,13 @@ export function LoanDetailsView({
   const loanEmiEntries = emiEntries.filter((item) => item.loanId === loan.id);
   const outstandingPaise = Math.max(0, loanOutstanding(loan, loanRepayments));
   const repaidPaise = loanRepayments.reduce((sum, item) => sum + item.amountPaise, 0);
-  const status = resolveLoanStatus(loan, outstandingPaise, loanEmiEntries, loanRepayments, currentDate);
+  const status = resolveLoanStatus(
+    loan,
+    outstandingPaise,
+    loanEmiEntries,
+    loanRepayments,
+    currentDate,
+  );
   const isSettled = status === 'settled';
   const isOverdue = status === 'overdue';
   const isBorrowed = loan.direction === 'borrowed';
@@ -284,11 +290,7 @@ export function LoanDetailsView({
           <LoanStatusBadge status={status} colors={colors} />
           {hasEmi ? (
             <View style={[detailStyles.emiChip, { backgroundColor: colors.surfaceAlt }]}>
-              <MaterialCommunityIcons
-                name="calendar-sync-outline"
-                size={12}
-                color={colors.muted}
-              />
+              <MaterialCommunityIcons name="calendar-sync-outline" size={12} color={colors.muted} />
               <Text style={[detailStyles.emiChipText, { color: colors.muted }]}>Monthly EMI</Text>
             </View>
           ) : null}
@@ -314,11 +316,7 @@ export function LoanDetailsView({
             style={[
               detailStyles.heroAmount,
               {
-                color: isSettled
-                  ? colors.positive
-                  : isOverdue
-                    ? colors.danger
-                    : colors.text,
+                color: isSettled ? colors.positive : isOverdue ? colors.danger : colors.text,
               },
             ]}
           />
@@ -379,7 +377,9 @@ export function LoanDetailsView({
           {!isSettled ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={isBorrowed ? 'Record repayment paid' : 'Record repayment received'}
+              accessibilityLabel={
+                isBorrowed ? 'Record repayment paid' : 'Record repayment received'
+              }
               onPress={() => onRecordRepayment(loan)}
               style={({ pressed }) => [
                 detailStyles.primaryAction,
@@ -430,7 +430,10 @@ export function LoanDetailsView({
               ]}
             >
               <MaterialCommunityIcons name="plus-circle-outline" size={19} color={colors.accent} />
-              <Text style={[detailStyles.secondaryActionText, { color: colors.text }]} numberOfLines={1}>
+              <Text
+                style={[detailStyles.secondaryActionText, { color: colors.text }]}
+                numberOfLines={1}
+              >
                 Add Amount
               </Text>
             </Pressable>
@@ -471,7 +474,10 @@ export function LoanDetailsView({
               ]}
             >
               <MaterialCommunityIcons name="pencil-outline" size={19} color={colors.accent} />
-              <Text style={[detailStyles.secondaryActionText, { color: colors.text }]} numberOfLines={1}>
+              <Text
+                style={[detailStyles.secondaryActionText, { color: colors.text }]}
+                numberOfLines={1}
+              >
                 Edit Loan
               </Text>
             </Pressable>
@@ -536,24 +542,36 @@ export function LoanDetailsView({
               </View>
               <View style={[detailStyles.emiStatTile, { backgroundColor: colors.surfaceAlt }]}>
                 <Text style={[detailStyles.emiStatLabel, { color: colors.muted }]}>Next due</Text>
-                <Text
-                  style={[detailStyles.emiStatValue, { color: colors.text }]}
-                  numberOfLines={1}
-                >
+                <Text style={[detailStyles.emiStatValue, { color: colors.text }]} numberOfLines={1}>
                   {emiSummary.nextDueDate ? formatDisplayDate(emiSummary.nextDueDate) : '—'}
                 </Text>
               </View>
             </View>
 
             <View style={detailStyles.emiCountsRow}>
-              <Text style={[detailStyles.emiCountPill, { color: colors.positive, backgroundColor: colors.positiveSoft }]}>
+              <Text
+                style={[
+                  detailStyles.emiCountPill,
+                  { color: colors.positive, backgroundColor: colors.positiveSoft },
+                ]}
+              >
                 {emiSummary.paidCount} paid
               </Text>
-              <Text style={[detailStyles.emiCountPill, { color: colors.accent, backgroundColor: colors.accentSoft }]}>
+              <Text
+                style={[
+                  detailStyles.emiCountPill,
+                  { color: colors.accent, backgroundColor: colors.accentSoft },
+                ]}
+              >
                 {emiSummary.pendingCount} remaining
               </Text>
               {emiSummary.overdueCount > 0 ? (
-                <Text style={[detailStyles.emiCountPill, { color: colors.danger, backgroundColor: colors.dangerSoft }]}>
+                <Text
+                  style={[
+                    detailStyles.emiCountPill,
+                    { color: colors.danger, backgroundColor: colors.dangerSoft },
+                  ]}
+                >
                   {emiSummary.overdueCount} overdue
                 </Text>
               ) : null}

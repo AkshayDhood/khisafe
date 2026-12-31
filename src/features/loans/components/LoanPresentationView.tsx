@@ -4,11 +4,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Card from '../../../shared/components/Card/Card';
 import HeaderActions from '../../../shared/components/HeaderActions/HeaderActions';
 import type { Palette, makeStyles } from '../../../shared/theme/makeStyles';
-import type {
-  Loan,
-  LoanDirection,
-  LoanEmiSchedule,
-} from '../../../shared/types/domain';
+import type { Loan, LoanDirection, LoanEmiSchedule } from '../../../shared/types/domain';
 import { formatPaise } from '../../../shared/utils/format';
 import type { LoanPortfolioSummary, LoanStatus } from '../services/loanPresentation';
 import { LoanActionSheet, type LoanSheetAction } from './LoanActionSheet';
@@ -617,10 +613,7 @@ export function LoanPresentationView({
               activeList.map(renderLoanCard)
             ) : (
               <View
-                style={[
-                  dashboardStyles.allSettledBanner,
-                  { backgroundColor: colors.positiveSoft },
-                ]}
+                style={[dashboardStyles.allSettledBanner, { backgroundColor: colors.positiveSoft }]}
               >
                 <MaterialCommunityIcons
                   name="check-circle-outline"

@@ -92,11 +92,7 @@ export function LoanActionSheet({
                     </Text>
                   ) : null}
                 </View>
-                <MaterialCommunityIcons
-                  name="chevron-right"
-                  size={18}
-                  color={colors.muted}
-                />
+                <MaterialCommunityIcons name="chevron-right" size={18} color={colors.muted} />
               </Pressable>
             ))}
           </View>

@@ -1863,9 +1863,7 @@ export default function KhisafeMainContent({
           key: 'personName',
           label: direction === 'lent' ? 'Borrower / Recipient' : 'Lender / Institution',
           placeholder:
-            direction === 'lent'
-              ? 'e.g. Rahul, Amit'
-              : 'e.g. HDFC Bank, ICICI Loan, Rahul',
+            direction === 'lent' ? 'e.g. Rahul, Amit' : 'e.g. HDFC Bank, ICICI Loan, Rahul',
         },
         { key: 'amount', label: 'Principal (₹)', placeholder: '0.00', keyboardType: 'decimal-pad' },
         {
@@ -4006,50 +4004,42 @@ export default function KhisafeMainContent({
           onAddAmount={addLoanAmountForm}
           onEditLoan={editLoanForm}
           onReopenLoan={(loan) =>
-          Alert.alert(
-            'Reopen loan?',
-            'This loan will be moved back to active loans. Repayment history and EMI records will be preserved.',
-            [
-              { text: 'Cancel', style: 'cancel' },
-              {
-                text: 'Reopen',
-                onPress: () => void dbAction((db) => setLoanSettled(db, loan.id, false)),
-              },
-            ],
-          )
-        }
-          onDeleteRepayment={(repaymentId) =>
             Alert.alert(
-              'Delete repayment?',
-              'The outstanding loan balance will be recalculated.',
+              'Reopen loan?',
+              'This loan will be moved back to active loans. Repayment history and EMI records will be preserved.',
               [
                 { text: 'Cancel', style: 'cancel' },
                 {
-                  text: 'Delete',
-                  style: 'destructive',
-                  onPress: () => void dbAction((db) => deleteRepayment(db, repaymentId)),
+                  text: 'Reopen',
+                  onPress: () => void dbAction((db) => setLoanSettled(db, loan.id, false)),
                 },
               ],
             )
           }
+          onDeleteRepayment={(repaymentId) =>
+            Alert.alert('Delete repayment?', 'The outstanding loan balance will be recalculated.', [
+              { text: 'Cancel', style: 'cancel' },
+              {
+                text: 'Delete',
+                style: 'destructive',
+                onPress: () => void dbAction((db) => deleteRepayment(db, repaymentId)),
+              },
+            ])
+          }
           onDeleteLoan={(loan) =>
-            Alert.alert(
-              'Delete loan?',
-              'Loans with repayment or EMI history cannot be deleted.',
-              [
-                { text: 'Cancel', style: 'cancel' },
-                {
-                  text: 'Delete',
-                  style: 'destructive',
-                  onPress: () => {
-                    void dbAction(async (db) => {
-                      await deleteLoan(db, loan.id);
-                      navigation.goBack();
-                    });
-                  },
+            Alert.alert('Delete loan?', 'Loans with repayment or EMI history cannot be deleted.', [
+              { text: 'Cancel', style: 'cancel' },
+              {
+                text: 'Delete',
+                style: 'destructive',
+                onPress: () => {
+                  void dbAction(async (db) => {
+                    await deleteLoan(db, loan.id);
+                    navigation.goBack();
+                  });
                 },
-              ],
-            )
+              },
+            ])
           }
         />
       );
