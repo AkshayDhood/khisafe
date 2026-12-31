@@ -16,8 +16,10 @@ import {
   repairAccountAndCreditCardDefaults,
   type RememberedPaymentMethod,
 } from '../../../core/database/repositories';
-import { loadDashboardSharedData } from '../../../core/data/financeLoaders';
-import { listPendingTransactions } from '../../../core/database/repositories/smsReview';
+import {
+  loadDashboardSharedData,
+  loadPendingTransactionsShared,
+} from '../../../core/data/financeLoaders';
 import { toLocalDateString, yearMonthOf } from '../../../shared/utils/dates';
 import { shouldShowLoadingFeedback } from '../../../shared/utils/loadingState';
 import { createPendingSmsRefreshCoordinator } from '../../sms-import/utils/smsReviewNavigation';
@@ -67,7 +69,7 @@ export function useKhisafeSnapshot() {
         listCategories(db),
         getAppSettings(db),
         getLastUsedAccountsByPaymentMethod(db),
-        listPendingTransactions(db),
+        loadPendingTransactionsShared(db),
         Platform.OS === 'android'
           ? PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECEIVE_SMS)
           : Promise.resolve(false),
@@ -162,7 +164,7 @@ export function useKhisafeSnapshot() {
       const db = await openDatabase();
       const [settings, pendingTransactions, phoneSmsPermissionGranted] = await Promise.all([
         getAppSettings(db),
-        listPendingTransactions(db),
+        loadPendingTransactionsShared(db),
         Platform.OS === 'android'
           ? PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECEIVE_SMS)
           : Promise.resolve(false),

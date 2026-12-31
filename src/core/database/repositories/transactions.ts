@@ -184,6 +184,38 @@ export async function getIncomeExpenseTotals(
   };
 }
 
+export async function getMonthlyIncomeExpenseTotals(
+  db: DbClient,
+  startDate: string,
+  endDate: string,
+): Promise<Map<string, IncomeExpenseSummary>> {
+  const rows = await db.all<{
+    year_month: string;
+    income_paise: number;
+    expense_paise: number;
+  }>(
+    `SELECT
+       substr(local_date, 1, 7) AS year_month,
+       COALESCE(SUM(CASE WHEN type = 'income' THEN amount_paise ELSE 0 END), 0) AS income_paise,
+       COALESCE(SUM(CASE WHEN type = 'expense' THEN amount_paise WHEN type = 'refund' THEN -amount_paise ELSE 0 END), 0) AS expense_paise
+     FROM transactions
+     WHERE local_date >= ? AND local_date <= ?
+     GROUP BY year_month`,
+    [startDate, endDate],
+  );
+  const result = new Map<string, IncomeExpenseSummary>();
+  for (const row of rows) {
+    const incomePaise = row.income_paise ?? 0;
+    const expensePaise = row.expense_paise ?? 0;
+    result.set(row.year_month, {
+      incomePaise,
+      expensePaise,
+      netPaise: incomePaise - expensePaise,
+    });
+  }
+  return result;
+}
+
 export async function getCategoryExpenseTotals(
   db: DbClient,
   startDate: string,
@@ -486,6 +518,12 @@ export async function getAccountBalancesAndDues(
   return { accountBalances, dues };
 }
 
+type InsertTransactionMetadata = {
+  sourceFingerprint?: string | null;
+  referenceHmac?: string | null;
+  dedupeKey?: string | null;
+};
+
 export async function createTransaction(
   db: DbClient,
   input: UpsertTransactionInput,
@@ -494,7 +532,7 @@ export async function createTransaction(
     db.withExclusiveTransaction((transactionDb) => insertTransaction(transactionDb, input)),
   );
   refreshWidgetAfterCommit();
-  await notifyDataChanged('transactions');
+  void notifyDataChanged('transactions');
   return created;
 }
 
@@ -502,6 +540,7 @@ export async function insertTransaction(
   db: DbClient,
   input: UpsertTransactionInput,
   id = createId(),
+  metadata?: InsertTransactionMetadata,
 ): Promise<LedgerTransaction> {
   const originalExpense =
     input.type === 'refund' && input.linkedTransactionId
@@ -561,11 +600,19 @@ export async function insertTransaction(
   }
   const timestamp = nowIso();
   const canonicalDatetime = transactionDatetime(input.localDate, input.localTime);
+  const sanitizedMerchant = sanitizeMerchantForPersistence(input.merchant, null, {
+    allowVpaMerchant: true,
+  });
+  const sourceFingerprint = metadata?.sourceFingerprint ?? null;
+  const referenceHmac = metadata?.referenceHmac ?? null;
+  const dedupeKey = metadata?.dedupeKey ?? null;
+
   await db.run(
     `INSERT INTO transactions (
       id, type, amount_paise, category_id, account_id, counterparty_account_id, payment_method,
-      local_date, note, merchant, linked_transaction_id, created_at, updated_at, local_time, transaction_datetime
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      local_date, note, merchant, linked_transaction_id, created_at, updated_at, local_time,
+      transaction_datetime, source_fingerprint, reference_hmac, dedupe_key
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       id,
       input.type,
@@ -576,20 +623,36 @@ export async function insertTransaction(
       paymentMethod ?? null,
       input.localDate,
       input.note ?? null,
-      sanitizeMerchantForPersistence(input.merchant, null, { allowVpaMerchant: true }),
+      sanitizedMerchant,
       input.linkedTransactionId ?? null,
       timestamp,
       timestamp,
       input.localTime ?? null,
       canonicalDatetime,
+      sourceFingerprint,
+      referenceHmac,
+      dedupeKey,
     ],
   );
-  const created = await getTransaction(db, id);
-  if (!created) {
-    throw new Error('Failed to create transaction');
-  }
 
-  return created;
+  // Return the validated row directly without a redundant SELECT back-read after INSERT.
+  return {
+    id,
+    type: input.type,
+    amountPaise: input.amountPaise,
+    categoryId: categoryId ?? null,
+    accountId: input.accountId ?? null,
+    counterpartyAccountId: input.counterpartyAccountId ?? null,
+    paymentMethod: paymentMethod ?? null,
+    localDate: input.localDate,
+    localTime: input.localTime ?? null,
+    transactionDatetime: canonicalDatetime,
+    note: input.note ?? null,
+    merchant: sanitizedMerchant,
+    linkedTransactionId: input.linkedTransactionId ?? null,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  };
 }
 
 export async function updateTransaction(
@@ -675,6 +738,7 @@ export async function updateTransaction(
           throw new ValidationError('Refund cannot exceed the original expense');
         }
       }
+      const updatedAt = nowIso();
       await transactionDb.run(
         `UPDATE transactions SET
         amount_paise = ?, category_id = ?, account_id = ?, counterparty_account_id = ?, payment_method = ?,
@@ -691,7 +755,7 @@ export async function updateTransaction(
           input.note ?? null,
           sanitizeMerchantForPersistence(input.merchant, null, { allowVpaMerchant: true }),
           linkedTransactionId,
-          nowIso(),
+          updatedAt,
           input.localTime ?? null,
           transactionDatetime(input.localDate, input.localTime),
           id,
@@ -702,15 +766,14 @@ export async function updateTransaction(
           `UPDATE transactions
            SET category_id = ?, updated_at = ?
            WHERE type = 'refund' AND linked_transaction_id = ?`,
-          [categoryId ?? null, nowIso(), id],
+          [categoryId ?? null, updatedAt, id],
         );
       }
     }),
   );
 
   refreshWidgetAfterCommit();
-
-  await notifyDataChanged('transactions');
+  void notifyDataChanged('transactions');
 }
 
 async function validateCategory(
@@ -772,5 +835,5 @@ export async function deleteTransaction(db: DbClient, id: string): Promise<void>
     refreshWidgetAfterCommit();
   }
 
-  await notifyDataChanged('transactions');
+  void notifyDataChanged('transactions');
 }

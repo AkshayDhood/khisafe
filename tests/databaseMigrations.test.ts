@@ -384,6 +384,14 @@ const EXPECTED_INDEX_COLUMNS: Record<string, string[]> = {
   idx_vault_items_active: ['is_deleted', 'is_archived', 'updated_at'],
   idx_vault_item_data_item: ['item_id'],
   idx_vault_key_metadata_status: ['status'],
+  idx_transactions_reference_hmac: ['reference_hmac'],
+  idx_pending_transactions_reference_hmac: ['reference_hmac'],
+  idx_pending_transactions_status_created: ['status', 'created_at'],
+  idx_pending_transactions_linked_tx: ['linked_transaction_id'],
+  idx_pending_transactions_tx_id: ['transaction_id'],
+  idx_transactions_counterparty_account: ['counterparty_account_id'],
+  idx_transactions_type_amount_date: ['type', 'amount_paise', 'local_date'],
+  idx_pending_transactions_match: ['status', 'suggested_type', 'amount_paise', 'local_date'],
 };
 
 async function tableExists(db: DbClient, table: string): Promise<boolean> {
@@ -395,7 +403,7 @@ async function tableExists(db: DbClient, table: string): Promise<boolean> {
 }
 
 describe('canonical modular migration database initialization', () => {
-  it('enforces consolidated baseline migration at schema version 1', () => {
+  it('enforces consolidated initial schema with performance indexes at version 1', () => {
     expect(MIGRATIONS).toHaveLength(1);
     expect(CURRENT_SCHEMA_VERSION).toBe(1);
     expect(schemaConfig.version).toBe(1);

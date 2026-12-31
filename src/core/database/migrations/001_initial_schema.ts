@@ -464,4 +464,26 @@ CREATE INDEX IF NOT EXISTS idx_vault_items_updated ON vault_items(updated_at);
 CREATE INDEX IF NOT EXISTS idx_vault_items_active ON vault_items(is_deleted, is_archived, updated_at);
 CREATE INDEX IF NOT EXISTS idx_vault_item_data_item ON vault_item_data(item_id);
 CREATE INDEX IF NOT EXISTS idx_vault_key_metadata_status ON vault_key_metadata(status);
+
+CREATE INDEX IF NOT EXISTS idx_transactions_reference_hmac
+  ON transactions(reference_hmac)
+  WHERE reference_hmac IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_pending_transactions_reference_hmac
+  ON pending_transactions(reference_hmac)
+  WHERE reference_hmac IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_pending_transactions_status_created
+  ON pending_transactions(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_pending_transactions_linked_tx
+  ON pending_transactions(linked_transaction_id)
+  WHERE linked_transaction_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_pending_transactions_tx_id
+  ON pending_transactions(transaction_id)
+  WHERE transaction_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_transactions_counterparty_account
+  ON transactions(counterparty_account_id)
+  WHERE counterparty_account_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_transactions_type_amount_date
+  ON transactions(type, amount_paise, local_date);
+CREATE INDEX IF NOT EXISTS idx_pending_transactions_match
+  ON pending_transactions(status, suggested_type, amount_paise, local_date);
 `;

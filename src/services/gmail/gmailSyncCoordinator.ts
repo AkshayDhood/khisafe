@@ -1,4 +1,5 @@
 import { CryptoDigestAlgorithm, CryptoEncoding, digestStringAsync } from 'expo-crypto';
+import { AppState } from 'react-native';
 import type { DbClient } from '../../core/database/connection/adapter';
 import { GoogleApiClient, GoogleApiError } from '../../core/google/googleApiClient';
 import type { GoogleOAuthConfig } from '../../core/google/googleOAuthConfig';
@@ -38,9 +39,13 @@ import {
   getGmailSyncIntervalHours,
   getGmailSyncState,
   normalizeGmailSyncIntervalHours,
+  pickLatestSyncResult,
   saveGmailSyncState,
+  updateGmailSyncState,
+  upsertPendingManualResult,
   type GmailSyncErrorCategory,
   type GmailSyncState,
+  type GmailSyncSummary,
 } from './gmailSyncState';
 import { getGmailSyncWorkStatus, type GmailWorkStatus } from './gmailWorkManager';
 import {
@@ -155,6 +160,13 @@ export type GmailSyncExecutionOptions = {
   managedByWorkManager?: boolean;
 };
 
+function shouldDeliverNotificationNow(mode: GmailSyncMode, managedByWorkManager: boolean): boolean {
+  if (mode === 'automatic') return true;
+  // For manual WorkManager syncs, evaluate AppState at delivery time:
+  // foreground uses the summary popup; background/recents gets a notification.
+  return managedByWorkManager && AppState.currentState !== 'active';
+}
+
 async function performGmailSyncWithRetries(
   db: DbClient,
   config: GoogleOAuthConfig,
@@ -164,10 +176,12 @@ async function performGmailSyncWithRetries(
 ): Promise<GmailSyncResult> {
   const managedByWorkManager = Boolean(options?.managedByWorkManager);
   const maxRetries = managedByWorkManager ? 0 : GMAIL_NETWORK_RETRY_DELAYS_MINUTES.length;
-  const isAutomatic = mode === 'automatic';
   let startedNotificationShown = false;
 
-  if (isAutomatic && (await getEmailDetectionEnabled())) {
+  if (
+    shouldDeliverNotificationNow(mode, managedByWorkManager) &&
+    (await getEmailDetectionEnabled())
+  ) {
     await notifyGmailSyncStarted(db);
     startedNotificationShown = true;
   }
@@ -177,35 +191,47 @@ async function performGmailSyncWithRetries(
     try {
       const result = await performGmailSync(db, config, connectionId, mode, {
         suppressFailureNotification: !isFinalAttempt && !managedByWorkManager,
+        managedByWorkManager,
         workRequestId: options?.workRequestId,
       });
-      if (!result.partial || result.failedMessages <= 0) {
-        if (isAutomatic) {
+      if (!result.partial) {
+        if (shouldDeliverNotificationNow(mode, managedByWorkManager)) {
           if (await getEmailDetectionEnabled()) {
             await notifyGmailSyncCompleted(
               db,
               `${connectionId}:${result.completedAt}:success`,
               result.insertedTransactions,
+              {
+                duplicateCount: result.duplicateTransactions,
+                attentionCount: result.attentionMessages,
+              },
             );
           } else if (startedNotificationShown) {
             await dismissGmailSyncNotification();
           }
+        } else if (startedNotificationShown) {
+          await dismissGmailSyncNotification();
         }
         return result;
       }
 
       const postAttemptState = await getGmailSyncState();
       if (postAttemptState.lastErrorCategory !== 'network') {
-        if (isAutomatic && isFinalAttempt) {
+        if (shouldDeliverNotificationNow(mode, managedByWorkManager) && isFinalAttempt) {
           // Non-network partial sync already notified via performGmailSync if it wasn't suppressed.
           return result;
         }
-        if (isAutomatic) {
+        if (shouldDeliverNotificationNow(mode, managedByWorkManager)) {
           await notifyGmailSyncFailure(
             db,
             `${connectionId}:${postAttemptState.lastAttemptAt ?? result.completedAt}:partial:${postAttemptState.lastErrorCategory ?? 'api'}`,
-            { partial: true, failedMessages: result.failedMessages },
+            {
+              partial: true,
+              failedMessages: result.failedMessages + result.retryPendingMessages,
+            },
           );
+        } else if (startedNotificationShown) {
+          await dismissGmailSyncNotification();
         }
         return result;
       }
@@ -225,16 +251,23 @@ async function performGmailSyncWithRetries(
       }
     } catch (cause) {
       if (!isRetryableNetworkError(cause)) {
-        if (isAutomatic && startedNotificationShown) {
+        if (
+          shouldDeliverNotificationNow(mode, managedByWorkManager) &&
+          startedNotificationShown &&
+          !isFinalAttempt
+        ) {
           // performGmailSync already replaced the notification when final; if suppressed on
           // an earlier attempt, post the generic failure notification now.
-          if (!isFinalAttempt) {
-            const errorCategory = classifySyncError(cause);
-            await notifyGmailSyncFailure(
-              db,
-              `${connectionId}:${new Date().toISOString()}:${errorCategory}`,
-            );
-          }
+          const errorCategory = classifySyncError(cause);
+          await notifyGmailSyncFailure(
+            db,
+            `${connectionId}:${new Date().toISOString()}:${errorCategory}`,
+          );
+        } else if (
+          !shouldDeliverNotificationNow(mode, managedByWorkManager) &&
+          startedNotificationShown
+        ) {
+          await dismissGmailSyncNotification();
         }
         throw cause;
       }
@@ -526,7 +559,11 @@ async function performGmailSync(
   config: GoogleOAuthConfig,
   connectionId: string,
   mode: GmailSyncMode,
-  options?: { suppressFailureNotification?: boolean; workRequestId?: string },
+  options?: {
+    suppressFailureNotification?: boolean;
+    managedByWorkManager?: boolean;
+    workRequestId?: string;
+  },
 ): Promise<GmailSyncResult> {
   const ownerId = createId();
   if (!(await acquireGmailSyncLock(db, ownerId))) throw new GmailSyncBusyError();
@@ -946,19 +983,53 @@ async function performGmailSync(
       result.failedMessages > 0
         ? ((firstTransientErrorCategory as GmailSyncErrorCategory | null) ?? 'api')
         : null;
-    await saveGmailSyncState({
-      ...currentState,
-      // Both automatic and manual sync share the same checkpoint advancement rule.
-      // Partial syncs keep the previous checkpoint so retryable failures are retried next cycle.
-      // Once a message exceeds bounded retries it moves to 'attention' so future syncs can progress.
-      checkpointAt: nextCheckpointAt,
-      lastSuccessfulAt: nextLastSuccessfulAt,
-      lastAttemptAt: startedAtIso,
-      status: result.partial ? 'failed' : 'completed',
-      activeSyncId: null,
-      lastErrorCategory: result.partial ? partialErrorCategory : null,
+    const summary: GmailSyncSummary = {
+      workRequestId: options?.workRequestId ?? currentState.workRequestId ?? null,
+      mode,
+      status: result.partial ? 'partial' : 'completed',
+      discoveredMessages: result.discoveredMessages,
+      checkedMessages: result.checkedMessages,
+      nonBankSendersSkipped: result.nonBankSendersSkipped,
+      filterRejectedMessages: result.filterRejectedMessages,
+      attachmentsSkipped: result.attachmentsSkipped,
+      parserSkippedMessages: result.parserSkippedMessages,
+      parsedTransactions: result.parsedTransactions,
+      insertedTransactions: result.insertedTransactions,
+      duplicateTransactions: result.duplicateTransactions,
+      failedMessages: result.failedMessages,
+      retryPendingMessages: result.retryPendingMessages,
+      attentionMessages: result.attentionMessages,
+      partial: result.partial,
+      completedAt,
+    };
+    await updateGmailSyncState((latest) => {
+      if (latest.connectionId !== connectionId || latest.activeSyncId !== ownerId) {
+        return latest;
+      }
+      const nextPendingManual =
+        mode === 'manual' && summary.workRequestId
+          ? upsertPendingManualResult(latest.pendingManualResults, summary)
+          : (latest.pendingManualResults ?? []);
+      return {
+        ...latest,
+        // Both automatic and manual sync share the same checkpoint advancement rule.
+        // Partial syncs keep the previous checkpoint so retryable failures are retried next cycle.
+        // Once a message exceeds bounded retries it moves to 'attention' so future syncs can progress.
+        checkpointAt: nextCheckpointAt,
+        lastSuccessfulAt: nextLastSuccessfulAt,
+        lastAttemptAt: startedAtIso,
+        status: result.partial ? 'failed' : 'completed',
+        activeSyncId: null,
+        lastErrorCategory: result.partial ? partialErrorCategory : null,
+        lastResult: pickLatestSyncResult(latest.lastResult, summary),
+        pendingManualResults: nextPendingManual,
+      };
     });
-    if (mode === 'automatic' && result.partial && !options?.suppressFailureNotification) {
+    if (
+      result.partial &&
+      !options?.suppressFailureNotification &&
+      shouldDeliverNotificationNow(mode, Boolean(options?.managedByWorkManager))
+    ) {
       await notifyGmailSyncFailure(
         db,
         `${connectionId}:${startedAtIso}:partial:${partialErrorCategory ?? 'retry'}`,
@@ -979,10 +1050,36 @@ async function performGmailSync(
     console.warn(
       `[gmail-sync] failed mode=${mode} category=${errorCategory} code=${errorCode} name=${errorName}`,
     );
-    const currentState = await getGmailSyncState();
-    if (currentState.connectionId === connectionId && currentState.activeSyncId === ownerId) {
-      await saveGmailSyncState({
-        ...currentState,
+    await updateGmailSyncState((latest) => {
+      if (latest.connectionId !== connectionId || latest.activeSyncId !== ownerId) {
+        return latest;
+      }
+      const failedAt = new Date().toISOString();
+      const failedSummary: GmailSyncSummary = {
+        workRequestId: options?.workRequestId ?? latest.workRequestId ?? null,
+        mode,
+        status: 'failed',
+        discoveredMessages: 0,
+        checkedMessages: 0,
+        nonBankSendersSkipped: 0,
+        filterRejectedMessages: 0,
+        attachmentsSkipped: 0,
+        parserSkippedMessages: 0,
+        parsedTransactions: 0,
+        insertedTransactions: 0,
+        duplicateTransactions: 0,
+        failedMessages: 0,
+        retryPendingMessages: 0,
+        attentionMessages: 0,
+        partial: false,
+        completedAt: failedAt,
+      };
+      const nextPendingManual =
+        mode === 'manual' && failedSummary.workRequestId
+          ? upsertPendingManualResult(latest.pendingManualResults, failedSummary)
+          : (latest.pendingManualResults ?? []);
+      return {
+        ...latest,
         lastAttemptAt: startedAtIso,
         activeSyncId: null,
         status:
@@ -990,9 +1087,14 @@ async function performGmailSync(
             ? 'reconnect_required'
             : 'failed',
         lastErrorCategory: errorCategory,
-      });
-    }
-    if (mode === 'automatic' && !options?.suppressFailureNotification) {
+        lastResult: pickLatestSyncResult(latest.lastResult, failedSummary),
+        pendingManualResults: nextPendingManual,
+      };
+    });
+    if (
+      !options?.suppressFailureNotification &&
+      shouldDeliverNotificationNow(mode, Boolean(options?.managedByWorkManager))
+    ) {
       await notifyGmailSyncFailure(db, `${connectionId}:${startedAtIso}:${errorCategory}`, {
         networkRetriesExhausted: errorCategory === 'network',
       });

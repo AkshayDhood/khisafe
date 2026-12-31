@@ -16,7 +16,6 @@ import {
 import type { DbClient } from '../connection/adapter';
 import { notifyDataChanged } from '../initialization/notify';
 import { withSqliteBusyRetry } from '../connection/sqliteBusy';
-import { listAccounts } from './accounts';
 import { fingerprintReference } from '../../../services/referenceFingerprint';
 import { insertTransaction, refreshWidgetAfterCommit } from './transactions';
 import { sanitizeMerchantForPersistence } from '../../../shared/utils/merchantSanitization';
@@ -329,12 +328,15 @@ export async function approvePendingTransaction(
         );
         await requirePendingRowChange(transactionDb);
         await deletePendingTransactionSources(transactionDb, id);
-        await deletePendingTransactionFingerprints(transactionDb, id);
+        // Only scan app_settings to delete secondary fingerprints if any were actually found.
+        if (secondaryFingerprints.length > 0) {
+          await deletePendingTransactionFingerprints(transactionDb, id);
+        }
       }),
     );
     if (result === 'approved') {
       refreshWidgetAfterCommit();
-      await notifyDataChanged(['pending', 'transactions']);
+      void notifyDataChanged(['pending', 'transactions']);
     }
   });
   confirmationQueue = operation.then(
@@ -696,30 +698,31 @@ async function insertFinalizedTransaction(
   dedupeKey: string | null,
   referenceId: string | null = null,
 ): Promise<LedgerTransaction> {
-  const transaction = await insertTransaction(db, {
-    type: input.type,
-    amountPaise: input.amountPaise,
-    categoryId: input.categoryId,
-    accountId: input.accountId,
-    counterpartyAccountId: input.counterpartyAccountId,
-    paymentMethod: input.paymentMethod,
-    localDate: input.localDate,
-    localTime: input.localTime,
-    note: null,
-    merchant: sanitizeMerchantForPersistence(input.merchant, referenceId, {
-      allowVpaMerchant: true,
-    }),
-    linkedTransactionId: input.linkedTransactionId,
-    preserveNullPaymentMethod: source === 'email',
-  });
-  await db.run(
-    `UPDATE transactions
-     SET source_fingerprint = ?, reference_hmac = ?, dedupe_key = ?
-     WHERE id = ? AND source_fingerprint IS NULL`,
-    [fingerprint, referenceHmac, dedupeKey, transaction.id],
+  return insertTransaction(
+    db,
+    {
+      type: input.type,
+      amountPaise: input.amountPaise,
+      categoryId: input.categoryId,
+      accountId: input.accountId,
+      counterpartyAccountId: input.counterpartyAccountId,
+      paymentMethod: input.paymentMethod,
+      localDate: input.localDate,
+      localTime: input.localTime,
+      note: null,
+      merchant: sanitizeMerchantForPersistence(input.merchant, referenceId, {
+        allowVpaMerchant: true,
+      }),
+      linkedTransactionId: input.linkedTransactionId,
+      preserveNullPaymentMethod: source === 'email',
+    },
+    undefined,
+    {
+      sourceFingerprint: fingerprint,
+      referenceHmac,
+      dedupeKey,
+    },
   );
-  await requireDatabaseRowChange(db, 'Could not persist pending transaction metadata');
-  return transaction;
 }
 
 async function requireUnprocessedFingerprint(
@@ -1130,10 +1133,12 @@ async function validateEmailApprovalInput(
   if (!input.accountId?.trim()) {
     throw new ValidationError('Choose an active account before approving this email transaction');
   }
-  const account = (await listAccounts(db, true)).find(
-    (candidate) => candidate.id === input.accountId,
-  );
-  if (!account || account.isArchived) {
+  const account = await db.get<{
+    id: string;
+    type: 'cash' | 'bank' | 'credit_card';
+    is_archived: number;
+  }>('SELECT id, type, is_archived FROM accounts WHERE id = ?', [input.accountId]);
+  if (!account || account.is_archived === 1) {
     throw new ValidationError('Choose an active account before approving this email transaction');
   }
   const paymentMethodRequired = REQUIRED_PAYMENT_METHOD_TYPES.includes(input.type);

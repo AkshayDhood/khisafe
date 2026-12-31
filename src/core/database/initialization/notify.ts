@@ -29,19 +29,39 @@ export async function notifyDataChanged(
   scope: DataChangeScope | readonly DataChangeScope[] = 'all',
 ): Promise<void> {
   const scopes = [...new Set(typeof scope === 'string' ? [scope] : scope)];
+  if (scopes.length === 0) return;
+
+  const event: DataChangeEvent = scopes.length === 1 ? scopes[0]! : scopes;
   const promises: Promise<void>[] = [];
+
   for (const [listener, subscribedScopes] of listeners.entries()) {
     if (
       scopes.includes('all') ||
       !subscribedScopes ||
       scopes.some((item) => subscribedScopes.has(item))
     ) {
-      const event = scopes.length === 1 ? scopes[0] : scopes;
-      const result = listener(event);
-      if (result && typeof (result as Promise<void>).then === 'function') {
-        promises.push(result as Promise<void>);
+      try {
+        const result = listener(event);
+        if (result && typeof (result as Promise<void>).then === 'function') {
+          promises.push(
+            (result as Promise<void>).catch((cause) => {
+              console.warn(
+                '[khisafe-notify] listener_failed',
+                cause instanceof Error ? cause.name : 'unknown',
+              );
+            }),
+          );
+        }
+      } catch (cause) {
+        console.warn(
+          '[khisafe-notify] listener_failed',
+          cause instanceof Error ? cause.name : 'unknown',
+        );
       }
     }
   }
-  await Promise.all(promises);
+
+  if (promises.length > 0) {
+    await Promise.all(promises);
+  }
 }

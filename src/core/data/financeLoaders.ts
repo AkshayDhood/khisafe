@@ -25,12 +25,16 @@ import {
 import { listLoanActivities, listLoans, listRepayments } from '../database/repositories/loans';
 import { listLoanEmiEntries, listLoanEmiSchedules } from '../database/repositories/loanEmi';
 import { listRecurring } from '../database/repositories/recurring';
-import { countPendingTransactions } from '../database/repositories/smsReview';
+import {
+  countPendingTransactions,
+  listPendingTransactions,
+} from '../database/repositories/smsReview';
 import {
   getAccountBalancesAndDues,
   getCategoryExpenseTotals,
   getCategoryIncomeTotals,
   getIncomeExpenseTotals,
+  getMonthlyIncomeExpenseTotals,
   getPaymentMethodBreakdown,
   listTransactions,
   type IncomeExpenseSummary,
@@ -184,6 +188,10 @@ export async function loadDashboardSharedData(
     shareDashboardRead(db, 'recurring', () => listRecurring(db)),
   ]);
   return { accounts, budgets, overallMonthlyBudgetPaise, recurring };
+}
+
+export function loadPendingTransactionsShared(db: DbClient) {
+  return shareDashboardRead(db, 'pending-transactions', () => listPendingTransactions(db));
 }
 
 export async function loadHomeDataFromDb(): Promise<{
@@ -342,6 +350,7 @@ export async function loadReportsDataFromDb(
     const monthStart = addMonths(startOfMonth(currentDate), index - 5);
     const monthEnd = endOfMonth(monthStart);
     return {
+      yearMonth: yearMonthOf(monthStart),
       start: monthStart,
       end: monthEnd,
       label: new Intl.DateTimeFormat('en-IN', { month: 'short' }).format(
@@ -350,44 +359,55 @@ export async function loadReportsDataFromDb(
     };
   });
 
+  const canReuseCategoryTotalsForBudgetMonth =
+    range.start === budgetMonthStart && range.end === budgetMonthEnd;
+  const canReuseReportTotalsForBudgetMonth =
+    effectiveCurrentRange.start === budgetMonthStart &&
+    effectiveCurrentRange.end === budgetMonthEnd;
+
   const [
     reportTotals,
     previousTotals,
     categoryMap,
     incomeCategoryMap,
     methodMap,
-    trendSummaries,
+    monthlyTotalsMap,
     loans,
     repayments,
     accounts,
-    allBudgets,
+    budgets,
     overallMonthlyBudgetPaise,
     recurring,
-    categoryTotalsForBudgetMonth,
-    budgetMonthTotals,
+    separateCategoryTotalsForBudgetMonth,
+    separateBudgetMonthTotals,
   ] = await Promise.all([
     getIncomeExpenseTotals(db, effectiveCurrentRange.start, effectiveCurrentRange.end),
     getIncomeExpenseTotals(db, previousRange.start, previousRange.end),
     getCategoryExpenseTotals(db, range.start, range.end),
     getCategoryIncomeTotals(db, range.start, range.end),
     getPaymentMethodBreakdown(db, range.start, range.end),
-    Promise.all(months.map((m) => getIncomeExpenseTotals(db, m.start, m.end))),
+    getMonthlyIncomeExpenseTotals(db, months[0]!.start, months[5]!.end),
     listLoans(db),
     listRepayments(db),
     listAccounts(db, false),
-    listBudgets(db),
+    listBudgets(db, budgetMonth),
     getOverallMonthlyBudget(db, budgetMonth),
     listRecurring(db),
-    getCategoryExpenseTotals(db, budgetMonthStart, budgetMonthEnd),
-    getIncomeExpenseTotals(db, budgetMonthStart, budgetMonthEnd),
+    canReuseCategoryTotalsForBudgetMonth
+      ? Promise.resolve(null)
+      : getCategoryExpenseTotals(db, budgetMonthStart, budgetMonthEnd),
+    canReuseReportTotalsForBudgetMonth
+      ? Promise.resolve(null)
+      : getIncomeExpenseTotals(db, budgetMonthStart, budgetMonthEnd),
   ]);
 
-  const budgets = allBudgets.filter((budget) => budget.yearMonth === budgetMonth);
+  const categoryTotalsForBudgetMonth = separateCategoryTotalsForBudgetMonth ?? categoryMap;
+  const budgetMonthTotals = separateBudgetMonthTotals ?? reportTotals;
   const categories = [...categoryMap.entries()].sort((a, b) => b[1] - a[1]);
   const incomeCategories = [...incomeCategoryMap.entries()].sort((a, b) => b[1] - a[1]);
   const methods = [...methodMap.entries()].sort((a, b) => b[1] - a[1]);
-  const monthlySeries: ReportsMonthlyPoint[] = months.map((m, index) => {
-    const summary = trendSummaries[index];
+  const monthlySeries: ReportsMonthlyPoint[] = months.map((m) => {
+    const summary = monthlyTotalsMap.get(m.yearMonth);
     return {
       label: m.label,
       start: m.start,

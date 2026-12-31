@@ -76,7 +76,9 @@ export default function GoogleAccountSettingsCard({
                         : gmail.state.status === 'cancelled'
                           ? 'Cancelled'
                           : gmail.state.status === 'failed'
-                            ? 'Last sync unsuccessful'
+                            ? gmail.state.lastResult?.status === 'partial'
+                              ? 'Last sync partially completed'
+                              : 'Last sync unsuccessful'
                             : 'Active (read-only)'}
           </Text>
           <Text style={styles.smallMuted}>

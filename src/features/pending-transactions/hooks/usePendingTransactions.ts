@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getDatabase } from '../../../core/database/connection/expoClient';
 import { onDataChanged } from '../../../core/database/initialization/notify';
-import { listPendingTransactions } from '../../../core/database/repositories/smsReview';
+import { loadPendingTransactionsShared } from '../../../core/data/financeLoaders';
 import type { PendingTransaction } from '../../../shared/types/domain';
 import { useFinanceDataStore } from '../../../providers/FinanceDataContext';
 
@@ -41,7 +41,7 @@ export function usePendingTransactions(enabled: boolean) {
     if (!loadedRef.current) setLoading(true);
     try {
       const db = await getDatabase();
-      const pending = await listPendingTransactions(db);
+      const pending = await loadPendingTransactionsShared(db);
       if (currentVersion !== versionRef.current || !enabled) return;
       staleRef.current = false;
       loadedRef.current = true;

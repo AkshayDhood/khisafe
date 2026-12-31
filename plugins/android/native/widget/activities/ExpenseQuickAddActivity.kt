@@ -25,14 +25,23 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
+import java.util.concurrent.Executors
 
 class ExpenseQuickAddActivity : Activity() {
+  private val dbExecutor = Executors.newSingleThreadExecutor()
   private val categories = mutableListOf<PickerItem>()
   private val accounts = mutableListOf<AccountItem>()
   private lateinit var amountInput: EditText
   private lateinit var categorySpinner: Spinner
   private lateinit var accountSpinner: Spinner
   private lateinit var paymentSpinner: Spinner
+  private lateinit var saveButton: Button
+  private var isSaving = false
+
+  override fun onDestroy() {
+    dbExecutor.shutdown()
+    super.onDestroy()
+  }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -63,12 +72,26 @@ class ExpenseQuickAddActivity : Activity() {
   }
 
   private fun initialize() {
-    try {
-      readPickerItems()
-      showForm()
-    } catch (error: Exception) {
-      Toast.makeText(this, "Open Khisafe once, then try the widget again.", Toast.LENGTH_LONG).show()
-      finish()
+    dbExecutor.execute {
+      try {
+        readPickerItems()
+        runOnUiThread {
+          if (!isFinishing && !isDestroyed) {
+            showForm()
+          }
+        }
+      } catch (error: Exception) {
+        runOnUiThread {
+          if (!isFinishing && !isDestroyed) {
+            Toast.makeText(
+                    this,
+                    "Open Khisafe once, then try the widget again.",
+                    Toast.LENGTH_LONG,
+            ).show()
+            finish()
+          }
+        }
+      }
     }
   }
 
@@ -166,7 +189,7 @@ class ExpenseQuickAddActivity : Activity() {
     paymentSpinner = spinner(paymentMethods.map { it.name })
     root.addView(paymentSpinner, matchWidth())
 
-    val save =
+    saveButton =
             Button(this).apply {
               text = "Save expense"
               isAllCaps = false
@@ -176,11 +199,12 @@ class ExpenseQuickAddActivity : Activity() {
             }
     val saveParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50))
     saveParams.topMargin = dp(18)
-    root.addView(save, saveParams)
+    root.addView(saveButton, saveParams)
     setContentView(root)
   }
 
   private fun saveExpense(paymentMethods: List<PickerItem>) {
+    if (isSaving) return
     val paise =
             try {
               val normalized = amountInput.text.toString().trim().replace(",", "")
@@ -220,60 +244,73 @@ class ExpenseQuickAddActivity : Activity() {
             paymentMethods.getOrNull(paymentSpinner.selectedItemPosition) ?: paymentMethods[0]
     val paymentMethod = if (account.type == "credit_card") "credit_card" else selectedPayment.id
 
-    try {
-      KhisafeDatabaseManager.get(this).withExclusiveTransaction { db ->
-        if (!SmsDatabaseReadiness.isReady(this, db)) {
-          throw IllegalStateException("Expense database has not been initialized")
-        }
-        val transactionId = UUID.randomUUID().toString()
-            val activeCategory =
-                    db.rawQuery(
-                                    "SELECT 1 FROM categories WHERE id = ? AND kind = 'expense' AND is_archived = 0",
-                                    arrayOf(category.id),
-                            )
-                            .use { it.moveToFirst() }
-            val activeAccount =
-                    db.rawQuery(
-                                    "SELECT 1 FROM accounts WHERE id = ? AND is_archived = 0",
-                                    arrayOf(account.id),
-                            )
-                            .use { it.moveToFirst() }
-            if (!activeCategory || !activeAccount)
-                    throw IllegalStateException("Selected item is no longer active")
+    isSaving = true
+    saveButton.isEnabled = false
+    dbExecutor.execute {
+      try {
+        KhisafeDatabaseManager.get(this).withExclusiveTransaction { db ->
+          if (!SmsDatabaseReadiness.isReady(this, db)) {
+            throw IllegalStateException("Expense database has not been initialized")
+          }
+          val transactionId = UUID.randomUUID().toString()
+          val activeCategory =
+                  db.rawQuery(
+                                  "SELECT 1 FROM categories WHERE id = ? AND kind = 'expense' AND is_archived = 0",
+                                  arrayOf(category.id),
+                          )
+                          .use { it.moveToFirst() }
+          val activeAccount =
+                  db.rawQuery(
+                                  "SELECT 1 FROM accounts WHERE id = ? AND is_archived = 0",
+                                  arrayOf(account.id),
+                          )
+                          .use { it.moveToFirst() }
+          if (!activeCategory || !activeAccount)
+                  throw IllegalStateException("Selected item is no longer active")
 
-            val now = isoTimestamp()
-            val transactionDate = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-            val localTime = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
-            val values =
-                    ContentValues().apply {
-                      put("id", transactionId)
-                      put("type", "expense")
-                      put("amount_paise", paise)
-                      put("category_id", category.id)
-                      put("account_id", account.id)
-                      putNull("counterparty_account_id")
-                      put("payment_method", paymentMethod)
-                      put("local_date", transactionDate)
-                      put("local_time", localTime)
-                      put("transaction_datetime", "${transactionDate}T${localTime}")
-                      putNull("note")
-                      putNull("merchant")
-                      putNull("linked_transaction_id")
-                      put("created_at", now)
-                      put("updated_at", now)
-                    }
-            db.insertOrThrow("transactions", null, values)
+          val now = isoTimestamp()
+          val transactionDate = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+          val localTime = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+          val values =
+                  ContentValues().apply {
+                    put("id", transactionId)
+                    put("type", "expense")
+                    put("amount_paise", paise)
+                    put("category_id", category.id)
+                    put("account_id", account.id)
+                    putNull("counterparty_account_id")
+                    put("payment_method", paymentMethod)
+                    put("local_date", transactionDate)
+                    put("local_time", localTime)
+                    put("transaction_datetime", "${transactionDate}T${localTime}")
+                    putNull("note")
+                    putNull("merchant")
+                    putNull("linked_transaction_id")
+                    put("created_at", now)
+                    put("updated_at", now)
+                  }
+          db.insertOrThrow("transactions", null, values)
+        }
+        ExpenseWidgetProvider.refreshAll(this)
+        runOnUiThread {
+          if (!isFinishing && !isDestroyed) {
+            Toast.makeText(this, "Expense saved.", Toast.LENGTH_SHORT).show()
+            finish()
+          }
+        }
+      } catch (error: Exception) {
+        runOnUiThread {
+          if (!isFinishing && !isDestroyed) {
+            isSaving = false
+            saveButton.isEnabled = true
+            Toast.makeText(
+                    this,
+                    "Could not save expense. Reopen the app and try again.",
+                    Toast.LENGTH_LONG,
+            ).show()
+          }
+        }
       }
-      ExpenseWidgetProvider.refreshAll(this)
-      Toast.makeText(this, "Expense saved.", Toast.LENGTH_SHORT).show()
-      finish()
-    } catch (error: Exception) {
-      Toast.makeText(
-                      this,
-                      "Could not save expense. Reopen the app and try again.",
-                      Toast.LENGTH_LONG
-              )
-              .show()
     }
   }
 

@@ -34,8 +34,63 @@ import GoogleAccountSettingsCard from './GoogleAccountSettingsCard';
 import GoogleDriveBackupSettingsCard from './GoogleDriveBackupSettingsCard';
 import type { GoogleDriveBackupController } from '../../../providers/GoogleDriveBackupContext';
 import type { GoogleGmailController } from '../../../providers/GoogleGmailContext';
-import { GMAIL_SYNC_INTERVAL_HOURS_OPTIONS } from '../../../services/gmail/gmailSyncState';
+import {
+  GMAIL_SYNC_INTERVAL_HOURS_OPTIONS,
+  type GmailSyncSummary,
+} from '../../../services/gmail/gmailSyncState';
 import type { BackupPayload } from '../../../services/backup/backup';
+
+function formatGmailSyncAlert(result: {
+  checkedMessages: number;
+  nonBankSendersSkipped: number;
+  filterRejectedMessages: number;
+  attachmentsSkipped: number;
+  parserSkippedMessages: number;
+  parsedTransactions: number;
+  insertedTransactions: number;
+  duplicateTransactions: number;
+  failedMessages: number;
+  retryPendingMessages: number;
+  attentionMessages: number;
+  partial: boolean;
+  status?: GmailSyncSummary['status'];
+}): { title: string; summary: string } {
+  if (result.status === 'failed' && !result.partial) {
+    return {
+      title: 'Gmail sync failed',
+      summary: 'Could not complete Gmail synchronization. Please try again later.',
+    };
+  }
+  const eligibleCount =
+    result.checkedMessages - result.nonBankSendersSkipped - result.filterRejectedMessages;
+  let title = 'Gmail sync complete';
+  let summary: string;
+  if (result.partial) {
+    title = 'Gmail sync partially completed';
+    const pendingParts: string[] = [];
+    if (result.failedMessages > 0) {
+      pendingParts.push(`${result.failedMessages} email(s) could not be fetched`);
+    }
+    if (result.retryPendingMessages > 0) {
+      pendingParts.push(`${result.retryPendingMessages} bank email(s) are queued for retry`);
+    }
+    const attentionNote =
+      result.attentionMessages > 0
+        ? ` ${result.attentionMessages} bank email(s) need attention.`
+        : '';
+    summary = `Added ${result.insertedTransactions} pending item(s), skipped ${result.duplicateTransactions} duplicate(s). ${pendingParts.join('; ')} and will be retried on the next sync.${attentionNote}`;
+  } else if (result.attentionMessages > 0) {
+    title = 'Gmail sync completed with attention needed';
+    summary = `Added ${result.insertedTransactions} pending item(s), skipped ${result.duplicateTransactions} duplicate(s). ${result.attentionMessages} bank email(s) could not be parsed after retries and need attention.`;
+  } else if (result.insertedTransactions > 0 || result.duplicateTransactions > 0) {
+    summary = `Parsed ${result.parsedTransactions} transaction(s): added ${result.insertedTransactions} pending item(s), skipped ${result.duplicateTransactions} duplicate(s).`;
+  } else if (eligibleCount <= 0) {
+    summary = `Checked ${result.checkedMessages} message(s). No new eligible bank transaction emails were found in the last 7 days.`;
+  } else {
+    summary = `Found ${eligibleCount} bank email(s), but none were recognized as transactions (${result.attachmentsSkipped} attachment(s), ${result.parserSkippedMessages} unparsed).`;
+  }
+  return { title, summary };
+}
 
 type SettingsPage =
   | 'general'
@@ -150,6 +205,15 @@ export default function SettingsScreen({
     });
     return () => subscription.remove();
   }, [activePage]);
+
+  const pendingManualResult = gmail?.pendingManualResult ?? null;
+  const acknowledgeManualResult = gmail?.acknowledgeManualResult;
+  useEffect(() => {
+    if (!pendingManualResult || !acknowledgeManualResult) return;
+    const { title, summary } = formatGmailSyncAlert(pendingManualResult);
+    acknowledgeManualResult(pendingManualResult.workRequestId);
+    showAppAlert(title, summary);
+  }, [acknowledgeManualResult, pendingManualResult]);
 
   const themeLabel = themeMode[0].toUpperCase() + themeMode.slice(1);
   const activeAccountsCount = snapshot.accounts.filter((a) => !a.isArchived).length;
@@ -776,47 +840,15 @@ export default function SettingsScreen({
                     if ('queued' in result) {
                       showAppAlert(
                         result.state.status === 'running'
-                          ? 'Gmail sync running'
+                          ? 'Gmail sync already in progress'
                           : 'Gmail sync scheduled',
-                        'Gmail sync will continue in the background even if you leave or close Khisafe from Recent Apps.',
+                        result.state.status === 'running'
+                          ? 'A Gmail sync is already running. The summary will appear when it completes.'
+                          : 'Gmail sync is running in the background. You will see the summary when it finishes.',
                       );
                       return;
                     }
-                    const eligibleCount =
-                      result.checkedMessages -
-                      result.nonBankSendersSkipped -
-                      result.filterRejectedMessages;
-                    let title = 'Gmail sync complete';
-                    let summary: string;
-                    if (result.partial) {
-                      title = 'Gmail sync partially completed';
-                      const pendingParts: string[] = [];
-                      if (result.failedMessages > 0) {
-                        pendingParts.push(`${result.failedMessages} email(s) could not be fetched`);
-                      }
-                      if (result.retryPendingMessages > 0) {
-                        pendingParts.push(
-                          `${result.retryPendingMessages} bank email(s) are queued for retry`,
-                        );
-                      }
-                      const attentionNote =
-                        result.attentionMessages > 0
-                          ? ` ${result.attentionMessages} bank email(s) need attention.`
-                          : '';
-                      summary = `Added ${result.insertedTransactions} pending item(s), skipped ${result.duplicateTransactions} duplicate(s). ${pendingParts.join('; ')} and will be retried on the next sync.${attentionNote}`;
-                    } else if (result.attentionMessages > 0) {
-                      title = 'Gmail sync completed with attention needed';
-                      summary = `Added ${result.insertedTransactions} pending item(s), skipped ${result.duplicateTransactions} duplicate(s). ${result.attentionMessages} bank email(s) could not be parsed after retries and need attention.`;
-                    } else if (
-                      result.insertedTransactions > 0 ||
-                      result.duplicateTransactions > 0
-                    ) {
-                      summary = `Parsed ${result.parsedTransactions} transaction(s): added ${result.insertedTransactions} pending item(s), skipped ${result.duplicateTransactions} duplicate(s).`;
-                    } else if (eligibleCount <= 0) {
-                      summary = `Checked ${result.checkedMessages} message(s). No new eligible bank transaction emails were found in the last 7 days.`;
-                    } else {
-                      summary = `Found ${eligibleCount} bank email(s), but none were recognized as transactions (${result.attachmentsSkipped} attachment(s), ${result.parserSkippedMessages} unparsed).`;
-                    }
+                    const { title, summary } = formatGmailSyncAlert(result);
                     showAppAlert(title, summary);
                   })
                   .catch((cause: unknown) => {

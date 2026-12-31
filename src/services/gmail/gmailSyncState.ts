@@ -24,6 +24,26 @@ export const DEFAULT_GMAIL_SYNC_INTERVAL_HOURS = 6;
 export const GMAIL_SYNC_INTERVAL_HOURS_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
 export type GmailSyncIntervalHours = (typeof GMAIL_SYNC_INTERVAL_HOURS_OPTIONS)[number];
 
+export type GmailSyncSummary = {
+  workRequestId: string | null;
+  mode: 'manual' | 'automatic';
+  status: 'completed' | 'partial' | 'failed';
+  discoveredMessages: number;
+  checkedMessages: number;
+  nonBankSendersSkipped: number;
+  filterRejectedMessages: number;
+  attachmentsSkipped: number;
+  parserSkippedMessages: number;
+  parsedTransactions: number;
+  insertedTransactions: number;
+  duplicateTransactions: number;
+  failedMessages: number;
+  retryPendingMessages: number;
+  attentionMessages: number;
+  partial: boolean;
+  completedAt: string;
+};
+
 export type GmailSyncState = {
   account: GmailAccount | null;
   connectionId: string | null;
@@ -37,7 +57,59 @@ export type GmailSyncState = {
   lastErrorCategory: GmailSyncErrorCategory | null;
   detectionEnabled?: boolean;
   syncIntervalHours?: number;
+  lastResult?: GmailSyncSummary | null;
+  pendingManualResults?: GmailSyncSummary[];
+  pendingManualWorkRequestId?: string | null;
+  lastShownManualResultId?: string | null;
 };
+
+let stateWriteQueue: Promise<unknown> = Promise.resolve();
+
+export function updateGmailSyncState(
+  updater: (current: GmailSyncState) => GmailSyncState,
+): Promise<GmailSyncState> {
+  const task = stateWriteQueue
+    .catch(() => undefined)
+    .then(async () => {
+      const current = await getGmailSyncState();
+      const next = updater(current);
+      if (next !== current) {
+        await saveGmailSyncState(next);
+      }
+      return next;
+    });
+  stateWriteQueue = task;
+  return task;
+}
+
+export const MAX_PENDING_MANUAL_RESULTS = 20;
+
+export function upsertPendingManualResult(
+  existing: readonly GmailSyncSummary[] | undefined,
+  candidate: GmailSyncSummary,
+): GmailSyncSummary[] {
+  const list = [...(existing ?? [])];
+  if (candidate.mode !== 'manual' || !candidate.workRequestId) return list;
+  const index = list.findIndex((item) => item.workRequestId === candidate.workRequestId);
+  if (index >= 0) {
+    list[index] = pickLatestSyncResult(list[index], candidate);
+  } else {
+    list.push(candidate);
+  }
+  return list.length > MAX_PENDING_MANUAL_RESULTS ? list.slice(-MAX_PENDING_MANUAL_RESULTS) : list;
+}
+
+export function pickLatestSyncResult(
+  existing: GmailSyncSummary | null | undefined,
+  candidate: GmailSyncSummary,
+): GmailSyncSummary {
+  if (!existing) return candidate;
+  const existingMs = Date.parse(existing.completedAt);
+  const candidateMs = Date.parse(candidate.completedAt);
+  if (!Number.isFinite(existingMs)) return candidate;
+  if (!Number.isFinite(candidateMs)) return existing;
+  return candidateMs >= existingMs ? candidate : existing;
+}
 
 const STATE_KEY = 'google_gmail_sync_state';
 const EMAIL_DETECTION_PREF_KEY = 'google_gmail_detection_enabled';
@@ -99,6 +171,10 @@ export const DEFAULT_GMAIL_SYNC_STATE: GmailSyncState = {
   lastAttemptAt: null,
   status: 'idle',
   lastErrorCategory: null,
+  lastResult: null,
+  pendingManualResults: [],
+  pendingManualWorkRequestId: null,
+  lastShownManualResultId: null,
 };
 
 export class GmailSyncStateError extends Error {
@@ -142,6 +218,12 @@ export async function getGmailSyncState(): Promise<GmailSyncState> {
       lastAttemptAt,
       lastErrorCategory: isErrorCategory(value.lastErrorCategory) ? value.lastErrorCategory : null,
       syncIntervalHours: normalizeGmailSyncIntervalHours(value.syncIntervalHours),
+      lastResult: normalizeSyncSummary(value.lastResult),
+      pendingManualResults: account
+        ? normalizePendingManualResults(value.pendingManualResults)
+        : [],
+      pendingManualWorkRequestId: account ? nonEmptyString(value.pendingManualWorkRequestId) : null,
+      lastShownManualResultId: account ? nonEmptyString(value.lastShownManualResultId) : null,
     };
     if (
       value.status !== normalizedStatus ||
@@ -214,4 +296,62 @@ function nullableTimestamp(value: unknown): string | null {
 
 function nonEmptyString(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value : null;
+}
+
+function nonNegativeInt(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.floor(value) : 0;
+}
+
+function normalizeSyncSummary(value: unknown): GmailSyncSummary | null {
+  if (!value || typeof value !== 'object') return null;
+  const record = value as Partial<GmailSyncSummary>;
+  if (
+    (record.mode !== 'manual' && record.mode !== 'automatic') ||
+    (record.status !== 'completed' && record.status !== 'partial' && record.status !== 'failed') ||
+    typeof record.completedAt !== 'string' ||
+    !Number.isFinite(Date.parse(record.completedAt))
+  ) {
+    return null;
+  }
+  return {
+    workRequestId: nonEmptyString(record.workRequestId),
+    mode: record.mode,
+    status: record.status,
+    discoveredMessages: nonNegativeInt(record.discoveredMessages),
+    checkedMessages: nonNegativeInt(record.checkedMessages),
+    nonBankSendersSkipped: nonNegativeInt(record.nonBankSendersSkipped),
+    filterRejectedMessages: nonNegativeInt(record.filterRejectedMessages),
+    attachmentsSkipped: nonNegativeInt(record.attachmentsSkipped),
+    parserSkippedMessages: nonNegativeInt(record.parserSkippedMessages),
+    parsedTransactions: nonNegativeInt(record.parsedTransactions),
+    insertedTransactions: nonNegativeInt(record.insertedTransactions),
+    duplicateTransactions: nonNegativeInt(record.duplicateTransactions),
+    failedMessages: nonNegativeInt(record.failedMessages),
+    retryPendingMessages: nonNegativeInt(record.retryPendingMessages),
+    attentionMessages: nonNegativeInt(record.attentionMessages),
+    partial: Boolean(record.partial),
+    completedAt: record.completedAt,
+  };
+}
+
+function normalizePendingManualResults(value: unknown): GmailSyncSummary[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const results: GmailSyncSummary[] = [];
+  for (const item of value) {
+    const normalized = normalizeSyncSummary(item);
+    if (
+      !normalized ||
+      normalized.mode !== 'manual' ||
+      !normalized.workRequestId ||
+      seen.has(normalized.workRequestId)
+    ) {
+      continue;
+    }
+    seen.add(normalized.workRequestId);
+    results.push(normalized);
+  }
+  return results.length > MAX_PENDING_MANUAL_RESULTS
+    ? results.slice(-MAX_PENDING_MANUAL_RESULTS)
+    : results;
 }

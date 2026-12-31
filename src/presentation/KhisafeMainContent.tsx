@@ -27,7 +27,6 @@ import {
   listRefundableExpenses,
   findMatchingRefundExpense,
   type RefundableExpenseItem,
-  hasDuplicateTransaction,
   clearAllFinanceData,
   clearAllVaultData,
   deleteLoan,
@@ -2368,7 +2367,6 @@ export default function KhisafeMainContent({
           linkedTransactionId: type === 'refund' ? values.linkedTransactionId || null : null,
         };
         await updatePendingTransaction(await openDatabase(), item.id, input);
-        await refresh();
       },
       {
         transactionForm: true,
@@ -2553,28 +2551,14 @@ export default function KhisafeMainContent({
       );
       return;
     }
-    let duplicate = false;
-    try {
-      const db = await openDatabase();
-      duplicate = await hasDuplicateTransaction(db, {
-        type: input.type,
-        amountPaise: input.amountPaise,
-        localDate: input.localDate,
-        accountId: input.accountId,
-      });
-    } catch {
-      duplicate = false;
-    }
-    duplicate =
-      duplicate ||
-      pendingTransactionsData.pendingTransactions.some(
-        (pending) =>
-          pending.id !== item.id &&
-          pending.type === input.type &&
-          pending.amountPaise === input.amountPaise &&
-          pending.localDate === input.localDate &&
-          Boolean(input.accountId && pending.accountId === input.accountId),
-      );
+    const duplicate = pendingTransactionsData.pendingTransactions.some(
+      (pending) =>
+        pending.id !== item.id &&
+        pending.type === input.type &&
+        pending.amountPaise === input.amountPaise &&
+        pending.localDate === input.localDate &&
+        Boolean(input.accountId && pending.accountId === input.accountId),
+    );
     const save = (allowPossibleDuplicate = false) => {
       let approvalResult: 'approved' | 'possible_duplicate' = 'approved';
       void runPendingTransactionAction(item.id, async (db) => {

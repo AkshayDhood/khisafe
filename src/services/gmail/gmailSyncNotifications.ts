@@ -84,19 +84,36 @@ export async function notifyGmailSyncCompleted(
   db: DbClient,
   attemptKey: string,
   insertedCount: number,
+  options?: {
+    duplicateCount?: number;
+    attentionCount?: number;
+  },
 ): Promise<void> {
   try {
     if (!(await canPostGmailNotification(db))) return;
     const previousAttemptKey = await SecureStore.getItemAsync(NOTIFICATION_ATTEMPT_KEY);
     if (previousAttemptKey === attemptKey) return;
     await ensureGmailNotificationChannel();
-    const body =
-      insertedCount > 0
-        ? `${insertedCount} new transactions found. Review them in Pending Transactions.`
-        : 'No new transactions found.';
+    const duplicateCount = options?.duplicateCount ?? 0;
+    const attentionCount = options?.attentionCount ?? 0;
+    const parts: string[] = [];
+    if (insertedCount > 0) {
+      parts.push(
+        `${insertedCount} new transaction${insertedCount === 1 ? '' : 's'} found. Review in Pending Transactions.`,
+      );
+    } else {
+      parts.push('No new transactions found.');
+    }
+    if (duplicateCount > 0) {
+      parts.push(`${duplicateCount} duplicate${duplicateCount === 1 ? '' : 's'} skipped.`);
+    }
+    if (attentionCount > 0) {
+      parts.push(`${attentionCount} email${attentionCount === 1 ? '' : 's'} need attention.`);
+    }
     await replaceGmailNotification({
-      title: 'Gmail Sync Completed',
-      body,
+      title:
+        attentionCount > 0 ? 'Gmail Sync Completed (Attention Needed)' : 'Gmail Sync Completed',
+      body: parts.join(' '),
       sticky: false,
       autoDismiss: true,
     });

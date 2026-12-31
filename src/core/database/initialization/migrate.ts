@@ -11,7 +11,11 @@ interface Migration {
 }
 
 export const MIGRATIONS: readonly Migration[] = [
-  { version: 1, name: '001_initial_schema', sql: MIGRATION_001_INITIAL_SCHEMA },
+  {
+    version: CURRENT_SCHEMA_VERSION,
+    name: '001_initial_schema',
+    sql: MIGRATION_001_INITIAL_SCHEMA,
+  },
 ];
 
 /**

@@ -14,6 +14,18 @@ type NativeSqlCipherModule = {
   closeConnection: () => Promise<void>;
 };
 
+let pendingWriteCount = 0;
+const inFlightReads = new Set<Promise<unknown>>();
+let closingPromise: Promise<void> | null = null;
+
+function trackInFlightRead<T>(operation: () => Promise<T>): Promise<T> {
+  const promise = operation().finally(() => {
+    inFlightReads.delete(promise);
+  });
+  inFlightReads.add(promise);
+  return promise;
+}
+
 class SqlCipherDbClient implements DbClient {
   constructor(
     private readonly native: NativeSqlCipherModule,
@@ -21,20 +33,20 @@ class SqlCipherDbClient implements DbClient {
   ) {}
 
   async exec(sql: string, context?: string): Promise<void> {
-    await this.perform(() => this.native.exec(sql, this.transactionId, context ?? null));
+    await this.performWrite(() => this.native.exec(sql, this.transactionId, context ?? null));
   }
 
   async run(sql: string, params: SqlValue[] = []): Promise<void> {
-    await this.perform(() => this.native.run(sql, params, this.transactionId));
+    await this.performWrite(() => this.native.run(sql, params, this.transactionId));
   }
 
   async get<T>(sql: string, params: SqlValue[] = []): Promise<T | undefined> {
-    const row = await this.perform(() => this.native.get<T>(sql, params, this.transactionId));
+    const row = await this.performRead(() => this.native.get<T>(sql, params, this.transactionId));
     return row ?? undefined;
   }
 
   async all<T>(sql: string, params: SqlValue[] = []): Promise<T[]> {
-    return this.perform(() => this.native.all<T>(sql, params, this.transactionId));
+    return this.performRead(() => this.native.all<T>(sql, params, this.transactionId));
   }
 
   async withTransaction<T>(fn: (transactionDb: DbClient) => Promise<T>): Promise<T> {
@@ -45,14 +57,34 @@ class SqlCipherDbClient implements DbClient {
     return this.withTransactionLock(() => this.runTransaction(fn));
   }
 
-  private perform<T>(operation: () => Promise<T>): Promise<T> {
+  private performWrite<T>(operation: () => Promise<T>): Promise<T> {
     if (this.transactionId) return operation();
-    return serializeSqliteWrite(() => withSqliteBusyRetry(operation));
+    pendingWriteCount += 1;
+    return serializeSqliteWrite(() => withSqliteBusyRetry(operation)).finally(() => {
+      pendingWriteCount -= 1;
+    });
+  }
+
+  private performRead<T>(operation: () => Promise<T>): Promise<T> {
+    // Inside an explicit transaction, execute directly on the transaction frame.
+    if (this.transactionId) return operation();
+    // If any write/transaction is queued or active, or a close is in progress,
+    // serialize behind the JS write queue so reads never overtake earlier writes
+    // or race against connection shutdown.
+    if (pendingWriteCount > 0 || closingPromise !== null) {
+      return serializeSqliteWrite(() => withSqliteBusyRetry(operation));
+    }
+    // No pending writes or close: pipeline reads directly to the native single-thread
+    // FIFO KhisafeSqlCipherDatabase queue and track them so close/reset can drain safely.
+    return trackInFlightRead(() => withSqliteBusyRetry(operation));
   }
 
   private withTransactionLock<T>(operation: () => Promise<T>): Promise<T> {
     if (this.transactionId) return operation();
-    return serializeSqliteWrite(operation);
+    pendingWriteCount += 1;
+    return serializeSqliteWrite(operation).finally(() => {
+      pendingWriteCount -= 1;
+    });
   }
 
   private async runTransaction<T>(fn: (transactionDb: DbClient) => Promise<T>): Promise<T> {
@@ -92,8 +124,20 @@ export async function createSqlCipherClient(): Promise<DbClient> {
   return new SqlCipherDbClient(native);
 }
 
-export function closeSqlCipherConnection(): Promise<void> {
-  return getNativeModule().closeConnection();
+export async function closeSqlCipherConnection(): Promise<void> {
+  if (closingPromise) return closingPromise;
+  const closeTask = (async () => {
+    while (inFlightReads.size > 0) {
+      await Promise.allSettled([...inFlightReads]);
+    }
+    await getNativeModule().closeConnection();
+  })();
+  closingPromise = closeTask;
+  try {
+    await closeTask;
+  } finally {
+    if (closingPromise === closeTask) closingPromise = null;
+  }
 }
 
 function getNativeModule(): NativeSqlCipherModule {
