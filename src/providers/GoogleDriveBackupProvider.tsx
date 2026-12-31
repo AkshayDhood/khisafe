@@ -100,6 +100,7 @@ export function GoogleDriveBackupProvider({
   const pendingAutoAttempt = useRef<string | null>(null);
   const gmailOperationCount = useRef(0);
   const isMountedRef = useRef(true);
+  const tempCleanupDoneRef = useRef(false);
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
@@ -334,8 +335,10 @@ export function GoogleDriveBackupProvider({
   }, [closeAuthFlow]);
 
   useEffect(() => {
+    if (!appUnlocked || tempCleanupDoneRef.current) return;
+    tempCleanupDoneRef.current = true;
     cleanupStaleDriveBackupTempFiles();
-  }, []);
+  }, [appUnlocked]);
 
   useEffect(() => {
     return onUnifiedInvalidGrant(async () => {
@@ -354,10 +357,12 @@ export function GoogleDriveBackupProvider({
   }, []);
 
   useEffect(() => {
+    if (!appUnlocked) return;
     void refresh();
-  }, [refresh]);
+  }, [appUnlocked, refresh]);
 
   useEffect(() => {
+    if (!appUnlocked) return;
     void refreshGmail()
       .then(async () => {
         if (!appUnlocked) return;
@@ -402,6 +407,7 @@ export function GoogleDriveBackupProvider({
   }, [authPrompt, finishAuthorization, pendingAuth]);
 
   useEffect(() => {
+    if (!appUnlocked) return;
     const subscription = AppState.addEventListener('change', (state: AppStateStatus) => {
       if (state !== 'active') return;
       pendingAutoAttempt.current = null;
