@@ -1,5 +1,5 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Animated,
@@ -13,6 +13,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Choice, FormField, FormRequest } from '../../../shared/types/appTypes';
 import type { AccountType, PaymentMethod, TransactionType } from '../../../shared/types/domain';
 import type { Palette } from '../../../shared/theme/makeStyles';
@@ -23,13 +24,16 @@ import { categoryColorSwatchStyle } from '../../../features/transactions/utils/c
 import Button from '../../../shared/components/Button/Button';
 import CalendarDateField from '../CalendarDateField/CalendarDateField';
 import Chip from '../../../shared/components/Chip/Chip';
+import NumericSelector from '../NumericSelector/NumericSelector';
 import RefundExpensePicker, {
   type RefundExpenseCache,
 } from '../RefundExpensePicker/RefundExpensePicker';
+import TimePickerField from '../TimePickerField/TimePickerField';
 import TransactionDateTimeField from '../TransactionDateTimeField/TransactionDateTimeField';
 import { useSheetSwipe } from '../../../shared/theme/useSheetSwipe';
 import type { RefundableExpenseItem } from '../../../core/database/repositories/transactions';
 import { iconForCategory } from '../../../shared/presentation';
+import { transactionAccountFieldLabel } from '../../../features/transactions/utils/transactionFilters';
 
 export default function FormSheet({
   request,
@@ -42,9 +46,11 @@ export default function FormSheet({
   styles: ReturnType<typeof makeStyles>;
   onClose: () => void;
 }) {
+  const insets = useSafeAreaInsets();
   const [values, setValues] = useState<Record<string, string>>(request.initialValues ?? {});
   const [saving, setSaving] = useState(false);
   const [hasEdited, setHasEdited] = useState(false);
+  const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const [selectedRefundExpense, setSelectedRefundExpense] = useState<RefundableExpenseItem | null>(
     () => request.refundPicker?.initialSelectedExpense ?? null,
   );
@@ -54,8 +60,51 @@ export default function FormSheet({
     hasMore: false,
   });
   const submissionInProgress = useRef(false);
-  const swipe = useSheetSwipe(onClose);
+  const discardConfirmOpenRef = useRef(false);
+  const handleRequestClose = useCallback(
+    (source: 'backdrop' | 'swipe' | 'button' = 'button') => {
+      if (saving || submissionInProgress.current) return;
+      if (!hasEdited) {
+        onClose();
+        return;
+      }
+      if (source === 'backdrop') return;
+      if (discardConfirmOpenRef.current) return;
+      discardConfirmOpenRef.current = true;
+      Alert.alert(
+        'Discard changes?',
+        'You have unsaved changes. Are you sure you want to close without saving?',
+        [
+          {
+            text: 'Keep editing',
+            style: 'cancel',
+            onPress: () => {
+              discardConfirmOpenRef.current = false;
+            },
+          },
+          {
+            text: 'Discard',
+            style: 'destructive',
+            onPress: () => {
+              discardConfirmOpenRef.current = false;
+              onClose();
+            },
+          },
+        ],
+        {
+          cancelable: true,
+          onDismiss: () => {
+            discardConfirmOpenRef.current = false;
+          },
+        },
+      );
+    },
+    [hasEdited, onClose, saving],
+  );
+  const swipe = useSheetSwipe(() => handleRequestClose('swipe'));
   const selectedType = values.type ?? request.initialValues?.type ?? 'expense';
+  const paymentMethodRequired =
+    selectedType === 'income' || selectedType === 'expense' || selectedType === 'refund';
   const validationError = request.validate?.(values) ?? null;
   const secondaryValidationError = request.validateSecondary?.(values) ?? null;
   const updateValue = (key: string, value: string) => {
@@ -83,11 +132,15 @@ export default function FormSheet({
       if (field.key === 'linkedTransactionId') return selectedType === 'refund';
       if (field.key === 'counterpartyAccountId')
         return selectedType === 'transfer' || selectedType === 'credit_card_payment';
-      if (field.key === 'paymentMethod')
-        return selectedType === 'income' || selectedType === 'expense' || selectedType === 'refund';
+      if (field.key === 'paymentMethod') return paymentMethodRequired;
     }
     return true;
   });
+  useEffect(() => {
+    if (focusedKey !== null && !visibleFields.some((field) => field.key === focusedKey)) {
+      setFocusedKey(null);
+    }
+  }, [focusedKey, visibleFields]);
   const optionsFor = (field: FormField): Choice[] => {
     const options = field.options ?? [];
     if (request.transactionForm && field.key === 'categoryId') {
@@ -110,7 +163,7 @@ export default function FormSheet({
           ),
         );
       }
-      if (request.smsReviewForm && selectedType === 'income') {
+      if (request.pendingTransactionForm && selectedType === 'income') {
         return options.filter((option) => option.type !== 'credit_card');
       }
       return options.filter((option) =>
@@ -138,6 +191,7 @@ export default function FormSheet({
           transactionType: (current.type ?? selectedType) as TransactionType,
           paymentMethod: nextMethod,
           defaultAccountId: request.accountSelection.defaultAccountId,
+          defaultCreditCardId: request.accountSelection.defaultCreditCardId,
           lastUsedAccountsByPaymentMethod: request.accountSelection.lastUsedAccountsByPaymentMethod,
         });
         return {
@@ -148,32 +202,54 @@ export default function FormSheet({
       }
       if (field.key !== 'type') return { ...current, [field.key]: option.value };
       const nextType = option.value as TransactionType;
+      const requireExplicitPendingSelections =
+        request.pendingTransactionForm && request.requireExplicitPendingSelections === true;
       const categoryKind = nextType === 'income' ? 'income' : 'expense';
       const firstCategory = request.fields
         .find((item) => item.key === 'categoryId')
         ?.options?.find((candidate) => candidate.type === categoryKind)?.value;
-      const nextPaymentMethod =
-        nextType === 'income' && current.paymentMethod === 'credit_card'
-          ? 'upi'
-          : ((current.paymentMethod || 'upi') as PaymentMethod);
+      let nextPaymentMethod: PaymentMethod | '';
+      if (requireExplicitPendingSelections) {
+        const nextTypeRequiresPaymentMethod =
+          nextType === 'income' || nextType === 'expense' || nextType === 'refund';
+        nextPaymentMethod =
+          nextTypeRequiresPaymentMethod &&
+          !(nextType === 'income' && current.paymentMethod === 'credit_card')
+            ? ((current.paymentMethod || '') as PaymentMethod | '')
+            : '';
+      } else if (nextType === 'income' && current.paymentMethod === 'credit_card') {
+        nextPaymentMethod = 'upi';
+      } else {
+        nextPaymentMethod = (current.paymentMethod || 'upi') as PaymentMethod;
+      }
       const firstAsset = request.fields
         .find((item) => item.key === 'accountId')
         ?.options?.find(
           (candidate) => candidate.type === 'cash' || candidate.type === 'bank',
         )?.value;
-      const resolvedAccountId = request.accountSelection
-        ? resolveAccountForPaymentMethod({
-            accounts: request.accountSelection.accounts,
-            transactionType: nextType,
-            paymentMethod: nextPaymentMethod,
-            defaultAccountId: request.accountSelection.defaultAccountId,
-            lastUsedAccountsByPaymentMethod:
-              request.accountSelection.lastUsedAccountsByPaymentMethod,
-          })
-        : (firstAsset ?? current.accountId ?? '');
-      const firstCard = request.fields
+      const resolvedAccountId = requireExplicitPendingSelections
+        ? current.accountId || ''
+        : request.accountSelection
+          ? resolveAccountForPaymentMethod({
+              accounts: request.accountSelection.accounts,
+              transactionType: nextType,
+              paymentMethod: nextPaymentMethod as PaymentMethod,
+              defaultAccountId: request.accountSelection.defaultAccountId,
+              defaultCreditCardId: request.accountSelection.defaultCreditCardId,
+              lastUsedAccountsByPaymentMethod:
+                request.accountSelection.lastUsedAccountsByPaymentMethod,
+            })
+          : (firstAsset ?? current.accountId ?? '');
+      const cardOptions = request.fields
         .find((item) => item.key === 'counterpartyAccountId')
-        ?.options?.find((candidate) => candidate.type === 'credit_card')?.value;
+        ?.options?.filter((candidate) => candidate.type === 'credit_card');
+      const preferredCard = requireExplicitPendingSelections
+        ? undefined
+        : ((request.accountSelection?.defaultCreditCardId
+            ? cardOptions?.find(
+                (candidate) => candidate.value === request.accountSelection?.defaultCreditCardId,
+              )?.value
+            : undefined) ?? cardOptions?.[0]?.value);
       return {
         ...current,
         type: option.value,
@@ -184,7 +260,7 @@ export default function FormSheet({
             : '',
         paymentMethod: nextPaymentMethod,
         accountId: resolvedAccountId,
-        counterpartyAccountId: nextType === 'credit_card_payment' ? (firstCard ?? '') : '',
+        counterpartyAccountId: nextType === 'credit_card_payment' ? (preferredCard ?? '') : '',
       };
     });
   };
@@ -231,12 +307,27 @@ export default function FormSheet({
     }
   };
   return (
-    <Modal visible animationType="slide" transparent onRequestClose={onClose}>
+    <Modal
+      visible
+      animationType="slide"
+      transparent
+      onRequestClose={() => handleRequestClose('button')}
+    >
       <KeyboardAvoidingView
         style={styles.modalBackdrop}
         behavior={Platform.OS === 'android' ? 'height' : 'padding'}
       >
-        <Animated.View style={[styles.formSheet, swipe.sheetStyle]}>
+        <Pressable
+          style={{ flex: 1 }}
+          disabled={hasEdited || saving}
+          accessible={!hasEdited && !saving}
+          accessibilityRole={hasEdited || saving ? undefined : 'button'}
+          accessibilityLabel={hasEdited || saving ? undefined : 'Close dialog'}
+          onPress={() => handleRequestClose('backdrop')}
+        />
+        <Animated.View
+          style={[styles.formSheet, swipe.sheetStyle, { paddingBottom: insets.bottom }]}
+        >
           <View {...swipe.panHandlers}>
             <View style={styles.modalHandle} />
             <View style={styles.modalHeader}>
@@ -248,8 +339,10 @@ export default function FormSheet({
               </View>
               <Pressable
                 style={styles.iconButton}
-                onPress={onClose}
+                disabled={saving}
+                onPress={() => handleRequestClose('button')}
                 accessibilityRole="button"
+                accessibilityState={{ disabled: saving }}
                 accessibilityLabel="Close"
                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               >
@@ -292,15 +385,9 @@ export default function FormSheet({
                 ) : (
                   <>
                     <Text style={styles.formLabel}>
-                      {field.key === 'accountId' && selectedType === 'credit_card_payment'
-                        ? 'Pay from account'
-                        : field.key === 'accountId' && selectedType === 'transfer'
-                          ? 'From account'
-                          : field.key === 'counterpartyAccountId' && selectedType === 'transfer'
-                            ? 'To account'
-                            : field.key === 'counterpartyAccountId'
-                              ? 'Credit card'
-                              : field.label}
+                      {field.key === 'accountId' || field.key === 'counterpartyAccountId'
+                        ? transactionAccountFieldLabel(selectedType, field.key)
+                        : field.label}
                     </Text>
                     {field.key === 'linkedTransactionId' && request.refundPicker ? (
                       <RefundExpensePicker
@@ -356,18 +443,28 @@ export default function FormSheet({
                               accessibilityState={{ selected: values[field.key] === option.value }}
                               onPress={() => chooseOption(field, option)}
                               style={{
-                                padding: 8,
-                                borderRadius: 16,
+                                width: 38,
+                                height: 38,
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                borderRadius: 12,
+                                borderWidth: 1,
+                                borderColor:
+                                  values[field.key] === option.value
+                                    ? colors.accentFill
+                                    : colors.border,
                                 backgroundColor:
                                   values[field.key] === option.value
-                                    ? colors.accent
-                                    : colors.border,
+                                    ? colors.accentFill
+                                    : colors.surfaceAlt,
                               }}
                             >
                               <MaterialCommunityIcons
                                 name={iconForCategory(option.value)}
-                                size={18}
-                                color="#837e7e"
+                                size={19}
+                                color={
+                                  values[field.key] === option.value ? colors.onAccent : colors.text
+                                }
                               />
                             </Pressable>
                           ) : (
@@ -402,17 +499,51 @@ export default function FormSheet({
                               field.key === 'nextDueDate' ||
                               field.key === 'birthDate')
                           }
+                          minDate={field.minDate?.(values)}
                           colors={colors}
                           styles={styles}
                         />
                       )
+                    ) : field.isTime ? (
+                      <TimePickerField
+                        value={values[field.key] ?? '09:00'}
+                        onChange={(value) => updateValue(field.key, value)}
+                        colors={colors}
+                        styles={styles}
+                      />
+                    ) : field.numericRange ? (
+                      <NumericSelector
+                        value={values[field.key] ?? ''}
+                        onChange={(value) => updateValue(field.key, value)}
+                        min={field.numericRange.min}
+                        max={field.numericRange.max}
+                        label={field.label}
+                        unitLabel={field.numericRange.unitLabel}
+                        colors={colors}
+                        styles={styles}
+                      />
                     ) : (
                       <TextInput
-                        style={[styles.textInput, field.multiline && styles.multilineInput]}
+                        style={[
+                          styles.textInput,
+                          request.transactionForm &&
+                            field.key === 'amount' && {
+                              minHeight: 54,
+                              fontSize: 22,
+                              fontWeight: '800',
+                              letterSpacing: -0.3,
+                            },
+                          field.multiline && styles.multilineInput,
+                          focusedKey === field.key && { borderColor: colors.accent },
+                        ]}
                         placeholder={field.placeholder}
                         placeholderTextColor={colors.muted}
                         value={values[field.key] ?? ''}
                         onChangeText={(text) => updateValue(field.key, text)}
+                        onFocus={() => setFocusedKey(field.key)}
+                        onBlur={() =>
+                          setFocusedKey((current) => (current === field.key ? null : current))
+                        }
                         keyboardType={
                           field.keyboardType ??
                           (/amount|rate|paise|price|rupee|limit|balance/i.test(field.key)
@@ -433,7 +564,27 @@ export default function FormSheet({
               </View>
             ))}
             {hasEdited && validationError ? (
-              <Text style={[styles.smallMuted, { color: colors.danger }]}>{validationError}</Text>
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 6,
+                  paddingHorizontal: 12,
+                  paddingVertical: 8,
+                  borderRadius: 10,
+                  backgroundColor: colors.dangerSoft,
+                  marginTop: 4,
+                }}
+              >
+                <MaterialCommunityIcons
+                  name="alert-circle-outline"
+                  size={16}
+                  color={colors.danger}
+                />
+                <Text style={[styles.smallMuted, { color: colors.danger, marginTop: 0, flex: 1 }]}>
+                  {validationError}
+                </Text>
+              </View>
             ) : null}
             <Button
               label={saving ? 'Saving…' : (request.submitLabel ?? 'Save')}
@@ -445,9 +596,29 @@ export default function FormSheet({
             {request.secondaryActionLabel && request.onSecondaryAction ? (
               <>
                 {hasEdited && secondaryValidationError ? (
-                  <Text style={[styles.smallMuted, { color: colors.danger }]}>
-                    {secondaryValidationError}
-                  </Text>
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 6,
+                      paddingHorizontal: 12,
+                      paddingVertical: 8,
+                      borderRadius: 10,
+                      backgroundColor: colors.dangerSoft,
+                      marginTop: 4,
+                    }}
+                  >
+                    <MaterialCommunityIcons
+                      name="alert-circle-outline"
+                      size={16}
+                      color={colors.danger}
+                    />
+                    <Text
+                      style={[styles.smallMuted, { color: colors.danger, marginTop: 0, flex: 1 }]}
+                    >
+                      {secondaryValidationError}
+                    </Text>
+                  </View>
                 ) : null}
                 <Button
                   label={request.secondaryActionLabel}
@@ -460,9 +631,11 @@ export default function FormSheet({
               </>
             ) : null}
             <Pressable
-              style={styles.cancelButton}
-              onPress={onClose}
+              style={[styles.cancelButton, saving && { opacity: 0.55 }]}
+              disabled={saving}
+              onPress={() => handleRequestClose('button')}
               accessibilityRole="button"
+              accessibilityState={{ disabled: saving }}
               accessibilityLabel="Cancel"
               hitSlop={{ top: 6, bottom: 6, left: 12, right: 12 }}
             >

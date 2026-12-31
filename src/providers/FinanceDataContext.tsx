@@ -8,10 +8,9 @@ import {
   type LoansData,
   type ReportsData,
 } from '../core/data/financeLoaders';
-import { onDataChanged, type DataChangeScope } from '../core/database/initialization/notify';
+import { onDataChanged, type DataChangeEvent } from '../core/database/initialization/notify';
 import { invalidateInvestmentPendingSync } from '../core/database/repositories/investments';
-import type { PendingSmsTransaction } from '../core/database/repositories/smsReview';
-import type { SmsTransferCandidate } from '../features/sms-import/services/smsTransferMatching';
+import type { PendingTransaction } from '../shared/types/domain';
 import type { VaultCategory, VaultRecoveryInfo } from '../core/vault/types';
 import type { VaultItemWithDetails } from '../features/vault/screens/VaultHomeScreen';
 import type { RecentTransactionsCache } from '../features/transactions/utils/transactionCache';
@@ -20,15 +19,13 @@ import { endOfMonth, startOfMonth, toLocalDateString } from '../shared/utils/dat
 type VaultCacheData = {
   categories: VaultCategory[];
   items: VaultItemWithDetails[];
-  birthdayNotificationsEnabled: boolean;
   unlocked: boolean;
   recoveryInfo?: VaultRecoveryInfo | null;
   decryptionFailureCount?: number;
 };
 
-type SmsReviewCacheData = {
-  pendingSmsTransactions: PendingSmsTransaction[];
-  transferCandidates?: SmsTransferCandidate[];
+type PendingTransactionsCacheData = {
+  pendingTransactions: PendingTransaction[];
 };
 
 type ReportsCacheEntry = {
@@ -38,7 +35,7 @@ type ReportsCacheEntry = {
 };
 
 type CacheSlot =
-  'home' | 'recent' | 'reports' | 'loans' | 'investments' | 'sms' | 'vault' | 'tabBar';
+  'home' | 'recent' | 'reports' | 'loans' | 'investments' | 'pending' | 'vault' | 'tabBar';
 
 export class FinanceDataStore {
   epoch = 0;
@@ -59,8 +56,8 @@ export class FinanceDataStore {
   investmentsData: InvestmentsData | null = null;
   investmentsStale = true;
 
-  smsReviewData: SmsReviewCacheData | null = null;
-  smsReviewStale = true;
+  pendingTransactionsData: PendingTransactionsCacheData | null = null;
+  pendingTransactionsStale = true;
 
   vaultData: VaultCacheData | null = null;
   vaultStale = true;
@@ -129,11 +126,11 @@ export class FinanceDataStore {
     this.emit('investments');
   }
 
-  setSmsReviewResult(smsReviewData: SmsReviewCacheData): void {
+  setPendingTransactionsResult(data: PendingTransactionsCacheData): void {
     if (this.locked) return;
-    this.smsReviewData = smsReviewData;
-    this.smsReviewStale = false;
-    this.emit('sms');
+    this.pendingTransactionsData = data;
+    this.pendingTransactionsStale = false;
+    this.emit('pending');
   }
 
   setVaultResult(vaultData: VaultCacheData): void {
@@ -157,39 +154,40 @@ export class FinanceDataStore {
     this.addTransactionHandler?.();
   }
 
-  handleDataChanged(scope: DataChangeScope = 'all'): void {
-    if (scope === 'all') {
+  handleDataChanged(event: DataChangeEvent = 'all'): void {
+    const scopes = typeof event === 'string' ? [event] : event;
+    if (scopes.includes('all')) {
       invalidateInvestmentPendingSync();
       this.clearAll();
       return;
     }
-    if (scope === 'transactions') {
+    if (scopes.includes('transactions')) {
       this.homeStale = true;
       this.recentStale = true;
       this.reportsStale = true;
       this.loansStale = true;
     }
-    if (scope === 'loans') {
+    if (scopes.includes('loans')) {
       this.loansStale = true;
       this.homeStale = true;
       this.reportsStale = true;
       this.recentStale = true;
     }
-    if (scope === 'accounts' || scope === 'categories') {
+    if (scopes.includes('accounts') || scopes.includes('categories')) {
       this.homeStale = true;
       this.reportsStale = true;
     }
-    if (scope === 'budgets' || scope === 'recurring') {
+    if (scopes.includes('budgets') || scopes.includes('recurring')) {
       this.homeStale = true;
     }
-    if (scope === 'sms') {
-      this.smsReviewStale = true;
+    if (scopes.includes('sms') || scopes.includes('pending')) {
+      this.pendingTransactionsStale = true;
       this.homeStale = true;
     }
-    if (scope === 'investments') {
+    if (scopes.includes('investments')) {
       this.investmentsStale = true;
     }
-    if (scope === 'vault') {
+    if (scopes.includes('vault')) {
       this.vaultStale = true;
     }
   }
@@ -215,8 +213,8 @@ export class FinanceDataStore {
     this.loansStale = true;
     this.investmentsData = null;
     this.investmentsStale = true;
-    this.smsReviewData = null;
-    this.smsReviewStale = true;
+    this.pendingTransactionsData = null;
+    this.pendingTransactionsStale = true;
     this.vaultData = null;
     this.vaultStale = true;
     this.emit('home');
@@ -224,7 +222,7 @@ export class FinanceDataStore {
     this.emit('reports');
     this.emit('loans');
     this.emit('investments');
-    this.emit('sms');
+    this.emit('pending');
     this.emit('vault');
   }
 

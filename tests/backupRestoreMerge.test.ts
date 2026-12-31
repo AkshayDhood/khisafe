@@ -5,7 +5,7 @@ import { migrate } from '../src/core/database/initialization/migrate';
 import { seedIfEmpty } from '../src/core/database/initialization/seed';
 import * as notifyModule from '../src/core/database/initialization/notify';
 import * as databaseReadiness from '../src/core/database/connection/databaseReadiness';
-import { clearFinancialData } from '../src/core/database/repositories/clearData';
+import { clearAllFinanceData } from '../src/core/database/repositories/clearData';
 import {
   isInvestmentPendingSyncNeeded,
   markInvestmentPendingSynced,
@@ -28,7 +28,7 @@ import {
   listCustomSmsRules,
   listFixedDeposits,
   listMutualFundValuations,
-  listPendingSmsTransactions,
+  listPendingTransactions,
   listRecurringDepositTransactions,
   listTransactions,
   reinvestFixedDeposit,
@@ -64,9 +64,7 @@ import {
 } from '../src/core/vault';
 import { listVaultItemDataForItem } from '../src/core/vault/repositories/vaultItemDataRepository';
 import {
-  BACKUP_FORMAT,
   BACKUP_VERSION,
-  BACKUP_VERSION_V1,
   PostCommitCleanupError,
   createBackup,
   parseAndValidateBackup,
@@ -137,6 +135,11 @@ describe('C3 Safe Backup Merge Restore', () => {
       opening_balance_paise: 25000,
       credit_limit_paise: null,
       is_archived: 0,
+      billing_cycle_closing_day: null,
+      payment_due_day: null,
+      advance_reminder_enabled: 0,
+      reminder_days_before: 3,
+      due_date_reminder_enabled: 0,
       created_at: '2026-11-15T00:00:00.000Z',
       updated_at: '2026-11-15T00:00:00.000Z',
     });
@@ -151,8 +154,10 @@ describe('C3 Safe Backup Merge Restore', () => {
       local_date: '2026-11-15',
       note: 'Backup Only Tx',
       merchant: null,
-      loan_id: null,
       linked_transaction_id: null,
+      source_fingerprint: null,
+      reference_hmac: null,
+      dedupe_key: null,
       created_at: '2026-11-15T00:00:00.000Z',
       updated_at: '2026-11-15T00:00:00.000Z',
     });
@@ -182,7 +187,8 @@ describe('C3 Safe Backup Merge Restore', () => {
     await restoreBackup(db, parseAndValidateBackup(JSON.stringify(backup)));
 
     const accountsAfter = await listAccounts(db);
-    expect(accountsAfter.find((a) => a.id === sharedAccount.id)?.name).toBe('Shared Bank Updated');
+    // Per backup.ts merge contract, matched local accounts preserve local overrides in merge mode.
+    expect(accountsAfter.find((a) => a.id === sharedAccount.id)?.name).toBe('Local Edited Name');
     expect(accountsAfter.find((a) => a.id === 'acc-backup-only')?.name).toBe('Shared Bank Updated');
     expect(accountsAfter.find((a) => a.id === localOnlyAccount.id)?.name).toBe('Local Only Wallet');
     expect(accountsAfter.filter((a) => a.id === sharedAccount.id)).toHaveLength(1);
@@ -214,8 +220,12 @@ describe('C3 Safe Backup Merge Restore', () => {
   });
 
   it('6-7. merges transactions with linked_transaction_id in any array order and restores explicit null links', async () => {
-    const bank = (await listAccounts(db))[0]!;
-    const cash = (await listAccounts(db))[1]!;
+    const cash = (await listAccounts(db)).find((account) => account.type === 'cash')!;
+    const bank = await createAccount(db, {
+      name: 'Bank',
+      type: 'bank',
+      openingBalancePaise: 0,
+    });
     const cat = (await listCategories(db, 'expense'))[0]!;
 
     // Existing local transactions with a link that backup later clears to null
@@ -263,8 +273,10 @@ describe('C3 Safe Backup Merge Restore', () => {
         local_date: '2026-11-05',
         note: 'Out',
         merchant: null,
-        loan_id: null,
         linked_transaction_id: 'tx-link-second',
+        source_fingerprint: null,
+        reference_hmac: null,
+        dedupe_key: null,
         created_at: '2026-11-05T00:00:00.000Z',
         updated_at: '2026-11-05T00:00:00.000Z',
       },
@@ -279,8 +291,10 @@ describe('C3 Safe Backup Merge Restore', () => {
         local_date: '2026-11-05',
         note: 'In',
         merchant: null,
-        loan_id: null,
         linked_transaction_id: 'tx-link-first',
+        source_fingerprint: null,
+        reference_hmac: null,
+        dedupe_key: null,
         created_at: '2026-11-05T00:00:00.000Z',
         updated_at: '2026-11-05T00:00:00.000Z',
       },
@@ -559,15 +573,9 @@ describe('C3 Safe Backup Merge Restore', () => {
     });
     const fullV2 = parseAndValidateBackup(JSON.stringify(await createBackup(db)));
     const emptyVaultV2 = clonePayload(fullV2);
+    emptyVaultV2.data.vault_categories = [];
     emptyVaultV2.data.vault_items_portable = [];
-    emptyVaultV2.data.vault_settings = [
-      {
-        key: 'birthday_notifications_enabled',
-        value: '0',
-        created_at: '2026-11-20T00:00:00.000Z',
-        updated_at: '2026-11-20T00:00:00.000Z',
-      },
-    ];
+    emptyVaultV2.data.vault_settings = [];
 
     // 17. Fresh destination Vault import works
     const freshDb = await createSqlJsClient();
@@ -613,124 +621,6 @@ describe('C3 Safe Backup Merge Restore', () => {
     await expect(restoreBackup(freshDb, fullV2)).rejects.toThrow(/Vault is locked/i);
     await restoreBackup(freshDb, parseAndValidateBackup(JSON.stringify(emptyVaultV2)));
     expect(isVaultExplicitlyLocked()).toBe(true);
-  });
-
-  it('21-22. V1 finance-only merges finance and preserves Vault; V1 same-device Vault merges under dest DEK', async () => {
-    // Local destination with existing Vault item & DEK
-    await ensureVaultKeyInitialized(db);
-    const localItem = await saveVaultItemWithFields(
-      db,
-      { type: 'NOTE', title: 'Local Secret', categoryId: null },
-      { content: 'keep-local' },
-    );
-    const acc = (await listAccounts(db))[0]!;
-    const cat = (await listCategories(db, 'income'))[0]!;
-    await createTransaction(db, {
-      type: 'income',
-      amountPaise: 5000,
-      accountId: acc.id,
-      categoryId: cat.id,
-      localDate: '2026-11-10',
-      note: 'Local Income',
-    });
-
-    // V1 finance-only backup
-    const base = clonePayload(await createBackup(db));
-    const v1FinanceOnly: BackupPayload = {
-      ...base,
-      version: BACKUP_VERSION_V1,
-      data: {
-        ...base.data,
-        vault_items_portable: undefined,
-        vault_categories: undefined,
-        vault_settings: undefined,
-        transactions: [
-          {
-            id: 'tx-v1-finance',
-            type: 'expense',
-            amount_paise: 1200,
-            category_id: null,
-            account_id: acc.id,
-            counterparty_account_id: null,
-            payment_method: 'cash',
-            local_date: '2026-11-12',
-            note: 'V1 Finance Merged',
-            merchant: null,
-            loan_id: null,
-            linked_transaction_id: null,
-            created_at: '2026-11-12T00:00:00.000Z',
-            updated_at: '2026-11-12T00:00:00.000Z',
-          },
-        ],
-      },
-    };
-    await restoreBackup(db, v1FinanceOnly);
-    expect((await listTransactions(db)).map((t) => t.note).sort()).toEqual([
-      'Local Income',
-      'V1 Finance Merged',
-    ]);
-    expect((await getVaultItemWithDecryptedFields(db, localItem.id))?.fields.content).toBe(
-      'keep-local',
-    );
-
-    // 22. V1 same-device Vault backup merges into existing destination Vault using dest DEK
-    const v1VaultItem = await saveVaultItemWithFields(
-      db,
-      { type: 'NOTE', title: 'V1 Backup Secret', categoryId: null },
-      { content: 'v1-decrypted' },
-    );
-    const keyMeta = (await getActiveVaultKeyMetadata(db))!;
-    const v1FieldRow = (await listVaultItemDataForItem(db, v1VaultItem.id))[0]!;
-    const v1ItemRow = await db.get<Record<string, unknown>>(
-      'SELECT * FROM vault_items WHERE id = ?',
-      [v1VaultItem.id],
-    );
-    // Remove v1VaultItem locally before merge to prove V1 restore re-inserts it while keeping localItem!
-    await db.run('DELETE FROM vault_items WHERE id = ?', [v1VaultItem.id]);
-
-    const v1WithVault: BackupPayload = {
-      format: BACKUP_FORMAT,
-      version: BACKUP_VERSION_V1,
-      schemaVersion: 4,
-      exportedAt: '2026-11-26T00:00:00.000Z',
-      data: {
-        ...base.data,
-        vault_items_portable: undefined,
-        vault_items: [v1ItemRow as never],
-        vault_item_data: [
-          {
-            id: v1FieldRow.id,
-            item_id: v1FieldRow.itemId,
-            field_key: v1FieldRow.fieldKey,
-            ciphertext: v1FieldRow.ciphertext,
-            iv: v1FieldRow.iv,
-            auth_tag: v1FieldRow.authTag,
-            key_version: v1FieldRow.keyVersion,
-            algorithm: v1FieldRow.algorithm,
-            created_at: v1FieldRow.createdAt,
-            updated_at: v1FieldRow.updatedAt,
-          },
-        ],
-        vault_key_metadata: [
-          {
-            version: keyMeta.version,
-            wrapped_dek: keyMeta.wrappedDek,
-            wrapping_algorithm: keyMeta.wrappingAlgorithm,
-            wrapping_iv: keyMeta.wrappingIv,
-            wrapping_tag: keyMeta.wrappingTag,
-            created_at: keyMeta.createdAt,
-            status: keyMeta.status,
-          },
-        ],
-      },
-    };
-    await restoreBackup(db, v1WithVault);
-    expect((await getVaultItemWithDecryptedFields(db, localItem.id))?.fields.content).toBe(
-      'keep-local',
-    );
-    expect((await getVaultItemWithDecryptedFields(db, v1VaultItem.id))?.fields.content).toBe(
-      'v1-decrypted',
-    );
   });
 
   it('23. C2 explicit recovery replaces unrecoverable Vault while merging finance data', async () => {
@@ -810,7 +700,7 @@ describe('C3 Safe Backup Merge Restore', () => {
     const exported = await createBackup(db);
     const exportedKeys = exported.data.app_settings.map((s) => s.key);
     expect(exportedKeys).not.toContain('sms_detection_enabled');
-    expect(exportedKeys).not.toContain('sms_auto_add_transactions_enabled');
+    expect(exportedKeys).toContain('sms_auto_add_transactions_enabled');
     expect(exportedKeys).not.toContain('sms_last_received_at');
     expect(exportedKeys).not.toContain('sms_last_processing_status');
     expect(exportedKeys).not.toContain('sms_last_failure_reason');
@@ -838,7 +728,7 @@ describe('C3 Safe Backup Merge Restore', () => {
     expect(settingsAfter.hideAmounts).toBe(true);
     expect(settingsAfter.notificationsEnabled).toBe(true);
     expect(settingsAfter.notificationTime).toBe('08:15');
-    expect(settingsAfter.defaultExpenseAccountId).toBe(acc.id);
+    expect(settingsAfter.defaultAccountId).toBe(acc.id);
     expect(settingsAfter.smsDetectionEnabled).toBe(true);
     expect(settingsAfter.smsAutoAddTransactionsEnabled).toBe(true);
     expect(settingsAfter.smsLastProcessingStatus).toBe('parsed');
@@ -847,13 +737,13 @@ describe('C3 Safe Backup Merge Restore', () => {
     expect(await getOverallMonthlyBudget(db, '2026-12')).toBe(80_000); // backup-only month added
   });
 
-  it('27-28. preserves pending_sms_transactions and custom_sms_rules across restore', async () => {
+  it('27-28. preserves pending transactions and custom_sms_rules across restore', async () => {
     const acc = (await listAccounts(db))[0]!;
     const cat = (await listCategories(db, 'expense'))[0]!;
     const backup = parseAndValidateBackup(JSON.stringify(await createBackup(db)));
 
     await db.run(
-      `INSERT INTO pending_sms_transactions (
+      `INSERT INTO pending_transactions (
         id, fingerprint, reference_id, masked_account, suggested_type, amount_paise,
         local_date, merchant, payment_method, confidence, category_id, account_id,
         status, created_at, updated_at
@@ -871,7 +761,7 @@ describe('C3 Safe Backup Merge Restore', () => {
 
     await restoreBackup(db, backup);
 
-    const pending = await listPendingSmsTransactions(db);
+    const pending = await listPendingTransactions(db);
     expect(pending.some((p) => p.id === 'sms-p-1')).toBe(true);
     const rules = await listCustomSmsRules(db);
     expect(rules.some((r) => r.id === rule.id)).toBe(true);
@@ -906,8 +796,10 @@ describe('C3 Safe Backup Merge Restore', () => {
       local_date: '2026-11-05',
       note: 'Must Rollback',
       merchant: null,
-      loan_id: null,
       linked_transaction_id: null,
+      source_fingerprint: null,
+      reference_hmac: null,
+      dedupe_key: null,
       created_at: '2026-11-05T00:00:00.000Z',
       updated_at: '2026-11-05T00:00:00.000Z',
     });
@@ -983,8 +875,10 @@ describe('C3 Safe Backup Merge Restore', () => {
         local_date: '2026-11-02',
         note: 'Backup Merged Kept',
         merchant: null,
-        loan_id: null,
         linked_transaction_id: null,
+        source_fingerprint: null,
+        reference_hmac: null,
+        dedupe_key: null,
         created_at: '2026-11-02T00:00:00.000Z',
         updated_at: '2026-11-02T00:00:00.000Z',
       },
@@ -1032,8 +926,10 @@ describe('C3 Safe Backup Merge Restore', () => {
         local_date: '2026-11-01',
         note: 'Should Rollback',
         merchant: null,
-        loan_id: null,
         linked_transaction_id: null,
+        source_fingerprint: null,
+        reference_hmac: null,
+        dedupe_key: null,
         created_at: '2026-11-01T00:00:00.000Z',
         updated_at: '2026-11-01T00:00:00.000Z',
       },
@@ -1047,20 +943,20 @@ describe('C3 Safe Backup Merge Restore', () => {
     await restoreBackup(db, validBackup);
     expect(isInvestmentPendingSyncNeeded(db, today)).toBe(true);
 
-    // Successful clearFinancialData invalidates the cache directly even without FinanceDataProvider
+    // Successful clearAllFinanceData invalidates the cache directly even without FinanceDataProvider
     markInvestmentPendingSynced(db, today);
     expect(isInvestmentPendingSyncNeeded(db, today)).toBe(false);
-    await clearFinancialData(db);
+    await clearAllFinanceData(db);
     expect(isInvestmentPendingSyncNeeded(db, today)).toBe(true);
 
-    // clearFinancialData invalidates the cache immediately after DB commit even if clearDeferredSmsQueue fails
+    // clearAllFinanceData invalidates the cache immediately after DB commit even if clearDeferredSmsQueue fails
     markInvestmentPendingSynced(db, today);
     expect(isInvestmentPendingSyncNeeded(db, today)).toBe(false);
     const smsQueueSpy = jest
       .spyOn(databaseReadiness, 'clearDeferredSmsQueue')
       .mockRejectedValueOnce(new Error('SMS queue cleanup failed'));
     try {
-      await expect(clearFinancialData(db)).rejects.toThrow('SMS queue cleanup failed');
+      await expect(clearAllFinanceData(db)).rejects.toThrow('SMS queue cleanup failed');
       expect(isInvestmentPendingSyncNeeded(db, today)).toBe(true);
     } finally {
       smsQueueSpy.mockRestore();

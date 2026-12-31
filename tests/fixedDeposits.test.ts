@@ -496,10 +496,14 @@ describe('fixed deposit persistence', () => {
       notes: 'Deposit notes',
     });
 
-    const legacyData = { ...backup.data };
-    delete legacyData.fixed_deposits;
-    const legacy = parseAndValidateBackup(JSON.stringify({ ...backup, data: legacyData }));
-    expect(legacy.data.fixed_deposits).toEqual([]);
+    const unsupportedVersionData = { ...backup.data };
+    delete unsupportedVersionData.fixed_deposits;
+    delete unsupportedVersionData.investment_activities;
+    expect(() =>
+      parseAndValidateBackup(
+        JSON.stringify({ ...backup, version: 2, data: unsupportedVersionData }),
+      ),
+    ).toThrow(/Unsupported backup version/i);
   });
 
   it('surfaces database errors and does not create financial side effects', async () => {

@@ -29,7 +29,6 @@ import {
 } from '../src/core/vault';
 import {
   BACKUP_VERSION,
-  BACKUP_VERSION_V1,
   createBackup,
   parseAndValidateBackup,
   restoreBackup,
@@ -94,13 +93,32 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
         isDeleted: true,
         deletedAt: '2026-10-01T00:00:00.000Z',
       },
-      { birth_date: '1994-05-14', reminder_enabled: '1', reminder_days_before: '3' },
+      {
+        birth_date: '1994-05-14',
+        reminder_enabled: '1',
+        reminder_days_before: '3',
+        birthday_day_enabled: '1',
+      },
+    );
+    const reminder = await saveVaultItemWithFields(
+      db,
+      { type: 'REMINDER', title: 'Reminder', categoryId: customCat.id },
+      {
+        reminder_title: 'Renew insurance',
+        notes: 'Private note',
+        reminder_date: '2099-12-20',
+        reminder_time: '09:00',
+        notification_enabled: '1',
+        advance_notification_enabled: '1',
+        advance_days: '7',
+        completed_at: '',
+      },
     );
     await setVaultSetting(db, 'birthday_notifications_enabled', '0');
 
     const backup = await createBackup(db);
     expect(backup.version).toBe(BACKUP_VERSION);
-    expect(backup.data.vault_items_portable).toHaveLength(3);
+    expect(backup.data.vault_items_portable).toHaveLength(4);
 
     const exportedNote = backup.data.vault_items_portable!.find((item) => item.id === note.id)!;
     expect(exportedNote).toMatchObject({
@@ -134,13 +152,90 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
         birth_date: '1994-05-14',
         reminder_enabled: '1',
         reminder_days_before: '3',
+        birthday_day_enabled: '1',
       },
+    });
+    expect(
+      backup.data.vault_items_portable!.find((item) => item.id === reminder.id)?.fields,
+    ).toEqual({
+      reminder_title: 'Renew insurance',
+      notes: 'Private note',
+      reminder_date: '2099-12-20',
+      reminder_time: '09:00',
+      notification_enabled: '1',
+      advance_notification_enabled: '1',
+      advance_days: '7',
+      completed_at: '',
     });
     expect(backup.data.vault_settings).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ key: 'birthday_notifications_enabled', value: '0' }),
       ]),
     );
+  });
+
+  it('rejects malformed portable Reminder fields while accepting the generated field shape', async () => {
+    const invalidFields: [string, string][] = [
+      ['reminder_title', ' '],
+      ['reminder_date', '2026-02-30'],
+      ['reminder_time', '25:00'],
+      ['notification_enabled', 'yes'],
+      ['advance_notification_enabled', 'yes'],
+      ['advance_days', '0'],
+      ['completed_at', 'not-a-timestamp'],
+    ];
+
+    for (const [fieldKey, invalidValue] of invalidFields) {
+      const backup = await createBackup(db);
+      backup.data.vault_items_portable!.push({
+        id: `invalid-reminder-${fieldKey}`,
+        type: 'REMINDER',
+        title: 'Reminder',
+        category_id: null,
+        is_archived: 0,
+        is_deleted: 0,
+        deleted_at: null,
+        created_at: '2026-12-01T00:00:00.000Z',
+        updated_at: '2026-12-01T00:00:00.000Z',
+        fields: {
+          reminder_title: 'Renew insurance',
+          reminder_date: '2099-12-20',
+          reminder_time: '09:00',
+          notification_enabled: '1',
+          advance_notification_enabled: '0',
+          advance_days: '7',
+          completed_at: '',
+          [fieldKey]: invalidValue,
+        },
+      });
+
+      expect(() => parseAndValidateBackup(JSON.stringify(backup))).toThrow(/Reminder/i);
+    }
+
+    const validBackup = await createBackup(db);
+    validBackup.data.vault_items_portable!.push({
+      id: 'valid-reminder',
+      type: 'REMINDER',
+      title: 'Reminder',
+      category_id: null,
+      is_archived: 0,
+      is_deleted: 0,
+      deleted_at: null,
+      created_at: '2026-12-01T00:00:00.000Z',
+      updated_at: '2026-12-01T00:00:00.000Z',
+      fields: {
+        reminder_title: 'Renew insurance',
+        reminder_date: '2099-12-20',
+        reminder_time: '09:00',
+        notification_enabled: '1',
+        advance_notification_enabled: '1',
+        advance_days: '7',
+        completed_at: '2026-12-01T12:30:00.000Z',
+      },
+    });
+    expect(
+      parseAndValidateBackup(JSON.stringify(validBackup)).data.vault_items_portable,
+    ).toHaveLength(1);
   });
 
   it('2. export fails if Vault unlock fails or Vault is explicitly locked', async () => {
@@ -194,9 +289,10 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
     const cipherRow = await getVaultItemData(db, item.id, 'password');
 
     const backup = await createBackup(db);
-    expect(backup.data.vault_key_metadata).toBeUndefined();
-    expect(backup.data.vault_item_data).toBeUndefined();
-    expect(backup.data.vault_items).toBeUndefined();
+    const rawBackupData = backup.data as Record<string, unknown>;
+    expect(rawBackupData.vault_key_metadata).toBeUndefined();
+    expect(rawBackupData.vault_item_data).toBeUndefined();
+    expect(rawBackupData.vault_items).toBeUndefined();
 
     const json = JSON.stringify(backup);
     expect(json).not.toContain(keyMeta!.wrappedDek);
@@ -211,6 +307,30 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
       db,
       { type: 'PASSWORD', title: 'Cloud Console' },
       { username: 'admin', password: 'device-a-password' },
+    );
+    const birthday = await saveVaultItemWithFields(
+      db,
+      { type: 'BIRTHDAY', title: 'Birthday' },
+      {
+        birth_date: '1994-12-20',
+        reminder_enabled: '1',
+        reminder_days_before: '7',
+        birthday_day_enabled: '1',
+      },
+    );
+    const reminder = await saveVaultItemWithFields(
+      db,
+      { type: 'REMINDER', title: 'Reminder' },
+      {
+        reminder_title: 'Restored reminder',
+        notes: 'Private restored note',
+        reminder_date: '2099-12-20',
+        reminder_time: '09:00',
+        notification_enabled: '1',
+        advance_notification_enabled: '0',
+        advance_days: '1',
+        completed_at: '',
+      },
     );
     const sourceCipher = await getVaultItemData(db, item.id, 'password');
     const rawBackup = JSON.stringify(await createBackup(db));
@@ -241,6 +361,27 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
     expect(decrypted?.fields).toEqual({
       username: 'admin',
       password: 'device-a-password',
+    });
+    expect((await getVaultItemWithDecryptedFields(destDb, birthday.id))?.fields).toEqual({
+      birth_date: '1994-12-20',
+      reminder_enabled: '1',
+      reminder_days_before: '7',
+      birthday_day_enabled: '1',
+    });
+    expect((await getVaultItemWithDecryptedFields(destDb, reminder.id))?.fields).toMatchObject({
+      reminder_title: 'Restored reminder',
+      notes: 'Private restored note',
+      reminder_date: '2099-12-20',
+    });
+    expect((await getVaultItemWithDecryptedFields(destDb, reminder.id))?.fields).toEqual({
+      reminder_title: 'Restored reminder',
+      notes: 'Private restored note',
+      reminder_date: '2099-12-20',
+      reminder_time: '09:00',
+      notification_enabled: '1',
+      advance_notification_enabled: '0',
+      advance_days: '1',
+      completed_at: '',
     });
   });
 
@@ -355,161 +496,11 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
     expect(await getVaultItemById(destDb, existingItem.id)).not.toBeNull();
   });
 
-  it('9. V1 finance restore remains supported while preserving destination Vault', async () => {
-    const destAccount = (await listAccounts(db))[0]!;
-    const destCategory = (await listCategories(db, 'expense'))[0]!;
-    await ensureVaultKeyInitialized(db);
-    const existingItem = await saveVaultItemWithFields(
-      db,
-      { type: 'NOTE', title: 'Existing Vault Note' },
-      { content: 'still here' },
-    );
-    const existingKey = await getActiveVaultKeyMetadata(db);
-
-    const v1FinanceBackup: BackupPayload = {
-      format: 'khisafe-backup',
-      version: BACKUP_VERSION_V1,
-      schemaVersion: 4,
-      exportedAt: '2026-06-01T00:00:00.000Z',
-      data: {
-        accounts: [
-          {
-            id: destAccount.id,
-            name: destAccount.name,
-            type: destAccount.type,
-            opening_balance_paise: 10000,
-            credit_limit_paise: null,
-            is_archived: 0,
-            created_at: destAccount.createdAt,
-            updated_at: destAccount.updatedAt,
-          },
-        ],
-        categories: [
-          {
-            id: destCategory.id,
-            name: destCategory.name,
-            kind: destCategory.kind,
-            icon: destCategory.icon,
-            color: destCategory.color,
-            is_archived: 0,
-            sort_order: 0,
-            created_at: destCategory.createdAt,
-            updated_at: destCategory.updatedAt,
-          },
-        ],
-        loans: [],
-        transactions: [
-          {
-            id: 'tx-v1-finance',
-            type: 'expense',
-            amount_paise: 4200,
-            category_id: destCategory.id,
-            account_id: destAccount.id,
-            counterparty_account_id: null,
-            payment_method: 'upi',
-            local_date: '2026-06-01',
-            note: 'V1 tea',
-            merchant: 'Cafe',
-            loan_id: null,
-            linked_transaction_id: null,
-            created_at: '2026-06-01T10:00:00.000Z',
-            updated_at: '2026-06-01T10:00:00.000Z',
-          },
-        ],
-        loan_repayments: [],
-        monthly_budgets: [],
-        recurring_transactions: [],
-        app_settings: [],
-      },
-    };
-
-    const parsed = parseAndValidateBackup(JSON.stringify(v1FinanceBackup));
-    await restoreBackup(db, parsed);
-
-    const restoredTxs = await listTransactions(db);
-    expect(restoredTxs.map((t) => t.id)).toEqual(['tx-v1-finance']);
-    expect(await getActiveVaultKeyMetadata(db)).toEqual(existingKey);
-    expect((await getVaultItemWithDecryptedFields(db, existingItem.id))?.fields.content).toBe(
-      'still here',
-    );
-  });
-
-  it('10. V1 device-bound Vault data is not falsely treated as portable across devices', async () => {
-    await ensureVaultKeyInitialized(db);
-    const v1KeyMeta = await getActiveVaultKeyMetadata(db);
-    const v1Item = await saveVaultItemWithFields(
-      db,
-      { type: 'PASSWORD', title: 'Legacy Device Secret' },
-      { password: 'v1-secret-value' },
-    );
-    const v1DataRow = await getVaultItemData(db, v1Item.id, 'password');
-
-    const v1DeviceBoundBackup: BackupPayload = {
-      format: 'khisafe-backup',
-      version: BACKUP_VERSION_V1,
-      schemaVersion: 4,
-      exportedAt: '2026-06-01T00:00:00.000Z',
-      data: {
-        accounts: [],
-        categories: [],
-        loans: [],
-        transactions: [],
-        loan_repayments: [],
-        monthly_budgets: [],
-        recurring_transactions: [],
-        app_settings: [],
-        vault_categories: await db.all('SELECT * FROM vault_categories'),
-        vault_items: await db.all('SELECT * FROM vault_items'),
-        vault_item_data: [
-          {
-            id: v1DataRow!.id,
-            item_id: v1DataRow!.itemId,
-            field_key: v1DataRow!.fieldKey,
-            ciphertext: v1DataRow!.ciphertext,
-            iv: v1DataRow!.iv,
-            auth_tag: v1DataRow!.authTag,
-            key_version: v1DataRow!.keyVersion,
-            algorithm: v1DataRow!.algorithm,
-            created_at: v1DataRow!.createdAt,
-            updated_at: v1DataRow!.updatedAt,
-          },
-        ],
-        vault_key_metadata: [
-          {
-            version: v1KeyMeta!.version,
-            wrapped_dek: v1KeyMeta!.wrappedDek,
-            wrapping_algorithm: v1KeyMeta!.wrappingAlgorithm,
-            wrapping_iv: v1KeyMeta!.wrappingIv,
-            wrapping_tag: v1KeyMeta!.wrappingTag,
-            created_at: v1KeyMeta!.createdAt,
-            status: v1KeyMeta!.status,
-          },
-        ],
-        vault_settings: [],
-      },
-    };
-
-    // Simulate a second device where the original V1 KEK does not exist
-    softwareResetVault();
-    clearDecryptedVaultCache();
-    resetVaultSessionState('auth_required');
-    const destDb = await createSqlJsClient();
-    await migrate(destDb);
-
-    await expect(restoreBackup(destDb, v1DeviceBoundBackup)).rejects.toThrow(
-      /device-bound Vault data.*original encryption key is unavailable/i,
-    );
-    expect(await listAllVaultKeyMetadata(destDb)).toHaveLength(0);
-    expect(
-      await listVaultItems(destDb, { includeArchived: true, includeDeleted: true }),
-    ).toHaveLength(0);
-  });
-
-  it('11. invalid or incomplete V2 payload is rejected', () => {
+  it('11. invalid or incomplete backup payload is rejected', () => {
     const baseV2 = {
       format: 'khisafe-backup',
-      version: 2,
-      schemaVersion: 4,
+      version: BACKUP_VERSION,
+      schemaVersion: 1,
       exportedAt: '2026-11-26T00:00:00.000Z',
       data: {
         accounts: [],
@@ -520,6 +511,22 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
         monthly_budgets: [],
         recurring_transactions: [],
         app_settings: [],
+        pending_transactions: [],
+        custom_sms_rules: [],
+        loan_activities: [],
+        loan_emi_schedules: [],
+        loan_emi_entries: [],
+        fixed_deposits: [],
+        investment_modules: [],
+        recurring_deposits: [],
+        recurring_deposit_transactions: [],
+        recurring_deposit_pending: [],
+        investment_activities: [],
+        mutual_funds: [],
+        mf_transactions: [],
+        mf_recurring_schedules: [],
+        mf_pending_entries: [],
+        mf_valuations: [],
         vault_categories: [],
         vault_items_portable: [],
         vault_settings: [],
@@ -530,7 +537,7 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
     const missingPortable = JSON.parse(JSON.stringify(baseV2));
     delete missingPortable.data.vault_items_portable;
     expect(() => parseAndValidateBackup(JSON.stringify(missingPortable))).toThrow(
-      /missing portable Vault items/i,
+      /missing vault_items_portable/i,
     );
 
     // Contains device-bound key metadata in V2
@@ -672,10 +679,12 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
             local_date: '2026-11-26',
             note: null,
             merchant: null,
-            loan_id: null,
             linked_transaction_id: null,
             created_at: '2026-11-26T00:00:00.000Z',
             updated_at: '2026-11-26T00:00:00.000Z',
+            source_fingerprint: null,
+            reference_hmac: null,
+            dedupe_key: null,
           },
         ],
       },
@@ -743,287 +752,7 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
     expect(await getVaultSetting(destDb, 'birthday_notifications_enabled')).toBe('1');
   });
 
-  async function buildV1BackupFromDb(sourceDb: DbClient): Promise<BackupPayload> {
-    const keyMeta = await getActiveVaultKeyMetadata(sourceDb);
-    return {
-      format: 'khisafe-backup',
-      version: BACKUP_VERSION_V1,
-      schemaVersion: 4,
-      exportedAt: '2026-06-01T00:00:00.000Z',
-      data: {
-        accounts: [],
-        categories: [],
-        loans: [],
-        transactions: [],
-        loan_repayments: [],
-        monthly_budgets: [],
-        recurring_transactions: [],
-        app_settings: [],
-        vault_categories: await sourceDb.all('SELECT * FROM vault_categories'),
-        vault_items: await sourceDb.all('SELECT * FROM vault_items'),
-        vault_item_data: await sourceDb.all('SELECT * FROM vault_item_data'),
-        vault_key_metadata: keyMeta
-          ? [
-              {
-                version: keyMeta.version,
-                wrapped_dek: keyMeta.wrappedDek,
-                wrapping_algorithm: keyMeta.wrappingAlgorithm,
-                wrapping_iv: keyMeta.wrappingIv,
-                wrapping_tag: keyMeta.wrappingTag,
-                created_at: keyMeta.createdAt,
-                status: keyMeta.status,
-              },
-            ]
-          : [],
-        vault_settings: await sourceDb.all('SELECT * FROM vault_settings'),
-      },
-    };
-  }
-
-  it('15. V1 recovery preserves already-unlocked destination session when source V1 unwrap fails before mutating activeDek', async () => {
-    // Source device A creates a V1 backup
-    await ensureVaultKeyInitialized(db);
-    await saveVaultItemWithFields(
-      db,
-      { type: 'PASSWORD', title: 'Foreign V1' },
-      { password: 'foreign-v1-secret' },
-    );
-    const v1ForeignBackup = await buildV1BackupFromDb(db);
-
-    // Destination device B has its own valid unlocked Vault
-    softwareResetVault();
-    clearDecryptedVaultCache();
-    resetVaultSessionState('auth_required');
-    const destDb = await createInitializedDb();
-    await ensureVaultKeyInitialized(destDb);
-    const destItem = await saveVaultItemWithFields(
-      destDb,
-      { type: 'PASSWORD', title: 'Dest Secret' },
-      { password: 'dest-active-secret' },
-    );
-    const destKey = await getActiveVaultKeyMetadata(destDb);
-
-    // Simulate Keystore auth window having expired on destination (reload would fail if attempted)
-    // AND V1 source unwrap failing before touching activeDek.
-    setVaultCipherDriver({
-      ...softwareVaultDriver,
-      unlockVaultCrypto: async () => {
-        throw new Error('UserNotAuthenticatedException');
-      },
-    });
-
-    await expect(restoreBackup(destDb, v1ForeignBackup)).rejects.toThrow(
-      /original encryption key is unavailable/i,
-    );
-
-    // Restore normal driver so we can verify activeDek in memory was NOT cleared or replaced
-    setVaultCipherDriver(softwareVaultDriver);
-    expect(await isVaultUnlocked()).toBe(true);
-    expect(getVaultSessionState()).toBe('unlocked');
-    expect(await getActiveVaultKeyMetadata(destDb)).toEqual(destKey);
-
-    clearDecryptedVaultCache();
-    const decryptedDest = await getVaultItemWithDecryptedFields(destDb, destItem.id);
-    expect(decryptedDest?.fields.password).toBe('dest-active-secret');
-  });
-
-  it('16. V1 recovery restores destination DEK after successful same-KEK source unwrap and re-encrypts with destination DEK', async () => {
-    // Same Keystore KEK wraps two distinct DEKs: V1 source DEK, then destination DEK
-    await ensureVaultKeyInitialized(db);
-    const v1Item = await saveVaultItemWithFields(
-      db,
-      { type: 'PASSWORD', title: 'Same KEK V1' },
-      { password: 'migrated-v1-password' },
-    );
-    const v1Backup = await buildV1BackupFromDb(db);
-
-    // Create destination DB using a DIFFERENT DEK wrapped by the SAME software KEK
-    softwareLockVault();
-    clearDecryptedVaultCache();
-    resetVaultSessionState('auth_required');
-    const destDb = await createInitializedDb();
-    await ensureVaultKeyInitialized(destDb);
-    const destKey = await getActiveVaultKeyMetadata(destDb);
-    await saveVaultItemWithFields(
-      destDb,
-      { type: 'NOTE', title: 'Dest Note' },
-      { content: 'existing' },
-    );
-    expect(destKey!.wrappedDek).not.toBe(v1Backup.data.vault_key_metadata![0]!.wrapped_dek);
-
-    await restoreBackup(destDb, v1Backup);
-
-    // Destination metadata must remain destKey (not V1 key)
-    expect(await getActiveVaultKeyMetadata(destDb)).toEqual(destKey);
-    expect(await isVaultUnlocked()).toBe(true);
-    expect(getVaultSessionState()).toBe('unlocked');
-
-    // Lock and re-unlock strictly with destKey to prove imported item was encrypted with destination DEK
-    await lockVault();
-    clearDecryptedVaultCache();
-    resetVaultSessionState('auth_required');
-    const decrypted = await getVaultItemWithDecryptedFields(destDb, v1Item.id);
-    expect(decrypted?.fields.password).toBe('migrated-v1-password');
-  });
-
-  it('17. V1 recovery when destination is locked leaves Vault locked on source unwrap failure', async () => {
-    await ensureVaultKeyInitialized(db);
-    await saveVaultItemWithFields(db, { type: 'NOTE', title: 'V1' }, { content: 'v1' });
-    const v1Backup = await buildV1BackupFromDb(db);
-
-    softwareResetVault();
-    clearDecryptedVaultCache();
-    resetVaultSessionState('auth_required');
-    const destDb = await createInitializedDb();
-    await ensureVaultKeyInitialized(destDb);
-    const destItem = await saveVaultItemWithFields(
-      destDb,
-      { type: 'NOTE', title: 'Dest Locked' },
-      { content: 'stay-safe' },
-    );
-    const destKey = await getActiveVaultKeyMetadata(destDb);
-
-    // Explicitly locked destination
-    await lockVault();
-    await expect(restoreBackup(destDb, v1Backup)).rejects.toThrow(/Vault is locked/i);
-    expect(await isVaultUnlocked()).toBe(false);
-    expect(getVaultSessionState()).toBe('explicitly_locked');
-    expect(await getActiveVaultKeyMetadata(destDb)).toEqual(destKey);
-    expect(await getVaultItemById(destDb, destItem.id)).not.toBeNull();
-
-    // Unauthenticated (auth_required) locked destination
-    softwareLockVault();
-    resetVaultSessionState('auth_required');
-    setVaultCipherDriver({
-      ...softwareVaultDriver,
-      unlockVaultCrypto: async () => {
-        throw new Error('VAULT_NOT_AUTHENTICATED');
-      },
-    });
-    await expect(restoreBackup(destDb, v1Backup)).rejects.toThrow(
-      /recovery or authentication required/i,
-    );
-    expect(await isVaultUnlocked()).toBe(false);
-    expect(getVaultSessionState()).toBe('auth_required');
-    expect(await getActiveVaultKeyMetadata(destDb)).toEqual(destKey);
-    expect(await getVaultItemById(destDb, destItem.id)).not.toBeNull();
-  });
-
-  it('18. V1 recovery fails closed when destination key reload fails after successful source decryption', async () => {
-    await ensureVaultKeyInitialized(db);
-    await saveVaultItemWithFields(
-      db,
-      { type: 'PASSWORD', title: 'Source V1' },
-      { password: 'source-v1-password' },
-    );
-    const v1Backup = await buildV1BackupFromDb(db);
-    const v1WrappedDek = v1Backup.data.vault_key_metadata![0]!.wrapped_dek;
-
-    softwareLockVault();
-    clearDecryptedVaultCache();
-    resetVaultSessionState('auth_required');
-    const destDb = await createInitializedDb();
-    await ensureVaultKeyInitialized(destDb);
-    const destItem = await saveVaultItemWithFields(
-      destDb,
-      { type: 'PASSWORD', title: 'Dest Item' },
-      { password: 'dest-password' },
-    );
-    const destKey = await getActiveVaultKeyMetadata(destDb);
-
-    // Allow V1 source unwrap to succeed (loading V1 DEK into activeDek), then fail destination reload
-    setVaultCipherDriver({
-      ...softwareVaultDriver,
-      unlockVaultCrypto: async (metadata) => {
-        if (metadata.wrappedDek === v1WrappedDek) {
-          return softwareVaultDriver.unlockVaultCrypto(metadata);
-        }
-        throw new Error('UserNotAuthenticatedException');
-      },
-    });
-
-    await expect(restoreBackup(destDb, v1Backup)).rejects.toThrow(
-      /destination Vault key could not be reloaded/i,
-    );
-
-    // Must fail closed: source DEK must NOT remain active in memory
-    expect(await isVaultUnlocked()).toBe(false);
-    expect(getVaultSessionState()).toBe('auth_required');
-    expect(await getActiveVaultKeyMetadata(destDb)).toEqual(destKey);
-    expect(await getVaultItemById(destDb, destItem.id)).not.toBeNull();
-  });
-
-  it('19. invalid destination key states abort before V1 source recovery is invoked', async () => {
-    await ensureVaultKeyInitialized(db);
-    await saveVaultItemWithFields(db, { type: 'NOTE', title: 'V1' }, { content: 'v1' });
-    const v1Backup = await buildV1BackupFromDb(db);
-    const v1WrappedDek = v1Backup.data.vault_key_metadata![0]!.wrapped_dek;
-
-    // Case 19a: Destination has encrypted Vault data, but key metadata is missing
-    softwareResetVault();
-    clearDecryptedVaultCache();
-    resetVaultSessionState('auth_required');
-    const missingKeyDb = await createInitializedDb();
-    await ensureVaultKeyInitialized(missingKeyDb);
-    const orphanItem = await saveVaultItemWithFields(
-      missingKeyDb,
-      { type: 'NOTE', title: 'Orphaned Ciphertext' },
-      { content: 'keep-me' },
-    );
-    await missingKeyDb.run('DELETE FROM vault_key_metadata');
-    softwareLockVault();
-    resetVaultSessionState('auth_required');
-
-    const attemptedWrappedDeks: string[] = [];
-    setVaultCipherDriver({
-      ...softwareVaultDriver,
-      unlockVaultCrypto: async (metadata) => {
-        attemptedWrappedDeks.push(metadata.wrappedDek);
-        return softwareVaultDriver.unlockVaultCrypto(metadata);
-      },
-    });
-
-    await expect(restoreBackup(missingKeyDb, v1Backup)).rejects.toThrow(
-      /active key metadata is missing/i,
-    );
-    expect(attemptedWrappedDeks).toEqual([]);
-    expect(await listAllVaultKeyMetadata(missingKeyDb)).toHaveLength(0);
-    expect(await getVaultItemById(missingKeyDb, orphanItem.id)).not.toBeNull();
-
-    // Case 19b: Destination has active key metadata that fails unlock; V1 source unwrap is never called
-    const invalidatedDb = await createInitializedDb();
-    await ensureVaultKeyInitialized(invalidatedDb);
-    const protectedItem = await saveVaultItemWithFields(
-      invalidatedDb,
-      { type: 'NOTE', title: 'Protected' },
-      { content: 'intact' },
-    );
-    const destKey = await getActiveVaultKeyMetadata(invalidatedDb);
-    softwareLockVault();
-    resetVaultSessionState('auth_required');
-
-    const attemptedOrder: string[] = [];
-    setVaultCipherDriver({
-      ...softwareVaultDriver,
-      unlockVaultCrypto: async (metadata) => {
-        attemptedOrder.push(metadata.wrappedDek);
-        if (metadata.wrappedDek === destKey!.wrappedDek) {
-          throw new Error('VAULT_KEY_INVALIDATED');
-        }
-        return softwareVaultDriver.unlockVaultCrypto(metadata);
-      },
-    });
-
-    await expect(restoreBackup(invalidatedDb, v1Backup)).rejects.toThrow(
-      /existing Vault key could not be unlocked/i,
-    );
-    expect(attemptedOrder).toEqual([destKey!.wrappedDek]);
-    expect(attemptedOrder).not.toContain(v1WrappedDek);
-    expect(await getActiveVaultKeyMetadata(invalidatedDb)).toEqual(destKey);
-    expect(await getVaultItemById(invalidatedDb, protectedItem.id)).not.toBeNull();
-  });
-
-  it('20. fresh installation respects explicit Vault lock for Vault restore while permitting V1 finance-only restore', async () => {
+  it('20. fresh installation respects explicit Vault lock for Vault restore while permitting empty-vault finance restore', async () => {
     await ensureVaultKeyInitialized(db);
     await saveVaultItemWithFields(
       db,
@@ -1052,11 +781,11 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
       await listVaultItems(freshDb, { includeArchived: true, includeDeleted: true }),
     ).toHaveLength(0);
 
-    // Finance-only V1 restore remains allowed without altering explicit lock state
-    const v1FinanceOnly: BackupPayload = {
+    // Empty-vault finance restore remains allowed without altering explicit lock state
+    const financeOnly: BackupPayload = {
       format: 'khisafe-backup',
-      version: BACKUP_VERSION_V1,
-      schemaVersion: 4,
+      version: BACKUP_VERSION,
+      schemaVersion: 1,
       exportedAt: '2026-11-26T00:00:00.000Z',
       data: {
         accounts: [
@@ -1067,6 +796,11 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
             opening_balance_paise: 5000,
             credit_limit_paise: null,
             is_archived: 0,
+            billing_cycle_closing_day: null,
+            payment_due_day: null,
+            advance_reminder_enabled: 0,
+            reminder_days_before: 3,
+            due_date_reminder_enabled: 0,
             created_at: freshAccount.createdAt,
             updated_at: freshAccount.updatedAt,
           },
@@ -1097,20 +831,41 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
             local_date: '2026-11-26',
             note: null,
             merchant: null,
-            loan_id: null,
             linked_transaction_id: null,
             created_at: '2026-11-26T00:00:00.000Z',
             updated_at: '2026-11-26T00:00:00.000Z',
+            source_fingerprint: null,
+            reference_hmac: null,
+            dedupe_key: null,
           },
         ],
         loan_repayments: [],
         monthly_budgets: [],
         recurring_transactions: [],
         app_settings: [],
+        pending_transactions: [],
+        custom_sms_rules: [],
+        loan_activities: [],
+        loan_emi_schedules: [],
+        loan_emi_entries: [],
+        fixed_deposits: [],
+        investment_modules: [],
+        recurring_deposits: [],
+        recurring_deposit_transactions: [],
+        recurring_deposit_pending: [],
+        investment_activities: [],
+        mutual_funds: [],
+        mf_transactions: [],
+        mf_recurring_schedules: [],
+        mf_pending_entries: [],
+        mf_valuations: [],
+        vault_categories: [],
+        vault_items_portable: [],
+        vault_settings: [],
       },
     };
 
-    await restoreBackup(freshDb, v1FinanceOnly);
+    await restoreBackup(freshDb, financeOnly);
     expect((await listTransactions(freshDb)).map((t) => t.id)).toEqual([
       'tx-finance-while-vault-locked',
     ]);
@@ -1118,11 +873,11 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
     expect(getVaultSessionState()).toBe('explicitly_locked');
   });
 
-  it('21. V2 category validation enforces array schema, rejects dangling categories, and allows empty categories with uncategorized items', async () => {
+  it('21. category validation enforces array schema, rejects dangling categories, and allows empty categories with uncategorized items', async () => {
     const baseV2 = {
       format: 'khisafe-backup',
-      version: 2,
-      schemaVersion: 4,
+      version: BACKUP_VERSION,
+      schemaVersion: 1,
       exportedAt: '2026-11-26T00:00:00.000Z',
       data: {
         accounts: [],
@@ -1133,6 +888,22 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
         monthly_budgets: [],
         recurring_transactions: [],
         app_settings: [],
+        pending_transactions: [],
+        custom_sms_rules: [],
+        loan_activities: [],
+        loan_emi_schedules: [],
+        loan_emi_entries: [],
+        fixed_deposits: [],
+        investment_modules: [],
+        recurring_deposits: [],
+        recurring_deposit_transactions: [],
+        recurring_deposit_pending: [],
+        investment_activities: [],
+        mutual_funds: [],
+        mf_transactions: [],
+        mf_recurring_schedules: [],
+        mf_pending_entries: [],
+        mf_valuations: [],
         vault_categories: [] as unknown[],
         vault_items_portable: [
           {
@@ -1156,15 +927,15 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
     const missingCategories = JSON.parse(JSON.stringify(baseV2));
     delete missingCategories.data.vault_categories;
     expect(() => parseAndValidateBackup(JSON.stringify(missingCategories))).toThrow(
-      /invalid vault categories/i,
+      /missing vault_categories/i,
     );
-    await expect(restoreBackup(db, missingCategories)).rejects.toThrow(/invalid vault categories/i);
+    await expect(restoreBackup(db, missingCategories)).rejects.toThrow(/missing vault_categories/i);
 
     // 2. Non-array vault_categories
     const nonArrayCategories = JSON.parse(JSON.stringify(baseV2));
     nonArrayCategories.data.vault_categories = { id: 'bad' };
     expect(() => parseAndValidateBackup(JSON.stringify(nonArrayCategories))).toThrow(
-      /invalid vault categories/i,
+      /missing vault_categories/i,
     );
 
     // 3. Item referencing nonexistent category

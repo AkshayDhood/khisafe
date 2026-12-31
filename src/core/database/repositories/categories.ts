@@ -143,7 +143,7 @@ export async function deleteCategory(db: DbClient, id: string): Promise<void> {
       [other.id, id],
     );
     await transactionDb.run(
-      'UPDATE pending_sms_transactions SET category_id = ? WHERE category_id = ?',
+      'UPDATE pending_transactions SET category_id = ? WHERE category_id = ?',
       [other.id, id],
     );
     await transactionDb.run('UPDATE custom_sms_rules SET category_id = ? WHERE category_id = ?', [

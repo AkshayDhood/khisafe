@@ -7,18 +7,17 @@ import {
 import {
   notifyDataChanged,
   onDataChanged as subscribeToData,
+  type DataChangeEvent,
 } from '../../../core/database/initialization/notify';
 import {
   getAppSettings,
   getLastUsedAccountsByPaymentMethod,
-  getOverallMonthlyBudget,
-  listAccounts,
-  listBudgets,
   listCategories,
-  listRecurring,
+  repairAccountAndCreditCardDefaults,
   type RememberedPaymentMethod,
 } from '../../../core/database/repositories';
-import { listPendingSmsTransactions } from '../../../core/database/repositories/smsReview';
+import { loadDashboardSharedData } from '../../../core/data/financeLoaders';
+import { listPendingTransactions } from '../../../core/database/repositories/smsReview';
 import { toLocalDateString, yearMonthOf } from '../../../shared/utils/dates';
 import { shouldShowLoadingFeedback } from '../../../shared/utils/loadingState';
 import { createPendingSmsRefreshCoordinator } from '../../sms-import/utils/smsReviewNavigation';
@@ -34,43 +33,65 @@ export function useKhisafeSnapshot() {
   const [smsPermissionGranted, setSmsPermissionGranted] = useState(false);
   const [snapshotComplete, setSnapshotComplete] = useState(false);
   const refreshVersion = useRef(0);
+  const fullRefreshVersion = useRef(0);
+  const isFullRefreshRunning = useRef(false);
   const isLockedRef = useRef(false);
   const latestSnapshotRef = useRef<KhisafeSnapshot | null>(null);
+  const snapshotDateRef = useRef<string | null>(null);
   const lastRefreshErrorRef = useRef<unknown>(null);
   const refreshCoordinator = useRef<ReturnType<typeof createPendingSmsRefreshCoordinator> | null>(
     null,
   );
+  const smsRefreshCoordinator = useRef<ReturnType<
+    typeof createPendingSmsRefreshCoordinator
+  > | null>(null);
 
   const performRefresh = useCallback(async (throwOnError = false) => {
     if (isLockedRef.current) return;
     const version = ++refreshVersion.current;
+    fullRefreshVersion.current = version;
+    isFullRefreshRunning.current = true;
     try {
       const db = await openDatabase();
-      const currentMonth = yearMonthOf(toLocalDateString());
+      const currentDate = toLocalDateString();
+      const currentMonth = yearMonthOf(currentDate);
       const [
-        accounts,
+        sharedData,
         categories,
-        budgets,
-        overallMonthlyBudgetPaise,
-        recurring,
         settings,
         lastUsedAccountsByPaymentMethod,
-        pendingSmsTransactions,
+        pendingTransactions,
         phoneSmsPermissionGranted,
       ] = await Promise.all([
-        listAccounts(db),
+        loadDashboardSharedData(db, currentMonth),
         listCategories(db),
-        listBudgets(db),
-        getOverallMonthlyBudget(db, currentMonth),
-        listRecurring(db),
         getAppSettings(db),
         getLastUsedAccountsByPaymentMethod(db),
-        listPendingSmsTransactions(db),
+        listPendingTransactions(db),
         Platform.OS === 'android'
           ? PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECEIVE_SMS)
           : Promise.resolve(false),
       ]);
+      const { accounts, budgets, overallMonthlyBudgetPaise, recurring } = sharedData;
       if (version !== refreshVersion.current || isLockedRef.current) return;
+      if (settings.bankAccountOnboardingCompleted && settings.creditCardOnboardingCompleted) {
+        const hasValidDefaultAccount = Boolean(
+          settings.defaultAccountId &&
+          accounts.some(
+            (a) => a.id === settings.defaultAccountId && !a.isArchived && a.type !== 'credit_card',
+          ),
+        );
+        const hasValidDefaultCard = Boolean(
+          settings.defaultCreditCardId &&
+          accounts.some(
+            (a) =>
+              a.id === settings.defaultCreditCardId && !a.isArchived && a.type === 'credit_card',
+          ),
+        );
+        if (!hasValidDefaultAccount || !hasValidDefaultCard) {
+          await repairAccountAndCreditCardDefaults(db, { createMissingFallbacks: true });
+        }
+      }
       const smsPermission = phoneSmsPermissionGranted && settings.smsDetectionEnabled;
       setSmsPermissionGranted(smsPermission);
 
@@ -86,10 +107,10 @@ export function useKhisafeSnapshot() {
         themeMode: settings.themeMode,
         hideAmounts: settings.hideAmounts,
         defaultAccountId: settings.defaultAccountId,
-        defaultExpenseAccountId: settings.defaultExpenseAccountId,
-        defaultIncomeAccountId: settings.defaultIncomeAccountId,
+        defaultCreditCardId: settings.defaultCreditCardId,
         lastUsedAccountsByPaymentMethod,
         bankAccountOnboardingCompleted: settings.bankAccountOnboardingCompleted,
+        creditCardOnboardingCompleted: settings.creditCardOnboardingCompleted,
         smsDetectionEnabled: settings.smsDetectionEnabled,
         smsAutoAddTransactionsEnabled: settings.smsAutoAddTransactionsEnabled,
         smsLastReceivedAt: settings.smsLastReceivedAt ?? null,
@@ -97,11 +118,12 @@ export function useKhisafeSnapshot() {
         smsLastFailureReason: settings.smsLastFailureReason ?? null,
         notificationsEnabled: settings.notificationsEnabled,
         notificationTime: settings.notificationTime,
-        pendingSmsTransactions,
+        pendingTransactions,
         investments: null,
       };
 
       latestSnapshotRef.current = baseSnapshot;
+      snapshotDateRef.current = currentDate;
       lastRefreshErrorRef.current = null;
       setSnapshot(baseSnapshot);
       setError(null);
@@ -117,8 +139,57 @@ export function useKhisafeSnapshot() {
       if (throwOnError) {
         throw cause;
       }
+    } finally {
+      if (fullRefreshVersion.current === version) {
+        isFullRefreshRunning.current = false;
+      }
     }
   }, []);
+
+  const performSmsRefresh = useCallback(async () => {
+    if (isLockedRef.current) return;
+    if (isFullRefreshRunning.current) {
+      await (refreshCoordinator.current?.request() ?? performRefresh());
+      return;
+    }
+    if (!latestSnapshotRef.current) {
+      await performRefresh();
+      return;
+    }
+
+    const version = ++refreshVersion.current;
+    try {
+      const db = await openDatabase();
+      const [settings, pendingTransactions, phoneSmsPermissionGranted] = await Promise.all([
+        getAppSettings(db),
+        listPendingTransactions(db),
+        Platform.OS === 'android'
+          ? PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECEIVE_SMS)
+          : Promise.resolve(false),
+      ]);
+      if (version !== refreshVersion.current || isLockedRef.current) return;
+      const currentSnapshot = latestSnapshotRef.current;
+      if (!currentSnapshot) return;
+
+      const nextSnapshot = {
+        ...currentSnapshot,
+        smsDetectionEnabled: settings.smsDetectionEnabled,
+        smsAutoAddTransactionsEnabled: settings.smsAutoAddTransactionsEnabled,
+        smsLastReceivedAt: settings.smsLastReceivedAt ?? null,
+        smsLastProcessingStatus: settings.smsLastProcessingStatus ?? null,
+        smsLastFailureReason: settings.smsLastFailureReason ?? null,
+        pendingTransactions,
+      };
+      latestSnapshotRef.current = nextSnapshot;
+      setSnapshot(nextSnapshot);
+      setSmsPermissionGranted(phoneSmsPermissionGranted && settings.smsDetectionEnabled);
+      lastRefreshErrorRef.current = null;
+      setError(null);
+    } catch (cause) {
+      lastRefreshErrorRef.current = cause;
+      setError(cause instanceof Error ? cause.message : 'Could not load your expense data');
+    }
+  }, [performRefresh]);
 
   const refresh = useCallback(async () => {
     await performRefresh(false);
@@ -146,30 +217,57 @@ export function useKhisafeSnapshot() {
   useEffect(() => {
     const coordinator = createPendingSmsRefreshCoordinator(refresh);
     refreshCoordinator.current = coordinator;
+    const smsCoordinator = createPendingSmsRefreshCoordinator(performSmsRefresh);
+    smsRefreshCoordinator.current = smsCoordinator;
 
     return () => {
       coordinator.stop();
+      smsCoordinator.stop();
       refreshCoordinator.current = null;
+      smsRefreshCoordinator.current = null;
     };
-  }, [refresh]);
+  }, [performSmsRefresh, refresh]);
 
   useEffect(() => {
     if (!refreshCoordinator.current) return;
 
     void requestRefresh();
-    const unsubscribe = subscribeToData(() => {
-      void requestRefresh();
-    }, ['accounts', 'categories', 'budgets', 'recurring', 'settings', 'sms', 'all']);
+    const unsubscribe = subscribeToData(
+      (event?: DataChangeEvent) => {
+        const scopes = event === undefined ? [] : typeof event === 'string' ? [event] : event;
+        if (
+          scopes.length > 0 &&
+          scopes.every(
+            (scope) => scope === 'sms' || scope === 'pending' || scope === 'transactions',
+          )
+        ) {
+          return smsRefreshCoordinator.current?.request() ?? performSmsRefresh();
+        }
+        return requestRefresh();
+      },
+      ['accounts', 'categories', 'budgets', 'recurring', 'settings', 'sms', 'pending', 'all'],
+    );
     return unsubscribe;
-  }, [requestRefresh]);
+  }, [performSmsRefresh, requestRefresh]);
 
   useEffect(() => {
+    let wasBackgrounded = false;
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') {
+      if (state === 'background') {
+        wasBackgrounded = true;
+      } else if (state === 'active' && wasBackgrounded) {
+        wasBackgrounded = false;
         void requestDeferredSmsReplay().catch(() => {
           console.error('[khisafe-sms] deferred replay request failed');
         });
-        void requestRefresh();
+        return (async () => {
+          await notifyDataChanged(['sms', 'pending', 'transactions']);
+          if (!isLockedRef.current && snapshotDateRef.current !== toLocalDateString()) {
+            await requestRefresh();
+          }
+        })().catch((cause: unknown) => {
+          setError(cause instanceof Error ? cause.message : 'Could not reconcile background data');
+        });
       }
     });
     return () => subscription.remove();
@@ -178,14 +276,12 @@ export function useKhisafeSnapshot() {
   useEffect(() => {
     const subscription = subscribeToPendingSmsChanges(async () => {
       await resetDatabaseConnection();
-      void requestRefresh();
-      await notifyDataChanged('sms');
-      await notifyDataChanged('transactions');
+      await notifyDataChanged(['sms', 'pending', 'transactions']);
     });
     return () => {
       subscription.remove();
     };
-  }, [requestRefresh]);
+  }, []);
 
   useEffect(() => {
     if (!busy) {
@@ -201,17 +297,34 @@ export function useKhisafeSnapshot() {
 
   const clearSensitiveData = useCallback(() => {
     ++refreshVersion.current;
-    setSnapshot((prev) =>
-      prev
-        ? {
-            ...prev,
-            accounts: [],
-            categories: [],
-            budgets: [],
-            recurring: [],
-          }
-        : null,
-    );
+    fullRefreshVersion.current = 0;
+    isFullRefreshRunning.current = false;
+    const current = latestSnapshotRef.current;
+    if (!current) {
+      setSnapshot(null);
+      return;
+    }
+    const redactedSnapshot: KhisafeSnapshot = {
+      ...current,
+      accounts: [],
+      categories: [],
+      transactions: [],
+      loans: [],
+      repayments: [],
+      budgets: [],
+      overallMonthlyBudgetPaise: null,
+      recurring: [],
+      defaultAccountId: null,
+      defaultCreditCardId: null,
+      lastUsedAccountsByPaymentMethod: undefined,
+      smsLastReceivedAt: null,
+      smsLastProcessingStatus: null,
+      smsLastFailureReason: null,
+      pendingTransactions: [],
+      investments: null,
+    };
+    latestSnapshotRef.current = redactedSnapshot;
+    setSnapshot(redactedSnapshot);
   }, []);
 
   const setLocked = useCallback(
@@ -229,24 +342,23 @@ export function useKhisafeSnapshot() {
 
   const updateLastUsedAccountInSnapshot = useCallback(
     (paymentMethod: RememberedPaymentMethod, accountId: string | null) => {
-      setSnapshot((prev) => {
-        if (
-          !prev ||
-          !prev.lastUsedAccountsByPaymentMethod ||
-          prev.lastUsedAccountsByPaymentMethod[paymentMethod] === accountId
-        ) {
-          return prev;
-        }
-        const next = {
-          ...prev,
-          lastUsedAccountsByPaymentMethod: {
-            ...prev.lastUsedAccountsByPaymentMethod,
-            [paymentMethod]: accountId,
-          },
-        };
-        latestSnapshotRef.current = next;
-        return next;
-      });
+      const current = latestSnapshotRef.current;
+      if (
+        isLockedRef.current ||
+        !current?.lastUsedAccountsByPaymentMethod ||
+        current.lastUsedAccountsByPaymentMethod[paymentMethod] === accountId
+      ) {
+        return;
+      }
+      const next = {
+        ...current,
+        lastUsedAccountsByPaymentMethod: {
+          ...current.lastUsedAccountsByPaymentMethod,
+          [paymentMethod]: accountId,
+        },
+      };
+      latestSnapshotRef.current = next;
+      setSnapshot(next);
     },
     [],
   );

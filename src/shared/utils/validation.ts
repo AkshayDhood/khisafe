@@ -3,7 +3,6 @@ import type {
   Account,
   AccountType,
   LedgerTransaction,
-  Loan,
   PaymentMethod,
   TransactionType,
 } from '../types/domain';
@@ -80,7 +79,6 @@ export function validateTransactionInput(input: {
   counterpartyAccountId: string | null;
   paymentMethod: PaymentMethod | null;
   localDate: string;
-  loanId: string | null;
   linkedTransactionId: string | null;
   accounts: Account[];
 }): void {
@@ -121,20 +119,6 @@ export function validateTransactionInput(input: {
         throw new ValidationError('Transfers require active accounts');
       }
       break;
-    case 'loan_given':
-    case 'loan_received':
-      if (!account || account.isArchived || account.type === 'credit_card') {
-        throw new ValidationError('Loans must use an active cash or bank account');
-      }
-      break;
-    case 'loan_repayment':
-      if (!input.loanId) {
-        throw new ValidationError('Loan is required for a repayment');
-      }
-      if (!account || account.isArchived || account.type === 'credit_card') {
-        throw new ValidationError('Repayments must use an active cash or bank account');
-      }
-      break;
     case 'credit_card_payment':
       if (!account || account.type === 'credit_card' || account.isArchived) {
         throw new ValidationError('Pay a credit card from an active cash or bank account');
@@ -160,26 +144,13 @@ export function validateTransactionInput(input: {
   }
 }
 
-export function assertCanDeleteTransaction(
-  tx: LedgerTransaction,
-  all: LedgerTransaction[],
-  loans: Loan[],
-): void {
+export function assertCanDeleteTransaction(tx: LedgerTransaction, all: LedgerTransaction[]): void {
   if (tx.type === 'expense') {
     const hasRefund = all.some(
       (item) => item.type === 'refund' && item.linkedTransactionId === tx.id,
     );
     if (hasRefund) {
       throw new ValidationError('Delete related refunds before deleting this expense');
-    }
-  }
-  if (tx.type === 'loan_given' || tx.type === 'loan_received') {
-    const loan = loans.find((item) => item.id === tx.loanId);
-    if (loan) {
-      const laterActivity = all.some((item) => item.loanId === loan.id && item.id !== tx.id);
-      if (laterActivity) {
-        throw new ValidationError('Delete loan repayments before deleting this loan');
-      }
     }
   }
 }

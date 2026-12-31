@@ -9,13 +9,30 @@
  */
 
 const inMemoryDecryptedCache = new Map<string, Record<string, string>>();
+let cacheGeneration = 0;
+const invalidationListeners = new Set<() => void>();
+
+export function subscribeToVaultCacheInvalidation(listener: () => void): () => void {
+  invalidationListeners.add(listener);
+  return () => {
+    invalidationListeners.delete(listener);
+  };
+}
 
 /**
  * Completely clears all in-memory decrypted field data.
  * Must be called immediately upon Vault lock.
  */
 export function clearDecryptedVaultCache(): void {
+  cacheGeneration += 1;
   inMemoryDecryptedCache.clear();
+  for (const listener of invalidationListeners) {
+    listener();
+  }
+}
+
+export function getVaultCacheGeneration(): number {
+  return cacheGeneration;
 }
 
 /**

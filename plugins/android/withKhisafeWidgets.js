@@ -290,7 +290,6 @@ function withKhisafeWidgets(config) {
             const KNOWN_PACKAGES = [
                 "com.khisafe.app",
                 "com.khisafe.app.dev",
-                "com.khisafe.app.staging",
             ];
 
             for (const knownPackage of KNOWN_PACKAGES) {

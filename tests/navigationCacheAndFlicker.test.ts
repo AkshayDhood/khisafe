@@ -4,6 +4,7 @@ import type { DbClient } from '../src/core/database/connection/adapter';
 import { migrate } from '../src/core/database/initialization/migrate';
 import { seedIfEmpty } from '../src/core/database/initialization/seed';
 import * as expoClient from '../src/core/database/connection/expoClient';
+import * as financeLoaders from '../src/core/data/financeLoaders';
 import * as txRepo from '../src/core/database/repositories/transactions';
 import { createAccount, listAccounts } from '../src/core/database/repositories/accounts';
 import { listCategories } from '../src/core/database/repositories/categories';
@@ -31,6 +32,8 @@ import {
   startOfMonth,
   toLocalDateString,
 } from '../src/shared/utils/dates';
+import * as dateUtils from '../src/shared/utils/dates';
+import { AppState, type AppStateStatus } from 'react-native';
 import { createHookHarness } from './setup/hookTestRunner';
 
 const mockRouter = {
@@ -70,6 +73,10 @@ jest.mock('react-native', () => {
   const actualRN = jest.requireActual<typeof import('react-native')>('react-native');
   return {
     ...actualRN,
+    AppState: {
+      ...actualRN.AppState,
+      addEventListener: jest.fn(() => ({ remove: jest.fn() })),
+    },
     Platform: { ...actualRN.Platform, OS: 'android' },
     Modal: 'Modal',
     View: 'View',
@@ -93,6 +100,7 @@ describe('Navigation caching, bounded shared transactions, and SQLite balance ag
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    jest.mocked(AppState.addEventListener).mockImplementation(() => ({ remove: jest.fn() }));
     activeCleanup = [];
     db = await createSqlJsClient();
     await migrate(db);
@@ -399,6 +407,111 @@ describe('Navigation caching, bounded shared transactions, and SQLite balance ag
     homeHarness.unmount();
   });
 
+  it('applies account and other filters to recent cached transactions without losing pagination safety', async () => {
+    await txRepo.createTransaction(db, {
+      type: 'expense',
+      amountPaise: 10_000,
+      categoryId: expenseCategoryId,
+      accountId: bankAccountId,
+      paymentMethod: 'upi',
+      localDate: today,
+      merchant: 'Bank merchant',
+    });
+    await txRepo.createTransaction(db, {
+      type: 'expense',
+      amountPaise: 20_000,
+      categoryId: expenseCategoryId,
+      accountId: cashAccountId,
+      paymentMethod: 'cash',
+      localDate: today,
+      merchant: 'Cash merchant',
+    });
+
+    const store = new FinanceDataStore();
+    jest.spyOn(FinanceDataContextModule, 'useFinanceDataStore').mockReturnValue(store);
+    const homeHarness = createHookHarness(useHomeData, true as boolean);
+    activeCleanup.push(() => homeHarness.unmount());
+    await homeHarness.current.refresh();
+
+    const seed = deriveTransactionsFromRecentCache(
+      store.recentCache,
+      await listAccounts(db),
+      today,
+      {
+        search: 'bank merchant',
+        kind: 'expense',
+        categoryId: expenseCategoryId,
+        accountId: bankAccountId,
+        start: formatDisplayDate(startOfMonth(today)),
+        end: formatDisplayDate(today),
+        minimumAmount: '50',
+        maximumAmount: '150',
+      },
+    );
+    expect(seed.status).toBe('exact');
+    if (seed.status === 'exact') {
+      expect(seed.transactions).toHaveLength(1);
+      expect(seed.transactions[0]?.accountId).toBe(bankAccountId);
+      expect(seed.hasMore).toBe(false);
+    }
+
+    homeHarness.unmount();
+  });
+
+  it('keeps account-filtered transaction pagination bounded and complete', async () => {
+    for (let index = 0; index < 35; index += 1) {
+      await txRepo.createTransaction(db, {
+        type: 'expense',
+        amountPaise: 1_000 + index,
+        categoryId: expenseCategoryId,
+        accountId: bankAccountId,
+        paymentMethod: 'upi',
+        localDate: today,
+        merchant: `Bank ${index}`,
+      });
+    }
+    await txRepo.createTransaction(db, {
+      type: 'expense',
+      amountPaise: 50_000,
+      categoryId: expenseCategoryId,
+      accountId: cashAccountId,
+      paymentMethod: 'cash',
+      localDate: today,
+      merchant: 'Cash',
+    });
+
+    const accounts = await listAccounts(db);
+    const categories = await listCategories(db);
+    const filter = {
+      search: '',
+      kind: 'expense' as const,
+      categoryId: 'all',
+      accountId: bankAccountId,
+      start: formatDisplayDate(startOfMonth(today)),
+      end: formatDisplayDate(today),
+      minimumAmount: '',
+      maximumAmount: '',
+    };
+    const harness = createHookHarness(
+      (props: { enabled: boolean }) =>
+        usePaginatedTransactions(props.enabled, categories, accounts, today, filter),
+      { enabled: true },
+    );
+    activeCleanup.push(() => harness.unmount());
+
+    await harness.current.refresh();
+    harness.rerender();
+    expect(harness.current.transactions).toHaveLength(30);
+    expect(harness.current.hasMore).toBe(true);
+    expect(harness.current.transactions.every((item) => item.accountId === bankAccountId)).toBe(
+      true,
+    );
+    await harness.current.loadMore();
+    harness.rerender();
+    expect(harness.current.transactions).toHaveLength(35);
+    expect(harness.current.hasMore).toBe(false);
+  });
+
   it('prewarms Loans, Reports, and Investments caches cleanly and clears all caches on lock or all-scope reset', async () => {
     const store = new FinanceDataStore();
     jest.spyOn(FinanceDataContextModule, 'useFinanceDataStore').mockReturnValue(store);
@@ -443,6 +556,33 @@ describe('Navigation caching, bounded shared transactions, and SQLite balance ag
     reportsHarness.unmount();
     loansHarness.unmount();
     invHarness.unmount();
+  });
+
+  it('refreshes Loans after returning to the foreground on a new date', async () => {
+    let onAppStateChange: ((state: AppStateStatus) => void) | undefined;
+    const appStateMock = jest.mocked(AppState.addEventListener);
+    appStateMock.mockImplementation((_event, listener) => {
+      onAppStateChange = listener as (state: AppStateStatus) => void;
+      return { remove: jest.fn() };
+    });
+    const dateSpy = jest.spyOn(dateUtils, 'toLocalDateString').mockReturnValue(today);
+    const loadSpy = jest.spyOn(financeLoaders, 'loadLoansDataFromDb');
+    const harness = createHookHarness(useLoansData, true as boolean);
+    activeCleanup.push(() => harness.unmount());
+
+    await harness.current.refresh();
+    harness.rerender();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    loadSpy.mockClear();
+
+    dateSpy.mockReturnValue(addDays(today, 1));
+    onAppStateChange?.('active');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(loadSpy).toHaveBeenCalledTimes(1);
+    appStateMock.mockImplementation(() => ({ remove: jest.fn() }));
+    dateSpy.mockRestore();
+    loadSpy.mockRestore();
   });
 
   it('caches StyleSheet creation per palette in makeStyles and avoids empty-state flashes while loading Reports and Vault', () => {

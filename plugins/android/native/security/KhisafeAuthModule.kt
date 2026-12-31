@@ -57,14 +57,18 @@ class KhisafeAuthModule(private val reactContext: ReactApplicationContext) :
   fun isAuthenticationRequired(promise: Promise) {
     try {
       if (AppEnvironment.isDevelopment(reactContext)) {
-        promise.resolve(false)
+        promise.resolve("not_required")
         return
       }
 
       val keyguard = reactContext.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-      promise.resolve(keyguard?.isDeviceSecure == true)
-    } catch (e: Exception) {
-      promise.resolve(false)
+      if (keyguard == null) {
+        promise.resolve("unknown")
+        return
+      }
+      promise.resolve(if (keyguard.isDeviceSecure) "required" else "not_required")
+    } catch (_: Exception) {
+      promise.resolve("unknown")
     }
   }
 
@@ -78,7 +82,11 @@ class KhisafeAuthModule(private val reactContext: ReactApplicationContext) :
       }
 
       val keyguard = reactContext.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-      if (keyguard?.isDeviceSecure != true) {
+      if (keyguard == null) {
+        promise.reject("AUTH_STATUS_UNAVAILABLE", "Could not determine device security status")
+        return
+      }
+      if (!keyguard.isDeviceSecure) {
         vaultKeyManager.onAuthenticationSucceeded()
         promise.resolve(true)
         return

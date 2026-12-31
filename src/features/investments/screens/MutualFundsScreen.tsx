@@ -1,6 +1,7 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useCallback, useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
+import { showAppAlert } from '../../../shared/components/AppDialog';
 import { useLocalBackHandler } from '../../../navigation/AppBackHandler';
 import Button from '../../../shared/components/Button/Button';
 import Card from '../../../shared/components/Card/Card';
@@ -29,6 +30,7 @@ import {
   summarizeMutualFunds,
 } from '../services/mutualFunds';
 import { makeInvestmentStyles } from '../utils/investmentStyles';
+import HeaderActions from '../../../shared/components/HeaderActions/HeaderActions';
 
 type Props = {
   funds: MutualFund[];
@@ -70,10 +72,12 @@ type Props = {
   ) => Promise<void>;
   onDeletePending?: (id: string) => Promise<void>;
   onSkipPending: (id: string) => Promise<void>;
+  onOpenVault?: () => void;
+  onOpenSettings?: () => void;
 };
 
 const showError = (title: string) => (cause: unknown) =>
-  Alert.alert(title, cause instanceof Error ? cause.message : 'Please try again.');
+  showAppAlert(title, cause instanceof Error ? cause.message : 'Please try again.');
 
 export default function MutualFundsScreen(props: Props) {
   const {
@@ -141,7 +145,7 @@ export default function MutualFundsScreen(props: Props) {
     const selectedValuations = valuations.filter((v) => v.mfId === selected.id);
 
     const confirmDelete = () =>
-      Alert.alert(
+      showAppAlert(
         'Delete mutual fund?',
         `Delete ${selected.name} and all its transaction and valuation history? This cannot be undone.`,
         [
@@ -159,7 +163,7 @@ export default function MutualFundsScreen(props: Props) {
       );
 
     const confirmClose = () =>
-      Alert.alert(
+      showAppAlert(
         'Close mutual fund?',
         'No further SIP installments will be expected. Recorded investments are kept.',
         [
@@ -193,7 +197,7 @@ export default function MutualFundsScreen(props: Props) {
             if (selected.status === 'paused') {
               void props.onTogglePause(selected.id, false).catch(showError('Could not resume SIP'));
             } else {
-              Alert.alert(
+              showAppAlert(
                 'Pause SIP tracking?',
                 'Future installment schedules and reminders will be paused within Khisafe only. This does not stop your bank payments.',
                 [
@@ -230,7 +234,7 @@ export default function MutualFundsScreen(props: Props) {
     );
   }
 
-  const renderFundCard = (fund: MutualFund) => {
+  const renderFundCard = (fund: MutualFund, index: number) => {
     const fundTxs = transactions.filter((t) => t.mfId === fund.id);
     const calc = calculateMutualFund(fund, fundTxs);
     const sign = calc.returnsPaise > 0 ? '+' : '';
@@ -241,10 +245,17 @@ export default function MutualFundsScreen(props: Props) {
         key={fund.id}
         accessibilityRole="button"
         accessibilityLabel={`${fund.name}. Tap for details.`}
-        style={featureStyles.depositCard}
+        style={({ pressed }) => [
+          featureStyles.depositCard,
+          index === 0 && featureStyles.depositCardFirst,
+          pressed && { opacity: 0.72 },
+        ]}
         onPress={() => setSelectedId(fund.id)}
       >
         <View style={featureStyles.depositHeader}>
+          <View style={[featureStyles.itemIcon, { backgroundColor: colors.positiveSoft }]}>
+            <MaterialCommunityIcons name="chart-pie" size={20} color={colors.positive} />
+          </View>
           <View style={featureStyles.depositName}>
             <Text numberOfLines={1} style={styles.rowTitle}>
               {fund.name}
@@ -279,7 +290,7 @@ export default function MutualFundsScreen(props: Props) {
                 {
                   color:
                     calc.returnsPaise > 0
-                      ? colors.accent
+                      ? colors.positive
                       : calc.returnsPaise < 0
                         ? colors.danger
                         : colors.muted,
@@ -328,43 +339,63 @@ export default function MutualFundsScreen(props: Props) {
             <MaterialCommunityIcons name="arrow-left" size={22} color={colors.text} />
           </Pressable>
           <Text style={styles.pageTitle}>Mutual Funds</Text>
-          <View style={featureStyles.headerActions}>
-            <Button label="＋ Add MF" small onPress={openNewForm} styles={styles} colors={colors} />
-          </View>
+          {props.onOpenVault && props.onOpenSettings ? (
+            <HeaderActions
+              styles={styles}
+              colors={colors}
+              onOpenVault={props.onOpenVault}
+              onOpenSettings={props.onOpenSettings}
+            />
+          ) : null}
         </View>
 
         <View style={featureStyles.summaryCard}>
-          <Text style={featureStyles.summaryLabel}>Total portfolio value</Text>
-          <Text style={featureStyles.summaryTotal}>
+          <View style={featureStyles.summaryTopRow}>
+            <Text style={featureStyles.summaryLabel}>Total portfolio value</Text>
+            {!hideAmounts && summary.totalInvestedPaise > 0 ? (
+              <View style={featureStyles.heroBadge}>
+                <Text style={featureStyles.heroBadgeText}>
+                  {`${returnSign}${summary.returnPercentage.toFixed(1)}%`}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+          <Text
+            style={featureStyles.summaryTotal}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.7}
+          >
             {formatPaise(summary.totalCurrentValuePaise, hideAmounts)}
           </Text>
+          <View style={featureStyles.summaryDivider} />
           <View style={featureStyles.summaryValues}>
             <View style={featureStyles.summaryColumn}>
               <Text style={featureStyles.summarySubLabel}>Total invested</Text>
-              <Text style={featureStyles.summarySubValue}>
+              <Text style={featureStyles.summarySubValue} numberOfLines={1} adjustsFontSizeToFit>
                 {formatPaise(summary.totalInvestedPaise, hideAmounts)}
               </Text>
             </View>
             <View style={[featureStyles.summaryColumn, featureStyles.summaryRight]}>
               <Text style={featureStyles.summarySubLabel}>Absolute returns</Text>
-              <Text style={featureStyles.summarySubValue}>
+              <Text style={featureStyles.summarySubValue} numberOfLines={1} adjustsFontSizeToFit>
                 {hideAmounts
                   ? '••••'
                   : `${returnSign}${formatPaise(summary.absoluteReturnsPaise, false)} (${returnSign}${summary.returnPercentage.toFixed(2)}%)`}
               </Text>
             </View>
           </View>
-          <View style={[featureStyles.summaryValues, { marginTop: 10 }]}>
+          <View style={featureStyles.summaryMetaRow}>
             <View style={featureStyles.summaryColumn}>
               <Text style={featureStyles.summarySubLabel}>Active SIPs</Text>
-              <Text style={featureStyles.summarySubValue}>
+              <Text style={featureStyles.summarySubValue} numberOfLines={1} adjustsFontSizeToFit>
                 {summary.activeSipCount} (
                 {formatPaise(summary.monthlySipCommitmentPaise, hideAmounts)}/mo)
               </Text>
             </View>
             <View style={[featureStyles.summaryColumn, featureStyles.summaryRight]}>
               <Text style={featureStyles.summarySubLabel}>Pending SIPs</Text>
-              <Text style={featureStyles.summarySubValue}>
+              <Text style={featureStyles.summarySubValue} numberOfLines={1} adjustsFontSizeToFit>
                 {summary.pendingSipCount > 0
                   ? `${summary.pendingSipCount} (${formatPaise(summary.pendingSipAmountPaise, hideAmounts)})`
                   : 'None'}
@@ -403,6 +434,7 @@ export default function MutualFundsScreen(props: Props) {
 
         {funds.length === 0 ? (
           <Card styles={styles}>
+            <SectionHeading title="Mutual Funds" styles={styles} />
             <View style={featureStyles.emptyState}>
               <View style={featureStyles.emptyIcon}>
                 <MaterialCommunityIcons name="chart-pie" size={27} color={colors.accent} />
@@ -423,7 +455,12 @@ export default function MutualFundsScreen(props: Props) {
           <>
             {sipFunds.length > 0 ? (
               <Card styles={styles}>
-                <SectionHeading title={`SIP Investments (${sipFunds.length})`} styles={styles} />
+                <SectionHeading
+                  title={`SIP Investments (${sipFunds.length})`}
+                  actionLabel="＋ Add MF"
+                  onAction={openNewForm}
+                  styles={styles}
+                />
                 {sipFunds.map(renderFundCard)}
               </Card>
             ) : null}
@@ -432,6 +469,8 @@ export default function MutualFundsScreen(props: Props) {
               <Card styles={styles}>
                 <SectionHeading
                   title={`Lumpsum Investments (${lumpsumFunds.length})`}
+                  actionLabel={sipFunds.length === 0 ? '＋ Add MF' : undefined}
+                  onAction={sipFunds.length === 0 ? openNewForm : undefined}
                   styles={styles}
                 />
                 {lumpsumFunds.map(renderFundCard)}
@@ -442,6 +481,12 @@ export default function MutualFundsScreen(props: Props) {
               <Card styles={styles}>
                 <SectionHeading
                   title={`Closed Mutual Funds (${closedFunds.length})`}
+                  actionLabel={
+                    sipFunds.length === 0 && lumpsumFunds.length === 0 ? '＋ Add MF' : undefined
+                  }
+                  onAction={
+                    sipFunds.length === 0 && lumpsumFunds.length === 0 ? openNewForm : undefined
+                  }
                   styles={styles}
                 />
                 {closedFunds.map(renderFundCard)}

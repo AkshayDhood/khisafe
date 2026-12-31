@@ -7,6 +7,7 @@ import {
   createAccount,
   deriveCustomInstitutionCode,
   getAccount,
+  listAccounts,
   updateAccount,
 } from '../src/core/database/repositories/accounts';
 import { createCategory } from '../src/core/database/repositories/categories';
@@ -257,22 +258,25 @@ describe('Phase 3: Account Management and Shared Default Account', () => {
     await setDefaultAccount(db, bankA.id);
     expect((await getAppSettings(db)).defaultAccountId).toBe(bankA.id);
 
-    // Archiving current default bank while another active bank exists assigns replacement default
+    // Archiving current default bank is rejected; switch default to bankB first
+    await expect(archiveAccount(db, bankA.id, true)).rejects.toThrow(ValidationError);
+    await setDefaultAccount(db, bankB.id);
     await archiveAccount(db, bankA.id, true);
     expect((await getAppSettings(db)).defaultAccountId).toBe(bankB.id);
 
-    // Archiving the last active bank account is prevented
-    await expect(archiveAccount(db, bankB.id, true)).rejects.toThrow(
-      /at least one active bank account/i,
-    );
-    expect((await getAccount(db, bankB.id))?.isArchived).toBe(false);
-    expect((await getAppSettings(db)).defaultAccountId).toBe(bankB.id);
+    // Switch default to Cash before archiving the last active bank
+    const cash = (await listAccounts(db)).find((item) => item.type === 'cash' && !item.isArchived)!;
+    await setDefaultAccount(db, cash.id);
+    await archiveAccount(db, bankB.id, true);
+    expect((await getAccount(db, bankB.id))?.isArchived).toBe(true);
+    expect((await getAppSettings(db)).defaultAccountId).toBe(cash.id);
 
     // Rejects archived and nonexistent default accounts
     await expect(setDefaultAccount(db, bankA.id)).rejects.toThrow(ValidationError);
     await expect(setDefaultAccount(db, 'does-not-exist')).rejects.toThrow(ValidationError);
 
     // Set bankB as default, then restore bankA -> bankB remains default
+    await archiveAccount(db, bankB.id, false);
     await setDefaultAccount(db, bankB.id);
     await archiveAccount(db, bankA.id, false);
     expect((await getAppSettings(db)).defaultAccountId).toBe(bankB.id);

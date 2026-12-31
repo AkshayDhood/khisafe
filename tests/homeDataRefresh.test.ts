@@ -12,10 +12,25 @@ import {
   updateTransaction,
 } from '../src/core/database/repositories/transactions';
 import { createAccount, listAccounts } from '../src/core/database/repositories/accounts';
+import * as accountRepo from '../src/core/database/repositories/accounts';
 import { listCategories } from '../src/core/database/repositories/categories';
+import * as budgetRepo from '../src/core/database/repositories/budgets';
+import * as recurringRepo from '../src/core/database/repositories/recurring';
 import { useHomeData } from '../src/features/home/hooks/useHomeData';
 import { createHookHarness } from './setup/hookTestRunner';
-import { toLocalDateString } from '../src/shared/utils/dates';
+import * as dateUtils from '../src/shared/utils/dates';
+import { AppState, type AppStateStatus } from 'react-native';
+
+jest.mock('react-native', () => {
+  const actualRN = jest.requireActual<typeof import('react-native')>('react-native');
+  return {
+    ...actualRN,
+    AppState: {
+      ...actualRN.AppState,
+      addEventListener: jest.fn(() => ({ remove: jest.fn() })),
+    },
+  };
+});
 
 describe('Home Dashboard Data Refresh and State Synchronization Tests', () => {
   let db: DbClient;
@@ -24,9 +39,10 @@ describe('Home Dashboard Data Refresh and State Synchronization Tests', () => {
   let creditCardAccountId: string;
   let expenseCategoryId: string;
   let incomeCategoryId: string;
-  const today = toLocalDateString();
+  const today = dateUtils.toLocalDateString();
 
   beforeEach(async () => {
+    jest.mocked(AppState.addEventListener).mockImplementation(() => ({ remove: jest.fn() }));
     db = await createSqlJsClient();
     await migrate(db);
     await seedIfEmpty(db);
@@ -60,6 +76,32 @@ describe('Home Dashboard Data Refresh and State Synchronization Tests', () => {
   });
 
   describe('Initial Home Dashboard Load', () => {
+    it('shares in-flight Home and snapshot reads without delaying either loader', async () => {
+      const accountsSpy = jest.spyOn(accountRepo, 'listAccounts');
+      const budgetsSpy = jest.spyOn(budgetRepo, 'listBudgets');
+      const overallBudgetSpy = jest.spyOn(budgetRepo, 'getOverallMonthlyBudget');
+      const recurringSpy = jest.spyOn(recurringRepo, 'listRecurring');
+
+      try {
+        const [sharedData, homeResult] = await Promise.all([
+          financeLoaders.loadDashboardSharedData(db, dateUtils.yearMonthOf(today)),
+          financeLoaders.loadHomeDataFromDb(),
+        ]);
+
+        expect(sharedData.accounts.length).toBeGreaterThan(0);
+        expect(homeResult.homeData.accountBalances.length).toBeGreaterThan(0);
+        expect(accountsSpy).toHaveBeenCalledTimes(1);
+        expect(budgetsSpy).toHaveBeenCalledTimes(1);
+        expect(overallBudgetSpy).toHaveBeenCalledTimes(1);
+        expect(recurringSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        accountsSpy.mockRestore();
+        budgetsSpy.mockRestore();
+        overallBudgetSpy.mockRestore();
+        recurringSpy.mockRestore();
+      }
+    });
+
     it('successfully loads dashboard data with accurate initial balances and totals', async () => {
       const harness = createHookHarness(useHomeData, true as boolean);
       await harness.current.refresh();
@@ -549,6 +591,42 @@ describe('Home Dashboard Data Refresh and State Synchronization Tests', () => {
       expect(harness.current.data!.totals?.expensePaise).toBe(77000);
 
       loadSpy.mockRestore();
+      harness.unmount();
+    });
+
+    it('coalesces an SMS and transaction change into one Home reload', async () => {
+      const harness = createHookHarness(useHomeData, true as boolean);
+      await harness.current.refresh();
+      harness.rerender();
+      const loadSpy = jest.spyOn(financeLoaders, 'loadHomeDataFromDb');
+
+      await notifyDataChanged(['sms', 'transactions']);
+
+      expect(loadSpy).toHaveBeenCalledTimes(1);
+      loadSpy.mockRestore();
+      harness.unmount();
+    });
+
+    it('refreshes Home after returning to the foreground on a new date', async () => {
+      let onAppStateChange: ((state: AppStateStatus) => void) | undefined;
+      jest.mocked(AppState.addEventListener).mockImplementation((_event, listener) => {
+        onAppStateChange = listener as (state: AppStateStatus) => void;
+        return { remove: jest.fn() };
+      });
+      const dateSpy = jest.spyOn(dateUtils, 'toLocalDateString').mockReturnValue(today);
+      const harness = createHookHarness(useHomeData, true as boolean);
+      await harness.current.refresh();
+      harness.rerender();
+      const loadSpy = jest.spyOn(financeLoaders, 'loadHomeDataFromDb');
+
+      dateSpy.mockReturnValue(dateUtils.addDays(today, 1));
+      onAppStateChange?.('active');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(loadSpy).toHaveBeenCalledTimes(1);
+      loadSpy.mockRestore();
+      dateSpy.mockRestore();
+      jest.mocked(AppState.addEventListener).mockImplementation(() => ({ remove: jest.fn() }));
       harness.unmount();
     });
   });

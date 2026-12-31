@@ -10,7 +10,6 @@ const {
 const BIOMETRIC_DEPENDENCY = "implementation 'androidx.biometric:biometric:1.1.0'";
 
 const DEBUG_ONLY_PERMISSIONS = [
-    "android.permission.INTERNET",
     "android.permission.SYSTEM_ALERT_WINDOW",
 ];
 
@@ -21,14 +20,17 @@ const ALWAYS_REMOVED_PERMISSIONS = [
 ];
 
 const REQUIRED_PERMISSIONS = [
+    "android.permission.INTERNET",
+    "android.permission.ACCESS_NETWORK_STATE",
+    "android.permission.WAKE_LOCK",
     "android.permission.RECEIVE_SMS",
     "android.permission.POST_NOTIFICATIONS",
+    "android.permission.RECEIVE_BOOT_COMPLETED",
 ];
 
 const KNOWN_PACKAGES = [
     "com.khisafe.app",
     "com.khisafe.app.dev",
-    "com.khisafe.app.staging",
 ];
 
 const SMS_SOURCE_FILES = [
@@ -36,6 +38,7 @@ const SMS_SOURCE_FILES = [
     ["parser", "BankSmsParser.kt"],
     ["parser", "BankSenderRegistry.kt"],
     ["receiver", "BankSmsReceiver.kt"],
+    ["receiver", "SmsRefundMatcher.kt"],
     ["processing", "DeferredSmsQueue.kt"],
     ["processing", "CustomSmsRuleMatcher.kt"],
     ["module", "KhisafeSmsModule.kt"],
@@ -45,9 +48,11 @@ const SMS_SOURCE_FILES = [
 
 const SMS_TEST_FILES = [
     ["parser", "BankSmsParserTest.kt"],
+    ["parser", "BankSenderRegistryTest.kt"],
     ["receiver", "BankSmsDatabasePathTest.kt"],
     ["receiver", "BankSmsNotificationTest.kt"],
     ["receiver", "IncomingSmsDecisionTest.kt"],
+    ["receiver", "SmsRefundMatcherTest.kt"],
     ["processing", "DeferredSmsQueueTest.kt"],
     ["processing", "CustomSmsRuleMatcherTest.kt"],
 ];
@@ -56,6 +61,8 @@ const SECURITY_SOURCE_FILES = [
     "VaultKeyManager.kt",
     "KhisafeAuthModule.kt",
     "KhisafeAuthPackage.kt",
+    "KhisafeFingerprintModule.kt",
+    "ReferenceFingerprint.kt",
 ];
 
 function addBiometricDependency(buildGradleContents) {
@@ -168,8 +175,8 @@ function configureManifest(manifest, packageName, isDevelopment) {
     application.$["android:usesCleartextTraffic"] = "false";
 
     if (isDevelopment) {
-        // Keep INTERNET and SYSTEM_ALERT_WINDOW permitted in development so debug/debugOptimized
-        // builds can connect to Metro without main-manifest tools:node="remove" conflicts.
+        // Keep SYSTEM_ALERT_WINDOW available to debug/debugOptimized builds without
+        // main-manifest tools:node="remove" conflicts.
         stripRemovedPermissions(manifest, DEBUG_ONLY_PERMISSIONS);
     }
 
@@ -199,6 +206,27 @@ function configureManifest(manifest, packageName, isDevelopment) {
                                 "android:name": "android.provider.Telephony.SMS_RECEIVED",
                             },
                         },
+                    ],
+                },
+            ],
+        });
+    }
+
+    const birthdayReceiverName = `${packageName}.birthday.BirthdayAlarmReceiver`;
+    if (!updateComponentName(application.receiver, birthdayReceiverName, ".birthday.BirthdayAlarmReceiver")) {
+        application.receiver.push({
+            $: {
+                "android:name": birthdayReceiverName,
+                "android:enabled": "true",
+                "android:exported": "false",
+            },
+            "intent-filter": [
+                {
+                    action: [
+                        { $: { "android:name": "android.intent.action.BOOT_COMPLETED" } },
+                        { $: { "android:name": "android.intent.action.MY_PACKAGE_REPLACED" } },
+                        { $: { "android:name": "android.intent.action.TIME_SET" } },
+                        { $: { "android:name": "android.intent.action.TIMEZONE_CHANGED" } },
                     ],
                 },
             ],
@@ -247,17 +275,19 @@ function cleanStaleGeneratedSources(androidProjectRoot, mainRoot) {
     for (const knownPackage of KNOWN_PACKAGES) {
         const knownPackagePath = knownPackage.split(".").join(path.sep);
 
-        for (const folder of ["sms", "security"]) {
+        for (const folder of ["sms", "security", "birthday", "notification"]) {
             fs.rmSync(path.join(mainRoot, "java", knownPackagePath, folder), {
                 recursive: true,
                 force: true,
             });
         }
 
-        fs.rmSync(
-            path.join(androidProjectRoot, "app", "src", "test", "java", knownPackagePath, "sms"),
-            { recursive: true, force: true },
-        );
+        for (const folder of ["sms", "birthday", "notification"]) {
+            fs.rmSync(
+                path.join(androidProjectRoot, "app", "src", "test", "java", knownPackagePath, folder),
+                { recursive: true, force: true },
+            );
+        }
     }
 }
 
@@ -290,8 +320,8 @@ function registerNativePackages(mainApplicationPath, packageName) {
     for (const importLine of imports) {
         if (!contents.includes(importLine)) {
             contents = contents.replace(
-                "import expo.modules.ExpoReactHostFactory\n",
-                `import expo.modules.ExpoReactHostFactory\n${importLine}\n`,
+                /(^import expo\.modules\.ExpoReactHostFactory\r?\n)/m,
+                `$1${importLine}\n`,
             );
         }
     }
@@ -316,6 +346,20 @@ function updateAppBuildGradle(appBuildGradlePath, appEnv) {
         contents = contents.replace(
             'implementation("com.facebook.react:react-android")\n',
             'implementation("com.facebook.react:react-android")\n    testImplementation("junit:junit:4.13.2")\n',
+        );
+    }
+
+    if (!contents.includes('testImplementation("org.robolectric:robolectric:4.16.1")')) {
+        contents = contents.replace(
+            'testImplementation("junit:junit:4.13.2")',
+            'testImplementation("junit:junit:4.13.2")\n    testImplementation("org.robolectric:robolectric:4.16.1")',
+        );
+    }
+
+    if (!contents.includes("unitTests.includeAndroidResources = true")) {
+        contents = contents.replace(
+            /android\s*\{/,
+            "android {\n    testOptions { unitTests.includeAndroidResources = true }",
         );
     }
 
@@ -394,6 +438,16 @@ function withKhisafeNative(config) {
                 "sms",
             );
             const securityRoot = path.join(mainRoot, "java", packagePath, "security");
+            const birthdayRoot = path.join(mainRoot, "java", packagePath, "birthday");
+            const birthdayTestRoot = path.join(
+                androidProjectRoot,
+                "app",
+                "src",
+                "test",
+                "java",
+                packagePath,
+                "birthday",
+            );
 
             const baseReplacements = { __PACKAGE__: packageName };
 
@@ -426,6 +480,23 @@ function withKhisafeNative(config) {
                 copyTemplateFile(
                     path.join(sourceRoot, "security", filename),
                     path.join(securityRoot, filename),
+                    baseReplacements,
+                );
+            }
+
+            for (const filename of fs.readdirSync(path.join(sourceRoot, "birthday"))) {
+                if (!filename.endsWith(".kt")) continue;
+                copyTemplateFile(
+                    path.join(sourceRoot, "birthday", filename),
+                    path.join(birthdayRoot, filename),
+                    baseReplacements,
+                );
+            }
+            for (const filename of fs.readdirSync(path.join(sourceRoot, "birthday-tests"))) {
+                if (!filename.endsWith(".kt")) continue;
+                copyTemplateFile(
+                    path.join(sourceRoot, "birthday-tests", filename),
+                    path.join(birthdayTestRoot, filename),
                     baseReplacements,
                 );
             }

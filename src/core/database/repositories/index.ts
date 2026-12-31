@@ -5,6 +5,7 @@ export * from './clearData';
 export * from './fixedDeposits';
 export * from './investments';
 export * from './loans';
+export * from './loanEmi';
 export * from './mutualFunds';
 export * from './recurring';
 export * from './recurringDeposits';

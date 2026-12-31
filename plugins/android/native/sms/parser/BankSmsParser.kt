@@ -21,7 +21,6 @@ data class ParsedBankTransaction(
         val fingerprint: String,
         val secondaryMaskedAccount: String? = null,
         val institutionCode: String? = null,
-        val referenceHash: String? = null,
 )
 
 object BankSmsParser {
@@ -59,19 +58,50 @@ object BankSmsParser {
           )
   private val merchantPattern =
           Regex(
-                  """\bat\s+([A-Za-z][A-Za-z0-9&.' -]{1,32}?)(?=\s+(?:on|using|from|ref(?:erence)?|txn|upi|via|for)\b|[,;]|\.(?:\s|$)|$)""",
+                  """\bat\s+((?:[A-Za-z0-9][A-Za-z0-9._-]{1,63}@[A-Za-z][A-Za-z0-9]{1,30})|[A-Za-z][A-Za-z0-9&.@_' -]{1,63}?)(?=\s+(?:on|using|from|ref(?:erence)?|txn|upi|via|for)\b|[,;]|\.(?:\s|$)|$)""",
                   RegexOption.IGNORE_CASE,
           )
+  private val merchantVpaPattern =
+          Regex("""^[A-Za-z0-9][A-Za-z0-9._-]{1,63}@[A-Za-z][A-Za-z0-9]{1,30}$""")
+  private val personalEmailHandlePattern =
+          Regex(
+                  """@(?:gmail|googlemail|yahoo|ymail|rocketmail|outlook|hotmail|live|msn|icloud|me|mac|proton|protonmail|aol|zoho|rediffmail|gmx|mail)(?:\.[a-z]{2,})?$""",
+                  RegexOption.IGNORE_CASE,
+          )
+  private val emailAddressPattern = Regex("""[^\s@]+@[^\s@]+\.[A-Za-z]{2,}""")
   private val referencePattern =
           Regex(
-                  """\b(?:UTR|RRN|reference|ref|txn(?:\s*id)?|UPI\s*(?:ref|ID))\s*[:#-]?\s*(?=[A-Z0-9-]*\d)([A-Z0-9-]{6,30})\b""",
+                  """\b(?:UTR|RRN|auth(?:orization|orisation)?(?:\s*code)?|approval\s*code|reference|ref|txn(?:\s*id)?|UPI\s*(?:ref|ID))\s*[:#-]?\s*(?=[A-Z0-9-]*\d)([A-Z0-9-]{6,30})\b""",
                   RegexOption.IGNORE_CASE,
+          )
+  private val sensitiveMerchantContextPattern =
+          Regex(
+                  """\b(?:a/?c|account|acct|card|utr|rrn|reference|ref|txn(?:\s*id)?|upi\s*(?:ref|id)|otp|one[\s-]?time\s+password|pin|cvv|cvc|password|passcode|credential|token)\b""",
+                  RegexOption.IGNORE_CASE,
+          )
+  private val smsBodyMerchantPattern =
+          Regex(
+                  """(?i)\b(?:debited|credited|spent|purchase|payment|transaction|txn|withdrawn|deposited|available balance|account balance)\b|(?:₹|\b(?:rs\.?|inr)\s*)\d""",
+          )
+  private val numericMerchantIdentifierPattern =
+          Regex("""(?<![A-Za-z0-9])\d{4,}(?![A-Za-z0-9])""")
+  private val groupedMerchantIdentifierPattern =
+          Regex("""(?<!\d)(?:\d[\s-]*){8,19}(?!\d)""")
+  private val maskedMerchantIdentifierPattern =
+          Regex("""(?:[xX*•]{2,}\s*\d{2,6}|\b\d{2,6}\s*[xX*•]{2,})""")
+  private val mixedMerchantIdentifierPattern =
+          Regex("""(?<![A-Za-z0-9])[A-Za-z0-9_-]{6,}(?![A-Za-z0-9])""")
+  private val dottedMerchantIdentifierPattern =
+          Regex("""(?<![A-Za-z0-9_-])[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+(?![A-Za-z0-9_-])""")
+  private val recognizableDigitMerchantPattern =
+          Regex(
+                  """(?i)^(?:shop|store|cafe|restaurant|hotel)\.(?:example|coffee|market|mart|food|online|digital|service)\d\s+(?:pty|pvt\s+ltd|private\s+limited|ltd|limited)$""",
           )
   private val numericUpiReferencePattern =
           Regex("""\bUPI(?:\s*[:#]\s*|\s+)(\d{6,30})(?![A-Za-z0-9@_-]|\.[A-Za-z0-9])""", RegexOption.IGNORE_CASE)
   private val maskedAccountPattern =
           Regex(
-                  """(?:\b(?:a/c|account|acct|ac|card)\b.{0,18}?(?:[xX*•]{1,4}\s*(\d{2,4})|(\d{2,4})\s*[xX*•]{2,}|(\d{4})\b)|\bending\s*(?:in\s*)?(\d{2,4})\b|[xX*•]{2,}(\d{2,4})\b)""",
+                  """(?:\b(?:a/c|account|acct|ac|card)\b.{0,18}?(?:[xX*•]{1,4}\s*(\d{2,4})|(\d{2,4})\s*[xX*•]{2,}|(\d{4})\b)|\bending\s*(?:(?:in|with)\s*)?(\d{2,4})\b|[xX*•]{2,}(\d{2,4})\b)""",
                   RegexOption.IGNORE_CASE,
           )
   private val cardAccountPattern =
@@ -411,8 +441,6 @@ object BankSmsParser {
     val fingerprint = fingerprintSha256(fingerprintInput)
 
     val senderMatch = BankSenderRegistry.identifyDetailed(sender)
-    val referenceHash = hashNormalizedReference(referenceId)
-
     return ParsedBankTransaction(
             type,
             amountPaise,
@@ -426,8 +454,78 @@ object BankSmsParser {
             fingerprint,
             secondaryMaskedAccount,
             senderMatch?.institutionCode,
-            referenceHash,
     )
+  }
+
+  fun sanitizeMerchantForPersistence(
+          value: String?,
+          referenceId: String? = null,
+          allowVpaMerchant: Boolean = false,
+  ): String? {
+    val merchant = value?.trim()?.replace(whitespacePattern, " ") ?: return null
+    if (merchant.isEmpty()) return null
+    if (
+            sensitiveMerchantContextPattern.containsMatchIn(merchant) ||
+                    smsBodyMerchantPattern.containsMatchIn(merchant)
+    ) {
+      return null
+    }
+
+    val normalizedReference =
+            referenceId
+                    ?.uppercase(Locale.ROOT)
+                    ?.filter { it in 'A'..'Z' || it in '0'..'9' }
+                    .orEmpty()
+    val normalizedMerchant =
+            merchant.uppercase(Locale.ROOT).filter { it in 'A'..'Z' || it in '0'..'9' }
+    if (normalizedReference.length >= 4 && normalizedMerchant.contains(normalizedReference)) {
+      return null
+    }
+
+    if (
+            allowVpaMerchant &&
+                    merchantVpaPattern.matches(merchant) &&
+                    !personalEmailHandlePattern.containsMatchIn(merchant) &&
+                    !emailAddressPattern.containsMatchIn(merchant)
+    ) {
+      return merchant
+    }
+
+    if (
+            emailAddressPattern.containsMatchIn(merchant) ||
+                    personalEmailHandlePattern.containsMatchIn(merchant) ||
+                    merchant.contains('@')
+    ) {
+      return null
+    }
+
+    if (
+            numericMerchantIdentifierPattern.containsMatchIn(merchant) ||
+                    groupedMerchantIdentifierPattern.containsMatchIn(merchant) ||
+                    maskedMerchantIdentifierPattern.containsMatchIn(merchant)
+    ) {
+      return null
+    }
+
+    val hasDottedIdentifierLikeToken =
+            dottedMerchantIdentifierPattern.findAll(merchant).any { match ->
+              match.value.any { it.isDigit() }
+            }
+    if (hasDottedIdentifierLikeToken && !recognizableDigitMerchantPattern.matches(merchant)) {
+      return null
+    }
+
+    val hasIdentifierLikeMixedToken =
+            mixedMerchantIdentifierPattern.findAll(merchant).any { match ->
+              val token = match.value
+              val hasLetter = token.any { it.isLetter() }
+              val hasDigit = token.any { it.isDigit() }
+              hasLetter && hasDigit
+            }
+    if (hasIdentifierLikeMixedToken && !recognizableDigitMerchantPattern.matches(merchant)) {
+      return null
+    }
+    return merchant
   }
 
   private fun isValidGrouping(value: String): Boolean {
@@ -437,28 +535,23 @@ object BankSmsParser {
             Regex("""^\d{1,2}(,\d{2})*,\d{3}$""").matches(whole)
   }
 
-  fun normalizeReferenceForHash(rawReference: String?): String? {
-    val normalized =
-            rawReference
-                    ?.trim()
-                    ?.uppercase(Locale.ROOT)
-                    ?.replace(Regex("[^A-Z0-9]"), "")
-                    .orEmpty()
-    return if (normalized.length >= 4) normalized else null
-  }
-
-  fun hashNormalizedReference(rawReference: String?): String? {
-    val normalized = normalizeReferenceForHash(rawReference) ?: return null
-    val digest =
-            MessageDigest.getInstance("SHA-256").digest(normalized.toByteArray(Charsets.UTF_8))
-    return digest.joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
-  }
-
   private fun fingerprintSha256(source: String): String =
           "sms-" +
                   MessageDigest.getInstance("SHA-256")
                           .digest(source.toByteArray(Charsets.UTF_8))
                           .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
+
+  private fun hashSmsReference(referenceId: String?): String? {
+    val normalized =
+            referenceId
+                    ?.uppercase(Locale.ROOT)
+                    ?.filter { it in 'A'..'Z' || it in '0'..'9' }
+                    ?: return null
+    if (normalized.length < 4) return null
+    return MessageDigest.getInstance("SHA-256")
+            .digest(normalized.toByteArray(Charsets.UTF_8))
+            .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
+  }
 
   private fun confidenceScore(
           sender: String,

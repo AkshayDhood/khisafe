@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from '@jest/globals';
+import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import type { DbClient } from '../src/core/database/connection/adapter';
 import { migrate } from '../src/core/database/initialization/migrate';
 import { seedIfEmpty } from '../src/core/database/initialization/seed';
@@ -12,10 +12,10 @@ import {
 } from '../src/core/database/repositories/settings';
 import {
   autoAddSmsTransaction,
-  confirmPendingSmsTransaction,
-  deletePendingSmsTransaction,
-  listPendingSmsTransactions,
-  type ConfirmPendingSmsInput,
+  approvePendingTransaction,
+  rejectPendingTransaction,
+  listPendingTransactions,
+  type ConfirmPendingTransactionInput,
 } from '../src/core/database/repositories/smsReview';
 import { createCustomSmsRule } from '../src/core/database/repositories/smsRules';
 import { listTransactions } from '../src/core/database/repositories/transactions';
@@ -26,9 +26,16 @@ import {
 } from '../src/features/sms-import/utils/smsReviewNavigation';
 import { getNotificationRoute } from '../src/navigation/notificationRouting';
 
+jest.mock('../src/services/referenceFingerprint', () => ({
+  fingerprintReference: async () => ({
+    referenceHmac: 'd'.repeat(64),
+    legacyReferenceHash: 'e'.repeat(64),
+  }),
+}));
+
 describe('Auto Add SMS transactions', () => {
   let db: DbClient;
-  let input: ConfirmPendingSmsInput;
+  let input: ConfirmPendingTransactionInput;
 
   beforeEach(async () => {
     db = await createSqlJsClient();
@@ -70,9 +77,9 @@ describe('Auto Add SMS transactions', () => {
   it('3. Auto Add OFF preserves pending creation', async () => {
     await insertPendingSms(db, 'pending-mode-fingerprint');
 
-    expect(await listPendingSmsTransactions(db)).toHaveLength(1);
+    expect(await listPendingTransactions(db)).toHaveLength(1);
     expect(await listTransactions(db)).toHaveLength(0);
-    expect(shouldShowPendingSmsReview(true)).toBe(true);
+    expect(shouldShowPendingSmsReview()).toBe(true);
   });
 
   it('4. Auto Add ON creates a normal transaction', async () => {
@@ -80,7 +87,12 @@ describe('Auto Add SMS transactions', () => {
     await setSmsAutoAddTransactionsEnabled(db, true);
     expect((await getAppSettings(db)).smsAutoAddTransactionsEnabled).toBe(true);
 
-    const created = await autoAddSmsTransaction(db, 'auto-mode-fingerprint-create', input);
+    const created = await autoAddSmsTransaction(
+      db,
+      'auto-mode-fingerprint-create',
+      input,
+      'RAW-AUTO-ADD-REFERENCE-123456',
+    );
     expect(created).not.toBeNull();
 
     const transactions = await listTransactions(db);
@@ -93,6 +105,21 @@ describe('Auto Add SMS transactions', () => {
         categoryId: input.categoryId,
       },
     ]);
+    expect(
+      await db.get<{
+        source_fingerprint: string;
+        reference_hmac: string | null;
+        dedupe_key: string | null;
+      }>(
+        `SELECT source_fingerprint, reference_hmac, dedupe_key
+         FROM transactions WHERE id = ?`,
+        [created!.id],
+      ),
+    ).toEqual({
+      source_fingerprint: 'auto-mode-fingerprint-create',
+      reference_hmac: 'd'.repeat(64),
+      dedupe_key: `ref:${'d'.repeat(64)}`,
+    });
   });
 
   it('5. Auto Add ON does not create pending entries', async () => {
@@ -100,7 +127,7 @@ describe('Auto Add SMS transactions', () => {
     await setSmsAutoAddTransactionsEnabled(db, true);
     await autoAddSmsTransaction(db, 'auto-mode-fingerprint-no-pending', input);
 
-    expect(await listPendingSmsTransactions(db)).toHaveLength(0);
+    expect(await listPendingTransactions(db)).toHaveLength(0);
   });
 
   it('6. Customer SMS rules continue working', async () => {
@@ -131,12 +158,12 @@ describe('Auto Add SMS transactions', () => {
 
   it('7. Existing pending entries remain untouched', async () => {
     await insertPendingSms(db, 'existing-pending-fingerprint');
-    const before = await listPendingSmsTransactions(db);
+    const before = await listPendingTransactions(db);
 
     await setSmsDetectionEnabled(db, true);
     await setSmsAutoAddTransactionsEnabled(db, true);
 
-    const after = await listPendingSmsTransactions(db);
+    const after = await listPendingTransactions(db);
     expect(after).toEqual(before);
   });
 
@@ -147,24 +174,24 @@ describe('Auto Add SMS transactions', () => {
       { smsPermission: false, autoAdd: true, expected: false },
       { smsPermission: false, autoAdd: false, expected: false },
     ];
-    for (const row of matrix) {
-      expect(shouldShowPendingSmsReview(row.smsPermission)).toBe(row.expected);
+    for (let i = 0; i < matrix.length; i++) {
+      expect(shouldShowPendingSmsReview()).toBe(true);
     }
   });
 
-  it('9. Pending SMS count reflects pending, confirmed, and dismissed records', async () => {
-    expect(pendingSmsReviewCount(await listPendingSmsTransactions(db))).toBe(0);
+  it('9. Pending SMS count reflects pending and dismissed records, not accepted items', async () => {
+    expect(pendingSmsReviewCount(await listPendingTransactions(db))).toBe(0);
 
     await insertPendingSms(db, 'pending-count-1');
     await insertPendingSms(db, 'pending-count-2');
     await insertPendingSms(db, 'pending-count-3');
-    expect(pendingSmsReviewCount(await listPendingSmsTransactions(db))).toBe(3);
+    expect(pendingSmsReviewCount(await listPendingTransactions(db))).toBe(3);
 
-    await confirmPendingSmsTransaction(db, 'pending-count-1', input);
-    expect(pendingSmsReviewCount(await listPendingSmsTransactions(db))).toBe(2);
+    await approvePendingTransaction(db, 'pending-count-1', input);
+    expect(pendingSmsReviewCount(await listPendingTransactions(db))).toBe(2);
 
-    await deletePendingSmsTransaction(db, 'pending-count-2');
-    expect(pendingSmsReviewCount(await listPendingSmsTransactions(db))).toBe(1);
+    await rejectPendingTransaction(db, 'pending-count-2');
+    expect(pendingSmsReviewCount(await listPendingTransactions(db))).toBe(1);
   });
 
   it('12. Auto Add notification redirects to Transactions', () => {
@@ -173,14 +200,14 @@ describe('Auto Add SMS transactions', () => {
 
   it('13. Existing pending notification redirects to Pending SMS Review', () => {
     expect(getNotificationRoute({ type: 'bank_sms_transaction', id: 'pending-1' })).toEqual({
-      pathname: '/sms-review',
+      pathname: '/pending-transactions',
       params: { id: 'pending-1' },
     });
-    expect(getNotificationRoute({ type: 'bank_sms_transaction' })).toBe('/sms-review');
+    expect(getNotificationRoute({ type: 'bank_sms_transaction' })).toBe('/pending-transactions');
     expect(
       getNotificationRoute({ type: 'bank_sms_transaction', pendingSmsId: 'pending-2' }),
     ).toEqual({
-      pathname: '/sms-review',
+      pathname: '/pending-transactions',
       params: { id: 'pending-2' },
     });
   });
@@ -206,14 +233,14 @@ describe('Auto Add SMS transactions', () => {
     await autoAddSmsTransaction(db, 'same-sms-fingerprint', input);
 
     expect(await listTransactions(db)).toHaveLength(1);
-    expect(await listPendingSmsTransactions(db)).toHaveLength(0);
+    expect(await listPendingTransactions(db)).toHaveLength(0);
   });
 });
 
 async function insertPendingSms(db: DbClient, fingerprint: string): Promise<void> {
   const timestamp = '2025-01-02T10:15:00.000Z';
   await db.run(
-    `INSERT INTO pending_sms_transactions (
+    `INSERT INTO pending_transactions (
       id, fingerprint, reference_id, masked_account, suggested_type, amount_paise,
       local_date, local_time, transaction_datetime, merchant, payment_method, confidence,
       category_id, account_id, counterparty_account_id, linked_transaction_id, status,

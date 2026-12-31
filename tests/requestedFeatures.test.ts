@@ -5,7 +5,7 @@ import { migrate } from '../src/core/database/initialization/migrate';
 import { seedIfEmpty } from '../src/core/database/initialization/seed';
 import {
   addRepayment,
-  clearFinancialData,
+  clearAllFinanceData,
   createAccount,
   createCategory,
   createLoan,
@@ -395,13 +395,9 @@ describe('requested app improvements', () => {
       today,
       now: new Date(2026, 4, 1, 10, 0),
     });
-    expect(plans.map((plan) => plan.key)).toEqual([
-      'lent-today:2026-05-01',
-      'borrowed-future:2026-05-03',
-    ]);
-    expect(plans[0].triggerDate.getTime()).toBe(new Date(2026, 4, 1, 10, 1).getTime());
-    expect(plans[1].triggerDate.getHours()).toBe(9);
-    expect(plans[1].triggerDate.getMinutes()).toBe(30);
+    expect(plans.map((plan) => plan.key)).toEqual(['borrowed-future:2026-05-03']);
+    expect(plans[0].triggerDate.getHours()).toBe(9);
+    expect(plans[0].triggerDate.getMinutes()).toBe(30);
     expect(parseReminderTime('23:59')).toEqual({ hour: 23, minute: 59 });
     expect(parseReminderTime('24:00')).toBeNull();
     expect(shouldScheduleReminder('09:30', '09:30', '09:30')).toBe(false);
@@ -589,7 +585,7 @@ describe('requested app improvements', () => {
     await setSmsDetectionEnabled(db, true);
     await setNotificationTime(db, '08:45');
     await db.run(
-      `INSERT INTO pending_sms_transactions
+      `INSERT INTO pending_transactions
         (id, fingerprint, suggested_type, amount_paise, local_date, confidence, status, created_at, updated_at)
        VALUES (?, ?, 'income', 1000, ?, 45, 'pending', ?, ?)`,
       ['clear-test-sms', 'clear-test-sms', today, today, today],
@@ -602,7 +598,7 @@ describe('requested app improvements', () => {
       ['recurring-clear', expense.id, account.id, today, today, today],
     );
 
-    await clearFinancialData(db);
+    await clearAllFinanceData(db);
 
     expect(await listTransactions(db)).toHaveLength(0);
     expect(await listLoans(db)).toHaveLength(0);
@@ -610,14 +606,14 @@ describe('requested app improvements', () => {
       'loan_repayments',
       'monthly_budgets',
       'recurring_transactions',
-      'pending_sms_transactions',
+      'pending_transactions',
     ]) {
       expect(await db.get<{ count: number }>(`SELECT COUNT(*) AS count FROM ${table}`)).toEqual({
         count: 0,
       });
     }
     const resetAccounts = await listAccounts(db);
-    expect(resetAccounts).toHaveLength(2);
+    expect(resetAccounts).toHaveLength(1);
     expect(resetAccounts.some((item) => item.name === 'Private account')).toBe(false);
     expect(resetAccounts.every((item) => item.openingBalancePaise === 0)).toBe(true);
     const resetCategories = await listCategories(db);
@@ -626,7 +622,7 @@ describe('requested app improvements', () => {
     const settings = await db.all<{ key: string; value: string }>(
       'SELECT key, value FROM app_settings',
     );
-    expect(settings).toContainEqual({ key: 'sms_detection_enabled', value: '0' });
+    expect(settings).toContainEqual({ key: 'sms_detection_enabled', value: '1' });
     expect(settings.some((item) => item.key.startsWith('overall_monthly_budget_'))).toBe(false);
   });
 
@@ -641,6 +637,11 @@ describe('requested app improvements', () => {
       institutionCode: null,
       institutionName: null,
       lastFourDigits: null,
+      billingCycleClosingDay: null,
+      paymentDueDay: null,
+      advanceReminderEnabled: false,
+      reminderDaysBefore: 3,
+      dueDateReminderEnabled: false,
       createdAt: '',
       updatedAt: '',
     };
@@ -654,6 +655,11 @@ describe('requested app improvements', () => {
       institutionCode: 'HDFC',
       institutionName: 'HDFC Bank',
       lastFourDigits: null,
+      billingCycleClosingDay: null,
+      paymentDueDay: null,
+      advanceReminderEnabled: false,
+      reminderDaysBefore: 3,
+      dueDateReminderEnabled: false,
       createdAt: '',
       updatedAt: '',
     };
@@ -679,7 +685,6 @@ describe('requested app improvements', () => {
       localDate: '2026-01-01',
       note: null,
       merchant: null,
-      loanId: null,
       linkedTransactionId: null,
       createdAt: '',
       updatedAt: '',

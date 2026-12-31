@@ -1,5 +1,5 @@
 import { parseDateInput } from '../../../shared/utils/dates';
-import type { Account, LedgerTransaction, LoanDirection } from '../../../shared/types/domain';
+import type { Account, LedgerTransaction } from '../../../shared/types/domain';
 import type { TransactionFilterState } from '../hooks/useFilteredTransactions';
 import { filterTransactions } from './transactionFilters';
 
@@ -8,7 +8,6 @@ export const RECENT_TRANSACTIONS_CACHE_LIMIT = 20;
 export type RecentTransactionsCache = {
   items: LedgerTransaction[];
   hasMoreInDb: boolean;
-  loanDirectionMap: ReadonlyMap<string, LoanDirection>;
   currentDate: string;
 };
 
@@ -18,7 +17,6 @@ type CachedTransactionSeed =
   | {
       status: 'exact' | 'partial';
       transactions: LedgerTransaction[];
-      loanDirectionMap: ReadonlyMap<string, LoanDirection>;
       hasMore: boolean;
     };
 
@@ -58,6 +56,7 @@ export function deriveTransactionsFromRecentCache(
 
   const filtered = filterTransactions(cache.items, {
     categoryId: state.categoryId === 'all' ? null : state.categoryId,
+    accountId: state.accountId && state.accountId !== 'all' ? state.accountId : null,
     kind: state.kind,
     dateRange: { start: startDate, end: endDate },
     search: state.search,
@@ -75,7 +74,6 @@ export function deriveTransactionsFromRecentCache(
     return {
       status: 'exact',
       transactions: filtered,
-      loanDirectionMap: cache.loanDirectionMap,
       hasMore: false,
     };
   }
@@ -84,6 +82,7 @@ export function deriveTransactionsFromRecentCache(
   const isUnfilteredCurrentTail =
     state.kind === 'all' &&
     state.categoryId === 'all' &&
+    (!state.accountId || state.accountId === 'all') &&
     !state.search.trim() &&
     minPaise === null &&
     maxPaise === null &&
@@ -93,7 +92,6 @@ export function deriveTransactionsFromRecentCache(
     return {
       status: 'exact',
       transactions: filtered,
-      loanDirectionMap: cache.loanDirectionMap,
       hasMore: true,
     };
   }
@@ -101,7 +99,6 @@ export function deriveTransactionsFromRecentCache(
   return {
     status: 'partial',
     transactions: filtered,
-    loanDirectionMap: cache.loanDirectionMap,
     hasMore: true,
   };
 }

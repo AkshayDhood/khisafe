@@ -1,5 +1,6 @@
 import { Stack, useRouter } from 'expo-router';
 import * as Notifications from 'expo-notifications';
+import * as WebBrowser from 'expo-web-browser';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect } from 'react';
 import { initialWindowMetrics, SafeAreaProvider } from 'react-native-safe-area-context';
@@ -7,6 +8,8 @@ import { getNotificationRoute } from '../navigation/notificationRouting';
 import { AppBackHandler } from '../navigation/AppBackHandler';
 import { useApplicationNotifications } from '../initialization/useApplicationNotifications';
 import { ThemeProvider, useTheme } from '../shared/theme/ThemeProvider';
+import { AppDialogProvider } from '../shared/components/AppDialog';
+import { GoogleDriveBackupProvider } from '../providers/GoogleDriveBackupProvider';
 import {
   BiometricProvider,
   FinanceDataProvider,
@@ -15,13 +18,17 @@ import {
   useSharedKhisafeSnapshot,
 } from '../providers/AppProviders';
 
+WebBrowser.maybeCompleteAuthSession();
+
 export default function RootLayout() {
   return (
     <SafeAreaProvider initialMetrics={initialWindowMetrics}>
       <ThemeProvider>
-        <KhisafeSnapshotProvider>
-          <AppProvidersRoot />
-        </KhisafeSnapshotProvider>
+        <AppDialogProvider>
+          <KhisafeSnapshotProvider>
+            <AppProvidersRoot />
+          </KhisafeSnapshotProvider>
+        </AppDialogProvider>
       </ThemeProvider>
     </SafeAreaProvider>
   );
@@ -50,9 +57,11 @@ function RootRuntime() {
   useApplicationNotifications(!biometric.locked && snapshotComplete, setError);
 
   return (
-    <FinanceDataProvider locked={biometric.locked}>
-      <RootNavigator />
-    </FinanceDataProvider>
+    <GoogleDriveBackupProvider appUnlocked={snapshotComplete && !biometric.locked}>
+      <FinanceDataProvider locked={biometric.locked}>
+        <RootNavigator />
+      </FinanceDataProvider>
+    </GoogleDriveBackupProvider>
   );
 }
 

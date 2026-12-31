@@ -1,18 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getDatabase } from '../../../core/database/connection/expoClient';
 import { onDataChanged } from '../../../core/database/initialization/notify';
-import {
-  getLoanDirections,
-  listTransactions,
-} from '../../../core/database/repositories/transactions';
+import { listTransactions } from '../../../core/database/repositories/transactions';
 import { useFinanceDataStore } from '../../../providers/FinanceDataContext';
 import { parseDateInput } from '../../../shared/utils/dates';
-import type {
-  Account,
-  Category,
-  LedgerTransaction,
-  LoanDirection,
-} from '../../../shared/types/domain';
+import type { Account, Category, LedgerTransaction } from '../../../shared/types/domain';
 import {
   deriveTransactionsFromRecentCache,
   parsePaiseBoundary,
@@ -40,12 +32,6 @@ export function usePaginatedTransactions(
     initialSeed.status === 'exact' || initialSeed.status === 'partial'
       ? initialSeed.transactions
       : [],
-  );
-  const [loanDirectionMap, setLoanDirectionMap] = useState<ReadonlyMap<string, LoanDirection>>(
-    () =>
-      initialSeed.status === 'exact' || initialSeed.status === 'partial'
-        ? initialSeed.loanDirectionMap
-        : (store?.recentCache?.loanDirectionMap ?? new Map()),
   );
   const [loading, setLoading] = useState(() => {
     if (!enabled) return false;
@@ -167,28 +153,23 @@ export function usePaginatedTransactions(
     }
     try {
       const db = await getDatabase();
-      const [rows, directions] = await Promise.all([
-        listTransactions(db, {
-          ...parsedFilters,
-          limit: PAGE_SIZE,
-          offset: 0,
-        }),
-        getLoanDirections(db),
-      ]);
+      const rows = await listTransactions(db, {
+        ...parsedFilters,
+        limit: PAGE_SIZE,
+        offset: 0,
+      });
 
       if (currentVersion !== versionRef.current || !enabled) return;
 
       staleRef.current = false;
       loadedRef.current = true;
       setTransactions(rows);
-      setLoanDirectionMap(directions);
       setHasMore(rows.length === PAGE_SIZE);
 
       if (store && isUnfilteredTailQuery && rows.length >= RECENT_TRANSACTIONS_CACHE_LIMIT) {
         store.setRecentCache({
           items: rows.slice(0, RECENT_TRANSACTIONS_CACHE_LIMIT),
           hasMoreInDb: rows.length > RECENT_TRANSACTIONS_CACHE_LIMIT,
-          loanDirectionMap: directions,
           currentDate,
         });
       }
@@ -217,7 +198,11 @@ export function usePaginatedTransactions(
       });
 
       if (currentVersion === versionRef.current && enabled) {
-        setTransactions((prev) => [...prev, ...nextBatch]);
+        setTransactions((prev) => {
+          const seen = new Set(prev.map((item) => item.id));
+          const uniqueNext = nextBatch.filter((item) => !seen.has(item.id));
+          return uniqueNext.length > 0 ? [...prev, ...uniqueNext] : prev;
+        });
         setHasMore(nextBatch.length === PAGE_SIZE);
       }
     } finally {
@@ -244,7 +229,6 @@ export function usePaginatedTransactions(
         staleRef.current = false;
         loadedRef.current = true;
         setTransactions(cachedForFilter.transactions);
-        setLoanDirectionMap(cachedForFilter.loanDirectionMap);
         setHasMore(cachedForFilter.hasMore);
         setLoading(false);
       } else {
@@ -252,7 +236,6 @@ export function usePaginatedTransactions(
         if (cachedForFilter.status === 'exact' || cachedForFilter.status === 'partial') {
           if (cachedForFilter.transactions.length > 0) {
             setTransactions(cachedForFilter.transactions);
-            setLoanDirectionMap(cachedForFilter.loanDirectionMap);
           }
         }
       }
@@ -268,7 +251,7 @@ export function usePaginatedTransactions(
       if (!cancelled && enabled) {
         void fetchFirstPage();
       }
-    }, ['transactions', 'loans', 'all']);
+    }, ['transactions', 'all']);
 
     const activeVersionRef = versionRef;
     return () => {
@@ -285,13 +268,11 @@ export function usePaginatedTransactions(
     staleRef.current = true;
     loadedRef.current = false;
     setTransactions([]);
-    setLoanDirectionMap(new Map());
     setHasMore(false);
   }, []);
 
   return {
     transactions,
-    loanDirectionMap,
     loading,
     hasMore,
     loadMore,

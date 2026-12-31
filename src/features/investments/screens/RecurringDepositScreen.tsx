@@ -1,6 +1,7 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useCallback, useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
+import { showAppAlert } from '../../../shared/components/AppDialog';
 import Button from '../../../shared/components/Button/Button';
 import Card from '../../../shared/components/Card/Card';
 import SectionHeading from '../../../shared/components/SectionHeading/SectionHeading';
@@ -27,6 +28,7 @@ import {
 } from '../services/recurringDeposits';
 import { makeInvestmentStyles } from '../utils/investmentStyles';
 import { useLocalBackHandler } from '../../../navigation/AppBackHandler';
+import HeaderActions from '../../../shared/components/HeaderActions/HeaderActions';
 
 type Props = {
   deposits: RecurringDeposit[];
@@ -50,10 +52,12 @@ type Props = {
   onAcceptPending: (id: string) => Promise<void>;
   onEditPending: (id: string, input: RecurringDepositInstalmentInput) => Promise<void>;
   onSkipPending: (id: string) => Promise<void>;
+  onOpenVault?: () => void;
+  onOpenSettings?: () => void;
 };
 
 const showError = (title: string) => (cause: unknown) =>
-  Alert.alert(title, cause instanceof Error ? cause.message : 'Please try again.');
+  showAppAlert(title, cause instanceof Error ? cause.message : 'Please try again.');
 
 export default function RecurringDepositScreen(props: Props) {
   const {
@@ -98,7 +102,7 @@ export default function RecurringDepositScreen(props: Props) {
 
   if (selected) {
     const confirmDelete = () =>
-      Alert.alert(
+      showAppAlert(
         'Delete recurring deposit?',
         `Delete the ${selected.bankName} recurring deposit and its history? This cannot be undone.`,
         [
@@ -115,7 +119,7 @@ export default function RecurringDepositScreen(props: Props) {
         ],
       );
     const confirmClose = () =>
-      Alert.alert(
+      showAppAlert(
         'Close recurring deposit?',
         'No further installments will be expected. Recorded installments are kept.',
         [
@@ -148,7 +152,7 @@ export default function RecurringDepositScreen(props: Props) {
             if (selected.isPaused) {
               void props.onTogglePause(selected.id, false).catch(showError('Could not resume RD'));
             } else {
-              Alert.alert(
+              showAppAlert(
                 'Pause RD tracking?',
                 'Future installment schedules and reminders will be paused within Khisafe only. This does not stop your bank RD or bank payments.',
                 [
@@ -194,17 +198,24 @@ export default function RecurringDepositScreen(props: Props) {
     );
   }
 
-  const card = (rd: RecurringDeposit) => {
+  const card = (rd: RecurringDeposit, index: number) => {
     const calc = calcFor(rd);
     return (
       <Pressable
         key={rd.id}
         accessibilityRole="button"
         accessibilityLabel={`${rd.bankName} recurring deposit. ${calc.status}. Tap for details.`}
-        style={featureStyles.depositCard}
+        style={({ pressed }) => [
+          featureStyles.depositCard,
+          index === 0 && featureStyles.depositCardFirst,
+          pressed && { opacity: 0.72 },
+        ]}
         onPress={() => setSelectedId(rd.id)}
       >
         <View style={featureStyles.depositHeader}>
+          <View style={[featureStyles.itemIcon, { backgroundColor: colors.warningSoft }]}>
+            <MaterialCommunityIcons name="calendar-sync-outline" size={20} color={colors.warning} />
+          </View>
           <View style={featureStyles.depositName}>
             <Text numberOfLines={1} style={styles.rowTitle}>
               {rd.bankName}
@@ -229,7 +240,19 @@ export default function RecurringDepositScreen(props: Props) {
           </View>
           <View style={featureStyles.depositValueGroupRight}>
             <Text style={featureStyles.depositMetricLabel}>Interest accumulated</Text>
-            <Text style={featureStyles.interestValue}>
+            <Text
+              style={[
+                featureStyles.interestValue,
+                {
+                  color:
+                    calc.accumulatedInterestPaise > 0
+                      ? colors.positive
+                      : calc.accumulatedInterestPaise < 0
+                        ? colors.danger
+                        : colors.muted,
+                },
+              ]}
+            >
               {formatPaise(calc.accumulatedInterestPaise, hideAmounts)}
             </Text>
           </View>
@@ -260,29 +283,41 @@ export default function RecurringDepositScreen(props: Props) {
             <MaterialCommunityIcons name="arrow-left" size={22} color={colors.text} />
           </Pressable>
           <Text style={styles.pageTitle}>Recurring Deposits</Text>
-          <Button
-            label="＋ Add RD"
-            small
-            onPress={() => openForm(null)}
-            styles={styles}
-            colors={colors}
-          />
+          {props.onOpenVault && props.onOpenSettings ? (
+            <HeaderActions
+              styles={styles}
+              colors={colors}
+              onOpenVault={props.onOpenVault}
+              onOpenSettings={props.onOpenSettings}
+            />
+          ) : null}
         </View>
         <View style={featureStyles.summaryCard}>
-          <Text style={featureStyles.summaryLabel}>Portfolio value</Text>
-          <Text style={featureStyles.summaryTotal}>
+          <View style={featureStyles.summaryTopRow}>
+            <Text style={featureStyles.summaryLabel}>Portfolio value</Text>
+            <View style={featureStyles.heroBadge}>
+              <Text style={featureStyles.heroBadgeText}>{`${summary.activeCount} active`}</Text>
+            </View>
+          </View>
+          <Text
+            style={featureStyles.summaryTotal}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.7}
+          >
             {formatPaise(summary.portfolioValuePaise, hideAmounts)}
           </Text>
+          <View style={featureStyles.summaryDivider} />
           <View style={featureStyles.summaryValues}>
             <View style={featureStyles.summaryColumn}>
               <Text style={featureStyles.summarySubLabel}>Total invested</Text>
-              <Text style={featureStyles.summarySubValue}>
+              <Text style={featureStyles.summarySubValue} numberOfLines={1} adjustsFontSizeToFit>
                 {formatPaise(summary.investedPaise, hideAmounts)}
               </Text>
             </View>
             <View style={[featureStyles.summaryColumn, featureStyles.summaryRight]}>
               <Text style={featureStyles.summarySubLabel}>Accumulated interest</Text>
-              <Text style={featureStyles.summarySubValue}>
+              <Text style={featureStyles.summarySubValue} numberOfLines={1} adjustsFontSizeToFit>
                 {formatPaise(summary.interestPaise, hideAmounts)}
               </Text>
             </View>
@@ -302,7 +337,12 @@ export default function RecurringDepositScreen(props: Props) {
           onSkip={props.onSkipPending}
         />
         <Card styles={styles}>
-          <SectionHeading title="Recurring Deposits" styles={styles} />
+          <SectionHeading
+            title={`Recurring Deposits (${summary.activeCount})`}
+            actionLabel={deposits.length > 0 ? '＋ Add RD' : undefined}
+            onAction={deposits.length > 0 ? () => openForm(null) : undefined}
+            styles={styles}
+          />
           {deposits.length === 0 ? (
             <View style={featureStyles.emptyState}>
               <View style={featureStyles.emptyIcon}>
@@ -324,10 +364,7 @@ export default function RecurringDepositScreen(props: Props) {
               />
             </View>
           ) : (
-            <View>
-              <Text style={featureStyles.activeCount}>{summary.activeCount} active</Text>
-              {open.map(card)}
-            </View>
+            <View>{open.map(card)}</View>
           )}
         </Card>
         {done.length > 0 ? (

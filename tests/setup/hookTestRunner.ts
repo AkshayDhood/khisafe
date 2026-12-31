@@ -4,11 +4,22 @@ export function createHookHarness<P, R>(hook: (props: P) => R, initialProps: P) 
   let currentProps = initialProps;
   let result: R;
   let hookIndex = 0;
+  let unmounted = false;
+  let updatesAfterUnmount = 0;
   const states: unknown[] = [];
   const refs: { current: unknown }[] = [];
   const effectCleanups: Map<number, (() => void) | void> = new Map();
   const effectDepsMap: Map<number, unknown[] | undefined> = new Map();
   const pendingEffects: { index: number; fn: () => (() => void) | void }[] = [];
+  const useTestEffect = (effect: () => (() => void) | void, deps?: unknown[]) => {
+    const idx = hookIndex++;
+    const prevDeps = effectDepsMap.get(idx);
+    const hasChanged = !prevDeps || !deps || deps.some((dep, i) => !Object.is(dep, prevDeps[i]));
+    if (hasChanged) {
+      effectDepsMap.set(idx, deps);
+      pendingEffects.push({ index: idx, fn: effect });
+    }
+  };
 
   const dispatcher = {
     useState: <T>(initial: T | (() => T)): [T, (val: T | ((prev: T) => T)) => void] => {
@@ -17,6 +28,7 @@ export function createHookHarness<P, R>(hook: (props: P) => R, initialProps: P) 
         states[idx] = typeof initial === 'function' ? (initial as () => T)() : initial;
       }
       const setState = (next: T | ((prev: T) => T)) => {
+        if (unmounted) updatesAfterUnmount += 1;
         states[idx] =
           typeof next === 'function' ? (next as (prev: T) => T)(states[idx] as T) : next;
       };
@@ -34,15 +46,8 @@ export function createHookHarness<P, R>(hook: (props: P) => R, initialProps: P) 
     useMemo: <T>(factory: () => T, _deps?: unknown[]): T => factory(),
     useContext: <T>(ctx: React.Context<T>): T =>
       (ctx as unknown as { _currentValue: T })._currentValue,
-    useEffect: (effect: () => (() => void) | void, deps?: unknown[]) => {
-      const idx = hookIndex++;
-      const prevDeps = effectDepsMap.get(idx);
-      const hasChanged = !prevDeps || !deps || deps.some((dep, i) => !Object.is(dep, prevDeps[i]));
-      if (hasChanged) {
-        effectDepsMap.set(idx, deps);
-        pendingEffects.push({ index: idx, fn: effect });
-      }
-    },
+    useEffect: useTestEffect,
+    useLayoutEffect: useTestEffect,
   };
 
   const render = (newProps?: P): R => {
@@ -74,6 +79,7 @@ export function createHookHarness<P, R>(hook: (props: P) => R, initialProps: P) 
   };
 
   const unmount = () => {
+    unmounted = true;
     for (const cleanup of effectCleanups.values()) {
       if (typeof cleanup === 'function') {
         cleanup();
@@ -87,6 +93,12 @@ export function createHookHarness<P, R>(hook: (props: P) => R, initialProps: P) 
   return {
     get current() {
       return result;
+    },
+    get updatesAfterUnmount() {
+      return updatesAfterUnmount;
+    },
+    get refs() {
+      return refs;
     },
     rerender: (props?: P) => render(props),
     unmount,

@@ -82,9 +82,15 @@ export default function RdPendingCard({
             <Text numberOfLines={1} style={styles.rowTitle}>
               {rd?.bankName ?? 'Recurring deposit'}
             </Text>
-            <Text style={styles.smallMuted}>Due {formatDisplayDate(item.scheduledDate)}</Text>
+            <View style={featureStyles.dueBadge}>
+              <Text style={featureStyles.dueBadgeText}>
+                Due {formatDisplayDate(item.scheduledDate)}
+              </Text>
+            </View>
           </View>
-          <Text style={styles.rowTitle}>{formatPaise(item.amountPaise, hideAmounts)}</Text>
+          <Text style={[styles.rowTitle, { fontVariant: ['tabular-nums'] }]}>
+            {formatPaise(item.amountPaise, hideAmounts)}
+          </Text>
         </View>
         <View style={styles.loanActions}>
           <Button

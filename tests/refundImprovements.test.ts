@@ -8,7 +8,7 @@ import { createHookHarness } from './setup/hookTestRunner';
 import type { DbClient } from '../src/core/database/connection/adapter';
 import { migrate } from '../src/core/database/initialization/migrate';
 import { seedIfEmpty } from '../src/core/database/initialization/seed';
-import { listAccounts } from '../src/core/database/repositories/accounts';
+import { createAccount, listAccounts } from '../src/core/database/repositories/accounts';
 import { listCategories } from '../src/core/database/repositories/categories';
 import {
   createTransaction,
@@ -32,6 +32,10 @@ import {
 } from '../src/features/transactions/validation/formValidation';
 import { LIGHT, makeStyles } from '../src/shared/theme/makeStyles';
 import { ValidationError } from '../src/shared/utils/validation';
+
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+}));
 
 jest.mock('@expo/vector-icons', () => ({
   MaterialCommunityIcons: 'MaterialCommunityIcons',
@@ -77,7 +81,15 @@ describe('Refund feature improvements', () => {
 
     const accounts = await listAccounts(db);
     cashAccountId = accounts.find((a) => a.type === 'cash')!.id;
-    cardAccountId = accounts.find((a) => a.type === 'credit_card')!.id;
+    cardAccountId =
+      accounts.find((a) => a.type === 'credit_card')?.id ??
+      (
+        await createAccount(db, {
+          name: 'Refund Card',
+          type: 'credit_card',
+          openingBalancePaise: 0,
+        })
+      ).id;
 
     const categories = await listCategories(db);
     foodCategoryId = categories.find((c) => c.kind === 'expense' && c.name === 'Food')!.id;
@@ -827,7 +839,7 @@ describe('Refund feature improvements', () => {
           key: 1,
           title: 'Edit bank SMS transaction',
           transactionForm: true,
-          smsReviewForm: true,
+          pendingTransactionForm: true,
           refundPicker: {
             categoryNames: new Map([[foodCategoryId, 'Food & Dining']]),
             initialSelectedExpense: initialExpense,

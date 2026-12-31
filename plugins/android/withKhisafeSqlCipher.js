@@ -2,6 +2,33 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { withAppBuildGradle, withDangerousMod } = require("@expo/config-plugins");
 
+const KNOWN_PACKAGES = [
+  "com.khisafe.app",
+  "com.khisafe.app.dev",
+];
+
+function cleanStaleDatabaseSources(platformProjectRoot) {
+  for (const knownPackage of KNOWN_PACKAGES) {
+    const knownPackagePath = knownPackage.replace(/\./g, path.sep);
+    fs.rmSync(
+      path.join(platformProjectRoot, "app", "src", "main", "java", knownPackagePath, "database"),
+      { recursive: true, force: true },
+    );
+    fs.rmSync(
+      path.join(
+        platformProjectRoot,
+        "app",
+        "src",
+        "androidTest",
+        "java",
+        knownPackagePath,
+        "database",
+      ),
+      { recursive: true, force: true },
+    );
+  }
+}
+
 const SQLCIPHER_DEPENDENCIES = [
   "implementation 'net.zetetic:sqlcipher-android:4.20.0@aar'",
   "implementation 'androidx.sqlite:sqlite:2.7.0'",
@@ -46,6 +73,8 @@ function withKhisafeSqlCipher(config) {
   config = withDangerousMod(config, [
     "android",
     async (modConfig) => {
+      cleanStaleDatabaseSources(modConfig.modRequest.platformProjectRoot);
+
       const sourceRoot = path.join(__dirname, "native", "database");
       const packagePath = packageName.replace(/\./g, path.sep);
       const mainRoot = path.join(

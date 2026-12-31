@@ -320,7 +320,7 @@ class VaultKeyManager private constructor(private val context: Context) {
           .setKeySize(256)
           .setRandomizedEncryptionRequired(true)
 
-        // Staging and production enforce user authentication if the device has a secure lock
+        // Production enforces user authentication if the device has a secure lock
         if (!isDev && isSecure) {
           specBuilder.setUserAuthenticationRequired(true)
           if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

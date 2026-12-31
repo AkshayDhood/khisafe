@@ -1,6 +1,7 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useCallback, useLayoutEffect, useMemo, useState, type ComponentProps } from 'react';
 import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Button from '../../../shared/components/Button/Button';
 import Card from '../../../shared/components/Card/Card';
 import SectionHeading from '../../../shared/components/SectionHeading/SectionHeading';
@@ -21,6 +22,7 @@ import type {
 import { toLocalDateString } from '../../../shared/utils/dates';
 import { formatPaise } from '../../../shared/utils/format';
 import InvestmentActivityRow from '../components/InvestmentActivityRow';
+import PortfolioAllocationChart from '../components/PortfolioAllocationChart';
 import { summarizeFixedDeposits } from '../services/fixedDeposits';
 import { summarizeMutualFunds } from '../services/mutualFunds';
 import {
@@ -32,6 +34,7 @@ import { useLocalBackHandler } from '../../../navigation/AppBackHandler';
 import FixedDepositScreen from './FixedDepositScreen';
 import MutualFundsScreen from './MutualFundsScreen';
 import RecurringDepositScreen from './RecurringDepositScreen';
+import HeaderActions from '../../../shared/components/HeaderActions/HeaderActions';
 
 type FdProps = Omit<ComponentProps<typeof FixedDepositScreen>, 'onBack' | 'initialSelectedId'>;
 type RdProps = Omit<
@@ -97,19 +100,38 @@ type Props = FdProps &
     onDeleteMfPending?: (id: string) => Promise<void>;
     onSkipMfPending?: (id: string) => Promise<void>;
     onUpdateMf?: (id: string, input: MutualFundInput) => Promise<void>;
+    onOpenVault?: () => void;
+    onOpenSettings?: () => void;
   };
 
 const MODULES: {
   type: InvestmentModuleType;
   title: string;
+  subtitle: string;
   icon: 'bank-outline' | 'calendar-sync-outline' | 'chart-pie';
 }[] = [
-  { type: 'fd', title: 'Fixed Deposits', icon: 'bank-outline' },
-  { type: 'rd', title: 'Recurring Deposits', icon: 'calendar-sync-outline' },
-  { type: 'mf', title: 'Mutual Funds', icon: 'chart-pie' },
+  {
+    type: 'fd',
+    title: 'Fixed Deposits',
+    subtitle: 'Track lump-sum term deposits & maturity',
+    icon: 'bank-outline',
+  },
+  {
+    type: 'rd',
+    title: 'Recurring Deposits',
+    subtitle: 'Manage scheduled deposit installments',
+    icon: 'calendar-sync-outline',
+  },
+  {
+    type: 'mf',
+    title: 'Mutual Funds',
+    subtitle: 'Monitor SIPs, lumpsums & current value',
+    icon: 'chart-pie',
+  },
 ];
 
 export default function InvestmentsScreen(props: Props) {
+  const insets = useSafeAreaInsets();
   const {
     deposits = [],
     recurringDeposits = [],
@@ -183,20 +205,18 @@ export default function InvestmentsScreen(props: Props) {
     );
   }
 
+  const fdSummary = summarizeFixedDeposits(deposits, today);
+  const rdSummary = summarizeRecurringDeposits(recurringDeposits, rdTransactions, today);
   const mfSummary = summarizeMutualFunds(mutualFunds, mfTransactions, mfSchedules, mfPending);
+
   const summary = combineInvestmentSummaries(
     {
-      ...(() => {
-        const fd = summarizeFixedDeposits(deposits, today);
-        return {
-          portfolioValuePaise: fd.totalValuePaise,
-          investedPaise: fd.principalPaise,
-          interestPaise: fd.accumulatedInterestPaise,
-          activeCount: fd.activeCount,
-        };
-      })(),
+      portfolioValuePaise: fdSummary.totalValuePaise,
+      investedPaise: fdSummary.principalPaise,
+      interestPaise: fdSummary.accumulatedInterestPaise,
+      activeCount: fdSummary.activeCount,
     },
-    summarizeRecurringDeposits(recurringDeposits, rdTransactions, today),
+    rdSummary,
     {
       portfolioValuePaise: mfSummary.totalCurrentValuePaise,
       investedPaise: mfSummary.totalInvestedPaise,
@@ -204,10 +224,39 @@ export default function InvestmentsScreen(props: Props) {
       activeCount: mfSummary.activeFundCount,
     },
   );
+
+  const overallReturnPct =
+    summary.investedPaise > 0 ? (summary.interestPaise / summary.investedPaise) * 100 : null;
+  const overallReturnSign = summary.interestPaise > 0 ? '+' : '';
+
   const added = MODULES.filter((item) => props.modules.includes(item.type));
   const available = MODULES.filter((item) => !added.includes(item));
+
   const moduleCount = (type: InvestmentModuleType) =>
     type === 'fd' ? deposits.length : type === 'rd' ? recurringDeposits.length : mutualFunds.length;
+
+  const moduleValue = (type: InvestmentModuleType) =>
+    type === 'fd'
+      ? fdSummary.totalValuePaise
+      : type === 'rd'
+        ? rdSummary.portfolioValuePaise
+        : mfSummary.totalCurrentValuePaise;
+
+  const moduleTint = (type: InvestmentModuleType) =>
+    type === 'fd'
+      ? { bg: colors.accentSoft, fg: colors.accent, bar: colors.accentFill }
+      : type === 'mf'
+        ? { bg: colors.positiveSoft, fg: colors.positive, bar: colors.positive }
+        : { bg: colors.warningSoft, fg: colors.warning, bar: colors.warning };
+
+  const allocationItems = added
+    .map((item) => ({
+      ...item,
+      valuePaise: moduleValue(item.type),
+      tint: moduleTint(item.type),
+    }))
+    .filter((item) => item.valuePaise > 0);
+
   const recent = props.activities.slice(0, 3);
 
   const chooseModule = (type: InvestmentModuleType) => {
@@ -223,47 +272,85 @@ export default function InvestmentsScreen(props: Props) {
             <Text style={styles.eyebrow}>WEALTH & GROWTH</Text>
             <Text style={styles.pageTitle}>Investments</Text>
           </View>
-          {available.length > 0 && added.length > 0 ? (
-            <Button
-              label="＋ Add"
-              small
-              onPress={() => setTypeModal(true)}
+          {props.onOpenVault && props.onOpenSettings ? (
+            <HeaderActions
               styles={styles}
               colors={colors}
+              onOpenVault={props.onOpenVault}
+              onOpenSettings={props.onOpenSettings}
             />
           ) : null}
         </View>
 
         <View style={featureStyles.summaryCard}>
-          <Text style={featureStyles.summaryLabel}>Portfolio value</Text>
-          <Text style={featureStyles.summaryTotal}>
+          <View style={featureStyles.summaryTopRow}>
+            <Text style={featureStyles.summaryLabel}>Portfolio value</Text>
+            {overallReturnPct !== null && !hideAmounts ? (
+              <View style={featureStyles.heroBadge}>
+                <Text style={featureStyles.heroBadgeText}>
+                  {`${overallReturnSign}${overallReturnPct.toFixed(1)}%`}
+                </Text>
+              </View>
+            ) : summary.activeCount > 0 ? (
+              <View style={featureStyles.heroBadge}>
+                <Text style={featureStyles.heroBadgeText}>{`${summary.activeCount} active`}</Text>
+              </View>
+            ) : null}
+          </View>
+          <Text
+            style={featureStyles.summaryTotal}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.7}
+          >
             {formatPaise(summary.portfolioValuePaise, hideAmounts)}
           </Text>
+          <View style={featureStyles.summaryDivider} />
           <View style={featureStyles.summaryValues}>
             <View style={featureStyles.summaryColumn}>
               <Text style={featureStyles.summarySubLabel}>Total invested</Text>
-              <Text style={featureStyles.summarySubValue}>
+              <Text style={featureStyles.summarySubValue} numberOfLines={1} adjustsFontSizeToFit>
                 {formatPaise(summary.investedPaise, hideAmounts)}
               </Text>
             </View>
             <View style={[featureStyles.summaryColumn, featureStyles.summaryRight]}>
-              <Text style={featureStyles.summarySubLabel}>Accumulated interest</Text>
-              <Text style={featureStyles.summarySubValue}>
-                {formatPaise(summary.interestPaise, hideAmounts)}
+              <Text style={featureStyles.summarySubLabel}>Accumulated returns</Text>
+              <Text style={featureStyles.summarySubValue} numberOfLines={1} adjustsFontSizeToFit>
+                {hideAmounts
+                  ? '••••'
+                  : `${overallReturnSign}${formatPaise(summary.interestPaise, false)}`}
               </Text>
             </View>
           </View>
         </View>
 
+        {allocationItems.length > 0 && summary.portfolioValuePaise > 0 ? (
+          <Card styles={styles}>
+            <SectionHeading title="Allocation" styles={styles} />
+            <PortfolioAllocationChart
+              items={allocationItems.map((item) => ({
+                id: item.type,
+                label: item.title,
+                shortLabel: item.type.toUpperCase(),
+                valuePaise: item.valuePaise,
+                color: item.tint.bar,
+              }))}
+              totalPaise={summary.portfolioValuePaise}
+              hideAmounts={hideAmounts}
+              colors={colors}
+            />
+          </Card>
+        ) : null}
+
         {added.length === 0 ? (
           <Card styles={styles}>
             <View style={featureStyles.emptyState}>
               <View style={featureStyles.emptyIcon}>
-                <MaterialCommunityIcons name="chart-line" size={27} color={colors.accent} />
+                <MaterialCommunityIcons name="chart-line" size={28} color={colors.accent} />
               </View>
               <Text style={featureStyles.emptyTitle}>No investments added yet</Text>
               <Text style={featureStyles.emptyBody}>
-                Keep your deposits and estimated growth together in one place.
+                Keep your deposits, mutual funds, and estimated growth together in one place.
               </Text>
               <Button
                 label="＋ Add Investment"
@@ -275,27 +362,56 @@ export default function InvestmentsScreen(props: Props) {
           </Card>
         ) : (
           <Card styles={styles}>
-            <SectionHeading title="Investment Breakdown" styles={styles} />
-            {added.map((item) => (
-              <Pressable
-                key={item.type}
-                accessibilityRole="button"
-                accessibilityLabel={`${item.title}. Tap for details.`}
-                style={featureStyles.depositCard}
-                onPress={() => setTarget(item.type)}
-              >
-                <View style={featureStyles.depositHeader}>
-                  <View style={featureStyles.bankIcon}>
-                    <MaterialCommunityIcons name={item.icon} size={24} color={colors.accent} />
+            <SectionHeading
+              title="Investment Breakdown"
+              actionLabel={available.length > 0 ? '＋ Add module' : undefined}
+              onAction={available.length > 0 ? () => setTypeModal(true) : undefined}
+              styles={styles}
+            />
+            {added.map((item, index) => {
+              const tint = moduleTint(item.type);
+              const valuePaise = moduleValue(item.type);
+              const share =
+                summary.portfolioValuePaise > 0
+                  ? (valuePaise / summary.portfolioValuePaise) * 100
+                  : 0;
+              return (
+                <Pressable
+                  key={item.type}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${item.title}. Tap for details.`}
+                  style={({ pressed }) => [
+                    featureStyles.depositCard,
+                    index === 0 && featureStyles.depositCardFirst,
+                    pressed && { opacity: 0.72 },
+                  ]}
+                  onPress={() => setTarget(item.type)}
+                >
+                  <View style={featureStyles.depositHeader}>
+                    <View style={[featureStyles.bankIcon, { backgroundColor: tint.bg }]}>
+                      <MaterialCommunityIcons name={item.icon} size={23} color={tint.fg} />
+                    </View>
+                    <View style={featureStyles.depositName}>
+                      <Text style={styles.rowTitle}>{item.title}</Text>
+                      <Text style={styles.smallMuted}>
+                        {moduleCount(item.type)} {moduleCount(item.type) === 1 ? 'item' : 'items'}
+                      </Text>
+                    </View>
+                    <View style={featureStyles.moduleValueBlock}>
+                      <Text style={[styles.rowTitle, { fontVariant: ['tabular-nums'] }]}>
+                        {formatPaise(valuePaise, hideAmounts)}
+                      </Text>
+                      {summary.portfolioValuePaise > 0 ? (
+                        <Text style={featureStyles.moduleShareText}>
+                          {hideAmounts ? '••%' : `${share.toFixed(1)}%`}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <MaterialCommunityIcons name="chevron-right" size={20} color={colors.muted} />
                   </View>
-                  <View style={featureStyles.depositName}>
-                    <Text style={styles.rowTitle}>{item.title}</Text>
-                    <Text style={styles.smallMuted}>{moduleCount(item.type)} added</Text>
-                  </View>
-                  <MaterialCommunityIcons name="chevron-right" size={22} color={colors.muted} />
-                </View>
-              </Pressable>
-            ))}
+                </Pressable>
+              );
+            })}
           </Card>
         )}
 
@@ -307,7 +423,7 @@ export default function InvestmentsScreen(props: Props) {
               onAction={props.onSeeAllActivity}
               styles={styles}
             />
-            {recent.map((activity) => (
+            {recent.map((activity, index) => (
               <InvestmentActivityRow
                 key={activity.id}
                 activity={activity}
@@ -316,11 +432,13 @@ export default function InvestmentsScreen(props: Props) {
                 styles={styles}
                 featureStyles={featureStyles}
                 onPress={props.onSelectActivity}
+                index={index}
               />
             ))}
           </Card>
         ) : null}
       </ScrollView>
+
       <Modal
         visible={typeModal}
         transparent
@@ -328,27 +446,47 @@ export default function InvestmentsScreen(props: Props) {
         onRequestClose={() => setTypeModal(false)}
       >
         <Pressable style={styles.modalBackdrop} onPress={() => setTypeModal(false)}>
-          <View style={styles.formSheet}>
-            <Text style={{ ...styles.modalTitle, textAlign: 'center' }}>Add investment</Text>
-            {available.map((item) => (
-              <Pressable
-                key={item.type}
-                accessibilityRole="button"
-                style={{ ...featureStyles.depositCard, paddingLeft: 16 }}
-                onPress={() => chooseModule(item.type)}
-              >
-                <View style={featureStyles.depositHeader}>
-                  <View style={featureStyles.bankIcon}>
-                    <MaterialCommunityIcons name={item.icon} size={24} color={colors.accent} />
+          <Pressable
+            style={[styles.formSheet, { paddingBottom: insets.bottom + 8, paddingHorizontal: 18 }]}
+            onPress={(e) => e.stopPropagation()}
+          >
+            <View style={styles.modalHandle} />
+            <View style={featureStyles.modalHeader}>
+              <Text style={styles.modalTitle}>Add investment</Text>
+              <Text style={featureStyles.modalSubtitle}>
+                Choose an investment module to start tracking
+              </Text>
+            </View>
+            {available.map((item, index) => {
+              const tint = moduleTint(item.type);
+              return (
+                <Pressable
+                  key={item.type}
+                  accessibilityRole="button"
+                  style={({ pressed }) => [
+                    featureStyles.depositCard,
+                    index === 0 && featureStyles.depositCardFirst,
+                    pressed && { opacity: 0.72 },
+                  ]}
+                  onPress={() => chooseModule(item.type)}
+                >
+                  <View style={featureStyles.depositHeader}>
+                    <View style={[featureStyles.bankIcon, { backgroundColor: tint.bg }]}>
+                      <MaterialCommunityIcons name={item.icon} size={23} color={tint.fg} />
+                    </View>
+                    <View style={featureStyles.depositName}>
+                      <Text style={styles.rowTitle}>{item.title}</Text>
+                      <Text style={featureStyles.addOptionSubtitle}>{item.subtitle}</Text>
+                    </View>
+                    <MaterialCommunityIcons name="chevron-right" size={20} color={colors.muted} />
                   </View>
-                  <Text style={[styles.rowTitle, featureStyles.depositName]}>{item.title}</Text>
-                </View>
-              </Pressable>
-            ))}
+                </Pressable>
+              );
+            })}
             <Pressable style={styles.cancelButton} onPress={() => setTypeModal(false)}>
               <Text style={styles.cancelText}>Cancel</Text>
             </Pressable>
-          </View>
+          </Pressable>
         </Pressable>
       </Modal>
     </>

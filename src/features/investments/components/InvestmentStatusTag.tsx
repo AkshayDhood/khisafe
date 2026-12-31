@@ -11,35 +11,25 @@ export default function InvestmentStatusTag({
   colors: Palette;
   styles: ReturnType<typeof makeInvestmentStyles>;
 }) {
-  const label =
-    status === 'paused'
-      ? 'Paused'
-      : status === 'closed_early'
-        ? 'Closed early'
-        : status === 'closed'
-          ? 'Closed'
-          : status === 'reinvested'
-            ? 'Reinvested'
-            : status === 'upcoming'
-              ? 'Upcoming'
-              : status === 'matured'
-                ? 'Matured'
-                : 'Active';
-  const completed =
-    status === 'matured' ||
-    status === 'closed_early' ||
-    status === 'reinvested' ||
-    status === 'closed';
+  const meta =
+    status === 'active'
+      ? { label: 'Active', bg: colors.positiveSoft, fg: colors.positive }
+      : status === 'paused'
+        ? { label: 'Paused', bg: colors.warningSoft, fg: colors.warning }
+        : status === 'upcoming'
+          ? { label: 'Upcoming', bg: colors.accentSoft, fg: colors.accent }
+          : status === 'matured'
+            ? { label: 'Matured', bg: colors.accentSoft, fg: colors.accent }
+            : status === 'reinvested'
+              ? { label: 'Reinvested', bg: colors.accentSoft, fg: colors.accent }
+              : status === 'closed_early'
+                ? { label: 'Closed early', bg: colors.surfaceAlt, fg: colors.muted }
+                : { label: 'Closed', bg: colors.surfaceAlt, fg: colors.muted };
+
   return (
-    <View
-      style={[
-        styles.statusTag,
-        { backgroundColor: completed ? colors.surfaceAlt : colors.accentSoft },
-      ]}
-    >
-      <Text style={[styles.statusText, { color: completed ? colors.muted : colors.accent }]}>
-        {label}
-      </Text>
+    <View style={[styles.statusTag, { backgroundColor: meta.bg }]}>
+      <View style={[styles.statusDot, { backgroundColor: meta.fg }]} />
+      <Text style={[styles.statusText, { color: meta.fg }]}>{meta.label}</Text>
     </View>
   );
 }

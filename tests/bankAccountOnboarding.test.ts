@@ -3,7 +3,7 @@ import type { ReactElement } from 'react';
 import { createSqlJsClient } from '../src/core/database/transactions/sqljs';
 import type { DbClient } from '../src/core/database/connection/adapter';
 import * as expoClient from '../src/core/database/connection/expoClient';
-import { MIGRATIONS, migrate } from '../src/core/database/initialization/migrate';
+import { migrate } from '../src/core/database/initialization/migrate';
 import { onDataChanged } from '../src/core/database/initialization/notify';
 import { seedIfEmpty } from '../src/core/database/initialization/seed';
 import { createAccount, listAccounts } from '../src/core/database/repositories/accounts';
@@ -38,24 +38,14 @@ jest.mock('react-native', () => ({
   },
 }));
 
-async function migrateUpToVersion(db: DbClient, maxVersion: number): Promise<void> {
-  await db.exec('PRAGMA foreign_keys = ON;');
-  for (const migration of MIGRATIONS) {
-    if (migration.version <= maxVersion) {
-      await db.exec(migration.sql);
-      await db.exec(`PRAGMA user_version = ${migration.version};`);
-    }
-  }
-}
-
 describe('Phase 2: First-Launch Bank Account Onboarding', () => {
-  it('1. new installation seeds Cash and Credit Card without generic Bank Account and shows onboarding', async () => {
+  it('1. new installation seeds only Cash before optional onboarding and shows onboarding', async () => {
     const db = await createSqlJsClient();
     await migrate(db);
     await seedIfEmpty(db);
 
     const seededAccounts = await listAccounts(db);
-    expect(seededAccounts.map((account) => account.type).sort()).toEqual(['cash', 'credit_card']);
+    expect(seededAccounts.map((account) => account.type)).toEqual(['cash']);
     expect(seededAccounts.some((account) => account.name === 'Bank Account')).toBe(false);
 
     const settings = await getAppSettings(db);
@@ -69,15 +59,18 @@ describe('Phase 2: First-Launch Bank Account Onboarding', () => {
     ).toBe(true);
   });
 
-  it('2. existing installation with onboarding completed (or locked/busy/widget) does not show onboarding', async () => {
+  it('2. installation with onboarding completed (or locked/busy/widget) does not show onboarding', async () => {
     const db = await createSqlJsClient();
-    await migrateUpToVersion(db, 4);
+    await migrate(db);
+    await seedIfEmpty(db);
     await db.run(
       `INSERT INTO accounts (id, name, type, opening_balance_paise, credit_limit_paise, is_archived, created_at, updated_at)
        VALUES ('acc-1', 'Cash', 'cash', 1000, NULL, 0, '2026-01-01', '2026-01-01')`,
     );
-    await migrate(db);
-    await seedIfEmpty(db);
+    await db.run(
+      `INSERT INTO app_settings (key, value) VALUES ('bank_account_onboarding_completed', '1')
+       ON CONFLICT(key) DO UPDATE SET value = '1'`,
+    );
 
     const settings = await getAppSettings(db);
     expect(settings.bankAccountOnboardingCompleted).toBe(true);
@@ -218,8 +211,6 @@ describe('Phase 2: First-Launch Bank Account Onboarding', () => {
     expect(defaultAccountId).toBe(accounts[0]!.id);
     const settings = await getAppSettings(db);
     expect(settings.defaultAccountId).toBe(accounts[0]!.id);
-    expect(settings.defaultExpenseAccountId).toBeNull();
-    expect(settings.defaultIncomeAccountId).toBeNull();
     expect(settings.bankAccountOnboardingCompleted).toBe(true);
   });
 

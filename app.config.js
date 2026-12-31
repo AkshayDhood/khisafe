@@ -15,11 +15,6 @@ const APP_CONFIG = {
     package: 'com.khisafe.app.dev',
     scheme: 'khisafe-dev',
   },
-  staging: {
-    name: 'Khisafe Staging',
-    package: 'com.khisafe.app.staging',
-    scheme: 'khisafe-staging',
-  },
   production: {
     name: 'Khisafe',
     package: 'com.khisafe.app',
@@ -28,10 +23,14 @@ const APP_CONFIG = {
 };
 
 if (!APP_CONFIG[APP_ENV]) {
-  throw new Error(`Invalid APP_ENV: ${APP_ENV}. Expected development, staging or production.`);
+  throw new Error(`Invalid APP_ENV: ${APP_ENV}. Expected development or production.`);
 }
 
 const currentConfig = APP_CONFIG[APP_ENV];
+const googleAndroidClientId =
+  APP_ENV === 'development'
+    ? process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID_DEV
+    : process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID_PROD;
 
 module.exports = {
   expo: {
@@ -46,6 +45,17 @@ module.exports = {
 
     android: {
       package: currentConfig.package,
+      intentFilters: [
+        {
+          action: 'VIEW',
+          data: [
+            {
+              scheme: currentConfig.package,
+            },
+          ],
+          category: ['BROWSABLE', 'DEFAULT'],
+        },
+      ],
       adaptiveIcon: {
         backgroundColor: '#064E3B',
         foregroundImage: './assets/android-icon-foreground.png',
@@ -85,6 +95,10 @@ module.exports = {
 
     extra: {
       appEnv: APP_ENV,
+      googleOAuth: {
+        androidClientId: googleAndroidClientId || null,
+        webClientId: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || null,
+      },
     },
   },
 };

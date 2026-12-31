@@ -14,6 +14,46 @@ export async function getLoan(db: DbClient, id: string): Promise<Loan | undefine
   return row ? mapLoan(row) : undefined;
 }
 
+export async function listNotificationLoans(db: DbClient, today: string): Promise<Loan[]> {
+  const rows = await db.all<LoanRow>(
+    `SELECT l.*
+     FROM loans l
+     WHERE l.is_settled = 0
+       AND (
+         l.due_date >= ?
+         OR EXISTS (
+           SELECT 1 FROM loan_emi_schedules s
+           WHERE s.loan_id = l.id AND s.is_active = 1
+         )
+       )
+     ORDER BY l.local_date DESC, l.created_at DESC`,
+    [today],
+  );
+  return rows.map(mapLoan);
+}
+
+export async function listNotificationRepayments(
+  db: DbClient,
+  today: string,
+): Promise<LoanRepayment[]> {
+  const rows = await db.all<LoanRepaymentRow>(
+    `SELECT r.*
+     FROM loan_repayments r
+     JOIN loans l ON l.id = r.loan_id
+     WHERE l.is_settled = 0
+       AND (
+         l.due_date >= ?
+         OR EXISTS (
+           SELECT 1 FROM loan_emi_schedules s
+           WHERE s.loan_id = l.id AND s.is_active = 1
+         )
+       )
+     ORDER BY r.local_date DESC, r.created_at DESC`,
+    [today],
+  );
+  return rows.map(mapRepayment);
+}
+
 export async function listRepayments(db: DbClient, loanId?: string): Promise<LoanRepayment[]> {
   const rows = loanId
     ? await db.all<LoanRepaymentRow>(

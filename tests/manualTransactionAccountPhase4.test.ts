@@ -60,6 +60,11 @@ function makeAccount(id: string, type: Account['type'], isArchived = false): Acc
     institutionCode: null,
     institutionName: null,
     lastFourDigits: null,
+    billingCycleClosingDay: null,
+    paymentDueDay: null,
+    advanceReminderEnabled: false,
+    reminderDaysBefore: 3,
+    dueDateReminderEnabled: false,
     createdAt: '',
     updatedAt: '',
   };

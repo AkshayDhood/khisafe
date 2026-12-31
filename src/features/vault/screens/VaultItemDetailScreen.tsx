@@ -1,18 +1,20 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useState } from 'react';
-import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { AppState, Pressable, ScrollView, Text, View } from 'react-native';
+import { showAppAlert } from '../../../shared/components/AppDialog';
 import Card from '../../../shared/components/Card/Card';
 import type { Palette, makeStyles } from '../../../shared/theme/makeStyles';
 import type { makeInvestmentStyles } from '../../investments/utils/investmentStyles';
 import type { VaultItemWithDetails } from './VaultHomeScreen';
 import { formatDisplayDate, formatLocalTime12, parseDateInput } from '../../../shared/utils/dates';
 import { useLocalBackHandler } from '../../../navigation/AppBackHandler';
+import Button from '../../../shared/components/Button/Button';
+import { reminderStatus } from '../services/reminders';
 
 type Props = {
   item: VaultItemWithDetails;
   categoryName?: string;
   notificationsEnabled?: boolean;
-  birthdayNotificationsEnabled?: boolean;
   notificationTime?: string;
   colors: Palette;
   styles: ReturnType<typeof makeStyles>;
@@ -20,30 +22,41 @@ type Props = {
   onBack: () => void;
   onEdit: () => void;
   onDelete: () => void;
+  onCompleteReminder?: () => void;
+  onRescheduleReminder?: () => void;
 };
 
 export function getBirthdayReminderStatus(input: {
   globalNotificationsEnabled: boolean;
   birthdayNotificationsEnabled?: boolean;
   itemReminderEnabled?: boolean;
+  itemBirthdayDayEnabled?: boolean;
   reminderDaysBefore?: number;
   notificationTime?: string;
 }): { enabled: boolean; label: string } {
   const globalEnabled =
     input.globalNotificationsEnabled && (input.birthdayNotificationsEnabled ?? true);
-  if (!globalEnabled || input.itemReminderEnabled === false) {
+  const rawDays = input.reminderDaysBefore ?? 0;
+  const dayEnabled =
+    input.itemBirthdayDayEnabled === true ||
+    (input.itemBirthdayDayEnabled === undefined &&
+      input.itemReminderEnabled !== false &&
+      rawDays === 0);
+  const advanceEnabled = input.itemReminderEnabled !== false && rawDays > 0;
+  if (!globalEnabled || (!dayEnabled && !advanceEnabled)) {
     return { enabled: false, label: 'Reminders disabled' };
   }
 
   const formattedTime = formatLocalTime12(input.notificationTime);
   const timeSuffix = formattedTime ? ` at ${formattedTime}` : '';
-  const daysBefore = input.reminderDaysBefore ?? 0;
-  const scheduleLabel =
-    daysBefore === 0 ? 'On birthday' : `${daysBefore} day${daysBefore > 1 ? 's' : ''} before`;
+  const daysBefore = rawDays > 0 ? rawDays : 1;
+  const scheduleLabels = [];
+  if (dayEnabled) scheduleLabels.push('On birthday');
+  if (advanceEnabled) scheduleLabels.push(`${daysBefore} day${daysBefore > 1 ? 's' : ''} before`);
 
   return {
     enabled: true,
-    label: `Reminders on · ${scheduleLabel}${timeSuffix}`,
+    label: `Reminders on · ${scheduleLabels.join(' + ')}${timeSuffix}`,
   };
 }
 
@@ -92,7 +105,6 @@ export default function VaultItemDetailScreen({
   item,
   categoryName,
   notificationsEnabled = true,
-  birthdayNotificationsEnabled = true,
   notificationTime,
   colors,
   styles,
@@ -100,22 +112,46 @@ export default function VaultItemDetailScreen({
   onBack,
   onEdit,
   onDelete,
+  onCompleteReminder,
+  onRescheduleReminder,
 }: Props) {
-  // Passwords must remain masked by default for security
+  // Passwords must remain masked by default and re-mask automatically on item change, backgrounding, or timeout
   const [showPassword, setShowPassword] = useState(false);
+
+  useEffect(() => {
+    setShowPassword(false);
+  }, [item.id]);
+
+  useEffect(() => {
+    if (!showPassword) return;
+    const timer = setTimeout(() => setShowPassword(false), 30_000);
+    const subscription = AppState?.addEventListener?.('change', (state) => {
+      if (state !== 'active') {
+        setShowPassword(false);
+      }
+    });
+    return () => {
+      clearTimeout(timer);
+      subscription?.remove();
+    };
+  }, [showPassword]);
 
   // System back button closes details and returns to Vault list
   useLocalBackHandler(true, 2, onBack);
 
   const handleDelete = () => {
-    Alert.alert(`Delete ${item.title}?`, 'This item will be permanently removed from your vault.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: onDelete,
-      },
-    ]);
+    showAppAlert(
+      `Delete ${item.title}?`,
+      'This item will be permanently removed from your vault.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: onDelete,
+        },
+      ],
+    );
   };
 
   const getItemMeta = () => {
@@ -138,6 +174,12 @@ export default function VaultItemDetailScreen({
           icon: 'cake-variant-outline' as const,
           badgeLabel: 'Birthday',
         };
+      case 'REMINDER':
+        return {
+          headerTitle: 'Reminder details',
+          icon: 'bell-outline' as const,
+          badgeLabel: 'Reminder',
+        };
       default:
         return {
           headerTitle: 'Vault details',
@@ -153,7 +195,7 @@ export default function VaultItemDetailScreen({
   return (
     <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
       {/* Header matching Investment Details reference pattern */}
-      <View style={styles.header}>
+      <View style={[styles.header, { gap: 10 }]}>
         <Pressable
           style={styles.headerIcon}
           accessibilityRole="button"
@@ -162,7 +204,12 @@ export default function VaultItemDetailScreen({
         >
           <MaterialCommunityIcons name="arrow-left" size={22} color={colors.text} />
         </Pressable>
-        <Text style={styles.pageTitle}>{meta.headerTitle}</Text>
+        <Text
+          numberOfLines={1}
+          style={[styles.pageTitle, { fontSize: 20, flex: 1, textAlign: 'center' }]}
+        >
+          {meta.headerTitle}
+        </Text>
         <View style={featureStyles.headerActions}>
           <Pressable
             style={styles.headerIcon}
@@ -262,21 +309,40 @@ export default function VaultItemDetailScreen({
                 { paddingTop: 12 },
               ]}
             >
-              <Text style={featureStyles.depositMetricLabel}>PASSWORD</Text>
+              <View style={styles.rowBetween}>
+                <Text style={featureStyles.depositMetricLabel}>PASSWORD</Text>
+                {showPassword ? (
+                  <Text style={{ fontSize: 10, fontWeight: '700', color: colors.warning }}>
+                    Auto-hides in 30s
+                  </Text>
+                ) : null}
+              </View>
               <View
                 style={{
                   flexDirection: 'row',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  marginTop: 2,
+                  marginTop: 6,
+                  paddingHorizontal: 12,
+                  paddingVertical: 10,
+                  borderRadius: 12,
+                  backgroundColor: colors.surfaceAlt,
+                  borderWidth: 1,
+                  borderColor: colors.border,
                 }}
               >
                 <Text
                   selectable={showPassword}
                   style={[
-                    featureStyles.depositValue,
-                    { fontSize: 16, flex: 1, marginRight: 8 },
-                    !showPassword && { letterSpacing: 2 },
+                    {
+                      color: colors.text,
+                      fontSize: 15,
+                      fontWeight: '700',
+                      flex: 1,
+                      marginRight: 8,
+                      fontFamily: 'monospace',
+                    },
+                    !showPassword && { letterSpacing: 2.5 },
                   ]}
                 >
                   {showPassword ? item.password || '—' : '••••••••••••'}
@@ -284,13 +350,20 @@ export default function VaultItemDetailScreen({
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
-                  style={styles.headerIcon}
+                  style={{
+                    width: 36,
+                    height: 36,
+                    borderRadius: 10,
+                    backgroundColor: colors.accentSoft,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
                   onPress={() => setShowPassword((prev) => !prev)}
                   hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                 >
                   <MaterialCommunityIcons
                     name={showPassword ? 'eye-off-outline' : 'eye-outline'}
-                    size={22}
+                    size={20}
                     color={colors.accent}
                   />
                 </Pressable>
@@ -371,8 +444,8 @@ export default function VaultItemDetailScreen({
                 {(() => {
                   const reminderStatus = getBirthdayReminderStatus({
                     globalNotificationsEnabled: notificationsEnabled,
-                    birthdayNotificationsEnabled,
                     itemReminderEnabled: item.reminderEnabled,
+                    itemBirthdayDayEnabled: item.birthdayDayEnabled,
                     reminderDaysBefore: item.reminderDaysBefore,
                     notificationTime,
                   });
@@ -406,6 +479,64 @@ export default function VaultItemDetailScreen({
             </View>
           </View>
         )}
+
+        {item.type === 'REMINDER' && item.reminderDate && item.reminderTime ? (
+          <View style={{ marginTop: 14, gap: 12 }}>
+            <View style={featureStyles.detailsGrid}>
+              <View style={featureStyles.detailValueItem}>
+                <Text style={featureStyles.depositMetricLabel}>SCHEDULED DATE</Text>
+                <Text style={[featureStyles.depositValue, { fontSize: 16, marginTop: 2 }]}>
+                  {formatDisplayDate(item.reminderDate)}
+                </Text>
+              </View>
+              <View style={featureStyles.detailValueItem}>
+                <Text style={featureStyles.depositMetricLabel}>TIME</Text>
+                <Text style={[featureStyles.depositValue, { fontSize: 16, marginTop: 2 }]}>
+                  {formatLocalTime12(`${item.reminderTime}:00`)}
+                </Text>
+              </View>
+              <View style={featureStyles.detailValueItem}>
+                <Text style={featureStyles.depositMetricLabel}>STATUS</Text>
+                <Text style={[featureStyles.depositValue, { fontSize: 16, marginTop: 2 }]}>
+                  {(() => {
+                    const status = reminderStatus(
+                      item.reminderDate,
+                      item.reminderTime,
+                      item.completedAt ?? null,
+                    );
+                    return status.charAt(0).toUpperCase() + status.slice(1);
+                  })()}
+                </Text>
+              </View>
+              <View style={featureStyles.detailValueItem}>
+                <Text style={featureStyles.depositMetricLabel}>ADVANCE</Text>
+                <Text style={[featureStyles.depositValue, { fontSize: 16, marginTop: 2 }]}>
+                  {item.advanceNotificationEnabled
+                    ? `${item.advanceDays ?? 1} day${(item.advanceDays ?? 1) === 1 ? '' : 's'} before`
+                    : 'Off'}
+                </Text>
+              </View>
+            </View>
+            {item.notes ? <Text style={styles.smallMuted}>{item.notes}</Text> : null}
+            <View style={{ gap: 8 }}>
+              {item.completedAt ? null : (
+                <Button
+                  label="Mark completed"
+                  onPress={() => onCompleteReminder?.()}
+                  styles={styles}
+                  colors={colors}
+                />
+              )}
+              <Button
+                label="Reschedule"
+                secondary
+                onPress={() => onRescheduleReminder?.()}
+                styles={styles}
+                colors={colors}
+              />
+            </View>
+          </View>
+        ) : null}
 
         {/* Metadata Footer Grid */}
         <View style={[featureStyles.detailsGrid, { marginTop: 18 }]}>

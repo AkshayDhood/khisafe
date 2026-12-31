@@ -13,7 +13,7 @@ import {
   listAllVaultKeyMetadata,
 } from '../repositories/vaultKeyMetadataRepository';
 import { countVaultItemDataRows } from '../repositories/vaultItemDataRepository';
-import { clearDecryptedVaultCache } from './vaultCacheService';
+import { clearDecryptedVaultCache, getVaultCacheGeneration } from './vaultCacheService';
 import { VaultError, classifyVaultError } from './vaultErrors';
 
 const SUPPORTED_WRAPPING_ALGORITHM = 'AES-256-GCM';
@@ -36,6 +36,19 @@ let inFlightUnlockPromise: Promise<boolean> | null = null;
 let inFlightLockPromise: Promise<void> | null = null;
 let inFlightResetPromise: Promise<void> | null = null;
 let inFlightFreshKeyGenPromise: Promise<VaultKeyMetadata> | null = null;
+let unlockVersion = 0;
+
+function markVaultUnlocked(): void {
+  currentSessionState = 'unlocked';
+  lastVaultFailure = null;
+  unlockVersion += 1;
+}
+
+function enterVaultRecovery(failure: VaultRecoveryInfo): void {
+  currentSessionState = 'recovery_required';
+  lastVaultFailure = failure;
+  clearDecryptedVaultCache();
+}
 
 export function getVaultSessionState(): VaultSessionState {
   return currentSessionState;
@@ -61,8 +74,17 @@ export function resetVaultSessionState(
   state: VaultSessionState = 'auth_required',
   failure: VaultRecoveryInfo | null = null,
 ): void {
+  if (state === 'unlocked') {
+    markVaultUnlocked();
+    return;
+  }
+  if (state === 'recovery_required' && failure) {
+    enterVaultRecovery(failure);
+    return;
+  }
   currentSessionState = state;
-  lastVaultFailure = state === 'unlocked' || state === 'not_initialized' ? null : failure;
+  lastVaultFailure = state === 'not_initialized' ? null : failure;
+  clearDecryptedVaultCache();
 }
 
 function failWithRecoveryError(
@@ -74,9 +96,7 @@ function failWithRecoveryError(
     recoveryRequired: true,
     retryable: false,
   });
-  currentSessionState = 'recovery_required';
-  lastVaultFailure = err.toRecoveryInfo();
-  clearDecryptedVaultCache();
+  enterVaultRecovery(err.toRecoveryInfo());
   throw err;
 }
 
@@ -199,8 +219,7 @@ export async function ensureVaultKeyInitialized(db: DbClient): Promise<VaultKeyM
         if (currentSessionState === 'not_initialized' || currentSessionState === 'auth_required') {
           const unlocked = await isVaultUnlocked();
           if (unlocked) {
-            currentSessionState = 'unlocked';
-            lastVaultFailure = null;
+            markVaultUnlocked();
           }
         }
         return activeMetadata;
@@ -228,8 +247,7 @@ export async function ensureVaultKeyInitialized(db: DbClient): Promise<VaultKeyM
         currentSessionState = 'not_initialized';
         throw persistError;
       }
-      currentSessionState = 'unlocked';
-      lastVaultFailure = null;
+      markVaultUnlocked();
       return newMetadata;
     } finally {
       inFlightInitPromise = null;
@@ -273,21 +291,19 @@ export async function unlockVault(
       const metadata = await ensureVaultKeyInitialized(db);
       const unlocked = await unlockVaultCrypto(metadata);
       if (unlocked) {
-        currentSessionState = 'unlocked';
-        lastVaultFailure = null;
+        markVaultUnlocked();
       }
       return unlocked;
     } catch (error) {
       const info = classifyVaultError(error);
       lastVaultFailure = info;
       if (info.recoveryRequired) {
-        clearDecryptedVaultCache();
+        enterVaultRecovery(info);
         try {
           await lockVaultCrypto();
         } catch {
           // Ignore lock cleanup failure
         }
-        currentSessionState = 'recovery_required';
       } else if (
         (info.kind === 'auth_required' || info.kind === 'locked') &&
         (fromAuthentication || currentSessionState !== 'explicitly_locked')
@@ -309,13 +325,20 @@ export async function ensureVaultUnlocked(db: DbClient): Promise<boolean> {
       retryable: true,
     });
   }
-  if (currentSessionState === 'explicitly_locked') {
+  if (currentSessionState === 'explicitly_locked' || currentSessionState === 'recovery_required') {
     return false;
   }
+  if (inFlightUnlockPromise || inFlightLockPromise) {
+    return unlockVault(db);
+  }
+  const cacheGeneration = getVaultCacheGeneration();
+  const previousUnlockVersion = unlockVersion;
   const alreadyUnlocked = await isVaultUnlocked();
+  if (cacheGeneration !== getVaultCacheGeneration()) return false;
+  if (inFlightUnlockPromise || inFlightLockPromise) return unlockVault(db);
+  if (previousUnlockVersion !== unlockVersion && currentSessionState === 'unlocked') return true;
   if (alreadyUnlocked) {
-    currentSessionState = 'unlocked';
-    lastVaultFailure = null;
+    markVaultUnlocked();
     return true;
   }
   return unlockVault(db);

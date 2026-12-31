@@ -104,7 +104,7 @@ export default function CustomSmsRulesScreen({ styles, colors, dbAction, openDat
   };
 
   return (
-    <SafeAreaView style={styles.appRoot} edges={['top', 'left', 'right']}>
+    <SafeAreaView style={styles.appRoot} edges={['top', 'right', 'bottom', 'left']}>
       <StatusBar style={colors === DARK ? 'light' : 'dark'} />
       <SmsPageHeader title="Custom SMS Rules" styles={styles} colors={colors} />
       <ScrollView contentContainerStyle={styles.content}>

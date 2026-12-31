@@ -6,6 +6,7 @@ import android.database.sqlite.SQLiteException
 import __PACKAGE__.database.AndroidKeyStoreValueCipher
 import __PACKAGE__.database.KhisafeDatabaseException
 import __PACKAGE__.sms.processing.DeferredSmsPersistence
+import __PACKAGE__.sms.processing.DeferredSmsPersistenceException
 import __PACKAGE__.sms.processing.DeferredSmsQueue
 import java.security.GeneralSecurityException
 import javax.crypto.AEADBadTagException
@@ -20,7 +21,7 @@ internal object SmsDatabaseReadiness {
 
   private val REQUIRED_SMS_TABLES = arrayOf(
           "transactions",
-          "pending_sms_transactions",
+          "pending_transactions",
           "custom_sms_rules",
           "app_settings",
   )
@@ -116,27 +117,45 @@ internal class EncryptedDeferredSmsPersistence(
 ) : DeferredSmsPersistence {
   override fun get(key: String): String? {
     val value = preferences.getString(key, null) ?: return null
-    if (!value.startsWith(AndroidKeyStoreValueCipher.ENVELOPE_PREFIX)) {
-      if (!put(key, value)) {
-        throw IllegalStateException("Could not encrypt a deferred SMS record")
-      }
-      return value
-    }
+    if (!value.startsWith(AndroidKeyStoreValueCipher.ENVELOPE_PREFIX)) return value
     return try {
       cipher.decrypt(key, value)
-    } catch (_: AEADBadTagException) {
-      null
-    } catch (_: IllegalArgumentException) {
-      null
+    } catch (error: AEADBadTagException) {
+      throw DeferredSmsPersistenceException(
+              "Could not authenticate an encrypted deferred SMS record",
+              error,
+      )
+    } catch (error: IllegalArgumentException) {
+      throw DeferredSmsPersistenceException(
+              "Could not decode an encrypted deferred SMS record",
+              error,
+      )
     } catch (error: KhisafeDatabaseException) {
-      throw error
+      throw DeferredSmsPersistenceException(
+              "Could not access the deferred SMS encryption key",
+              error,
+      )
     } catch (error: GeneralSecurityException) {
-      throw IllegalStateException("Could not decrypt a deferred SMS record", error)
+      throw DeferredSmsPersistenceException("Could not decrypt a deferred SMS record", error)
+    } catch (error: RuntimeException) {
+      throw DeferredSmsPersistenceException("Could not decrypt a deferred SMS record", error)
     }
   }
 
   override fun put(key: String, value: String): Boolean =
-          preferences.edit().putString(key, cipher.encrypt(key, value)).commit()
+          try {
+            preferences.edit().putString(key, cipher.encrypt(key, value)).commit()
+          } catch (error: RuntimeException) {
+            throw DeferredSmsPersistenceException(
+                    "Could not encrypt or persist a deferred SMS record",
+                    error,
+            )
+          } catch (error: GeneralSecurityException) {
+            throw DeferredSmsPersistenceException(
+                    "Could not encrypt a deferred SMS record",
+                    error,
+            )
+          }
 
   override fun remove(key: String): Boolean = preferences.edit().remove(key).commit()
 

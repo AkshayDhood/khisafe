@@ -12,9 +12,9 @@ const KEYS = {
   hideAmounts: 'hide_amounts',
   themeMode: 'theme_mode',
   defaultAccountId: 'default_account_id',
-  defaultExpenseAccountId: 'default_expense_account_id',
-  defaultIncomeAccountId: 'default_income_account_id',
+  defaultCreditCardId: 'default_credit_card_id',
   bankAccountOnboardingCompleted: 'bank_account_onboarding_completed',
+  creditCardOnboardingCompleted: 'credit_card_onboarding_completed',
   smsDetectionEnabled: 'sms_detection_enabled',
   smsAutoAddTransactionsEnabled: 'sms_auto_add_transactions_enabled',
   customSmsRulesEnabled: 'custom_sms_rules_enabled',
@@ -30,9 +30,9 @@ export async function getAppSettings(db: DbClient): Promise<AppSettings> {
     KEYS.hideAmounts,
     KEYS.themeMode,
     KEYS.defaultAccountId,
-    KEYS.defaultExpenseAccountId,
-    KEYS.defaultIncomeAccountId,
+    KEYS.defaultCreditCardId,
     KEYS.bankAccountOnboardingCompleted,
+    KEYS.creditCardOnboardingCompleted,
     KEYS.smsDetectionEnabled,
     KEYS.smsAutoAddTransactionsEnabled,
     KEYS.smsLastReceivedAt,
@@ -51,9 +51,9 @@ export async function getAppSettings(db: DbClient): Promise<AppSettings> {
     hideAmounts: map.get(KEYS.hideAmounts) === '1',
     themeMode: theme === 'light' || theme === 'dark' || theme === 'system' ? theme : 'system',
     defaultAccountId: emptyToNull(map.get(KEYS.defaultAccountId)),
-    defaultExpenseAccountId: emptyToNull(map.get(KEYS.defaultExpenseAccountId)),
-    defaultIncomeAccountId: emptyToNull(map.get(KEYS.defaultIncomeAccountId)),
+    defaultCreditCardId: emptyToNull(map.get(KEYS.defaultCreditCardId)),
     bankAccountOnboardingCompleted: map.get(KEYS.bankAccountOnboardingCompleted) === '1',
+    creditCardOnboardingCompleted: map.get(KEYS.creditCardOnboardingCompleted) === '1',
     smsDetectionEnabled: map.get(KEYS.smsDetectionEnabled) === '1',
     smsAutoAddTransactionsEnabled:
       map.get(KEYS.smsDetectionEnabled) === '1' &&
@@ -98,20 +98,57 @@ export async function setDefaultAccount(
 ): Promise<void> {
   const trimmed = accountId?.trim() ?? '';
   if (!trimmed) {
-    await setSetting(db, KEYS.defaultAccountId, '', options);
-    return;
+    throw new ValidationError('Default account is required');
   }
-  const account = await db.get<{ id: string; is_archived: number }>(
-    'SELECT id, is_archived FROM accounts WHERE id = ?',
-    [trimmed],
-  );
-  if (!account) {
-    throw new ValidationError('Default account does not exist');
+  await db.withExclusiveTransaction(async (txDb) => {
+    const account = await txDb.get<{ id: string; type: AccountType; is_archived: number }>(
+      'SELECT id, type, is_archived FROM accounts WHERE id = ?',
+      [trimmed],
+    );
+    if (!account) {
+      throw new ValidationError('Default account does not exist');
+    }
+    if (account.is_archived === 1) {
+      throw new ValidationError('Default account must be active');
+    }
+    if (account.type === 'credit_card') {
+      throw new ValidationError('Default account must be an active cash or bank account');
+    }
+    await setSetting(txDb, KEYS.defaultAccountId, trimmed, { notify: false });
+  });
+  if (options.notify !== false) {
+    await notifyDataChanged('settings');
   }
-  if (account.is_archived === 1) {
-    throw new ValidationError('Default account must be active');
+}
+
+export async function setDefaultCreditCard(
+  db: DbClient,
+  accountId: string | null,
+  options: { notify?: boolean } = {},
+): Promise<void> {
+  const trimmed = accountId?.trim() ?? '';
+  if (!trimmed) {
+    throw new ValidationError('Default credit card is required');
   }
-  await setSetting(db, KEYS.defaultAccountId, trimmed, options);
+  await db.withExclusiveTransaction(async (txDb) => {
+    const account = await txDb.get<{ id: string; type: AccountType; is_archived: number }>(
+      'SELECT id, type, is_archived FROM accounts WHERE id = ?',
+      [trimmed],
+    );
+    if (!account) {
+      throw new ValidationError('Default credit card does not exist');
+    }
+    if (account.is_archived === 1) {
+      throw new ValidationError('Default credit card must be active');
+    }
+    if (account.type !== 'credit_card') {
+      throw new ValidationError('Default credit card must be an active credit card');
+    }
+    await setSetting(txDb, KEYS.defaultCreditCardId, trimmed, { notify: false });
+  });
+  if (options.notify !== false) {
+    await notifyDataChanged('settings');
+  }
 }
 
 export async function setBankAccountOnboardingCompleted(
@@ -120,6 +157,14 @@ export async function setBankAccountOnboardingCompleted(
   options: { notify?: boolean } = {},
 ): Promise<void> {
   await setSetting(db, KEYS.bankAccountOnboardingCompleted, completed ? '1' : '0', options);
+}
+
+export async function setCreditCardOnboardingCompleted(
+  db: DbClient,
+  completed: boolean,
+  options: { notify?: boolean } = {},
+): Promise<void> {
+  await setSetting(db, KEYS.creditCardOnboardingCompleted, completed ? '1' : '0', options);
 }
 
 export async function setSmsDetectionEnabled(db: DbClient, enabled: boolean): Promise<void> {

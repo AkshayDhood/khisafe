@@ -47,7 +47,11 @@ function BottomNavigation({
         accessibilityLabel="Add transaction"
         accessibilityState={{ disabled }}
         disabled={disabled}
-        style={styles.addButton}
+        style={({ pressed }) => [
+          styles.addButton,
+          disabled && { opacity: 0.55 },
+          pressed && !disabled && { opacity: 0.88, transform: [{ scale: 0.96 }] },
+        ]}
         onPress={onAdd}
       >
         <MaterialCommunityIcons name="plus" size={27} color="#FFFFFF" />

@@ -10,9 +10,9 @@ import {
   setLastUsedAccountForPaymentMethod,
 } from '../src/core/database/repositories/settings';
 import {
-  confirmPendingSmsTransaction,
-  listPendingSmsTransactions,
-  updatePendingSmsTransaction,
+  approvePendingTransaction,
+  listPendingTransactions,
+  updatePendingTransaction,
 } from '../src/core/database/repositories/smsReview';
 import { listTransactions } from '../src/core/database/repositories/transactions';
 import {
@@ -138,7 +138,7 @@ describe('Phase 5: SMS Bank Account Identification', () => {
     ).toBe('acc-hdfc-1');
   });
 
-  it('5. HDFC SMS with multiple active HDFC accounts and no masked digits remains unresolved', () => {
+  it('5. HDFC SMS with multiple active HDFC accounts and no masked digits falls back to compatible HDFC default', () => {
     expect(
       suggestSmsAccountId([hdfc1, hdfc2, sbi], {
         type: 'expense',
@@ -147,7 +147,7 @@ describe('Phase 5: SMS Bank Account Identification', () => {
         institutionCode: 'HDFC',
         defaultAccountId: hdfc1.id,
       }),
-    ).toBeNull();
+    ).toBe(hdfc1.id);
   });
 
   it('6-7. HDFC SMS with unmatched masked digits remains unresolved and never falls back to another bank', () => {
@@ -283,7 +283,7 @@ describe('Phase 5: SMS Bank Account Identification', () => {
 
     // Insert pending SMS with unresolved accountId
     await db.run(
-      `INSERT INTO pending_sms_transactions (
+      `INSERT INTO pending_transactions (
         id, fingerprint, reference_id, masked_account, suggested_type, amount_paise,
         local_date, local_time, merchant, payment_method, confidence, category_id, account_id,
         status, created_at, updated_at
@@ -292,7 +292,7 @@ describe('Phase 5: SMS Bank Account Identification', () => {
     );
 
     // User selects SBI during review -> saved and finalized without touching defaultAccountId
-    await updatePendingSmsTransaction(db, 'sms-1', {
+    await updatePendingTransaction(db, 'sms-1', {
       type: 'expense',
       amountPaise: 2500,
       localDate: '2026-11-20',
@@ -304,12 +304,12 @@ describe('Phase 5: SMS Bank Account Identification', () => {
       counterpartyAccountId: null,
       linkedTransactionId: null,
     });
-    const pendingAfterUpdate = await listPendingSmsTransactions(db);
+    const pendingAfterUpdate = await listPendingTransactions(db);
     expect(pendingAfterUpdate[0]?.accountId).toBe(sbiAcc.id);
 
     // Incompatible/invalid account rejected on confirmation
     await expect(
-      confirmPendingSmsTransaction(db, 'sms-1', {
+      approvePendingTransaction(db, 'sms-1', {
         type: 'expense',
         amountPaise: 2500,
         localDate: '2026-11-20',
@@ -323,7 +323,7 @@ describe('Phase 5: SMS Bank Account Identification', () => {
       }),
     ).rejects.toThrow(ValidationError);
 
-    await confirmPendingSmsTransaction(db, 'sms-1', {
+    await approvePendingTransaction(db, 'sms-1', {
       type: 'expense',
       amountPaise: 2500,
       localDate: '2026-11-20',
@@ -421,5 +421,145 @@ describe('Phase 5: SMS Bank Account Identification', () => {
     expect(
       suggestCreditCardAccountId([iciciBank, iciciCard, hdfcCard], 'XXXX9999', 'ICICI'),
     ).toBeNull();
+  });
+
+  it('8. credit card product-name matching handles Pixel Play, Coral, conflicting last-four, ambiguity, and coexistence', async () => {
+    const hdfcBank: SmsAccount = {
+      id: 'bank-hdfc-0662',
+      name: 'HDFC Bank',
+      type: 'bank',
+      isArchived: false,
+      institutionCode: 'HDFC',
+      lastFourDigits: '0662',
+    };
+    const pixelCard: SmsAccount = {
+      id: 'cc-hdfc-pixel-0178',
+      name: 'HDFC Pixel Play',
+      type: 'credit_card',
+      isArchived: false,
+      institutionCode: 'HDFC',
+      lastFourDigits: '0178',
+    };
+    const coralCard: SmsAccount = {
+      id: 'cc-icici-coral-4000',
+      name: 'ICICI Coral',
+      type: 'credit_card',
+      isArchived: false,
+      institutionCode: 'ICICI',
+      lastFourDigits: '4000',
+    };
+    const allAccounts = [hdfcBank, pixelCard, coralCard];
+
+    // 1. Pixel Play matches HDFC Pixel Play even when not the default card
+    expect(
+      suggestSmsAccountId(allAccounts, {
+        type: 'expense',
+        paymentMethod: 'credit_card',
+        maskedAccount: null,
+        institutionCode: 'HDFC',
+        matchText: 'VM-HDFCBK Spent Rs 500 using your HDFC Bank Pixel Play Credit Card',
+        defaultAccountId: hdfcBank.id,
+      }),
+    ).toBe('cc-hdfc-pixel-0178');
+
+    // 2. Coral matches ICICI Coral
+    expect(
+      suggestSmsAccountId(allAccounts, {
+        type: 'expense',
+        paymentMethod: 'credit_card',
+        maskedAccount: 'XXXX4000',
+        institutionCode: 'ICICI',
+        matchText: 'VM-ICICIB Spent Rs 800 on ICICI Bank Coral Credit Card XX4000',
+      }),
+    ).toBe('cc-icici-coral-4000');
+
+    // 3. Conflicting institution + last-four with product name must remain unresolved (never guess)
+    expect(
+      suggestCreditCardAccountId(
+        [pixelCard, coralCard],
+        'XXXX4000',
+        'HDFC',
+        'VM-HDFCBK Transaction on your Pixel Play Credit Card ending 4000',
+      ),
+    ).toBeNull();
+
+    // 4. Last-four matching works when product names are absent
+    expect(suggestCreditCardAccountId([pixelCard, coralCard], 'XXXX0178', 'HDFC', null)).toBe(
+      'cc-hdfc-pixel-0178',
+    );
+    expect(suggestCreditCardAccountId([pixelCard, coralCard], 'XXXX4000', 'ICICI', null)).toBe(
+      'cc-icici-coral-4000',
+    );
+
+    // 5. Ambiguous product-name matching does not select an arbitrary card
+    const pixelAlt: SmsAccount = {
+      id: 'cc-hdfc-pixel-alt',
+      name: 'HDFC Pixel',
+      type: 'credit_card',
+      isArchived: false,
+      institutionCode: 'HDFC',
+      lastFourDigits: '9999',
+    };
+    expect(
+      suggestCreditCardAccountId(
+        [pixelCard, pixelAlt, coralCard],
+        null,
+        null,
+        'Spent Rs 200 on Pixel card',
+      ),
+    ).toBeNull();
+
+    // 6. Bank transactions never select credit cards; credit card transactions never select bank accounts
+    expect(
+      suggestSmsAccountId([pixelCard], {
+        type: 'expense',
+        paymentMethod: 'upi',
+        maskedAccount: 'XXXX0178',
+        institutionCode: 'HDFC',
+      }),
+    ).toBeNull();
+    expect(
+      suggestSmsAccountId([hdfcBank], {
+        type: 'expense',
+        paymentMethod: 'credit_card',
+        maskedAccount: 'XXXX0662',
+        institutionCode: 'HDFC',
+      }),
+    ).toBeNull();
+
+    // 7. HDFC bank account and HDFC credit card can coexist with institution_code = 'HDFC'
+    const db = await createSqlJsClient();
+    await migrate(db);
+    await seedIfEmpty(db);
+    const savedBank = await createAccount(db, {
+      name: 'HDFC Bank',
+      type: 'bank',
+      openingBalancePaise: 100_000,
+      institutionCode: 'HDFC',
+      institutionName: 'HDFC Bank',
+      lastFourDigits: '0662',
+    });
+    const savedCard = await createAccount(db, {
+      name: 'HDFC Pixel Play',
+      type: 'credit_card',
+      openingBalancePaise: 0,
+      institutionCode: 'HDFC',
+      institutionName: 'HDFC Bank',
+      lastFourDigits: '0178',
+    });
+    expect(savedBank.institutionCode).toBe('HDFC');
+    expect(savedCard.institutionCode).toBe('HDFC');
+
+    // Duplicate institution_code within the same account type is still rejected
+    await expect(
+      createAccount(db, {
+        name: 'HDFC Second Bank',
+        type: 'bank',
+        openingBalancePaise: 0,
+        institutionCode: 'HDFC',
+        institutionName: 'HDFC Bank',
+        lastFourDigits: '1111',
+      }),
+    ).rejects.toThrow(ValidationError);
   });
 });

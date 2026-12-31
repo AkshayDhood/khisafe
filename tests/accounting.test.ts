@@ -15,6 +15,7 @@ import { seedIfEmpty } from '../src/core/database/initialization/seed';
 import { skipBankAccountOnboarding } from '../src/features/onboarding/services/bankOnboardingService';
 import {
   addRepayment,
+  createAccount,
   createLoan,
   createTransaction,
   getOverallMonthlyBudget,
@@ -32,6 +33,7 @@ import {
   updateTransaction,
 } from '../src/core/database/repositories';
 import { parseRupeeInput } from '../src/shared/utils/money';
+import { sanitizeMerchantForPersistence } from '../src/shared/utils/merchantSanitization';
 import { ValidationError } from '../src/shared/utils/validation';
 
 describe('financial accounting', () => {
@@ -63,12 +65,63 @@ describe('financial accounting', () => {
     expect(monthlyBalance(await listTransactions(db), '2026-11')).toBe(-34000);
   });
 
+  it('sanitizes merchants on shared transaction insert and update boundaries', async () => {
+    expect(sanitizeMerchantForPersistence('ABCD.EFGHIJ1')).toBeNull();
+    expect(sanitizeMerchantForPersistence('merchant.ABC12')).toBeNull();
+    const account = (await listAccounts(db)).find((item) => item.type === 'cash')!;
+    const category = (await listCategories(db)).find((item) => item.kind === 'expense')!;
+    const unsafe = await createTransaction(db, {
+      type: 'expense',
+      amountPaise: 1000,
+      categoryId: category.id,
+      accountId: account.id,
+      counterpartyAccountId: null,
+      paymentMethod: 'cash',
+      localDate: '2026-11-05',
+      note: null,
+      merchant: 'merchant.ABC12',
+    });
+    expect(unsafe.merchant).toBeNull();
+
+    const safe = await createTransaction(db, {
+      type: 'expense',
+      amountPaise: 2000,
+      categoryId: category.id,
+      accountId: account.id,
+      counterpartyAccountId: null,
+      paymentMethod: 'cash',
+      localDate: '2026-11-05',
+      note: null,
+      merchant: 'Cafe 99',
+    });
+    expect(safe.merchant).toBe('Cafe 99');
+
+    await updateTransaction(db, safe.id, {
+      type: 'expense',
+      amountPaise: safe.amountPaise,
+      categoryId: safe.categoryId,
+      accountId: safe.accountId,
+      counterpartyAccountId: safe.counterpartyAccountId,
+      paymentMethod: safe.paymentMethod,
+      localDate: safe.localDate,
+      localTime: safe.localTime,
+      note: safe.note,
+      merchant: 'XXXX1234',
+      linkedTransactionId: safe.linkedTransactionId,
+    });
+    expect((await listTransactions(db)).find((item) => item.id === safe.id)?.merchant).toBeNull();
+  });
+
   it('keeps transfers, loan principal and card bill payments out of income and expense totals', async () => {
     const accounts = await listAccounts(db);
     const categories = await listCategories(db);
     const cash = accounts.find((item) => item.type === 'cash')!;
     const bank = accounts.find((item) => item.type === 'bank')!;
-    const card = accounts.find((item) => item.type === 'credit_card')!;
+    const card = await createAccount(db, {
+      name: 'Test Card',
+      type: 'credit_card',
+      openingBalancePaise: 0,
+    });
     const food = categories.find((item) => item.kind === 'expense' && item.name === 'Food')!;
     const salary = categories.find((item) => item.kind === 'income' && item.name === 'Salary')!;
 
@@ -153,7 +206,7 @@ describe('financial accounting', () => {
     expect(cardExpense.paymentMethod).toBe('credit_card');
   });
 
-  it('records loans and partial repayments as balance movements, not income or expenses', async () => {
+  it('keeps loans and partial repayments outside main account balances and totals', async () => {
     const cash = (await listAccounts(db)).find((item) => item.type === 'cash')!;
     const lent = await createLoan(db, {
       direction: 'lent',
@@ -199,7 +252,7 @@ describe('financial accounting', () => {
       expensePaise: 0,
       netPaise: 0,
     });
-    expect(computeAccountBalance(cash, transactions, loans)).toBe(-parseRupeeInput('350'));
+    expect(computeAccountBalance(cash, transactions, loans)).toBe(0);
     await expect(
       addRepayment(db, {
         loanId: lent.id,
@@ -276,9 +329,7 @@ describe('financial accounting', () => {
       await settleLoan(db, { loanId: loan.id, localDate: '2026-02-06', accountId: cash.id }),
     ).toBeNull();
     expect(await listRepayments(db, loan.id)).toHaveLength(2);
-    expect(
-      (await listTransactions(db)).filter((item) => item.type === 'loan_repayment'),
-    ).toHaveLength(2);
+    expect(await listTransactions(db)).toHaveLength(0);
     await deleteRepayment(db, finalRepayment!.id);
     expect((await listLoans(db)).find((item) => item.id === loan.id)?.isSettled).toBe(false);
     expect(loanOutstanding(loan, await listRepayments(db, loan.id))).toBe(parseRupeeInput('150'));
@@ -338,7 +389,7 @@ describe('financial accounting', () => {
       parseRupeeInput('42'),
     );
     await db.run(
-      `INSERT INTO pending_sms_transactions (
+      `INSERT INTO pending_transactions (
         id, fingerprint, suggested_type, amount_paise, local_date, confidence,
         status, transaction_id, created_at, updated_at
       ) VALUES (?, ?, 'expense', ?, '2026-02-14', 100, 'confirmed', ?, ?, ?)`,
@@ -355,7 +406,7 @@ describe('financial accounting', () => {
     expect(await listTransactions(db)).toHaveLength(0);
     expect(
       await db.get<{ transaction_id: string | null }>(
-        'SELECT transaction_id FROM pending_sms_transactions WHERE id = ?',
+        'SELECT transaction_id FROM pending_transactions WHERE id = ?',
         ['pending-linked'],
       ),
     ).toEqual({ transaction_id: null });

@@ -3,15 +3,10 @@ export type AccountType = 'cash' | 'bank' | 'credit_card';
 export type PaymentMethod =
   'cash' | 'upi' | 'debit_card' | 'credit_card' | 'bank_transfer' | 'other';
 
-export type TransactionType =
-  | 'income'
-  | 'expense'
-  | 'transfer'
-  | 'loan_given'
-  | 'loan_received'
-  | 'loan_repayment'
-  | 'credit_card_payment'
-  | 'refund';
+export type TransactionType = 'income' | 'expense' | 'transfer' | 'credit_card_payment' | 'refund';
+
+export type PendingTransactionSource = 'sms' | 'email';
+export type PendingTransactionType = TransactionType;
 
 export type CategoryKind = 'income' | 'expense';
 
@@ -31,6 +26,11 @@ export type Account = {
   institutionCode: string | null;
   institutionName: string | null;
   lastFourDigits: string | null;
+  billingCycleClosingDay: number | null;
+  paymentDueDay: number | null;
+  advanceReminderEnabled: boolean;
+  reminderDaysBefore: number;
+  dueDateReminderEnabled: boolean;
   createdAt: string;
   updatedAt: string;
 };
@@ -60,8 +60,34 @@ export type LedgerTransaction = {
   transactionDatetime?: string | null;
   note: string | null;
   merchant: string | null;
-  loanId: string | null;
   linkedTransactionId: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type PendingTransaction = {
+  id: string;
+  source: PendingTransactionSource;
+  sources?: PendingTransactionSource[];
+  fingerprint: string;
+  referenceHmac: string | null;
+  dedupeKey: string | null;
+  referenceId: string | null;
+  maskedAccount: string | null;
+  type: PendingTransactionType;
+  amountPaise: number;
+  localDate: string;
+  localTime: string | null;
+  merchant: string | null;
+  paymentMethod: PaymentMethod | null;
+  confidence: number;
+  categoryId: string | null;
+  accountId: string | null;
+  counterpartyAccountId: string | null;
+  linkedTransactionId: string | null;
+  status: 'pending' | 'dismissed' | 'confirmed';
+  transactionId: string | null;
+  institutionCode?: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -85,10 +111,76 @@ export type LoanRepayment = {
   loanId: string;
   amountPaise: number;
   localDate: string;
-  accountId: string;
+  accountId: string | null;
   note: string | null;
-  transactionId: string;
+  emiEntryId?: string | null;
   createdAt: string;
+};
+
+export type LoanActivity = {
+  id: string;
+  loanId: string;
+  kind: 'additional_amount';
+  amountPaise: number;
+  localDate: string;
+  accountId: string | null;
+  note: string | null;
+  createdAt: string;
+};
+
+export type LoanEmiInput = {
+  amountPaise: number;
+  frequency: 'monthly';
+  startDate: string;
+  onDayNotification: boolean;
+  advanceNotification: boolean;
+  advanceDays: number;
+};
+
+export type LoanEmiSchedule = LoanEmiInput & {
+  id: string;
+  loanId: string;
+  nextDueDate: string;
+  isActive: boolean;
+  generatedThrough: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type LoanEmiEntry = {
+  id: string;
+  loanId: string;
+  scheduleId: string;
+  stableKey: string;
+  scheduledDate: string;
+  amountPaise: number;
+  instalmentCount: number;
+  periodStartDate: string;
+  periodEndDate: string;
+  isConsolidated: boolean;
+  createdAt: string;
+};
+
+export type LoanEmiReminder = {
+  loanId: string;
+  scheduleId: string;
+  personName: string;
+  direction: 'lent' | 'borrowed';
+  dueDate: string;
+  notificationDate: string;
+  kind: 'on_day' | 'advance';
+  amountPaise: number;
+  reminderDays: number;
+};
+
+export type CreditCardBillReminder = {
+  accountId: string;
+  accountName: string;
+  statementClosingDate: string;
+  dueDate: string;
+  notificationDate: string;
+  kind: 'on_day' | 'advance';
+  reminderDays: number;
 };
 
 export type FixedDepositPayoutType = 'cumulative' | 'monthly' | 'quarterly' | 'half_yearly';
@@ -335,9 +427,9 @@ export type AppSettings = {
   hideAmounts: boolean;
   themeMode: ThemeMode;
   defaultAccountId: string | null;
-  defaultExpenseAccountId: string | null;
-  defaultIncomeAccountId: string | null;
+  defaultCreditCardId: string | null;
   bankAccountOnboardingCompleted: boolean;
+  creditCardOnboardingCompleted: boolean;
   smsDetectionEnabled: boolean;
   smsAutoAddTransactionsEnabled: boolean;
   smsLastReceivedAt?: string | null;

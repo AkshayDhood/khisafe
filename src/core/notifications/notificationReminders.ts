@@ -3,7 +3,9 @@ import { addDays, parseLocalDate } from '../../shared/utils/dates';
 import { validateBirthdayReminderDays } from '../vault/validation/vaultValidation';
 import type { RecurringDepositReminder } from '../../features/investments/services/recurringDeposits';
 import type {
+  CreditCardBillReminder,
   Loan,
+  LoanEmiReminder,
   LoanRepayment,
   MutualFundReminder,
   RecurringTransaction,
@@ -40,12 +42,57 @@ type MFSipSchedule = {
   fundName: string;
 };
 
+type LoanEmiSchedule = {
+  key: string;
+  loanId: string;
+  scheduleId: string;
+  date: string;
+  dueDate: string;
+  triggerDate: Date;
+  personName: string;
+  kind: 'on_day' | 'advance';
+  reminderDays: number;
+};
+
 export type BirthdayReminderInput = {
   birthdayId: string;
   name: string;
   birthDate: string;
   reminderDaysBefore: number;
   reminderEnabled: boolean;
+  birthdayDayEnabled?: boolean;
+};
+
+export type VaultReminderInput = {
+  reminderId: string;
+  title: string;
+  reminderDate: string;
+  reminderTime: string;
+  notificationEnabled: boolean;
+  advanceNotificationEnabled: boolean;
+  advanceDays: number;
+  completedAt: string | null;
+};
+
+export type VaultReminderReconciliation =
+  | { status: 'unavailable' }
+  | { status: 'complete'; reminders: VaultReminderInput[] }
+  | {
+      status: 'partial';
+      reminders: VaultReminderInput[];
+      unreadableReminderIds: string[];
+    };
+
+export type VaultReminderSchedule = {
+  key: string;
+  reminderId: string;
+  title: string;
+  date: string;
+  dueDate: string;
+  time: string;
+  kind: 'main' | 'advance';
+  daysUntilDue: number;
+  triggerDate: Date;
 };
 
 type BirthdayReminderSchedule = {
@@ -55,11 +102,85 @@ type BirthdayReminderSchedule = {
   reminderDate: string;
   birthdayDate: string;
   daysBefore: number;
+  kind: 'birthday_day' | 'advance';
   triggerDate: Date;
 };
 
 function isLeapYear(year: number): boolean {
   return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+}
+
+export function calendarDaysBetween(fromDate: string, toDate: string): number {
+  const from = parseLocalDate(fromDate);
+  const to = parseLocalDate(toDate);
+  const utcFrom = Date.UTC(from.getFullYear(), from.getMonth(), from.getDate());
+  const utcTo = Date.UTC(to.getFullYear(), to.getMonth(), to.getDate());
+  return Math.round((utcTo - utcFrom) / 86_400_000);
+}
+
+export function formatVaultReminderMessage(
+  title: string,
+  kind: 'main' | 'advance',
+  daysUntilDue: number,
+): string {
+  if (kind === 'advance' && daysUntilDue > 0) {
+    return `${title} – Due in ${daysUntilDue} day${daysUntilDue === 1 ? '' : 's'}`;
+  }
+  return `${title} – Due today`;
+}
+
+export function buildVaultReminderSchedules(input: {
+  reminders: VaultReminderInput[];
+  now: Date;
+}): VaultReminderSchedule[] {
+  const plans: VaultReminderSchedule[] = [];
+  for (const reminder of input.reminders) {
+    if (!reminder.notificationEnabled || reminder.completedAt) continue;
+    const mainDate = parseLocalDate(reminder.reminderDate);
+    const parsedTime = parseReminderTime(reminder.reminderTime);
+    if (!parsedTime) continue;
+    mainDate.setHours(parsedTime.hour, parsedTime.minute, 0, 0);
+    if (mainDate.getTime() > input.now.getTime()) {
+      plans.push({
+        key: `vault_reminder:${reminder.reminderId}:main`,
+        reminderId: reminder.reminderId,
+        title: reminder.title,
+        date: reminder.reminderDate,
+        dueDate: reminder.reminderDate,
+        time: reminder.reminderTime,
+        kind: 'main',
+        daysUntilDue: 0,
+        triggerDate: mainDate,
+      });
+      if (reminder.advanceNotificationEnabled) {
+        const advanceDate = addDays(
+          reminder.reminderDate,
+          -validateReminderAdvance(reminder.advanceDays),
+        );
+        const advanceTrigger = parseLocalDate(advanceDate);
+        advanceTrigger.setHours(parsedTime.hour, parsedTime.minute, 0, 0);
+        if (advanceTrigger.getTime() > input.now.getTime()) {
+          plans.push({
+            key: `vault_reminder:${reminder.reminderId}:advance`,
+            reminderId: reminder.reminderId,
+            title: reminder.title,
+            date: advanceDate,
+            dueDate: reminder.reminderDate,
+            time: reminder.reminderTime,
+            kind: 'advance',
+            daysUntilDue: calendarDaysBetween(advanceDate, reminder.reminderDate),
+            triggerDate: advanceTrigger,
+          });
+        }
+      }
+    }
+  }
+  return plans;
+}
+
+function validateReminderAdvance(days: number): number {
+  if (!Number.isInteger(days) || days < 1 || days > 30) return 1;
+  return days;
 }
 
 export function buildBirthdayReminderSchedules(input: {
@@ -80,9 +201,10 @@ export function buildBirthdayReminderSchedules(input: {
   const schedules: BirthdayReminderSchedule[] = [];
 
   for (const item of input.birthdays) {
-    if (!item.reminderEnabled) continue;
-
-    const daysBefore = validateBirthdayReminderDays(item.reminderDaysBefore);
+    const birthdayDayEnabled = item.birthdayDayEnabled === true;
+    const advanceEnabled = item.reminderEnabled && item.reminderDaysBefore > 0;
+    if (!advanceEnabled && !birthdayDayEnabled) continue;
+    const daysBefore = advanceEnabled ? validateBirthdayReminderDays(item.reminderDaysBefore) : 1;
     const parts = item.birthDate.split('-');
     const month = Number(parts[parts.length - 2]);
     const day = Number(parts[parts.length - 1]);
@@ -99,42 +221,39 @@ export function buildBirthdayReminderSchedules(input: {
       const paddedMonth = String(month).padStart(2, '0');
       const paddedDay = String(actualDay).padStart(2, '0');
       const birthdayDate = `${year}-${paddedMonth}-${paddedDay}`;
-      const reminderDate = addDays(birthdayDate, -daysBefore);
+      const reminderDate = advanceEnabled ? addDays(birthdayDate, -daysBefore) : '';
 
-      const triggerDate = parseLocalDate(reminderDate);
-      triggerDate.setHours(parsedTime.hour, parsedTime.minute, 0, 0);
-
-      if (reminderDate > input.today) {
+      const addPlan = (
+        kind: BirthdayReminderSchedule['kind'],
+        notificationDate: string,
+      ): boolean => {
+        const triggerDate = parseLocalDate(notificationDate);
+        triggerDate.setHours(parsedTime.hour, parsedTime.minute, 0, 0);
+        if (notificationDate < input.today) return false;
+        if (notificationDate === input.today && triggerDate.getTime() <= input.now.getTime())
+          return false;
         schedules.push({
-          key: `${item.birthdayId}:${reminderDate}`,
+          key: `${item.birthdayId}:${kind}:${notificationDate}`,
           birthdayId: item.birthdayId,
           name: item.name,
-          reminderDate,
+          reminderDate: notificationDate,
           birthdayDate,
-          daysBefore,
+          daysBefore: kind === 'birthday_day' ? 0 : daysBefore,
+          kind,
           triggerDate,
         });
+        return true;
+      };
+
+      if (birthdayDayEnabled) addPlan('birthday_day', birthdayDate);
+      if (advanceEnabled && reminderDate) addPlan('advance', reminderDate);
+      if (birthdayDate > input.today) {
         occurrencesForThisBirthday++;
-        if (occurrencesForThisBirthday >= 2) {
-          break;
-        }
-      } else if (reminderDate === input.today) {
-        if (triggerDate.getTime() <= input.now.getTime()) {
-          triggerDate.setTime(input.now.getTime() + 60_000);
-        }
-        schedules.push({
-          key: `${item.birthdayId}:${reminderDate}`,
-          birthdayId: item.birthdayId,
-          name: item.name,
-          reminderDate,
-          birthdayDate,
-          daysBefore,
-          triggerDate,
-        });
+      } else if (birthdayDate === input.today) {
         occurrencesForThisBirthday++;
-        if (occurrencesForThisBirthday >= 2) {
-          break;
-        }
+      }
+      if (occurrencesForThisBirthday >= 2) {
+        break;
       }
     }
   }
@@ -144,7 +263,14 @@ export function buildBirthdayReminderSchedules(input: {
 
 export type ReminderWindowSchedule = {
   key: string;
-  type: 'loan_due' | 'recurring_reminder' | 'rd_instalment' | 'mf_sip';
+  type:
+    | 'loan_due'
+    | 'loan_emi'
+    | 'recurring_reminder'
+    | 'rd_instalment'
+    | 'mf_sip'
+    | 'credit_card_bill_advance'
+    | 'credit_card_bill_due';
   triggerDate: Date;
   loanIds: string[];
   recurringIds: string[];
@@ -153,6 +279,15 @@ export type ReminderWindowSchedule = {
   rdBankNames: string[];
   mfIds: string[];
   mfFundNames: string[];
+  loanEmiIds: string[];
+  loanEmiKinds: ('on_day' | 'advance')[];
+  loanEmiNames: string[];
+  loanEmiDueDates: string[];
+  loanEmiReminderDays: number[];
+  creditCardAccountIds: string[];
+  creditCardAccountNames: string[];
+  creditCardDueDates: string[];
+  creditCardReminderDays: number[];
 };
 
 export function parseReminderTime(value: string): { hour: number; minute: number } | null {
@@ -191,9 +326,7 @@ export function buildLoanDueSchedules(input: {
 
     due.setHours(parsedTime.hour, parsedTime.minute, 0, 0);
 
-    if (loan.dueDate === input.today && due.getTime() <= input.now.getTime()) {
-      due.setTime(input.now.getTime() + 60_000);
-    }
+    if (loan.dueDate === input.today && due.getTime() <= input.now.getTime()) return [];
 
     return [
       {
@@ -224,9 +357,7 @@ function buildRecurringTransactionSchedules(input: {
 
     triggerDate.setHours(parsedTime.hour, parsedTime.minute, 0, 0);
 
-    if (date === input.today && triggerDate.getTime() <= input.now.getTime()) {
-      triggerDate.setTime(input.now.getTime() + 60_000);
-    }
+    if (date === input.today && triggerDate.getTime() <= input.now.getTime()) return [];
 
     return [
       {
@@ -255,9 +386,7 @@ function buildRDInstallmentSchedules(input: {
     const triggerDate = parseLocalDate(reminder.date);
     triggerDate.setHours(parsedTime.hour, parsedTime.minute, 0, 0);
 
-    if (reminder.date === input.today && triggerDate.getTime() <= input.now.getTime()) {
-      triggerDate.setTime(input.now.getTime() + 60_000);
-    }
+    if (reminder.date === input.today && triggerDate.getTime() <= input.now.getTime()) return [];
 
     return [
       {
@@ -286,9 +415,7 @@ function buildMFSipSchedules(input: {
     const triggerDate = parseLocalDate(reminder.date);
     triggerDate.setHours(parsedTime.hour, parsedTime.minute, 0, 0);
 
-    if (reminder.date === input.today && triggerDate.getTime() <= input.now.getTime()) {
-      triggerDate.setTime(input.now.getTime() + 60_000);
-    }
+    if (reminder.date === input.today && triggerDate.getTime() <= input.now.getTime()) return [];
 
     return [
       {
@@ -302,6 +429,77 @@ function buildMFSipSchedules(input: {
   });
 }
 
+function buildLoanEmiSchedules(input: {
+  reminders?: LoanEmiReminder[];
+  time: string;
+  today: string;
+  now: Date;
+}): LoanEmiSchedule[] {
+  const parsedTime = parseReminderTime(input.time);
+  if (!parsedTime) return [];
+  return (input.reminders ?? []).flatMap((reminder) => {
+    if (reminder.notificationDate < input.today) return [];
+    const triggerDate = parseLocalDate(reminder.notificationDate);
+    triggerDate.setHours(parsedTime.hour, parsedTime.minute, 0, 0);
+    if (reminder.notificationDate === input.today && triggerDate.getTime() <= input.now.getTime())
+      return [];
+    return [
+      {
+        key: `${reminder.scheduleId}:${reminder.kind}:${reminder.notificationDate}`,
+        loanId: reminder.loanId,
+        scheduleId: reminder.scheduleId,
+        date: reminder.notificationDate,
+        dueDate: reminder.dueDate,
+        triggerDate,
+        personName: reminder.personName,
+        kind: reminder.kind,
+        reminderDays: reminder.reminderDays,
+      },
+    ];
+  });
+}
+
+type CreditCardBillSchedule = {
+  key: string;
+  type: 'credit_card_bill_advance' | 'credit_card_bill_due';
+  accountId: string;
+  accountName: string;
+  dueDate: string;
+  notificationDate: string;
+  reminderDays: number;
+  triggerDate: Date;
+};
+
+function buildCreditCardBillSchedules(input: {
+  reminders?: CreditCardBillReminder[];
+  time: string;
+  today: string;
+  now: Date;
+}): CreditCardBillSchedule[] {
+  const parsedTime = parseReminderTime(input.time);
+  if (!parsedTime) return [];
+
+  return (input.reminders ?? []).flatMap((reminder) => {
+    if (reminder.notificationDate < input.today) return [];
+    const triggerDate = parseLocalDate(reminder.notificationDate);
+    triggerDate.setHours(parsedTime.hour, parsedTime.minute, 0, 0);
+    if (reminder.notificationDate === input.today && triggerDate.getTime() <= input.now.getTime())
+      return [];
+    return [
+      {
+        key: `${reminder.accountId}:${reminder.kind}:${reminder.dueDate}`,
+        type: reminder.kind === 'advance' ? 'credit_card_bill_advance' : 'credit_card_bill_due',
+        accountId: reminder.accountId,
+        accountName: reminder.accountName,
+        dueDate: reminder.dueDate,
+        notificationDate: reminder.notificationDate,
+        reminderDays: reminder.reminderDays,
+        triggerDate,
+      },
+    ];
+  });
+}
+
 export function buildReminderWindowSchedules(input: {
   loans: Loan[];
   repayments: LoanRepayment[];
@@ -309,6 +507,8 @@ export function buildReminderWindowSchedules(input: {
   categoryNames: Map<string, string>;
   rdReminders?: RecurringDepositReminder[];
   mfReminders?: MutualFundReminder[];
+  emiReminders?: LoanEmiReminder[];
+  creditCardBillReminders?: CreditCardBillReminder[];
   time: string;
   today: string;
   now: Date;
@@ -320,6 +520,20 @@ export function buildReminderWindowSchedules(input: {
 
   for (const plan of buildLoanDueSchedules(input)) {
     addToWindow(windows, plan.dueDate, plan.triggerDate, 'loan_due', plan.loanId);
+  }
+
+  for (const reminder of buildLoanEmiSchedules(input)) {
+    addToWindow(
+      windows,
+      reminder.date,
+      reminder.triggerDate,
+      'loan_emi',
+      reminder.loanId,
+      reminder.personName,
+      reminder.kind,
+      reminder.dueDate,
+      reminder.reminderDays,
+    );
   }
 
   for (const item of buildRecurringTransactionSchedules(input)) {
@@ -355,6 +569,36 @@ export function buildReminderWindowSchedules(input: {
     );
   }
 
+  for (const reminder of buildCreditCardBillSchedules({
+    reminders: input.creditCardBillReminders,
+    time: input.time,
+    today: input.today,
+    now: input.now,
+  })) {
+    const windowKey = `${reminder.type}:${reminder.key}`;
+    windows.set(windowKey, {
+      key: reminder.key,
+      type: reminder.type,
+      triggerDate: reminder.triggerDate,
+      loanIds: [],
+      recurringIds: [],
+      recurringCategoryNames: [],
+      rdIds: [],
+      rdBankNames: [],
+      mfIds: [],
+      mfFundNames: [],
+      loanEmiIds: [],
+      loanEmiKinds: [],
+      loanEmiNames: [],
+      loanEmiDueDates: [],
+      loanEmiReminderDays: [],
+      creditCardAccountIds: [reminder.accountId],
+      creditCardAccountNames: [reminder.accountName],
+      creditCardDueDates: [reminder.dueDate],
+      creditCardReminderDays: [reminder.reminderDays],
+    });
+  }
+
   return [...windows.values()].sort(
     (left, right) => left.key.localeCompare(right.key) || left.type.localeCompare(right.type),
   );
@@ -367,11 +611,15 @@ function addToWindow(
   kind: ReminderWindowSchedule['type'],
   id: string,
   categoryName?: string,
+  emiKind?: 'on_day' | 'advance',
+  emiDueDate?: string,
+  emiReminderDays?: number,
 ) {
-  const windowKey = `${kind}:${date}`;
+  const reminderKey = kind === 'loan_emi' ? `${emiKind ?? 'on_day'}:${date}` : date;
+  const windowKey = `${kind}:${reminderKey}`;
 
   const window = windows.get(windowKey) ?? {
-    key: date,
+    key: reminderKey,
     type: kind,
     triggerDate,
     loanIds: [],
@@ -381,10 +629,25 @@ function addToWindow(
     rdBankNames: [],
     mfIds: [],
     mfFundNames: [],
+    loanEmiIds: [],
+    loanEmiKinds: [],
+    loanEmiNames: [],
+    loanEmiDueDates: [],
+    loanEmiReminderDays: [],
+    creditCardAccountIds: [],
+    creditCardAccountNames: [],
+    creditCardDueDates: [],
+    creditCardReminderDays: [],
   };
 
   if (kind === 'loan_due') {
     window.loanIds.push(id);
+  } else if (kind === 'loan_emi') {
+    window.loanEmiIds.push(id);
+    if (categoryName) window.loanEmiNames.push(categoryName);
+    if (emiKind) window.loanEmiKinds.push(emiKind);
+    if (emiDueDate) window.loanEmiDueDates.push(emiDueDate);
+    if (emiReminderDays != null) window.loanEmiReminderDays.push(emiReminderDays);
   } else if (kind === 'rd_instalment') {
     window.rdIds.push(id);
     if (categoryName) window.rdBankNames.push(categoryName);

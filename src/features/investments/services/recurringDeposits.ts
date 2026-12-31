@@ -123,7 +123,7 @@ export function requireValidRecurringDeposit(input: RecurringDepositInput): void
 }
 
 export function validateRecurringDepositInstalment(
-  rd: Pick<RecurringDeposit, 'startDate'>,
+  rd: Pick<RecurringDeposit, 'startDate' | 'maturityDate'>,
   input: RecurringDepositInstalmentInput,
   today: string,
 ): string | null {
@@ -132,6 +132,7 @@ export function validateRecurringDepositInstalment(
   }
   if (!isLocalDateString(input.localDate)) return 'Enter a valid date.';
   if (input.localDate < rd.startDate) return 'Date cannot be before the RD start date.';
+  if (input.localDate >= rd.maturityDate) return 'Date must be before the RD maturity date.';
   if (input.localDate > today) return 'Date cannot be in the future.';
   return null;
 }

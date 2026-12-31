@@ -43,6 +43,24 @@ class BankSmsParserTest {
   }
 
   @Test
+  fun sanitizesIdentifierLikeMerchantTextBeforePersistence() {
+    assertNull(BankSmsParser.sanitizeMerchantForPersistence("ABC123456", "ABC123456"))
+    assertNull(BankSmsParser.sanitizeMerchantForPersistence("ABCD.EFGHIJ1"))
+    assertNull(BankSmsParser.sanitizeMerchantForPersistence("merchant.12345678.pending"))
+    assertNull(BankSmsParser.sanitizeMerchantForPersistence("merchant.ABC12"))
+    assertNull(BankSmsParser.sanitizeMerchantForPersistence("ABCD.EFGHIJ1 pty"))
+    assertNull(BankSmsParser.sanitizeMerchantForPersistence("Rs. 500 paid at Example Store"))
+    assertNull(BankSmsParser.sanitizeMerchantForPersistence("Store 4111 1111 1111 1111"))
+    assertNull(BankSmsParser.sanitizeMerchantForPersistence("Store XX 1234"))
+    assertNull(BankSmsParser.sanitizeMerchantForPersistence("Card **** 1234"))
+    assertEquals(
+            "shop.example9 pty",
+            BankSmsParser.sanitizeMerchantForPersistence("shop.example9 pty"),
+    )
+    assertEquals("Amazon", BankSmsParser.sanitizeMerchantForPersistence("Amazon"))
+  }
+
+  @Test
   fun parsesMaskedAccountDebitFollowedByRecipientCredit() {
     val result =
             BankSmsParser.parse(
@@ -94,6 +112,25 @@ class BankSmsParserTest {
             "sms-2f829bd35c926f5f4550e4bf41b22c77c5039696a72114e211108e19feeb48f8",
             result?.fingerprint,
     )
+  }
+
+  @Test
+  fun extractsNormalizedSmsReferencesForHmacDeduplication() {
+    val dashed =
+            BankSmsParser.parse(
+                    "HDFCBK",
+                    "Rs 25 debited from A/c XX123 via UPI Ref: ABC-1234567.",
+                    fixtureTime(),
+            )
+    val compact =
+            BankSmsParser.parse(
+                    "HDFCBK",
+                    "Rs 25 debited from A/c XX123 via UPI Ref: abc1234567.",
+                    fixtureTime(),
+            )
+
+    assertEquals("ABC-1234567", dashed?.referenceId)
+    assertEquals("abc1234567", compact?.referenceId)
   }
 
   @Test
@@ -589,6 +626,43 @@ class BankSmsParserTest {
     assertEquals("transfer", transfer?.type)
     assertEquals("XXXX1234", transfer?.maskedAccount)
     assertEquals("XXXX5678", transfer?.secondaryMaskedAccount)
+  }
+
+  @Test
+  fun extractsAlphanumericAndDigitLeadingUpiVpasAndAuthCodes() {
+    val pixel =
+            BankSmsParser.parse(
+                    "VM-HDFCBK",
+                    "Spent Rs.50.00 On HDFC Bank Pixel Play Credit Card ending with 0178 at Q598015619@ybl on 26/12/2026 at 19:58. UPI Ref: 946431339995",
+                    fixtureTime(),
+            )
+    assertNotNull(pixel)
+    assertEquals("expense", pixel!!.type)
+    assertEquals(5_000L, pixel.amountPaise)
+    assertEquals("XXXX0178", pixel.maskedAccount)
+    assertEquals("Q598015619@ybl", pixel.merchant)
+    assertEquals("946431339995", pixel.referenceId)
+    assertEquals("HDFC", pixel.institutionCode)
+    assertEquals(
+            "Q598015619@ybl",
+            BankSmsParser.sanitizeMerchantForPersistence(pixel.merchant, pixel.referenceId, allowVpaMerchant = true),
+    )
+
+    val digitVpa =
+            BankSmsParser.parse(
+                    "VM-HDFCBK",
+                    "Rs.120.00 debited from A/c XX0662 at 9876543210@ybl on 26/12/2026 at 14:20. Auth Code: AUTH789012",
+                    fixtureTime(),
+            )
+    assertNotNull(digitVpa)
+    assertEquals("9876543210@ybl", digitVpa!!.merchant)
+    assertEquals("AUTH789012", digitVpa.referenceId)
+    assertEquals(
+            "9876543210@ybl",
+            BankSmsParser.sanitizeMerchantForPersistence(digitVpa.merchant, digitVpa.referenceId, allowVpaMerchant = true),
+    )
+    assertNull(BankSmsParser.sanitizeMerchantForPersistence("user@gmail.com", null, allowVpaMerchant = true))
+    assertNull(BankSmsParser.sanitizeMerchantForPersistence("9876543210", null, allowVpaMerchant = true))
   }
 
   private fun fixtureTime(): Long {

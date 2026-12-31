@@ -16,6 +16,7 @@ import {
   classifyVaultError,
   clearDecryptedVaultCache,
   ensureVaultKeyInitialized,
+  ensureVaultUnlocked,
   generateSafeFreshVaultKeyMetadata,
   getActiveVaultKeyMetadata,
   getDecryptedVaultCache,
@@ -50,11 +51,9 @@ import {
 } from '../src/core/vault/repositories/vaultItemDataRepository';
 import {
   BACKUP_FORMAT,
-  BACKUP_VERSION_V1,
+  BACKUP_VERSION,
   PostCommitCleanupError,
   createBackup,
-  hasLegacyDeviceBoundVaultItems,
-  hasPortableVaultItems,
   isRecoveryRestoreInProgress,
   parseAndValidateBackup,
   restoreBackup,
@@ -153,6 +152,137 @@ describe('C2 Vault Key Invalidation, Security Upgrade & Recovery Flow', () => {
     setVaultCipherDriver(softwareVaultDriver);
     resetVaultSessionState('not_initialized');
     jest.restoreAllMocks();
+  });
+
+  it('does not repopulate the decrypted cache when a pre-lock decrypt finishes after unlock', async () => {
+    await unlockVault(db, { fromAuthentication: true });
+    const item = await saveVaultItemWithFields(
+      db,
+      { type: 'PASSWORD', title: 'Private', categoryId: null },
+      { password: 'secret' },
+    );
+    clearDecryptedVaultCache();
+    let release!: () => void;
+    let started!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const decryptStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    setVaultCipherDriver({
+      ...softwareVaultDriver,
+      decryptVaultField: async (...args) => {
+        const plaintext = await softwareVaultDriver.decryptVaultField(...args);
+        started();
+        await gate;
+        return plaintext;
+      },
+    });
+
+    const oldRead = getVaultItemWithDecryptedFields(db, item.id);
+    await decryptStarted;
+    await lockVault();
+    await unlockVault(db, { fromAuthentication: true });
+    release();
+    await expect(oldRead).rejects.toThrow('Vault was locked while loading sensitive item data.');
+    expect(getDecryptedVaultCache(item.id)).toBeUndefined();
+    setVaultCipherDriver(softwareVaultDriver);
+    expect((await getVaultItemWithDecryptedFields(db, item.id))?.fields.password).toBe('secret');
+  });
+
+  it('does not restore the unlocked session from a stale native status after recovery', async () => {
+    await unlockVault(db, { fromAuthentication: true });
+    let release!: (unlocked: boolean) => void;
+    let started!: () => void;
+    const loading = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    setVaultCipherDriver({
+      ...softwareVaultDriver,
+      isVaultUnlocked: () => {
+        started();
+        return new Promise<boolean>((resolve) => {
+          release = resolve;
+        });
+      },
+    });
+    const checking = ensureVaultUnlocked(db);
+    await loading;
+    const failure = new VaultError('VAULT_KEY_INVALIDATED', 'key_invalidated', 'Invalid', {
+      recoveryRequired: true,
+    });
+    resetVaultSessionState('recovery_required', failure.toRecoveryInfo());
+    release(true);
+    expect(await checking).toBe(false);
+    expect(getVaultSessionState()).toBe('recovery_required');
+    expect(getVaultRecoveryInfo()?.code).toBe('VAULT_KEY_INVALIDATED');
+  });
+
+  it('does not retry a stale locked status after a newer unlock succeeds', async () => {
+    await unlockVault(db, { fromAuthentication: true });
+    let release!: (unlocked: boolean) => void;
+    let started!: () => void;
+    const loading = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const unwrap = jest
+      .fn(softwareVaultDriver.unlockVaultCrypto)
+      .mockImplementationOnce(softwareVaultDriver.unlockVaultCrypto)
+      .mockImplementationOnce(async () => {
+        throw new VaultError('VAULT_KEY_INVALIDATED', 'key_invalidated', 'Stale retry', {
+          recoveryRequired: true,
+        });
+      });
+    setVaultCipherDriver({
+      ...softwareVaultDriver,
+      isVaultUnlocked: () => {
+        started();
+        return new Promise<boolean>((resolve) => {
+          release = resolve;
+        });
+      },
+      unlockVaultCrypto: unwrap,
+    });
+    const staleCheck = ensureVaultUnlocked(db);
+    await loading;
+    expect(await unlockVault(db, { fromAuthentication: true })).toBe(true);
+    release(false);
+    expect(await staleCheck).toBe(true);
+    expect(unwrap).toHaveBeenCalledTimes(1);
+    expect(getVaultSessionState()).toBe('unlocked');
+  });
+
+  it('does not cache plaintext when a pre-lock save finishes after lock', async () => {
+    await unlockVault(db, { fromAuthentication: true });
+    let release!: () => void;
+    let started!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const encryptionStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    setVaultCipherDriver({
+      ...softwareVaultDriver,
+      encryptVaultField: async (...args) => {
+        const ciphertext = await softwareVaultDriver.encryptVaultField(...args);
+        started();
+        await gate;
+        return ciphertext;
+      },
+    });
+
+    const saving = saveVaultItemWithFields(
+      db,
+      { type: 'NOTE', title: 'Private', categoryId: null },
+      { content: 'secret' },
+    );
+    await encryptionStarted;
+    await lockVault();
+    release();
+    const item = await saving;
+    expect(getDecryptedVaultCache(item.id)).toBeUndefined();
   });
 
   it('1. classifies temporary VAULT_NOT_AUTHENTICATED as retryable auth_required and preserves data', async () => {
@@ -481,41 +611,7 @@ describe('C2 Vault Key Invalidation, Security Upgrade & Recovery Flow', () => {
     await expect(unlockVault(db, { fromAuthentication: true })).rejects.toThrow();
     expect(isVaultRecoveryRequired()).toBe(true);
 
-    // Non-portable V1 backup must be rejected without wiping destination
-    const legacyV1Backup = parseAndValidateBackup(
-      JSON.stringify({
-        format: BACKUP_FORMAT,
-        version: BACKUP_VERSION_V1,
-        schemaVersion: 11,
-        exportedAt: '2026-11-20T00:00:00.000Z',
-        data: {
-          ...v2Backup.data,
-          vault_items_portable: undefined,
-          vault_items: [
-            {
-              id: sourceItem.id,
-              type: 'PASSWORD',
-              title: 'Portal',
-              category_id: null,
-              is_archived: 0,
-              is_deleted: 0,
-              deleted_at: null,
-              created_at: '2026-11-20T00:00:00.000Z',
-              updated_at: '2026-11-20T00:00:00.000Z',
-            },
-          ],
-        },
-      }),
-    );
-    expect(hasPortableVaultItems(legacyV1Backup)).toBe(false);
-    expect(hasLegacyDeviceBoundVaultItems(legacyV1Backup)).toBe(true);
-
-    await expect(
-      restorePortableBackupWithVaultReset(db, legacyV1Backup, { confirmed: true }),
-    ).rejects.toThrow('portable V2 Vault data');
-    expect((await listVaultItems(db, {})).length).toBe(2);
-
-    // Unconfirmed V2 reset-restore must reject cleanly
+    // Unconfirmed portable reset-restore must reject cleanly
     await expect(
       restorePortableBackupWithVaultReset(db, v2Backup, { confirmed: false }),
     ).rejects.toThrow('Explicit confirmation is required');
@@ -648,17 +744,14 @@ describe('C2 Vault Key Invalidation, Security Upgrade & Recovery Flow', () => {
     const financeOnlyBackup = parseAndValidateBackup(
       JSON.stringify({
         format: BACKUP_FORMAT,
-        version: BACKUP_VERSION_V1,
+        version: BACKUP_VERSION,
         schemaVersion: baseV2.schemaVersion,
         exportedAt: baseV2.exportedAt,
         data: {
           ...baseV2.data,
-          vault_items_portable: undefined,
-          vault_categories: undefined,
-          vault_items: undefined,
-          vault_item_data: undefined,
-          vault_key_metadata: undefined,
-          vault_settings: undefined,
+          vault_items_portable: [],
+          vault_categories: [],
+          vault_settings: [],
         },
       }),
     );
@@ -986,8 +1079,10 @@ describe('C2 Vault Key Invalidation, Security Upgrade & Recovery Flow', () => {
       local_time: null,
       note: 'Should Roll Back',
       merchant: null,
-      loan_id: null,
       linked_transaction_id: null,
+      source_fingerprint: null,
+      reference_hmac: null,
+      dedupe_key: null,
       created_at: '2026-11-25T00:00:00.000Z',
       updated_at: '2026-11-25T00:00:00.000Z',
     });

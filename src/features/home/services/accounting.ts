@@ -198,27 +198,20 @@ function monthBounds(yearMonth: string): DateRange {
 export function computeAccountBalance(
   account: Account,
   transactions: LedgerTransaction[],
-  loans: Loan[],
+  _loans: Loan[],
 ): number {
   let balance = assertPaise(account.openingBalancePaise);
-  const loanById = new Map(loans.map((loan) => [loan.id, loan]));
-
   for (const tx of transactions) {
     if (account.type === 'credit_card') {
       balance = applyCreditCardMovement(account.id, balance, tx);
       continue;
     }
-    balance = applyAssetMovement(account.id, balance, tx, loanById);
+    balance = applyAssetMovement(account.id, balance, tx);
   }
   return balance;
 }
 
-function applyAssetMovement(
-  accountId: string,
-  balance: number,
-  tx: LedgerTransaction,
-  loanById: Map<string, Loan>,
-): number {
+function applyAssetMovement(accountId: string, balance: number, tx: LedgerTransaction): number {
   switch (tx.type) {
     case 'income':
       return tx.accountId === accountId ? addPaise(balance, tx.amountPaise) : balance;
@@ -227,6 +220,7 @@ function applyAssetMovement(
     case 'refund':
       return tx.accountId === accountId ? addPaise(balance, tx.amountPaise) : balance;
     case 'transfer':
+      if (tx.accountId === accountId && tx.counterpartyAccountId === accountId) return balance;
       if (tx.accountId === accountId) {
         return subtractPaise(balance, tx.amountPaise);
       }
@@ -234,24 +228,15 @@ function applyAssetMovement(
         return addPaise(balance, tx.amountPaise);
       }
       return balance;
-    case 'loan_given':
-      return tx.accountId === accountId ? subtractPaise(balance, tx.amountPaise) : balance;
-    case 'loan_received':
-      return tx.accountId === accountId ? addPaise(balance, tx.amountPaise) : balance;
-    case 'loan_repayment': {
-      if (tx.accountId !== accountId || !tx.loanId) {
-        return balance;
-      }
-      const loan = loanById.get(tx.loanId);
-      if (!loan) {
-        return balance;
-      }
-      return loan.direction === 'lent'
-        ? addPaise(balance, tx.amountPaise)
-        : subtractPaise(balance, tx.amountPaise);
-    }
     case 'credit_card_payment':
-      return tx.accountId === accountId ? subtractPaise(balance, tx.amountPaise) : balance;
+      if (tx.accountId === accountId && tx.counterpartyAccountId === accountId) return balance;
+      if (tx.accountId === accountId) {
+        return subtractPaise(balance, tx.amountPaise);
+      }
+      if (tx.counterpartyAccountId === accountId) {
+        return addPaise(balance, tx.amountPaise);
+      }
+      return balance;
     default:
       return balance;
   }
@@ -272,6 +257,9 @@ function applyCreditCardMovement(
         ? subtractPaise(duePaise, tx.amountPaise)
         : duePaise;
     case 'transfer':
+      if (tx.accountId === accountId && tx.counterpartyAccountId === accountId) {
+        return duePaise;
+      }
       if (tx.accountId === accountId) {
         return addPaise(duePaise, tx.amountPaise);
       }

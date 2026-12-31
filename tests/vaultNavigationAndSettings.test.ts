@@ -12,7 +12,7 @@ import {
   listTransactions,
   getAppSettings,
   setThemeMode,
-  clearFinancialData,
+  clearAllFinanceData,
 } from '../src/core/database/repositories';
 import {
   DEFAULT_VAULT_CATEGORIES,
@@ -44,11 +44,15 @@ import {
   buildBirthdayReminderSchedules,
   type BirthdayReminderInput,
 } from '../src/core/notifications/notificationReminders';
-import { syncNotifications } from '../src/core/notifications/notifications';
+import { nativeBirthdayRecords, syncNotifications } from '../src/core/notifications/notifications';
 import { createBackup, restoreBackup, type BackupPayload } from '../src/services/backup/backup';
 import { useAppNavigation } from '../src/navigation/useAppNavigation';
 import SettingsScreen from '../src/features/settings/screens/SettingsScreen';
-import VaultHomeScreen, { VaultHomeHeader } from '../src/features/vault/screens/VaultHomeScreen';
+import VaultHomeScreen, {
+  VaultHomeHeader,
+  useReminderStatusClock,
+} from '../src/features/vault/screens/VaultHomeScreen';
+import { reminderStatus } from '../src/features/vault/services/reminders';
 import {
   saveVaultItemWithFields,
   getVaultItemWithDecryptedFields,
@@ -73,6 +77,7 @@ import ReportsScreen from '../src/features/reports/screens/ReportsScreen';
 import { DARK, LIGHT, makeStyles } from '../src/shared/theme/makeStyles';
 import type { KhisafeSnapshot } from '../src/shared/types/appTypes';
 import { createHookHarness } from './setup/hookTestRunner';
+import { NativeModules } from 'react-native';
 
 // Mocks for React Native and Expo modules
 const mockRouter = {
@@ -123,6 +128,12 @@ interface ScheduledNotificationMock {
 
 let mockScheduledNotifications: ScheduledNotificationMock[] = [];
 let mockNotificationPermissionStatus = 'granted';
+let mockNotificationPermissionError: Error | null = null;
+const mockAppStateChangeListeners: ((state: string) => void)[] = [];
+const birthdayNotificationsFor = (birthdayId: string) =>
+  mockScheduledNotifications.filter(
+    (notification) => notification.content.data?.birthdayId === birthdayId,
+  );
 
 jest.mock('expo-notifications', () => ({
   getAllScheduledNotificationsAsync: jest.fn(async () => [...mockScheduledNotifications]),
@@ -136,6 +147,7 @@ jest.mock('expo-notifications', () => ({
       trigger: unknown;
     }) => {
       const id = req.identifier || `notif-${Date.now()}-${Math.random()}`;
+      mockScheduledNotifications = mockScheduledNotifications.filter((n) => n.identifier !== id);
       mockScheduledNotifications.push({
         identifier: id,
         content: req.content,
@@ -144,9 +156,13 @@ jest.mock('expo-notifications', () => ({
       return id;
     },
   ),
-  getPermissionsAsync: jest.fn(async () => ({ status: mockNotificationPermissionStatus })),
+  getPermissionsAsync: jest.fn(async () => {
+    if (mockNotificationPermissionError) throw mockNotificationPermissionError;
+    return { status: mockNotificationPermissionStatus };
+  }),
   setNotificationChannelAsync: jest.fn(async () => {}),
   AndroidImportance: { DEFAULT: 3 },
+  AndroidNotificationVisibility: { PUBLIC: 1 },
   SchedulableTriggerInputTypes: { DATE: 'date' },
 }));
 
@@ -159,6 +175,18 @@ jest.mock('react-native', () => {
     Platform: {
       ...actualRN.Platform,
       OS: 'android',
+    },
+    AppState: {
+      ...actualRN.AppState,
+      addEventListener: jest.fn((_event: string, listener: (state: string) => void) => {
+        mockAppStateChangeListeners.push(listener);
+        return {
+          remove: jest.fn(() => {
+            const index = mockAppStateChangeListeners.indexOf(listener);
+            if (index !== -1) mockAppStateChangeListeners.splice(index, 1);
+          }),
+        };
+      }),
     },
     NativeModules: {
       ...actualRN.NativeModules,
@@ -246,9 +274,11 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     backHandlerListeners.length = 0;
+    mockAppStateChangeListeners.length = 0;
     resetVaultSessionState('auth_required');
     mockScheduledNotifications = [];
     mockNotificationPermissionStatus = 'granted';
+    mockNotificationPermissionError = null;
     mockRouteName = 'index';
     mockRouter.canGoBack.mockReturnValue(true);
 
@@ -345,11 +375,10 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
       smsLastProcessingStatus: null,
       smsLastFailureReason: null,
       defaultAccountId: null,
-      defaultExpenseAccountId: null,
-      defaultIncomeAccountId: null,
       bankAccountOnboardingCompleted: true,
+      creditCardOnboardingCompleted: true,
       themeMode: 'dark',
-      pendingSmsTransactions: [],
+      pendingTransactions: [],
     };
 
     const styles = makeStyles(DARK);
@@ -378,61 +407,85 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
       openDatabase: jest.fn(async () => db),
       currentDate: '2026-11-24',
       confirmClearFinancialData: jest.fn(),
-      onOpenSmsReview: jest.fn(),
+      onOpenPendingTransactions: jest.fn(),
       onOpenCustomSmsRules: jest.fn(),
       onOpenRecurringReminders: jest.fn(),
       onOpenTransactions: jest.fn(),
     };
 
-    // A. Vault Settings
-    const vaultElement = SettingsScreen({
+    const findCategoryCard = (tree: unknown, title: string) =>
+      elements(tree).find((el) => el.props?.title === title) as
+        { props: { onPress: () => void } } | undefined;
+
+    // A. Vault Settings root cards
+    const vaultHarness = createHookHarness(SettingsScreen, {
       ...baseProps,
       module: 'vault',
       vaultCategories: [{ id: '1', name: 'Personal', createdAt: '', updatedAt: '' }],
-      birthdayNotificationsEnabled: true,
-      toggleBirthdayNotifications: jest.fn(),
     });
 
-    const vaultTreeStrings = collectTreeProps(vaultElement);
+    const vaultRootStrings = collectTreeProps(vaultHarness.current);
+    expect(vaultRootStrings).toContain('Vault Categories');
+    expect(vaultRootStrings).toContain('General');
+    expect(vaultRootStrings).toContain('Reminders & Notifications');
+    expect(vaultRootStrings).toContain('Backup & Restore');
+    expect(vaultRootStrings).not.toContain('Accounts');
+    expect(vaultRootStrings).not.toContain('Categories');
+    expect(vaultRootStrings).not.toContain('SMS & Email');
+    expect(vaultRootStrings).not.toContain('Budgets & Recurring');
+    expect(vaultRootStrings).not.toContain('Birthday notifications');
 
-    // Vault MUST include:
-    expect(vaultTreeStrings).toContain('VaultCategoriesSettingsCard');
-    expect(vaultTreeStrings).toContain('Theme');
-    expect(vaultTreeStrings).toContain('Notifications');
-    expect(vaultTreeStrings).toContain('Birthday notifications');
-    expect(vaultTreeStrings).toContain('Create full backup');
-    expect(vaultTreeStrings).toContain('Restore from backup');
+    // Open Vault Categories subpage
+    findCategoryCard(vaultHarness.current, 'Vault Categories')!.props.onPress();
+    vaultHarness.rerender();
+    expect(collectTreeProps(vaultHarness.current)).toContain('VaultCategoriesSettingsCard');
 
-    // Vault MUST NOT include Finance-only settings:
-    expect(vaultTreeStrings).not.toContain('CategoriesSettingsCard');
-    expect(vaultTreeStrings).not.toContain('AccountsSettingsCard');
-    expect(vaultTreeStrings).not.toContain('Bank transaction SMS');
-    expect(vaultTreeStrings).not.toContain('Budgets & Recurring Reminders');
-    expect(vaultTreeStrings).not.toContain('Hide monetary amounts');
-    expect(vaultTreeStrings).not.toContain('Clear all financial data');
+    // Open Vault General subpage
+    const vaultGeneralHarness = createHookHarness(SettingsScreen, {
+      ...baseProps,
+      module: 'vault',
+      vaultCategories: [{ id: '1', name: 'Personal', createdAt: '', updatedAt: '' }],
+    });
+    findCategoryCard(vaultGeneralHarness.current, 'General')!.props.onPress();
+    vaultGeneralHarness.rerender();
+    expect(collectTreeProps(vaultGeneralHarness.current)).toContain('Theme');
+    expect(collectTreeProps(vaultGeneralHarness.current)).not.toContain('Hide monetary amounts');
 
-    // B. Finance Settings
-    const financeElement = SettingsScreen({
+    // Open Vault Reminders & Notifications subpage
+    const vaultNotifHarness = createHookHarness(SettingsScreen, {
+      ...baseProps,
+      module: 'vault',
+      vaultCategories: [{ id: '1', name: 'Personal', createdAt: '', updatedAt: '' }],
+    });
+    findCategoryCard(vaultNotifHarness.current, 'Reminders & Notifications')!.props.onPress();
+    vaultNotifHarness.rerender();
+    const vaultNotifStrings = collectTreeProps(vaultNotifHarness.current);
+    expect(vaultNotifStrings).toContain('Notifications');
+    expect(vaultNotifStrings).not.toContain('Birthday notifications');
+
+    // Open Vault Backup & Restore subpage
+    const vaultBackupHarness = createHookHarness(SettingsScreen, {
+      ...baseProps,
+      module: 'vault',
+      vaultCategories: [{ id: '1', name: 'Personal', createdAt: '', updatedAt: '' }],
+    });
+    findCategoryCard(vaultBackupHarness.current, 'Backup & Restore')!.props.onPress();
+    vaultBackupHarness.rerender();
+    const vaultBackupStrings = collectTreeProps(vaultBackupHarness.current);
+    expect(vaultBackupStrings).toContain('Create full backup');
+    expect(vaultBackupStrings).toContain('Restore from backup');
+
+    // B. Finance Settings root cards
+    const financeHarness = createHookHarness(SettingsScreen, {
       ...baseProps,
       module: 'finance',
     });
-    const financeTreeStrings = collectTreeProps(financeElement);
-
-    // Finance MUST include:
-    expect(financeTreeStrings).toContain('CategoriesSettingsCard');
-    expect(financeTreeStrings).toContain('AccountsSettingsCard');
-    expect(financeTreeStrings).toContain('Hide monetary amounts');
-    expect(financeTreeStrings).toContain('Theme');
-    expect(financeTreeStrings).toContain('Bank transaction SMS');
-    expect(financeTreeStrings).toContain('Notifications');
-    expect(financeTreeStrings).toContain('Budgets & Recurring Reminders');
-    expect(financeTreeStrings).toContain('Create full backup');
-    expect(financeTreeStrings).toContain('Restore from backup');
-    expect(financeTreeStrings).toContain('Clear all financial data');
-
-    // Finance MUST NOT include Vault-only settings:
-    expect(financeTreeStrings).not.toContain('VaultCategoriesSettingsCard');
-    expect(financeTreeStrings).not.toContain('Birthday notifications');
+    const financeRootStrings = collectTreeProps(financeHarness.current);
+    expect(financeRootStrings).not.toContain('Vault Categories');
+    expect(financeRootStrings).not.toContain('Birthday notifications');
+    expect(financeRootStrings).toContain('General');
+    expect(financeRootStrings).toContain('Reminders & Notifications');
+    expect(financeRootStrings).toContain('Backup & Restore');
   });
 
   // 5. Shared theme behaviour
@@ -514,23 +567,23 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     expect(itemAfter?.categoryId).toBe(defaultCat?.id);
   });
 
-  // 8. Birthday reminder validation (0–30 days)
-  it('8. validates birthday reminder days in the allowed 0-30 days range', () => {
-    expect(validateBirthdayReminderDays(0)).toBe(0);
+  // 8. Birthday reminder validation (1–30 days)
+  it('8. validates birthday reminder days in the allowed 1-30 days range', () => {
+    expect(() => validateBirthdayReminderDays(0)).toThrow('between 1 and 30 days');
     expect(validateBirthdayReminderDays(1)).toBe(1);
     expect(validateBirthdayReminderDays(15)).toBe(15);
     expect(validateBirthdayReminderDays(30)).toBe(30);
 
     // Negative values
-    expect(() => validateBirthdayReminderDays(-1)).toThrow('between 0 and 30 days');
+    expect(() => validateBirthdayReminderDays(-1)).toThrow('between 1 and 30 days');
 
     // Greater than 30 days
-    expect(() => validateBirthdayReminderDays(31)).toThrow('between 0 and 30 days');
-    expect(() => validateBirthdayReminderDays(365)).toThrow('between 0 and 30 days');
+    expect(() => validateBirthdayReminderDays(31)).toThrow('between 1 and 30 days');
+    expect(() => validateBirthdayReminderDays(365)).toThrow('between 1 and 30 days');
 
     // Non-integers
-    expect(() => validateBirthdayReminderDays(2.5)).toThrow('between 0 and 30 days');
-    expect(() => validateBirthdayReminderDays(NaN)).toThrow('between 0 and 30 days');
+    expect(() => validateBirthdayReminderDays(2.5)).toThrow('between 1 and 30 days');
+    expect(() => validateBirthdayReminderDays(NaN)).toThrow('between 1 and 30 days');
   });
 
   // 9. Exactly one reminder per birthday & leap year handling
@@ -549,6 +602,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
         birthDate: '1995-01-10',
         reminderEnabled: true,
         reminderDaysBefore: 0,
+        birthdayDayEnabled: true,
       },
     ];
 
@@ -683,6 +737,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
         birthDate: '1994-09-10',
         reminderEnabled: true,
         reminderDaysBefore: 0,
+        birthdayDayEnabled: true,
       },
     ];
 
@@ -724,27 +779,969 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
 
     // Initial sync schedules the notification
     await syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], birthdays, true);
-    expect(
-      mockScheduledNotifications.some((n) => n.identifier.startsWith('birthday:b-active')),
-    ).toBe(true);
+    expect(birthdayNotificationsFor('b-active').length).toBeGreaterThan(0);
 
     // Disabling birthday notifications cancels the scheduled notification
     await syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], birthdays, false);
-    expect(
-      mockScheduledNotifications.some((n) => n.identifier.startsWith('birthday:b-active')),
-    ).toBe(false);
+    expect(birthdayNotificationsFor('b-active')).toHaveLength(0);
 
     // Re-enabling schedules it again
     await syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], birthdays, true);
-    expect(
-      mockScheduledNotifications.some((n) => n.identifier.startsWith('birthday:b-active')),
-    ).toBe(true);
+    expect(birthdayNotificationsFor('b-active').length).toBeGreaterThan(0);
 
     // Turning off global notifications cancels all scheduled notifications
     await syncNotifications(db, [], [], [], new Map(), false, '09:00', [], [], birthdays, true);
+    expect(birthdayNotificationsFor('b-active')).toHaveLength(0);
+  });
+
+  it('13. schedules birthday-day and advance reminders independently', () => {
+    const base = {
+      birthdayId: 'b-independent',
+      name: 'Independent',
+      birthDate: '1990-12-20',
+      reminderDaysBefore: 7,
+    } satisfies Partial<BirthdayReminderInput>;
+    const build = (birthdayDayEnabled: boolean, reminderEnabled: boolean) =>
+      buildBirthdayReminderSchedules({
+        birthdays: [
+          {
+            ...base,
+            birthdayDayEnabled,
+            reminderEnabled,
+          } as BirthdayReminderInput,
+        ],
+        time: '07:45',
+        today: '2026-11-01',
+        now: new Date('2026-11-01T05:00:00Z'),
+        globalEnabled: true,
+        birthdayNotificationsEnabled: true,
+      });
+
+    const both = build(true, true);
+    expect(both.map((plan) => plan.kind)).toEqual([
+      'birthday_day',
+      'advance',
+      'birthday_day',
+      'advance',
+    ]);
+    expect(build(true, false)).toHaveLength(2);
+    expect(build(false, true)).toHaveLength(2);
+    expect(build(false, false)).toHaveLength(0);
+    expect(both[0]).toMatchObject({
+      kind: 'birthday_day',
+      birthdayDate: '2026-12-20',
+      reminderDate: '2026-12-20',
+      daysBefore: 0,
+    });
+    expect(both[1]).toMatchObject({
+      kind: 'advance',
+      birthdayDate: '2026-12-20',
+      reminderDate: '2026-12-13',
+      daysBefore: 7,
+    });
+    expect(both.every((plan) => plan.triggerDate.getHours() === 7)).toBe(true);
+    expect(both.every((plan) => plan.triggerDate.getMinutes() === 45)).toBe(true);
+  });
+
+  it('13a. builds independent native annual alarm records without date identifiers', () => {
+    const records = nativeBirthdayRecords(
+      [
+        {
+          birthdayId: 'b-native',
+          name: 'Native Friend',
+          birthDate: '1990-12-20',
+          reminderEnabled: true,
+          reminderDaysBefore: 7,
+          birthdayDayEnabled: true,
+        },
+      ],
+      '07:45',
+    );
+    expect(records).toEqual([
+      expect.objectContaining({
+        id: 'birthday:b-native:birthday_day',
+        kind: 'birthday_day',
+        advanceDays: 0,
+      }),
+      expect.objectContaining({
+        id: 'birthday:b-native:advance',
+        kind: 'advance',
+        advanceDays: 7,
+      }),
+    ]);
+    expect(records.every((record) => record.name === 'Native Friend')).toBe(true);
+  });
+
+  it('13aa. uses native annual alarms and clears them on global disable', async () => {
+    const syncBirthdaySchedules = jest.fn(async (_records: unknown[]) => undefined);
+    (
+      NativeModules as typeof NativeModules & {
+        KhisafeBirthdayNotifications: { syncBirthdaySchedules: typeof syncBirthdaySchedules };
+      }
+    ).KhisafeBirthdayNotifications = { syncBirthdaySchedules };
+    const birthday: BirthdayReminderInput = {
+      birthdayId: 'native-sync',
+      name: 'Native',
+      birthDate: '1990-12-20',
+      reminderEnabled: true,
+      reminderDaysBefore: 7,
+      birthdayDayEnabled: true,
+    };
+    try {
+      await syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], [birthday], true);
+      expect(syncBirthdaySchedules).toHaveBeenLastCalledWith([
+        expect.objectContaining({
+          kind: 'birthday_day',
+          id: 'birthday:native-sync:birthday_day',
+        }),
+        expect.objectContaining({ kind: 'advance', id: 'birthday:native-sync:advance' }),
+      ]);
+      expect(birthdayNotificationsFor('native-sync')).toHaveLength(0);
+
+      await syncNotifications(db, [], [], [], new Map(), false, '09:00', [], [], [birthday], true);
+      expect(syncBirthdaySchedules).toHaveBeenLastCalledWith([]);
+    } finally {
+      delete (NativeModules as Record<string, unknown>).KhisafeBirthdayNotifications;
+    }
+  });
+
+  it('13b. keeps independent birthday identifiers stable while dates or days change', async () => {
+    const birthday: BirthdayReminderInput = {
+      birthdayId: 'b-stable',
+      name: 'Stable',
+      birthDate: '1990-12-20',
+      reminderDaysBefore: 7,
+      reminderEnabled: true,
+      birthdayDayEnabled: true,
+    };
+    await syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], [birthday], true);
+    expect(JSON.stringify(mockScheduledNotifications)).toContain('Stable');
     expect(
-      mockScheduledNotifications.some((n) => n.identifier.startsWith('birthday:b-active')),
+      mockScheduledNotifications.every((notification) =>
+        notification.content.body?.includes("Stable's birthday"),
+      ),
+    ).toBe(true);
+    const firstIds = mockScheduledNotifications.map((item) => item.identifier).sort();
+    const firstDayIds = mockScheduledNotifications
+      .filter((item) => item.content.data?.birthdayKind === 'birthday_day')
+      .map((item) => item.identifier)
+      .sort();
+    const firstAdvanceIds = mockScheduledNotifications
+      .filter((item) => item.content.data?.birthdayKind === 'advance')
+      .map((item) => item.identifier)
+      .sort();
+    expect(firstIds).toHaveLength(4);
+
+    await syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], [birthday], true);
+    expect(mockScheduledNotifications.map((item) => item.identifier).sort()).toEqual(firstIds);
+
+    await syncNotifications(
+      db,
+      [],
+      [],
+      [],
+      new Map(),
+      true,
+      '09:00',
+      [],
+      [],
+      [{ ...birthday, reminderDaysBefore: 10 }],
+      true,
+    );
+    expect(
+      mockScheduledNotifications
+        .filter((item) => item.content.data?.birthdayKind === 'birthday_day')
+        .map((item) => item.identifier)
+        .sort(),
+    ).toEqual(firstDayIds);
+    expect(
+      mockScheduledNotifications
+        .filter((item) => item.content.data?.birthdayKind === 'advance')
+        .map((item) => item.identifier)
+        .sort(),
+    ).not.toEqual(firstAdvanceIds);
+
+    await syncNotifications(
+      db,
+      [],
+      [],
+      [],
+      new Map(),
+      true,
+      '09:00',
+      [],
+      [],
+      [{ ...birthday, birthDate: '1990-12-22' }],
+      true,
+    );
+    expect(mockScheduledNotifications.map((item) => item.identifier)).not.toEqual(firstIds);
+    expect(
+      mockScheduledNotifications.filter((item) =>
+        String(item.content.data?.birthdayKind).includes('advance'),
+      ),
+    ).toHaveLength(2);
+  });
+
+  it('13c. maps legacy birthday settings to preserve prior behavior without enabling extras', () => {
+    const legacyAdvance = {
+      birthdayId: 'legacy-advance',
+      name: 'Advance',
+      birthDate: '1990-12-20',
+      reminderDaysBefore: 7,
+      reminderEnabled: true,
+    };
+    const legacyDay = {
+      ...legacyAdvance,
+      birthdayId: 'legacy-day',
+      reminderDaysBefore: 0,
+    };
+    const schedules = buildBirthdayReminderSchedules({
+      birthdays: [legacyAdvance, legacyDay],
+      time: '09:00',
+      today: '2026-11-01',
+      now: new Date('2026-11-01T05:00:00Z'),
+      globalEnabled: true,
+      birthdayNotificationsEnabled: true,
+    });
+    expect(
+      schedules
+        .filter((schedule) => schedule.birthdayId === 'legacy-advance')
+        .every((schedule) => schedule.kind === 'advance'),
+    ).toBe(true);
+    expect(
+      schedules
+        .filter((schedule) => schedule.birthdayId === 'legacy-day')
+        .every((schedule) => schedule.kind === 'birthday_day'),
+    ).toBe(true);
+  });
+
+  it('13d. toggles birthday-day independently and re-enables only selected birthday types', async () => {
+    const base: BirthdayReminderInput = {
+      birthdayId: 'b-toggle',
+      name: 'Toggle',
+      birthDate: '1990-12-20',
+      reminderDaysBefore: 7,
+      reminderEnabled: true,
+      birthdayDayEnabled: true,
+    };
+    await syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], [base], true);
+    const advanceIds = mockScheduledNotifications
+      .filter((item) => item.content.data?.birthdayKind === 'advance')
+      .map((item) => item.identifier)
+      .sort();
+
+    await syncNotifications(
+      db,
+      [],
+      [],
+      [],
+      new Map(),
+      true,
+      '09:00',
+      [],
+      [],
+      [{ ...base, birthdayDayEnabled: false }],
+      true,
+    );
+    expect(
+      mockScheduledNotifications.some((item) => item.content.data?.birthdayKind === 'birthday_day'),
     ).toBe(false);
+    expect(
+      mockScheduledNotifications
+        .filter((item) => item.content.data?.birthdayKind === 'advance')
+        .map((item) => item.identifier)
+        .sort(),
+    ).toEqual(advanceIds);
+
+    await syncNotifications(
+      db,
+      [],
+      [],
+      [],
+      new Map(),
+      false,
+      '09:00',
+      [],
+      [],
+      [{ ...base, birthdayDayEnabled: false }],
+      true,
+    );
+    expect(mockScheduledNotifications).toHaveLength(0);
+
+    await syncNotifications(
+      db,
+      [],
+      [],
+      [],
+      new Map(),
+      true,
+      '09:00',
+      [],
+      [],
+      [{ ...base, reminderEnabled: false, birthdayDayEnabled: true }],
+      true,
+    );
+    expect(
+      mockScheduledNotifications.every(
+        (item) => item.content.data?.birthdayKind === 'birthday_day',
+      ),
+    ).toBe(true);
+    expect(mockScheduledNotifications).toHaveLength(2);
+  });
+
+  it('13e. rebuilds finance requests from OS state even when legacy markers exist', async () => {
+    const loan = {
+      id: 'loan-os-truth',
+      direction: 'lent' as const,
+      personName: 'Asha',
+      principalPaise: 100_000,
+      localDate: '2099-01-01',
+      dueDate: '2099-12-20',
+      accountId: 'cash',
+      notes: null,
+      isSettled: false,
+      createdAt: '',
+      updatedAt: '',
+    };
+
+    await syncNotifications(db, [loan], [], [], new Map(), true, '09:00');
+    expect(
+      mockScheduledNotifications.some(
+        (notification) =>
+          notification.content.data?.reminderType === 'loan_due' &&
+          notification.content.data?.planKey === 'loan_due:2099-12-20',
+      ),
+    ).toBe(true);
+
+    await syncNotifications(db, [loan], [], [], new Map(), true, '09:00');
+    expect(
+      mockScheduledNotifications.filter(
+        (notification) => notification.content.data?.reminderType === 'loan_due',
+      ),
+    ).toHaveLength(1);
+
+    mockScheduledNotifications = [];
+    await syncNotifications(db, [loan], [], [], new Map(), true, '09:00');
+    expect(
+      mockScheduledNotifications.filter(
+        (notification) => notification.content.data?.reminderType === 'loan_due',
+      ),
+    ).toHaveLength(1);
+  });
+
+  it('13f. reschedules changed notification content and removes duplicate OS requests', async () => {
+    const recurring = {
+      id: 'recurring-content',
+      type: 'expense' as const,
+      amountPaise: 10_000,
+      categoryId: 'category',
+      accountId: 'cash',
+      paymentMethod: 'cash' as const,
+      frequency: 'monthly' as const,
+      nextDueDate: '2099-12-20',
+      notes: null,
+      isActive: true,
+      lastNotifiedDate: null,
+      createdAt: '',
+      updatedAt: '',
+    };
+    await syncNotifications(
+      db,
+      [],
+      [],
+      [recurring],
+      new Map([['category', 'Old category']]),
+      true,
+      '09:00',
+    );
+    const firstId = mockScheduledNotifications[0]?.identifier;
+    expect(firstId).toBeDefined();
+
+    mockScheduledNotifications.push({
+      ...mockScheduledNotifications[0]!,
+      identifier: `${firstId}-duplicate`,
+    });
+    await syncNotifications(
+      db,
+      [],
+      [],
+      [recurring],
+      new Map([['category', 'New category']]),
+      true,
+      '09:00',
+    );
+    const requests = mockScheduledNotifications.filter(
+      (notification) => notification.content.data?.reminderType === 'recurring_reminder',
+    );
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.content.body).toContain('New category');
+  });
+
+  it('13i. schedules Vault Reminder main and advance with their original content', async () => {
+    const reminders = [
+      {
+        reminderId: 'reminder-sync',
+        title: 'Renew insurance',
+        reminderDate: '2099-12-20',
+        reminderTime: '09:00',
+        notificationEnabled: true,
+        advanceNotificationEnabled: true,
+        advanceDays: 7,
+        completedAt: null,
+      },
+    ];
+    await syncNotifications(
+      db,
+      [],
+      [],
+      [],
+      new Map(),
+      true,
+      '09:00',
+      [],
+      [],
+      null,
+      true,
+      [],
+      reminders,
+    );
+    const scheduled = mockScheduledNotifications.filter(
+      (notification) => notification.content.data?.reminderType === 'vault_reminder',
+    );
+    expect(scheduled).toHaveLength(2);
+    expect(scheduled.map((notification) => notification.content.body)).toEqual([
+      'Renew insurance – Due today',
+      'Renew insurance – Due in 7 days',
+    ]);
+    expect(JSON.stringify(scheduled)).toContain('Renew insurance');
+    expect(
+      scheduled.every((notification) => notification.content.title === 'Renew insurance'),
+    ).toBe(true);
+
+    await syncNotifications(
+      db,
+      [],
+      [],
+      [],
+      new Map(),
+      true,
+      '09:00',
+      [],
+      [],
+      null,
+      true,
+      [],
+      reminders,
+    );
+    expect(
+      mockScheduledNotifications.filter(
+        (notification) => notification.content.data?.reminderType === 'vault_reminder',
+      ),
+    ).toHaveLength(2);
+
+    await syncNotifications(
+      db,
+      [],
+      [],
+      [],
+      new Map(),
+      true,
+      '09:00',
+      [],
+      [],
+      null,
+      true,
+      [],
+      [{ ...reminders[0]!, completedAt: '2099-12-01T09:00:00Z' }],
+    );
+    expect(
+      mockScheduledNotifications.filter(
+        (notification) => notification.content.data?.reminderType === 'vault_reminder',
+      ),
+    ).toHaveLength(0);
+  });
+
+  it('13j. reconciles Reminder content changes and preserves schedules while Vault is locked', async () => {
+    const reminder = {
+      reminderId: 'reminder-edit',
+      title: 'Old title',
+      reminderDate: '2099-12-20',
+      reminderTime: '09:00',
+      notificationEnabled: true,
+      advanceNotificationEnabled: false,
+      advanceDays: 1,
+      completedAt: null,
+    };
+    await syncNotifications(
+      db,
+      [],
+      [],
+      [],
+      new Map(),
+      true,
+      '09:00',
+      [],
+      [],
+      null,
+      true,
+      [],
+      [reminder],
+    );
+    await syncNotifications(
+      db,
+      [],
+      [],
+      [],
+      new Map(),
+      true,
+      '09:00',
+      [],
+      [],
+      null,
+      true,
+      [],
+      [{ ...reminder, title: 'New title' }],
+    );
+    expect(
+      mockScheduledNotifications.filter(
+        (notification) => notification.content.data?.reminderType === 'vault_reminder',
+      )[0]?.content.body,
+    ).toBe('New title – Due today');
+    expect(JSON.stringify(mockScheduledNotifications)).toContain('New title');
+
+    await syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], null, true, [], null);
+    expect(
+      mockScheduledNotifications.filter(
+        (notification) => notification.content.data?.reminderType === 'vault_reminder',
+      ),
+    ).toHaveLength(1);
+  });
+
+  it('13k. cancels only Vault requests without permission and reschedules them after restoration', async () => {
+    const makeReminder = (reminderId: string, title = reminderId) => ({
+      reminderId,
+      title,
+      reminderDate: '2099-12-20',
+      reminderTime: '09:00',
+      notificationEnabled: true,
+      advanceNotificationEnabled: false,
+      advanceDays: 1,
+      completedAt: null,
+    });
+    const first = makeReminder('permission-first');
+    const obsolete = makeReminder('permission-obsolete');
+
+    await syncNotifications(
+      db,
+      [],
+      [],
+      [],
+      new Map(),
+      true,
+      '09:00',
+      [],
+      [],
+      null,
+      true,
+      [],
+      [first, obsolete],
+    );
+    const firstRequest = mockScheduledNotifications.find(
+      (notification) => notification.content.data?.reminderId === first.reminderId,
+    )!;
+    mockScheduledNotifications.push(
+      { ...firstRequest, identifier: `${firstRequest.identifier}-duplicate` },
+      {
+        identifier: 'finance-valid',
+        content: { data: { reminderType: 'loan_due', planKey: 'loan_due:2099-12-20' } },
+        trigger: null,
+      },
+      {
+        identifier: 'birthday-valid',
+        content: {
+          body: "Today is Asha's birthday!",
+          data: { reminderType: 'birthday', birthdayId: 'birthday-1' },
+        },
+        trigger: null,
+      },
+      {
+        identifier: 'legacy-birthday-denied',
+        content: {
+          body: 'Open your Vault to view this birthday reminder.',
+          data: { reminderType: 'birthday', birthdayId: 'birthday-legacy', privacyVersion: 2 },
+        },
+        trigger: null,
+      },
+    );
+
+    mockNotificationPermissionStatus = 'denied';
+    await expect(
+      syncNotifications(
+        db,
+        [],
+        [],
+        [],
+        new Map(),
+        true,
+        '09:00',
+        [],
+        [],
+        null,
+        true,
+        [],
+        [first, makeReminder('permission-new')],
+      ),
+    ).rejects.toThrow('Allow notifications in device settings');
+
+    expect(
+      mockScheduledNotifications.filter(
+        (notification) => notification.content.data?.reminderId === first.reminderId,
+      ),
+    ).toHaveLength(0);
+    expect(
+      mockScheduledNotifications.some(
+        (notification) => notification.content.data?.reminderId === obsolete.reminderId,
+      ),
+    ).toBe(false);
+    expect(
+      mockScheduledNotifications.some(
+        (notification) => notification.content.data?.reminderId === 'permission-new',
+      ),
+    ).toBe(false);
+    expect(
+      mockScheduledNotifications.some(
+        (notification) => notification.identifier === 'finance-valid',
+      ),
+    ).toBe(true);
+    expect(
+      mockScheduledNotifications.some(
+        (notification) => notification.identifier === 'birthday-valid',
+      ),
+    ).toBe(true);
+    expect(
+      mockScheduledNotifications.some(
+        (notification) => notification.identifier === 'legacy-birthday-denied',
+      ),
+    ).toBe(true);
+
+    mockNotificationPermissionStatus = 'granted';
+    await syncNotifications(
+      db,
+      [],
+      [],
+      [],
+      new Map(),
+      true,
+      '09:00',
+      [],
+      [],
+      null,
+      true,
+      [],
+      [first, makeReminder('permission-new')],
+    );
+    expect(
+      mockScheduledNotifications.filter(
+        (notification) => notification.content.data?.reminderId === first.reminderId,
+      ),
+    ).toHaveLength(1);
+    expect(
+      mockScheduledNotifications.filter(
+        (notification) => notification.content.data?.reminderId === 'permission-new',
+      ),
+    ).toHaveLength(1);
+    expect(
+      mockScheduledNotifications.some(
+        (notification) => notification.identifier === 'birthday-valid',
+      ),
+    ).toBe(true);
+  });
+
+  it('13k. leaves every scheduled reminder unchanged when permission status is unknown', async () => {
+    const reminder = {
+      reminderId: 'permission-unknown',
+      title: 'Unknown permission',
+      reminderDate: '2099-12-20',
+      reminderTime: '09:00',
+      notificationEnabled: true,
+      advanceNotificationEnabled: false,
+      advanceDays: 1,
+      completedAt: null,
+    };
+
+    await syncNotifications(
+      db,
+      [],
+      [],
+      [],
+      new Map(),
+      true,
+      '09:00',
+      [],
+      [],
+      null,
+      true,
+      [],
+      [reminder],
+    );
+    mockScheduledNotifications.push(
+      {
+        identifier: 'legacy-birthday-unknown-permission',
+        content: {
+          body: 'Open your Vault to view this birthday reminder.',
+          data: {
+            reminderType: 'birthday',
+            birthdayId: 'birthday-legacy-unknown',
+            privacyVersion: 2,
+          },
+        },
+        trigger: null,
+      },
+      {
+        identifier: 'legacy-vault-unknown-permission',
+        content: {
+          body: 'Open your Vault to view this reminder.',
+          data: { reminderType: 'vault_reminder', privacyVersion: 2 },
+        },
+        trigger: null,
+      },
+      {
+        identifier: 'finance-unknown-permission',
+        content: { data: { reminderType: 'loan_due', planKey: 'loan_due:2099-12-20' } },
+        trigger: null,
+      },
+      {
+        identifier: 'birthday-unknown-permission',
+        content: { data: { reminderType: 'birthday', birthdayId: 'birthday-unknown' } },
+        trigger: null,
+      },
+    );
+    mockNotificationPermissionError = new Error('Permission query unavailable');
+
+    await expect(
+      syncNotifications(
+        db,
+        [],
+        [],
+        [],
+        new Map(),
+        true,
+        '09:00',
+        [],
+        [],
+        null,
+        true,
+        [],
+        [reminder],
+      ),
+    ).rejects.toThrow(/permission could not be verified/i);
+
+    expect(mockScheduledNotifications.map((notification) => notification.identifier)).toEqual(
+      expect.arrayContaining([
+        'finance-unknown-permission',
+        'birthday-unknown-permission',
+        'legacy-birthday-unknown-permission',
+        'legacy-vault-unknown-permission',
+      ]),
+    );
+    expect(
+      mockScheduledNotifications.filter(
+        (notification) => notification.content.data?.reminderId === reminder.reminderId,
+      ),
+    ).toHaveLength(1);
+  });
+
+  it('migrates a preserved legacy birthday schedule once permission is restored', async () => {
+    const birthday: BirthdayReminderInput = {
+      birthdayId: 'birthday-restored-permission',
+      name: 'Restored',
+      birthDate: '1990-12-20',
+      reminderEnabled: true,
+      reminderDaysBefore: 1,
+    };
+    mockScheduledNotifications.push({
+      identifier: 'legacy-birthday-restored-permission',
+      content: {
+        body: 'Open your Vault to view this birthday reminder.',
+        data: {
+          reminderType: 'birthday',
+          birthdayId: birthday.birthdayId,
+          privacyVersion: 2,
+        },
+      },
+      trigger: null,
+    });
+    mockNotificationPermissionError = new Error('Permission query unavailable');
+
+    await expect(
+      syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], [birthday]),
+    ).rejects.toThrow(/permission could not be verified/i);
+    expect(
+      mockScheduledNotifications.some(
+        (notification) => notification.identifier === 'legacy-birthday-restored-permission',
+      ),
+    ).toBe(true);
+
+    mockNotificationPermissionError = null;
+    mockNotificationPermissionStatus = 'granted';
+    await syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], [birthday]);
+
+    expect(
+      mockScheduledNotifications.some(
+        (notification) => notification.identifier === 'legacy-birthday-restored-permission',
+      ),
+    ).toBe(false);
+    expect(birthdayNotificationsFor(birthday.birthdayId).length).toBeGreaterThan(0);
+    const birthdayPlanKeys = birthdayNotificationsFor(birthday.birthdayId)
+      .map((notification) => notification.content.data?.planKey)
+      .filter((key): key is string => typeof key === 'string');
+    expect(new Set(birthdayPlanKeys).size).toBe(birthdayPlanKeys.length);
+  });
+
+  it('13l. preserves unreadable Reminder requests while reconciling readable and deleted items', async () => {
+    const makeReminder = (reminderId: string, title = reminderId) => ({
+      reminderId,
+      title,
+      reminderDate: '2099-12-20',
+      reminderTime: '09:00',
+      notificationEnabled: true,
+      advanceNotificationEnabled: false,
+      advanceDays: 1,
+      completedAt: null,
+    });
+    const unreadable = makeReminder('partial-unreadable', 'Preserve title');
+    const readable = makeReminder('partial-readable', 'Old title');
+    const deleted = makeReminder('partial-deleted');
+
+    await syncNotifications(
+      db,
+      [],
+      [],
+      [],
+      new Map(),
+      true,
+      '09:00',
+      [],
+      [],
+      null,
+      true,
+      [],
+      [unreadable, readable, deleted],
+    );
+    const unreadableRequest = mockScheduledNotifications.find(
+      (notification) => notification.content.data?.reminderId === unreadable.reminderId,
+    )!;
+
+    await syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], null, true, [], {
+      status: 'partial',
+      reminders: [makeReminder(readable.reminderId, 'Updated title')],
+      unreadableReminderIds: [unreadable.reminderId],
+    });
+
+    expect(
+      mockScheduledNotifications.find(
+        (notification) => notification.content.data?.reminderId === unreadable.reminderId,
+      )?.identifier,
+    ).toBe(unreadableRequest.identifier);
+    expect(
+      mockScheduledNotifications.some(
+        (notification) => notification.content.data?.reminderId === deleted.reminderId,
+      ),
+    ).toBe(false);
+    expect(
+      mockScheduledNotifications.find(
+        (notification) => notification.content.data?.reminderId === readable.reminderId,
+      )?.content.body,
+    ).toBe('Updated title – Due today');
+
+    await syncNotifications(
+      db,
+      [],
+      [],
+      [],
+      new Map(),
+      true,
+      '09:00',
+      [],
+      [],
+      null,
+      true,
+      [],
+      [makeReminder(readable.reminderId, 'Updated title')],
+    );
+    expect(
+      mockScheduledNotifications.some(
+        (notification) => notification.content.data?.reminderId === unreadable.reminderId,
+      ),
+    ).toBe(false);
+
+    await syncNotifications(
+      db,
+      [],
+      [],
+      [],
+      new Map(),
+      true,
+      '09:00',
+      [],
+      [],
+      null,
+      true,
+      [],
+      [makeReminder('locked-preserved')],
+    );
+    const lockedRequest = mockScheduledNotifications.find(
+      (notification) => notification.content.data?.reminderId === 'locked-preserved',
+    )!;
+    await syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], null, true, [], null);
+    expect(
+      mockScheduledNotifications.some(
+        (notification) => notification.identifier === lockedRequest.identifier,
+      ),
+    ).toBe(true);
+  });
+
+  it('13m. updates Reminder status at its due time and when returning to the foreground', () => {
+    jest.useFakeTimers();
+    try {
+      const reminders = [
+        {
+          id: 'clock-reminder',
+          type: 'REMINDER' as const,
+          title: 'Pay bill',
+          categoryId: null,
+          createdAt: '',
+          updatedAt: '',
+          reminderDate: '2026-12-01',
+          reminderTime: '10:00',
+          completedAt: null,
+        },
+      ];
+
+      jest.setSystemTime(new Date(2026, 11, 1, 9, 59, 59));
+      const timerHarness = createHookHarness(useReminderStatusClock, reminders);
+      expect(reminderStatus('2026-12-01', '10:00', null, timerHarness.current)).toBe('upcoming');
+      jest.advanceTimersByTime(1001);
+      timerHarness.rerender();
+      expect(reminderStatus('2026-12-01', '10:00', null, timerHarness.current)).toBe('overdue');
+      timerHarness.unmount();
+
+      jest.setSystemTime(new Date(2026, 11, 1, 9, 59, 59));
+      const foregroundHarness = createHookHarness(useReminderStatusClock, reminders);
+      expect(reminderStatus('2026-12-01', '10:00', null, foregroundHarness.current)).toBe(
+        'upcoming',
+      );
+      jest.setSystemTime(new Date(2026, 11, 1, 10, 1, 0));
+      mockAppStateChangeListeners.forEach((listener) => listener('active'));
+      foregroundHarness.rerender();
+      expect(reminderStatus('2026-12-01', '10:00', null, foregroundHarness.current)).toBe(
+        'overdue',
+      );
+
+      foregroundHarness.unmount();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   // 13. Finance data isolation from Vault operations
@@ -793,7 +1790,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     });
 
     // Run Clear All Finance Transactions
-    await clearFinancialData(db);
+    await clearAllFinanceData(db);
 
     // Finance transactions cleared
     expect((await listTransactions(db)).length).toBe(0);
@@ -851,14 +1848,15 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     const backupPayload = await createBackup(db);
 
     // Verify both Finance and portable Vault data are in backup without device-bound key material
-    expect(backupPayload.version).toBe(2);
+    expect(backupPayload.version).toBe(1);
     expect(backupPayload.data.accounts).toBeDefined();
     expect(backupPayload.data.transactions).toBeDefined();
     expect(backupPayload.data.vault_categories).toBeDefined();
     expect(backupPayload.data.vault_items_portable).toBeDefined();
     expect(backupPayload.data.vault_settings).toBeDefined();
-    expect(backupPayload.data.vault_key_metadata).toBeUndefined();
-    expect(backupPayload.data.vault_item_data).toBeUndefined();
+    const rawBackupData = backupPayload.data as Record<string, unknown>;
+    expect(rawBackupData.vault_key_metadata).toBeUndefined();
+    expect(rawBackupData.vault_item_data).toBeUndefined();
 
     expect(
       backupPayload.data.vault_categories?.some((c) => c.name === 'Confidential Credentials'),
@@ -897,8 +1895,8 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     expect(restoredKeyMeta).not.toBeNull();
     expect(restoredKeyMeta?.wrappedDek).not.toBe(sourceKeyMeta?.wrappedDek);
 
-    // 4. Test legacy backup restore (without vault data) preserves existing vault tables
-    const legacyBackupPayload: BackupPayload = {
+    // 4. Test empty-vault backup restore preserves existing vault tables
+    const emptyVaultPayload: BackupPayload = {
       format: 'khisafe-backup',
       version: 1,
       schemaVersion: 1,
@@ -912,10 +1910,29 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
         recurring_transactions: [],
         monthly_budgets: [],
         app_settings: [],
+        pending_transactions: [],
+        custom_sms_rules: [],
+        loan_activities: [],
+        loan_emi_schedules: [],
+        loan_emi_entries: [],
+        fixed_deposits: [],
+        investment_modules: [],
+        recurring_deposits: [],
+        recurring_deposit_transactions: [],
+        recurring_deposit_pending: [],
+        investment_activities: [],
+        mutual_funds: [],
+        mf_transactions: [],
+        mf_recurring_schedules: [],
+        mf_pending_entries: [],
+        mf_valuations: [],
+        vault_categories: [],
+        vault_items_portable: [],
+        vault_settings: [],
       },
     };
 
-    await restoreBackup(newDb, legacyBackupPayload);
+    await restoreBackup(newDb, emptyVaultPayload);
 
     // Existing vault data and destination key must still be preserved
     const preservedVaultCats = await listVaultCategories(newDb);
@@ -1225,9 +2242,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
 
     // Sync with global: true, birthday: true -> notification scheduled
     await syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], birthdays, true);
-    expect(mockScheduledNotifications.some((n) => n.identifier.startsWith('birthday:b-sam'))).toBe(
-      true,
-    );
+    expect(birthdayNotificationsFor('b-sam').length).toBeGreaterThan(0);
 
     // Step A: Disabling global notifications
     await setVaultSetting(db, 'birthday_notifications_enabled', '0');
@@ -1236,9 +2251,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     // Birthday notifications setting is OFF ('0')
     expect(await getVaultSetting(db, 'birthday_notifications_enabled')).toBe('0');
     // All birthday notifications canceled
-    expect(mockScheduledNotifications.some((n) => n.identifier.startsWith('birthday:b-sam'))).toBe(
-      false,
-    );
+    expect(birthdayNotificationsFor('b-sam')).toHaveLength(0);
 
     // Step B: Re-enabling global notifications
     const birthdaySettingAfterGlobalOn = await getVaultSetting(
@@ -1249,17 +2262,13 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
 
     // Sync with global: true, but birthday: false -> birthday notifications remain UNSCHEDULED
     await syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], birthdays, false);
-    expect(mockScheduledNotifications.some((n) => n.identifier.startsWith('birthday:b-sam'))).toBe(
-      false,
-    );
+    expect(birthdayNotificationsFor('b-sam')).toHaveLength(0);
 
     // Step C: Manually enabling birthday notifications works
     await setVaultSetting(db, 'birthday_notifications_enabled', '1');
     expect(await getVaultSetting(db, 'birthday_notifications_enabled')).toBe('1');
     await syncNotifications(db, [], [], [], new Map(), true, '09:00', [], [], birthdays, true);
-    expect(mockScheduledNotifications.some((n) => n.identifier.startsWith('birthday:b-sam'))).toBe(
-      true,
-    );
+    expect(birthdayNotificationsFor('b-sam').length).toBeGreaterThan(0);
 
     // Step D: Finance notifications remain unaffected
     const rdReminders = [
@@ -1282,9 +2291,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
       birthdays,
       false, // birthday OFF
     );
-    expect(mockScheduledNotifications.some((n) => n.identifier.startsWith('birthday:b-sam'))).toBe(
-      false,
-    );
+    expect(birthdayNotificationsFor('b-sam')).toHaveLength(0);
     expect(
       mockScheduledNotifications.some((n) => n.content.data?.reminderType === 'rd_instalment'),
     ).toBe(true);
@@ -1407,7 +2414,10 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
       transactions: [],
       reportData: {
         reportTotals: { incomePaise: 0, expensePaise: 100000, netPaise: -100000 },
+        previousTotals: { incomePaise: 0, expensePaise: 0, netPaise: 0 },
+        comparisonLabel: 'vs last month',
         categories: [],
+        incomeCategories: [],
         methods: [],
         trend: [
           { label: 'Jun', amount: 100000 },
@@ -1417,8 +2427,64 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
           { label: 'Oct', amount: 75000 },
           { label: 'Nov', amount: 0 },
         ],
+        monthlySeries: [
+          {
+            label: 'Jun',
+            start: '2026-06-01',
+            end: '2026-06-30',
+            incomePaise: 0,
+            expensePaise: 100000,
+            netPaise: -100000,
+          },
+          {
+            label: 'Jul',
+            start: '2026-07-01',
+            end: '2026-07-31',
+            incomePaise: 0,
+            expensePaise: 50000,
+            netPaise: -50000,
+          },
+          {
+            label: 'Aug',
+            start: '2026-08-01',
+            end: '2026-08-31',
+            incomePaise: 0,
+            expensePaise: 25000,
+            netPaise: -25000,
+          },
+          {
+            label: 'Sep',
+            start: '2026-09-01',
+            end: '2026-09-30',
+            incomePaise: 0,
+            expensePaise: 0,
+            netPaise: 0,
+          },
+          {
+            label: 'Oct',
+            start: '2026-10-01',
+            end: '2026-10-31',
+            incomePaise: 0,
+            expensePaise: 75000,
+            netPaise: -75000,
+          },
+          {
+            label: 'Nov',
+            start: '2026-11-01',
+            end: '2026-11-30',
+            incomePaise: 0,
+            expensePaise: 0,
+            netPaise: 0,
+          },
+        ],
         lentAndBorrowed: { lentPaise: 0, borrowedPaise: 0 },
         dues: 0,
+        budgetMonth: '2026-11',
+        budgets: [],
+        overallMonthlyBudgetPaise: null,
+        recurring: [],
+        categoryTotalsForBudgetMonth: new Map(),
+        budgetMonthExpensePaise: 100000,
       },
       hideAmounts: false,
       styles: darkStyles,
@@ -1435,18 +2501,24 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     });
 
     const reportElements = elements(harnessReports.current);
-    const trendRows = reportElements.filter((e) => e.props.style === darkStyles.trendRow);
-    expect(trendRows).toHaveLength(6);
-
-    // Each row has trendMonthLabel (width 36) and trendBarTrack (flex 1)
-    for (const row of trendRows) {
-      const rowChildren = elements(row);
-      const labelNode = rowChildren.find((c) => c.props.style === darkStyles.trendMonthLabel);
-      expect(labelNode).toBeDefined();
-
-      const trackNode = rowChildren.find((c) => c.props.style === darkStyles.trendBarTrack);
-      expect(trackNode).toBeDefined();
-    }
+    const barChart = reportElements.find(
+      (e) =>
+        (typeof e.type === 'function' && e.type.name === 'IncomeExpenseBarChart') ||
+        (Array.isArray(e.props?.data) && e.props.data.length === 6),
+    ) as { props: { data: { label: string; expensePaise: number }[] } } | undefined;
+    expect(barChart).toBeDefined();
+    expect(barChart!.props.data).toHaveLength(6);
+    expect(barChart!.props.data.map((d) => d.label)).toEqual([
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+    ]);
+    expect(barChart!.props.data.map((d) => d.expensePaise)).toEqual([
+      100000, 50000, 25000, 0, 75000, 0,
+    ]);
   });
 
   // 21. Explicit Vault Lock Enforcement
@@ -1558,6 +2630,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
       birthDate: '1992-08-20',
       reminderDaysBefore: 0,
       reminderEnabled: true,
+      birthdayDayEnabled: true,
     };
 
     // Initial sync with unlocked vault
@@ -1576,9 +2649,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     );
 
     // Verify scheduled
-    const scheduledBeforeLock = mockScheduledNotifications.filter((n) =>
-      n.identifier.startsWith('birthday:b-preservation'),
-    );
+    const scheduledBeforeLock = birthdayNotificationsFor('b-preservation');
     expect(scheduledBeforeLock.length).toBeGreaterThanOrEqual(1);
 
     // 2. Vault becomes locked (e.g. app backgrounded or locked by user)
@@ -1609,9 +2680,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     );
 
     // CRITICAL: Previously scheduled birthday notifications MUST STILL BE IN mockScheduledNotifications!
-    const scheduledWhileLocked = mockScheduledNotifications.filter((n) =>
-      n.identifier.startsWith('birthday:b-preservation'),
-    );
+    const scheduledWhileLocked = birthdayNotificationsFor('b-preservation');
     expect(scheduledWhileLocked.length).toBe(scheduledBeforeLock.length);
     // Finance notification synced independently
     expect(
@@ -1635,9 +2704,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     );
 
     // Birthday notifications should now be cleanly removed
-    const scheduledAfterDelete = mockScheduledNotifications.filter((n) =>
-      n.identifier.startsWith('birthday:b-preservation'),
-    );
+    const scheduledAfterDelete = birthdayNotificationsFor('b-preservation');
     expect(scheduledAfterDelete).toHaveLength(0);
   });
 
@@ -1668,11 +2735,11 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     // Occurrence 1: Year 2027 (non-leap: Feb 29 -> Feb 28; 1 day before -> Feb 27)
     expect(schedules[0]?.birthdayDate).toBe('2027-02-28');
     expect(schedules[0]?.reminderDate).toBe('2027-02-27');
-    expect(schedules[0]?.key).toBe('b-leap-rolling:2027-02-27');
+    expect(schedules[0]?.key).toBe('b-leap-rolling:advance:2027-02-27');
 
     // Occurrence 2: Year 2028 (leap year: Feb 29 preserved; 1 day before -> Feb 28)
     expect(schedules[1]?.birthdayDate).toBe('2028-02-29');
     expect(schedules[1]?.reminderDate).toBe('2028-02-28');
-    expect(schedules[1]?.key).toBe('b-leap-rolling:2028-02-28');
+    expect(schedules[1]?.key).toBe('b-leap-rolling:advance:2028-02-28');
   });
 });

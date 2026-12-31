@@ -26,40 +26,49 @@ function InvestmentActivityRow({
   onPress: (activity: InvestmentActivity) => void;
   index?: number;
 }) {
-  const style = {
-    ...styles.recentActivityRow,
-    borderTopWidth: index === 0 ? 0 : styles.recentActivityRow.borderTopWidth,
-  };
+  const iconName =
+    activity.module === 'fd'
+      ? 'bank-outline'
+      : activity.module === 'mf'
+        ? 'chart-pie'
+        : 'calendar-sync-outline';
+  const moduleTint =
+    activity.module === 'fd'
+      ? { bg: colors.accentSoft, fg: colors.accent }
+      : activity.module === 'mf'
+        ? { bg: colors.positiveSoft, fg: colors.positive }
+        : { bg: colors.warningSoft, fg: colors.warning };
 
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={investmentActivityLabel(activity)}
-      style={style}
+      style={({ pressed }) => [
+        featureStyles.depositCard,
+        index === 0 && featureStyles.depositCardFirst,
+        { paddingVertical: 12 },
+        pressed && { opacity: 0.72 },
+      ]}
       onPress={() => onPress(activity)}
     >
-      <View style={featureStyles.bankIcon}>
-        <MaterialCommunityIcons
-          name={
-            activity.module === 'fd'
-              ? 'bank-outline'
-              : activity.module === 'mf'
-                ? 'chart-pie'
-                : 'calendar-sync-outline'
-          }
-          size={22}
-          color={colors.accent}
-        />
+      <View style={featureStyles.depositHeader}>
+        <View style={[featureStyles.itemIcon, { backgroundColor: moduleTint.bg }]}>
+          <MaterialCommunityIcons name={iconName} size={20} color={moduleTint.fg} />
+        </View>
+        <View style={featureStyles.depositName}>
+          <Text numberOfLines={1} style={styles.rowTitle}>
+            {investmentActivityLabel(activity)}
+          </Text>
+          <Text style={styles.smallMuted}>{formatDisplayDate(activity.activityDate)}</Text>
+        </View>
+        {activity.amountPaise != null ? (
+          <Text style={[styles.rowTitle, { fontVariant: ['tabular-nums'] }]}>
+            {formatPaise(activity.amountPaise, hideAmounts)}
+          </Text>
+        ) : (
+          <MaterialCommunityIcons name="chevron-right" size={18} color={colors.muted} />
+        )}
       </View>
-      <View style={[featureStyles.flex, { marginLeft: 12 }]}>
-        <Text numberOfLines={1} style={styles.rowTitle}>
-          {investmentActivityLabel(activity)}
-        </Text>
-        <Text style={styles.smallMuted}>{formatDisplayDate(activity.activityDate)}</Text>
-      </View>
-      {activity.amountPaise != null ? (
-        <Text style={styles.rowTitle}>{formatPaise(activity.amountPaise, hideAmounts)}</Text>
-      ) : null}
     </Pressable>
   );
 }

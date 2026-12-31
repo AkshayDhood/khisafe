@@ -12,8 +12,8 @@ import {
 } from '../src/core/database/repositories/settings';
 import {
   autoAddSmsTransaction,
-  confirmPendingSmsTransaction,
-  type ConfirmPendingSmsInput,
+  approvePendingTransaction,
+  type ConfirmPendingTransactionInput,
 } from '../src/core/database/repositories/smsReview';
 import {
   createTransaction,
@@ -423,7 +423,7 @@ describe('Android widget registration and refresh reliability (H1)', () => {
   });
 
   it('refreshes widget on SMS confirmation, SMS auto-add commit, and hide_amounts toggle, skipping duplicates/failures', async () => {
-    const smsInput: ConfirmPendingSmsInput = {
+    const smsInput: ConfirmPendingTransactionInput = {
       type: 'expense',
       amountPaise: 32500,
       localDate: '2025-02-12',
@@ -438,7 +438,7 @@ describe('Android widget registration and refresh reliability (H1)', () => {
 
     const timestamp = '2025-02-12T09:00:00.000Z';
     await db.run(
-      `INSERT INTO pending_sms_transactions (
+      `INSERT INTO pending_transactions (
         id, fingerprint, reference_id, masked_account, suggested_type, amount_paise,
         local_date, local_time, transaction_datetime, merchant, payment_method, confidence,
         category_id, account_id, counterparty_account_id, linked_transaction_id, status,
@@ -468,22 +468,28 @@ describe('Android widget registration and refresh reliability (H1)', () => {
       ],
     );
 
-    await confirmPendingSmsTransaction(db, 'pending-widget-1', smsInput);
+    await approvePendingTransaction(db, 'pending-widget-1', smsInput);
     expect(refreshWidgetMock).toHaveBeenCalledTimes(1);
 
-    // Re-confirming an already confirmed row fails and must not refresh
-    await expect(confirmPendingSmsTransaction(db, 'pending-widget-1', smsInput)).rejects.toThrow();
+    // Re-confirming a consumed review item fails and must not refresh.
+    await expect(approvePendingTransaction(db, 'pending-widget-1', smsInput)).rejects.toThrow();
     expect(refreshWidgetMock).toHaveBeenCalledTimes(1);
 
     await setSmsDetectionEnabled(db, true);
     await setSmsAutoAddTransactionsEnabled(db, true);
 
-    const autoAdded = await autoAddSmsTransaction(db, 'fp-widget-auto-1', smsInput);
+    const autoAddInput = {
+      ...smsInput,
+      amountPaise: smsInput.amountPaise + 100,
+      localTime: '15:00:00',
+      merchant: 'Auto Add Coffee',
+    };
+    const autoAdded = await autoAddSmsTransaction(db, 'fp-widget-auto-1', autoAddInput);
     expect(autoAdded).not.toBeNull();
     expect(refreshWidgetMock).toHaveBeenCalledTimes(2);
 
     // Duplicate SMS fingerprint is ignored and must not refresh
-    const duplicate = await autoAddSmsTransaction(db, 'fp-widget-auto-1', smsInput);
+    const duplicate = await autoAddSmsTransaction(db, 'fp-widget-auto-1', autoAddInput);
     expect(duplicate).toBeNull();
     expect(refreshWidgetMock).toHaveBeenCalledTimes(2);
 

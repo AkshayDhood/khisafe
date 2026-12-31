@@ -24,6 +24,7 @@ function SummaryItem({
         amountPaise={amountPaise}
         hideAmounts={hideAmounts}
         compact
+        align="start"
         style={[styles.summaryValue, { color }]}
       />
     </View>

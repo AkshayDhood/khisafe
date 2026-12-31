@@ -19,8 +19,8 @@ import type {
   RecurringDepositTransaction,
   RecurringTransaction,
   ThemeMode,
+  PendingTransaction,
 } from './domain';
-import type { PendingSmsTransaction } from '../../core/database/repositories/smsReview';
 import type { RefundableExpenseItem } from '../../core/database/repositories/transactions';
 
 export type KhisafeSnapshot = {
@@ -48,10 +48,10 @@ export type KhisafeSnapshot = {
   themeMode: ThemeMode;
   hideAmounts: boolean;
   defaultAccountId: string | null;
-  defaultExpenseAccountId: string | null;
-  defaultIncomeAccountId: string | null;
+  defaultCreditCardId?: string | null;
   lastUsedAccountsByPaymentMethod?: Partial<Record<PaymentMethod, string | null>>;
   bankAccountOnboardingCompleted: boolean;
+  creditCardOnboardingCompleted: boolean;
   smsDetectionEnabled: boolean;
   smsAutoAddTransactionsEnabled: boolean;
   smsLastReceivedAt: string | null;
@@ -59,7 +59,7 @@ export type KhisafeSnapshot = {
   smsLastFailureReason: string | null;
   notificationsEnabled: boolean;
   notificationTime: string;
-  pendingSmsTransactions: PendingSmsTransaction[];
+  pendingTransactions: PendingTransaction[];
 };
 
 export type Choice = { label: string; value: string; type?: string };
@@ -72,7 +72,10 @@ export type FormField = {
   options?: Choice[];
   multiline?: boolean;
   isToggle?: boolean;
+  isTime?: boolean;
+  numericRange?: { min: number; max: number; unitLabel?: string };
   allowFuture?: boolean;
+  minDate?: (values: Record<string, string>) => string | undefined;
   isVisible?: (values: Record<string, string>) => boolean;
 };
 
@@ -90,10 +93,12 @@ export type FormRequest = {
   key: number;
   title: string;
   transactionForm?: boolean;
-  smsReviewForm?: boolean;
+  pendingTransactionForm?: boolean;
+  requireExplicitPendingSelections?: boolean;
   accountSelection?: {
     accounts: Account[];
     defaultAccountId: string | null;
+    defaultCreditCardId?: string | null;
     lastUsedAccountsByPaymentMethod?: Partial<Record<PaymentMethod, string | null>>;
   };
   refundPicker?: RefundPickerConfig;

@@ -34,7 +34,10 @@ import { DARK, makeStyles } from '../src/shared/theme/makeStyles';
 jest.mock('@expo/vector-icons', () => ({ MaterialCommunityIcons: 'Icon' }));
 jest.mock('expo-router', () => ({ useRouter: jest.fn() }));
 jest.mock('expo-status-bar', () => ({ StatusBar: 'StatusBar' }));
-jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'SafeAreaView' }));
+jest.mock('react-native-safe-area-context', () => ({
+  SafeAreaView: 'SafeAreaView',
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+}));
 jest.mock('../src/shared/theme/useSheetSwipe', () => ({
   useSheetSwipe: () => ({ panHandlers: {}, sheetStyle: {} }),
 }));

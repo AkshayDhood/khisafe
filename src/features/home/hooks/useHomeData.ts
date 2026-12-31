@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import { loadHomeDataFromDb, type HomeData } from '../../../core/data/financeLoaders';
 import { onDataChanged } from '../../../core/database/initialization/notify';
 import { useFinanceDataStore } from '../../../providers/FinanceDataContext';
@@ -129,6 +130,18 @@ export function useHomeData(enabled: boolean) {
     return () => {
       unsubscribe();
     };
+  }, []);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state !== 'active' || !enabledRef.current) return;
+      if (dataRef.current && dataRef.current.currentDate !== toLocalDateString()) {
+        staleRef.current = true;
+        invalidationSeqRef.current += 1;
+        void fetchHomeDataRef.current();
+      }
+    });
+    return () => subscription.remove();
   }, []);
 
   const clearData = useCallback(() => {

@@ -23,6 +23,11 @@ const EXPECTED_COLUMNS: Record<string, string[]> = {
     'institution_code',
     'institution_name',
     'last_four_digits',
+    'billing_cycle_closing_day',
+    'payment_due_day',
+    'advance_reminder_enabled',
+    'reminder_days_before',
+    'due_date_reminder_enabled',
   ],
   categories: [
     'id',
@@ -47,14 +52,16 @@ const EXPECTED_COLUMNS: Record<string, string[]> = {
     'local_date',
     'note',
     'merchant',
-    'loan_id',
     'linked_transaction_id',
     'created_at',
     'updated_at',
     'local_time',
     'transaction_datetime',
+    'source_fingerprint',
+    'reference_hmac',
+    'dedupe_key',
   ],
-  pending_sms_transactions: [
+  pending_transactions: [
     'id',
     'fingerprint',
     'reference_id',
@@ -75,22 +82,10 @@ const EXPECTED_COLUMNS: Record<string, string[]> = {
     'transaction_id',
     'created_at',
     'updated_at',
-    'received_at_ms',
-    'reference_hash',
     'institution_code',
-  ],
-  sms_transfer_candidates: [
-    'id',
-    'debit_pending_sms_id',
-    'credit_pending_sms_id',
-    'source_account_id',
-    'destination_account_id',
-    'amount_paise',
-    'utr_status',
-    'status',
-    'transfer_transaction_id',
-    'created_at',
-    'updated_at',
+    'source',
+    'reference_hmac',
+    'dedupe_key',
   ],
   custom_sms_rules: [
     'id',
@@ -124,7 +119,45 @@ const EXPECTED_COLUMNS: Record<string, string[]> = {
     'local_date',
     'account_id',
     'note',
-    'transaction_id',
+    'emi_entry_id',
+    'created_at',
+  ],
+  loan_activities: [
+    'id',
+    'loan_id',
+    'kind',
+    'amount_paise',
+    'local_date',
+    'note',
+    'account_id',
+    'created_at',
+  ],
+  loan_emi_schedules: [
+    'id',
+    'loan_id',
+    'amount_paise',
+    'frequency',
+    'start_date',
+    'next_due_date',
+    'on_day_notification',
+    'advance_notification',
+    'advance_days',
+    'is_active',
+    'generated_through',
+    'created_at',
+    'updated_at',
+  ],
+  loan_emi_entries: [
+    'id',
+    'loan_id',
+    'schedule_id',
+    'stable_key',
+    'scheduled_date',
+    'amount_paise',
+    'instalment_count',
+    'period_start_date',
+    'period_end_date',
+    'is_consolidated',
     'created_at',
   ],
   monthly_budgets: ['id', 'category_id', 'year_month', 'amount_paise', 'created_at', 'updated_at'],
@@ -315,21 +348,24 @@ const EXPECTED_INDEX_COLUMNS: Record<string, string[]> = {
   idx_transactions_type: ['type'],
   idx_transactions_account: ['account_id'],
   idx_transactions_category: ['category_id'],
-  idx_transactions_loan: ['loan_id'],
   idx_transactions_linked: ['linked_transaction_id'],
   idx_transactions_account_date: ['account_id', 'local_date'],
   idx_transactions_date_created: ['local_date', 'created_at'],
   idx_transactions_datetime: ['transaction_datetime', 'created_at'],
-  idx_pending_sms_status_date: ['status', 'local_date'],
-  idx_pending_sms_review_order: ['status', 'local_date', 'created_at'],
-  idx_pending_sms_datetime: ['status', 'transaction_datetime', 'created_at'],
-  idx_pending_sms_transfer_match: ['status', 'suggested_type', 'amount_paise', 'received_at_ms'],
-  idx_sms_transfer_candidates_status: ['status', 'created_at'],
-  idx_sms_transfer_active_debit: ['debit_pending_sms_id'],
-  idx_sms_transfer_active_credit: ['credit_pending_sms_id'],
+  idx_pending_transactions_status_date: ['status', 'local_date'],
+  idx_pending_transactions_review_order: ['status', 'local_date', 'created_at'],
+  idx_pending_transactions_datetime: ['status', 'transaction_datetime', 'created_at'],
+  idx_pending_transactions_source: ['source', 'status', 'created_at'],
+  idx_pending_transactions_dedupe_key: ['dedupe_key'],
+  idx_transactions_source_fingerprint: ['source_fingerprint'],
+  idx_transactions_dedupe_key: ['dedupe_key'],
   idx_custom_sms_rules_enabled_priority: ['is_enabled', 'priority'],
   idx_loan_repayments_loan: ['loan_id'],
   idx_repayments_date: ['local_date'],
+  idx_loan_repayments_emi: ['emi_entry_id'],
+  idx_loan_activities_loan: ['loan_id', 'local_date', 'created_at'],
+  idx_loan_emi_schedules_due: ['is_active', 'next_due_date'],
+  idx_loan_emi_entries_loan: ['loan_id', 'scheduled_date', 'created_at'],
   idx_budgets_month: ['year_month'],
   idx_recurring_due: ['is_active', 'next_due_date'],
   idx_fixed_deposits_maturity: ['maturity_date', 'created_at'],
@@ -359,21 +395,65 @@ async function tableExists(db: DbClient, table: string): Promise<boolean> {
 }
 
 describe('canonical modular migration database initialization', () => {
-  it('enforces maximum 6 migration files in strictly ascending version order', () => {
-    expect(MIGRATIONS.length).toBeLessThanOrEqual(6);
-    expect(MIGRATIONS).toHaveLength(6);
-    expect(CURRENT_SCHEMA_VERSION).toBe(6);
-    expect(schemaConfig.version).toBe(6);
-    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6]);
+  it('enforces consolidated baseline migration at schema version 1', () => {
+    expect(MIGRATIONS).toHaveLength(1);
+    expect(CURRENT_SCHEMA_VERSION).toBe(1);
+    expect(schemaConfig.version).toBe(1);
+    expect(MIGRATIONS.map((m) => m.version)).toEqual([1]);
+  });
+
+  it('enforces transaction-level source fingerprint uniqueness on the fresh schema', async () => {
+    const db = await createSqlJsClient();
+    await migrate(db);
+
+    const timestamp = '2026-01-01T00:00:00.000Z';
+    await db.run(
+      `INSERT INTO transactions (
+         id, type, amount_paise, local_date, created_at, updated_at, source_fingerprint
+       ) VALUES ('confirmed-tx', 'expense', 100, '2026-01-01', ?, ?, 'source-unique-fp')`,
+      [timestamp, timestamp],
+    );
+    await expect(
+      db.run(
+        `INSERT INTO transactions (
+           id, type, amount_paise, local_date, created_at, updated_at, source_fingerprint
+         ) VALUES ('duplicate-tx', 'expense', 100, '2026-01-01', ?, ?, 'source-unique-fp')`,
+        [timestamp, timestamp],
+      ),
+    ).rejects.toThrow();
+  });
+
+  it('exports unified identity fields without legacy SMS fingerprint columns in backups', async () => {
+    const db = await createSqlJsClient();
+    await migrate(db);
+    await db.run(
+      `INSERT INTO transactions (
+         id, type, amount_paise, local_date, created_at, updated_at,
+         source_fingerprint, reference_hmac, dedupe_key
+       ) VALUES ('sms-tx', 'expense', 100, '2026-01-01', ?, ?, 'source-fp', 'ref-hmac', 'ref:ref-hmac')`,
+      ['2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'],
+    );
+
+    const backup = await createBackup(db);
+
+    expect(backup.data.transactions).toHaveLength(1);
+    expect(backup.data.transactions[0]).toMatchObject({
+      source_fingerprint: 'source-fp',
+      reference_hmac: 'ref-hmac',
+      dedupe_key: 'ref:ref-hmac',
+    });
+    expect(backup.data.transactions[0]).not.toHaveProperty('sms_fingerprint');
+    expect(backup.data.transactions[0]).not.toHaveProperty('sms_reference_hash');
+    expect(backup.data.transactions[0]).not.toHaveProperty('loan_id');
   });
 
   it('creates every table and all current schema columns on a fresh database', async () => {
     const db = await createSqlJsClient();
     await migrate(db);
 
-    expect(CURRENT_SCHEMA_VERSION).toBe(6);
+    expect(CURRENT_SCHEMA_VERSION).toBe(1);
     const userVersionRow = await db.get<{ user_version: number }>('PRAGMA user_version');
-    expect(userVersionRow?.user_version).toBe(6);
+    expect(userVersionRow?.user_version).toBe(1);
 
     const tables = await db.all<{ name: string }>(
       "SELECT name FROM sqlite_master WHERE type = 'table'",
@@ -414,8 +494,9 @@ describe('canonical modular migration database initialization', () => {
       'PRAGMA foreign_key_list(transactions)',
     );
     expect(transactionForeignKeys.map(({ from }) => from)).toEqual(
-      expect.arrayContaining(['category_id', 'account_id', 'counterparty_account_id', 'loan_id']),
+      expect.arrayContaining(['category_id', 'account_id', 'counterparty_account_id']),
     );
+    expect(transactionForeignKeys.map(({ from }) => from)).not.toContain('loan_id');
   });
 
   it('creates each existing and Vault index with its original column order', async () => {
@@ -448,7 +529,7 @@ describe('canonical modular migration database initialization', () => {
     await migrate(db);
 
     const userVersion = await db.get<{ user_version: number }>('PRAGMA user_version');
-    expect(userVersion?.user_version).toBe(6);
+    expect(userVersion?.user_version).toBe(1);
 
     expect(
       await db.all<{ name: string }>(
@@ -468,7 +549,7 @@ describe('canonical modular migration database initialization', () => {
     await Promise.all([migrate(db), migrate(db)]);
 
     const userVersion = await db.get<{ user_version: number }>('PRAGMA user_version');
-    expect(userVersion?.user_version).toBe(6);
+    expect(userVersion?.user_version).toBe(1);
     expect(await tableExists(db, 'fixed_deposits')).toBe(true);
     expect(await tableExists(db, 'vault_items')).toBe(true);
   });
@@ -487,115 +568,8 @@ describe('canonical modular migration database initialization', () => {
     );
     const backup = await createBackup(db);
 
-    expect(CURRENT_SCHEMA_VERSION).toBe(6);
-    expect(readyVersions).toEqual([6]);
-    expect(backup.schemaVersion).toBe(6);
-  });
-
-  it('restores legacy finance backup while preserving Vault tables and Vault key metadata', async () => {
-    const db = await createSqlJsClient();
-    await migrate(db);
-
-    // Populate a Vault item and key metadata before restore
-    await db.run(
-      `INSERT INTO vault_key_metadata (version, wrapped_dek, wrapping_algorithm, wrapping_iv, wrapping_tag, created_at, status)
-       VALUES (1, 'wrapped-dek-data', 'AES-256-GCM', 'iv', 'tag', '2026-01-01', 'active')`,
-    );
-    await db.run(
-      `INSERT INTO vault_items (id, type, title, is_archived, is_deleted, created_at, updated_at)
-       VALUES ('v-1', 'NOTE', 'Secure Passwords', 0, 0, '2026-01-01', '2026-01-01')`,
-    );
-
-    // Simulate an older legacy finance backup (e.g. from schema version 9)
-    const legacyBackup = {
-      format: 'khisafe-backup' as const,
-      version: 1,
-      schemaVersion: 9,
-      exportedAt: '2026-11-01T00:00:00Z',
-      data: {
-        accounts: [
-          {
-            id: 'acc-restored',
-            name: 'Restored Bank',
-            type: 'bank' as const,
-            opening_balance_paise: 500000,
-            credit_limit_paise: null,
-            is_archived: 0 as const,
-            created_at: '2026-11-01T00:00:00Z',
-            updated_at: '2026-11-01T00:00:00Z',
-          },
-        ],
-        categories: [
-          {
-            id: 'cat-restored',
-            name: 'Restored Food',
-            kind: 'expense' as const,
-            icon: 'food',
-            color: '#ff9800',
-            is_archived: 0 as const,
-            sort_order: 0,
-            created_at: '2026-11-01T00:00:00Z',
-            updated_at: '2026-11-01T00:00:00Z',
-          },
-        ],
-        loans: [],
-        transactions: [
-          {
-            id: 'tx-restored',
-            type: 'expense' as const,
-            amount_paise: 25000,
-            category_id: 'cat-restored',
-            account_id: 'acc-restored',
-            counterparty_account_id: null,
-            payment_method: 'upi' as const,
-            local_date: '2026-11-02',
-            note: 'Lunch',
-            merchant: 'Cafe',
-            loan_id: null,
-            linked_transaction_id: null,
-            created_at: '2026-11-02T00:00:00Z',
-            updated_at: '2026-11-02T00:00:00Z',
-            local_time: '12:30:00',
-          },
-        ],
-        loan_repayments: [],
-        monthly_budgets: [],
-        recurring_transactions: [],
-        app_settings: [{ key: 'theme_mode', value: 'dark' }],
-      },
-    };
-
-    // Restore the backup
-    const { restoreBackup } = await import('../src/services/backup/backup');
-    await restoreBackup(db, legacyBackup);
-
-    // Verify finance data was restored
-    const restoredAcc = await db.get<{ name: string }>('SELECT name FROM accounts WHERE id = ?', [
-      'acc-restored',
-    ]);
-    expect(restoredAcc?.name).toBe('Restored Bank');
-
-    const restoredTx = await db.get<{ amount_paise: number; transaction_datetime: string | null }>(
-      'SELECT amount_paise, transaction_datetime FROM transactions WHERE id = ?',
-      ['tx-restored'],
-    );
-    expect(restoredTx?.amount_paise).toBe(25000);
-    expect(restoredTx?.transaction_datetime).toBe('2026-11-02T12:30:00');
-
-    // Verify Vault tables and key metadata were NOT deleted or modified by finance restore
-    const vaultItem = await db.get<{ title: string }>(
-      'SELECT title FROM vault_items WHERE id = ?',
-      ['v-1'],
-    );
-    expect(vaultItem?.title).toBe('Secure Passwords');
-
-    const vaultKey = await db.get<{ wrapped_dek: string }>(
-      'SELECT wrapped_dek FROM vault_key_metadata WHERE version = 1',
-    );
-    expect(vaultKey?.wrapped_dek).toBe('wrapped-dek-data');
-
-    // Verify PRAGMA user_version is preserved at 6
-    const finalVersion = await db.get<{ user_version: number }>('PRAGMA user_version');
-    expect(finalVersion?.user_version).toBe(6);
+    expect(CURRENT_SCHEMA_VERSION).toBe(1);
+    expect(readyVersions).toEqual([1]);
+    expect(backup.schemaVersion).toBe(1);
   });
 });

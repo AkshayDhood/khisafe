@@ -69,7 +69,7 @@ const mockFileExists = (targetPath: string) => targetPath === MOCK_APK_PATH;
 const mockStatFile = () => ({ isFile: () => true });
 
 describe('Production APK Permission Security Verification', () => {
-  it('1. passes when all prohibited permissions are absent and required permissions are present', () => {
+  it('1. passes when required network and app permissions are present', () => {
     const logs: string[] = [];
     const outcome = runProductionPermissionAudit({
       env: { APP_ENV: 'production' },
@@ -87,13 +87,13 @@ describe('Production APK Permission Security Verification', () => {
     expect(outcome.passed).toBe(true);
     expect(logs[0]).toContain('Environment: production');
     expect(logs[0]).toContain('Package: com.khisafe.app');
-    expect(logs[0]).toContain('[PASS] INTERNET not present');
+    expect(logs[0]).toContain('[PASS] INTERNET present');
     expect(logs[0]).toContain('[PASS] RECEIVE_SMS present');
     expect(logs[0]).toContain('[PASS] POST_NOTIFICATIONS present');
     expect(logs[0]).toContain('RESULT: ALL SECURITY CHECKS PASSED');
   });
 
-  it('2. fails when android.permission.INTERNET is present', () => {
+  it('2. fails when android.permission.INTERNET is missing', () => {
     const logs: string[] = [];
     expect(() =>
       runProductionPermissionAudit({
@@ -103,12 +103,14 @@ describe('Production APK Permission Security Verification', () => {
         toolInfo: { tool: 'apkanalyzer', command: 'apkanalyzer' },
         inspectApk: () => ({
           packageName: PRODUCTION_PACKAGE,
-          permissions: [...REQUIRED_PERMISSIONS, 'android.permission.INTERNET'],
+          permissions: REQUIRED_PERMISSIONS.filter(
+            (permission) => permission !== 'android.permission.INTERNET',
+          ),
         }),
         logger: (msg: string) => logs.push(msg),
       }),
     ).toThrow(/android\.permission\.INTERNET/);
-    expect(logs[0]).toContain('[FAIL] android.permission.INTERNET present (prohibited)');
+    expect(logs[0]).toContain('[FAIL] android.permission.INTERNET missing (required)');
     expect(logs[0]).toContain('RESULT: SECURITY CHECKS FAILED');
   });
 
@@ -189,6 +191,22 @@ describe('Production APK Permission Security Verification', () => {
     expect(logs[0]).toContain('[FAIL] android.permission.POST_NOTIFICATIONS missing (required)');
   });
 
+  it('6b. fails when android.permission.RECEIVE_BOOT_COMPLETED is missing', () => {
+    expect(() =>
+      runProductionPermissionAudit({
+        env: { APP_ENV: 'production' },
+        existsSync: mockFileExists,
+        statSync: mockStatFile,
+        toolInfo: { tool: 'apkanalyzer', command: 'apkanalyzer' },
+        inspectApk: () => ({
+          packageName: PRODUCTION_PACKAGE,
+          permissions: ['android.permission.RECEIVE_SMS', 'android.permission.POST_NOTIFICATIONS'],
+        }),
+        logger: () => undefined,
+      }),
+    ).toThrow(/android\.permission\.RECEIVE_BOOT_COMPLETED/);
+  });
+
   it('7. fails when the APK package name does not match com.khisafe.app', () => {
     expect(() =>
       runProductionPermissionAudit({
@@ -243,20 +261,7 @@ describe('Production APK Permission Security Verification', () => {
     expect(logs[0]).toContain('APP_ENV=development');
   });
 
-  it('11. skips production verification in staging environment and reports skip', () => {
-    const logs: string[] = [];
-    const outcome = runProductionPermissionAudit({
-      env: { APP_ENV: 'staging' },
-      logger: (msg: string) => logs.push(msg),
-    });
-
-    expect(outcome.status).toBe('skipped');
-    expect(outcome.passed).toBe(true);
-    expect(logs[0]).toContain('SKIPPED');
-    expect(logs[0]).toContain('APP_ENV=staging');
-  });
-
-  it('12. fails safely when APP_ENV is missing or invalid', () => {
+  it('11. fails safely when APP_ENV is missing or invalid', () => {
     expect(() => validateEnvironment(undefined)).toThrow(/APP_ENV is required/);
     expect(() => validateEnvironment('')).toThrow(/APP_ENV is required/);
     expect(() => validateEnvironment('qa')).toThrow(/Invalid APP_ENV "qa"/);
@@ -304,7 +309,7 @@ describe('Production APK Permission Security Verification', () => {
       packageName: 'com.khisafe.app',
       permissions: ['android.permission.RECEIVE_SMS', 'android.permission.POST_NOTIFICATIONS'],
     });
-    expect(PROHIBITED_PERMISSIONS).toHaveLength(5);
-    expect(REQUIRED_PERMISSIONS).toHaveLength(2);
+    expect(PROHIBITED_PERMISSIONS).toHaveLength(4);
+    expect(REQUIRED_PERMISSIONS).toHaveLength(6);
   });
 });

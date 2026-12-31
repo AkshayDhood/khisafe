@@ -1,4 +1,4 @@
-export type VaultItemType = 'NOTE' | 'PASSWORD' | 'BIRTHDAY';
+export type VaultItemType = 'NOTE' | 'PASSWORD' | 'BIRTHDAY' | 'REMINDER';
 
 export type VaultItem = {
   id: string;

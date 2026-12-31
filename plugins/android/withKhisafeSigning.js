@@ -123,13 +123,13 @@ module.exports = function withKhisafeSigning(config) {
             signingConfig = `
         ${START_MARKER}
 
-        // Development and staging use the debug signing key.
+        // Development uses the debug signing key.
         android {
             buildTypes {
                 release {
                     signingConfig signingConfigs.debug
 
-                    // Keep development and staging builds easier to debug.
+                    // Keep development builds easier to debug.
                     minifyEnabled false
                     shrinkResources false
                 }

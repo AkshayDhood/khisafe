@@ -24,14 +24,16 @@ export default function Button({
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityState={{ disabled }}
       disabled={disabled}
       onPress={onPress}
-      style={[
+      style={({ pressed }) => [
         styles.button,
         secondary && styles.buttonSecondary,
         small && styles.buttonSmall,
         compact && styles.buttonCompact,
         disabled && styles.buttonDisabled,
+        pressed && !disabled && { opacity: 0.85, transform: [{ scale: 0.99 }] },
       ]}
     >
       <Text
@@ -39,7 +41,7 @@ export default function Button({
           styles.buttonText,
           secondary && styles.buttonTextSecondary,
           compact && styles.buttonTextCompact,
-          { color: secondary ? colors.accent : '#FFFFFF' },
+          { color: secondary ? colors.accent : colors.onAccent },
         ]}
       >
         {label}
