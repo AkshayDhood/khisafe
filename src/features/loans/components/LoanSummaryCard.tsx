@@ -51,24 +51,6 @@ export const LoanSummaryCard = memo(function LoanSummaryCard({
       <View style={[summaryStyles.divider, { backgroundColor: colors.border }]} />
 
       <View style={summaryStyles.splitRow}>
-        <View style={[summaryStyles.splitTile, { backgroundColor: colors.warningSoft }]}>
-          <View style={summaryStyles.splitHeader}>
-            <View style={[summaryStyles.miniIcon, { backgroundColor: colors.surface }]}>
-              <MaterialCommunityIcons name="arrow-bottom-left" size={14} color={colors.warning} />
-            </View>
-            <Text style={[summaryStyles.splitLabel, { color: colors.warning }]}>You Owe</Text>
-          </View>
-          <MoneyAmount
-            amountPaise={summary.borrowedOutstandingPaise}
-            hideAmounts={hideAmounts}
-            align="start"
-            style={[summaryStyles.splitAmount, { color: colors.text }]}
-          />
-          <Text style={[summaryStyles.splitMeta, { color: colors.muted }]} numberOfLines={1}>
-            Borrowed outstanding
-          </Text>
-        </View>
-
         <View style={[summaryStyles.splitTile, { backgroundColor: colors.positiveSoft }]}>
           <View style={summaryStyles.splitHeader}>
             <View style={[summaryStyles.miniIcon, { backgroundColor: colors.surface }]}>
@@ -84,6 +66,24 @@ export const LoanSummaryCard = memo(function LoanSummaryCard({
           />
           <Text style={[summaryStyles.splitMeta, { color: colors.muted }]} numberOfLines={1}>
             Lent outstanding
+          </Text>
+        </View>
+
+        <View style={[summaryStyles.splitTile, { backgroundColor: colors.warningSoft }]}>
+          <View style={summaryStyles.splitHeader}>
+            <View style={[summaryStyles.miniIcon, { backgroundColor: colors.surface }]}>
+              <MaterialCommunityIcons name="arrow-bottom-left" size={14} color={colors.warning} />
+            </View>
+            <Text style={[summaryStyles.splitLabel, { color: colors.warning }]}>You Owe</Text>
+          </View>
+          <MoneyAmount
+            amountPaise={summary.borrowedOutstandingPaise}
+            hideAmounts={hideAmounts}
+            align="start"
+            style={[summaryStyles.splitAmount, { color: colors.text }]}
+          />
+          <Text style={[summaryStyles.splitMeta, { color: colors.muted }]} numberOfLines={1}>
+            Borrowed outstanding
           </Text>
         </View>
       </View>

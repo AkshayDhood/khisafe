@@ -716,6 +716,11 @@ export default function SettingsScreen({
                 {smsFailureMessage(snapshot.smsLastFailureReason)}
               </Text>
             ) : null}
+            {gmail ? (
+              <Text style={styles.smallMuted}>
+                Last Synced: {formatGmailLastSynced(gmail.state.lastSuccessfulAt)}
+              </Text>
+            ) : null}
           </Card>
 
           <Card styles={styles}>
@@ -891,4 +896,10 @@ export default function SettingsScreen({
       )}
     </ScrollView>
   );
+}
+
+function formatGmailLastSynced(value: string | null): string {
+  if (!value) return 'Never synced';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? 'Never synced' : date.toLocaleString();
 }
