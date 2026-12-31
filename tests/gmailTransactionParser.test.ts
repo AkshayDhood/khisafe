@@ -225,4 +225,72 @@ describe('gmailTransactionParser — sender classification & templates', () => {
     expect(parsed).toHaveLength(1);
     expect(parsed[0]?.amountPaise).toBe(25000);
   });
+
+  describe('HDFC alerts@hdfcbank.bank.in UPI txn regression', () => {
+    const hdfcSender = 'alerts@hdfcbank.bank.in';
+    const hdfcSubject = 'You have done a UPI txn. Check details!';
+    const hdfcBody = [
+      'Dear Customer,',
+      '',
+      'Greetings from HDFC Bank!',
+      '',
+      'Rs.4500.00 is debited from your account ending 0662 towards VPA *******hood@ybl (AKSHAY BABURAO DHOOD) on 31-12-26.',
+      '',
+      'UPI transaction reference no.: 925991121447.',
+      '',
+      'If you did not authorize this transaction, please report it immediately.',
+      '',
+      'Warm regards,',
+      'HDFC Bank',
+    ].join('\n');
+    const hdfcReceivedAt = Date.parse('2026-12-31T09:28:46+05:30');
+
+    it('recognizes alerts@hdfcbank.bank.in as HDFC and accepts UPI txn subject variations', () => {
+      expect(identifyGmailInstitution(hdfcSender)).toBe('HDFC');
+      expect(identifyGmailInstitution(`HDFC Bank <${hdfcSender}>`)).toBe('HDFC');
+      expect(isConfirmedNonTransactionGmailEmail(hdfcSender, hdfcSubject)).toBe(false);
+      expect(isLikelyGmailTransactionEmail(hdfcSender, hdfcSubject)).toBe(true);
+      expect(
+        isLikelyGmailTransactionEmail(hdfcSender, 'Alert: You have done a UPI txn on your account'),
+      ).toBe(true);
+      expect(isLikelyGmailTransactionEmail(hdfcSender, 'UPI txn alert - HDFC Bank')).toBe(true);
+      expect(isLikelyGmailTransactionEmail(hdfcSender, hdfcSubject, hdfcBody)).toBe(true);
+    });
+
+    it('parses the exact HDFC UPI debit email with DD-MM-YY date, masked VPA, beneficiary, and reference', () => {
+      const searchableText = `${hdfcSender}\n${hdfcSubject}\n${hdfcBody}`;
+      const parsed = parseGmailTransactions(searchableText, hdfcReceivedAt, 'HDFC');
+      expect(parsed).toHaveLength(1);
+      expect(parsed[0]).toMatchObject({
+        occurrence: 0,
+        type: 'expense',
+        amountPaise: 450000,
+        localDate: '2026-12-31',
+        localTime: null,
+        merchant: 'AKSHAY BABURAO DHOOD',
+        paymentMethod: 'upi',
+        referenceId: '925991121447',
+        maskedAccount: 'XXXX0662',
+        maskedAccounts: [{ lastFour: '0662', kind: 'bank' }],
+        institutionCode: 'HDFC',
+        templateId: 'hdfc_upi_debit',
+      });
+    });
+
+    it('handles masked VPA safely when beneficiary parentheses are omitted', () => {
+      const bodyWithoutBeneficiary =
+        'Rs.4500.00 is debited from your account ending 0662 towards VPA *******hood@ybl on 31-12-26. UPI transaction reference no.: 925991121447.';
+      const parsed = parseGmailTransactions(bodyWithoutBeneficiary, hdfcReceivedAt, 'HDFC');
+      expect(parsed).toHaveLength(1);
+      expect(parsed[0]).toMatchObject({
+        type: 'expense',
+        amountPaise: 450000,
+        localDate: '2026-12-31',
+        referenceId: '925991121447',
+        maskedAccount: 'XXXX0662',
+        institutionCode: 'HDFC',
+        templateId: 'hdfc_upi_debit',
+      });
+    });
+  });
 });

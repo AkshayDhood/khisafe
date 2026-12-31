@@ -296,4 +296,26 @@ describe('Gmail account matching (gmailAccountMatcher)', () => {
     );
     expect(result.accountId).toBe('cc-hdfc-pixel-0178');
   });
+
+  it('does not match a different account ending even for the same HDFC institution', () => {
+    const otherHdfc = makeAccount({
+      id: 'bank-hdfc-9876',
+      name: 'HDFC Secondary',
+      type: 'bank',
+      institutionCode: 'HDFC',
+      lastFourDigits: '9876',
+    });
+    const result = matchGmailTransactionAccounts(
+      [otherHdfc],
+      makeParsed({
+        type: 'expense',
+        paymentMethod: 'upi',
+        institutionCode: 'HDFC',
+        maskedAccount: 'XXXX0662',
+        maskedAccounts: [{ kind: 'bank', lastFour: '0662' }],
+      }),
+      'Rs.4500.00 is debited from your account ending 0662 towards VPA *******hood@ybl (AKSHAY BABURAO DHOOD) on 31-12-26.',
+    );
+    expect(result).toEqual({ accountId: null, counterpartyAccountId: null });
+  });
 });

@@ -925,4 +925,209 @@ describe('Gmail sync coordinator reliability', () => {
       isConfirmedNonTransactionGmailEmail('alerts@hdfcbank.net', 'Your monthly statement is ready'),
     ).toBe(true);
   });
+
+  describe('HDFC alerts@hdfcbank.bank.in recent UPI txn regression', () => {
+    const hdfcNow = Date.parse('2026-12-31T04:08:46.000Z'); // 2026-12-31T09:38:46+05:30
+    const tenMinAgo = hdfcNow - 10 * 60 * 1000;
+    const hdfcSender = 'alerts@hdfcbank.bank.in';
+    const hdfcSubject = 'You have done a UPI txn. Check details!';
+    const hdfcPlainBody = [
+      'Dear Customer,',
+      '',
+      'Greetings from HDFC Bank!',
+      '',
+      'Rs.4500.00 is debited from your account ending 0662 towards VPA *******hood@ybl (AKSHAY BABURAO DHOOD) on 31-12-26.',
+      '',
+      'UPI transaction reference no.: 925981121447.',
+      '',
+      'If you did not authorize this transaction, please report it immediately.',
+      '',
+      'Warm regards,',
+      'HDFC Bank',
+    ].join('\n');
+    const hdfcHtmlBody = [
+      '<html><body>',
+      '<p>Dear Customer,</p>',
+      '<p>Greetings from HDFC Bank!</p>',
+      '<p>Rs.4500.00 is debited from your account ending 0662 towards VPA *******hood@ybl (AKSHAY BABURAO DHOOD) on 31-12-26.</p>',
+      '<p>UPI transaction reference no.: 925981121447.</p>',
+      '<p>If you did not authorize this transaction, please report it immediately.</p>',
+      '<p>Warm regards,<br/>HDFC Bank</p>',
+      '</body></html>',
+    ].join('');
+
+    beforeEach(async () => {
+      jest.spyOn(Date, 'now').mockReturnValue(hdfcNow);
+      await saveGmailSyncState({
+        ...DEFAULT_GMAIL_SYNC_STATE,
+        account: { id: 'acct-1', email: 'user@example.com' },
+        connectionId: 'conn-1',
+        status: 'success',
+        checkpointAt: new Date(hdfcNow - 6 * hourMs).toISOString(),
+        lastSuccessfulAt: new Date(hdfcNow - 6 * hourMs).toISOString(),
+      });
+    });
+
+    it('discovers, processes, and parses a plain-text HDFC UPI email received 10 minutes before sync', async () => {
+      const msg: FakeMessage = {
+        id: 'hdfc-upi-plain-1',
+        internalDate: tenMinAgo,
+        from: hdfcSender,
+        subject: hdfcSubject,
+        body: hdfcPlainBody,
+      };
+      const harness = createFakeGmailHarness([[msg]], new Map([[msg.id, msg]]));
+
+      const result = await synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic');
+      expect(harness.listedQueries[0]).toBe(
+        `after:${Math.floor((hdfcNow - 6 * hourMs - GMAIL_CHECKPOINT_OVERLAP_MS) / 1000)} {in:inbox in:trash}`,
+      );
+      expect(result.discoveredMessages).toBe(1);
+      expect(result.parsedTransactions).toBe(1);
+      expect(result.insertedTransactions).toBe(1);
+      expect(result.duplicateTransactions).toBe(0);
+      expect(result.partial).toBe(false);
+
+      const pending = await listPendingTransactions(db);
+      expect(pending).toHaveLength(1);
+      expect(pending[0]).toMatchObject({
+        type: 'expense',
+        amountPaise: 450000,
+        localDate: '2026-12-31',
+        merchant: 'AKSHAY BABURAO DHOOD',
+        paymentMethod: 'upi',
+        maskedAccount: 'XXXX0662',
+        institutionCode: 'HDFC',
+      });
+    });
+
+    it('discovers and parses the same HDFC UPI email when delivered as HTML only', async () => {
+      const msg: FakeMessage = {
+        id: 'hdfc-upi-html-1',
+        internalDate: tenMinAgo,
+        from: hdfcSender,
+        subject: hdfcSubject,
+        body: hdfcHtmlBody,
+      };
+      jest.spyOn(GoogleApiClient.prototype, 'requestJson').mockImplementation(async (url: string) => {
+        const parsed = new URL(url);
+        if (parsed.pathname === '/gmail/v1/users/me/messages') {
+          return { messages: [{ id: msg.id }] };
+        }
+        const format = parsed.searchParams.get('format');
+        if (format === 'metadata') {
+          return {
+            id: msg.id,
+            labelIds: ['INBOX'],
+            internalDate: String(msg.internalDate),
+            payload: {
+              mimeType: 'multipart/alternative',
+              headers: [
+                { name: 'From', value: msg.from },
+                { name: 'Subject', value: msg.subject },
+              ],
+            },
+          };
+        }
+        return {
+          id: msg.id,
+          labelIds: ['INBOX'],
+          internalDate: String(msg.internalDate),
+          payload: {
+            mimeType: 'text/html',
+            body: { data: toBase64Url(msg.body) },
+          },
+        };
+      });
+
+      const result = await synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic');
+      expect(result.insertedTransactions).toBe(1);
+      const pending = await listPendingTransactions(db);
+      expect(pending).toHaveLength(1);
+      expect(pending[0]).toMatchObject({
+        type: 'expense',
+        amountPaise: 450000,
+        localDate: '2026-12-31',
+        merchant: 'AKSHAY BABURAO DHOOD',
+        maskedAccount: 'XXXX0662',
+        institutionCode: 'HDFC',
+      });
+    });
+
+    it('remains idempotent on repeated sync and skips duplicates matching an existing pending transaction', async () => {
+      const msg: FakeMessage = {
+        id: 'hdfc-upi-dup-pending',
+        internalDate: tenMinAgo,
+        from: hdfcSender,
+        subject: hdfcSubject,
+        body: hdfcPlainBody,
+      };
+      createFakeGmailHarness([[msg]], new Map([[msg.id, msg]]));
+
+      const first = await synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic');
+      expect(first.insertedTransactions).toBe(1);
+
+      const second = await synchronizeGmailTransactions(db, TEST_CONFIG, 'manual');
+      expect(second.insertedTransactions).toBe(0);
+      expect(second.duplicateTransactions).toBe(1);
+      expect(await listPendingTransactions(db)).toHaveLength(1);
+    });
+
+    it('does not insert a duplicate pending transaction when a matching ledger transaction exists', async () => {
+      const { fingerprintReference } = await import('../src/services/referenceFingerprint');
+      const refFingerprints = await fingerprintReference('925991121447');
+      await db.run(
+        `INSERT INTO transactions (
+          id, type, amount_paise, category_id, account_id, counterparty_account_id,
+          payment_method, local_date, local_time, transaction_datetime, note, merchant,
+          loan_id, linked_transaction_id, source_fingerprint, reference_hmac, dedupe_key,
+          created_at, updated_at
+        ) VALUES (?, 'expense', 450000, NULL, NULL, NULL, 'upi', '2026-12-31', NULL, '2026-12-31T00:00:00', NULL, 'AKSHAY BABURAO DHOOD', NULL, NULL, 'existing-ledger-fp', ?, ?, '2026-12-31T03:58:46.000Z', '2026-12-31T03:58:46.000Z')`,
+        ['ledger-hdfc-1', refFingerprints.referenceHmac, `ref:${refFingerprints.referenceHmac}`],
+      );
+
+      const msg: FakeMessage = {
+        id: 'hdfc-upi-dup-ledger',
+        internalDate: tenMinAgo,
+        from: hdfcSender,
+        subject: hdfcSubject,
+        body: hdfcPlainBody,
+      };
+      createFakeGmailHarness([[msg]], new Map([[msg.id, msg]]));
+
+      const result = await synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic');
+      expect(result.insertedTransactions).toBe(0);
+      expect(result.duplicateTransactions).toBe(1);
+      expect(await listPendingTransactions(db)).toHaveLength(0);
+    });
+
+    it('does not treat same amount with a different UPI reference as a duplicate', async () => {
+      const msgOne: FakeMessage = {
+        id: 'hdfc-upi-ref-1',
+        internalDate: tenMinAgo,
+        from: hdfcSender,
+        subject: hdfcSubject,
+        body: hdfcPlainBody,
+      };
+      const msgTwo: FakeMessage = {
+        id: 'hdfc-upi-ref-2',
+        internalDate: tenMinAgo + 60_000,
+        from: hdfcSender,
+        subject: hdfcSubject,
+        body: hdfcPlainBody.replace('925991121447', '925991121448'),
+      };
+      createFakeGmailHarness(
+        [[msgOne, msgTwo]],
+        new Map([
+          [msgOne.id, msgOne],
+          [msgTwo.id, msgTwo],
+        ]),
+      );
+
+      const result = await synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic');
+      expect(result.insertedTransactions).toBe(2);
+      expect(result.duplicateTransactions).toBe(0);
+      expect(await listPendingTransactions(db)).toHaveLength(2);
+    });
+  });
 });
