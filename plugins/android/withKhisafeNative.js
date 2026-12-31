@@ -8,6 +8,7 @@ const {
 } = require("@expo/config-plugins");
 
 const BIOMETRIC_DEPENDENCY = "implementation 'androidx.biometric:biometric:1.1.0'";
+const WORK_MANAGER_DEPENDENCY = "implementation 'androidx.work:work-runtime-ktx:2.10.5'";
 
 const DEBUG_ONLY_PERMISSIONS = [
     "android.permission.SYSTEM_ALERT_WINDOW",
@@ -64,6 +65,26 @@ const SECURITY_SOURCE_FILES = [
     "KhisafeFingerprintModule.kt",
     "ReferenceFingerprint.kt",
 ];
+
+const GMAIL_SOURCE_FILES = [
+    "GmailSyncWorker.kt",
+    "KhisafeGmailSyncModule.kt",
+];
+
+const DRIVE_SOURCE_FILES = [
+    "DriveBackupWorker.kt",
+    "KhisafeDriveBackupModule.kt",
+];
+
+function addWorkManagerDependency(buildGradleContents) {
+    if (buildGradleContents.includes("androidx.work:work-runtime-ktx")) {
+        return buildGradleContents;
+    }
+    return buildGradleContents.replace(
+        /dependencies\s*\{/,
+        `dependencies {\n    ${WORK_MANAGER_DEPENDENCY}`,
+    );
+}
 
 function addBiometricDependency(buildGradleContents) {
     if (buildGradleContents.includes("androidx.biometric:biometric")) {
@@ -275,7 +296,7 @@ function cleanStaleGeneratedSources(androidProjectRoot, mainRoot) {
     for (const knownPackage of KNOWN_PACKAGES) {
         const knownPackagePath = knownPackage.split(".").join(path.sep);
 
-        for (const folder of ["sms", "security", "birthday", "notification"]) {
+        for (const folder of ["sms", "security", "birthday", "notification", "gmail", "drive"]) {
             fs.rmSync(path.join(mainRoot, "java", knownPackagePath, folder), {
                 recursive: true,
                 force: true,
@@ -341,6 +362,7 @@ function registerNativePackages(mainApplicationPath, packageName) {
 function updateAppBuildGradle(appBuildGradlePath, appEnv) {
     let contents = fs.readFileSync(appBuildGradlePath, "utf8");
     contents = addBiometricDependency(contents);
+    contents = addWorkManagerDependency(contents);
 
     if (!contents.includes('testImplementation("junit:junit:4.13.2")')) {
         contents = contents.replace(
@@ -408,6 +430,9 @@ function withKhisafeNative(config) {
         modConfig.modResults.contents = addBiometricDependency(
             modConfig.modResults.contents,
         );
+        modConfig.modResults.contents = addWorkManagerDependency(
+            modConfig.modResults.contents,
+        );
         return modConfig;
     });
 
@@ -438,6 +463,8 @@ function withKhisafeNative(config) {
                 "sms",
             );
             const securityRoot = path.join(mainRoot, "java", packagePath, "security");
+            const gmailRoot = path.join(mainRoot, "java", packagePath, "gmail");
+            const driveRoot = path.join(mainRoot, "java", packagePath, "drive");
             const birthdayRoot = path.join(mainRoot, "java", packagePath, "birthday");
             const birthdayTestRoot = path.join(
                 androidProjectRoot,
@@ -480,6 +507,22 @@ function withKhisafeNative(config) {
                 copyTemplateFile(
                     path.join(sourceRoot, "security", filename),
                     path.join(securityRoot, filename),
+                    baseReplacements,
+                );
+            }
+
+            for (const filename of GMAIL_SOURCE_FILES) {
+                copyTemplateFile(
+                    path.join(sourceRoot, "gmail", filename),
+                    path.join(gmailRoot, filename),
+                    baseReplacements,
+                );
+            }
+
+            for (const filename of DRIVE_SOURCE_FILES) {
+                copyTemplateFile(
+                    path.join(sourceRoot, "drive", filename),
+                    path.join(driveRoot, filename),
                     baseReplacements,
                 );
             }

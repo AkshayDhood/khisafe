@@ -57,7 +57,7 @@ describe('Gmail sync state (gmailSyncState)', () => {
       ...DEFAULT_GMAIL_SYNC_STATE,
       account: { id: 'g-1', email: 'user@example.com' },
       connectionId: 'conn-1',
-      status: 'success' as const,
+      status: 'completed' as const,
       lastSuccessfulAt: '2026-12-01T10:00:00.000Z',
       lastAttemptAt: '2026-12-01T10:00:00.000Z',
       checkpointAt: '2026-12-01T09:59:00.000Z',

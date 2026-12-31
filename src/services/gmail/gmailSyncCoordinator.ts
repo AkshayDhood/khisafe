@@ -42,6 +42,7 @@ import {
   type GmailSyncErrorCategory,
   type GmailSyncState,
 } from './gmailSyncState';
+import { getGmailSyncWorkStatus, type GmailWorkStatus } from './gmailWorkManager';
 import {
   dismissGmailSyncNotification,
   notifyGmailSyncCompleted,
@@ -59,7 +60,7 @@ export const GMAIL_MESSAGE_MAX_RETRY_ATTEMPTS = 3;
 const GMAIL_PENDING_SOURCE: PendingTransactionSource = 'email';
 const GMAIL_BODY_MAX_BYTES = 1_500_000;
 const GMAIL_SYNC_LOCK_KEY = 'gmail_sync_runtime_lock';
-const GMAIL_SYNC_LOCK_TTL_MS = 60 * 60 * 1000;
+const GMAIL_SYNC_LOCK_TTL_MS = 15 * 60 * 1000;
 const GMAIL_MESSAGE_RETRY_STATE_PREFIX = 'gmail_msg_retry_state:';
 export const GMAIL_NETWORK_RETRY_DELAYS_MINUTES = [1, 2, 3] as const;
 
@@ -134,8 +135,9 @@ function startActiveSync(
   config: GoogleOAuthConfig,
   connectionId: string,
   mode: GmailSyncMode,
+  options?: GmailSyncExecutionOptions,
 ): Promise<GmailSyncResult> {
-  const operation = performGmailSyncWithRetries(db, config, connectionId, mode);
+  const operation = performGmailSyncWithRetries(db, config, connectionId, mode, options);
   activeSync = { connectionId, mode, promise: operation };
   void operation.then(
     () => {
@@ -148,13 +150,20 @@ function startActiveSync(
   return operation;
 }
 
+export type GmailSyncExecutionOptions = {
+  workRequestId?: string;
+  managedByWorkManager?: boolean;
+};
+
 async function performGmailSyncWithRetries(
   db: DbClient,
   config: GoogleOAuthConfig,
   connectionId: string,
   mode: GmailSyncMode,
+  options?: GmailSyncExecutionOptions,
 ): Promise<GmailSyncResult> {
-  const maxRetries = GMAIL_NETWORK_RETRY_DELAYS_MINUTES.length;
+  const managedByWorkManager = Boolean(options?.managedByWorkManager);
+  const maxRetries = managedByWorkManager ? 0 : GMAIL_NETWORK_RETRY_DELAYS_MINUTES.length;
   const isAutomatic = mode === 'automatic';
   let startedNotificationShown = false;
 
@@ -167,7 +176,8 @@ async function performGmailSyncWithRetries(
     const isFinalAttempt = retryAttempt >= maxRetries;
     try {
       const result = await performGmailSync(db, config, connectionId, mode, {
-        suppressFailureNotification: !isFinalAttempt,
+        suppressFailureNotification: !isFinalAttempt && !managedByWorkManager,
+        workRequestId: options?.workRequestId,
       });
       if (!result.partial || result.failedMessages <= 0) {
         if (isAutomatic) {
@@ -281,10 +291,117 @@ function isRetryableNetworkError(cause: unknown): boolean {
   );
 }
 
+export function isRetryableGmailSyncError(cause: unknown): boolean {
+  if (cause instanceof GoogleReauthorizationRequiredError || cause instanceof GmailSyncBusyError) {
+    return false;
+  }
+  if (cause instanceof GoogleApiError) {
+    return (
+      cause.retryable ||
+      cause.category === 'network' ||
+      cause.category === 'rate_limit' ||
+      cause.category === 'server'
+    );
+  }
+  return isRetryableNetworkError(cause);
+}
+
+export async function clearOrphanedGmailSyncLock(db: DbClient): Promise<boolean> {
+  if (activeSync) return false;
+  let cleared = false;
+  try {
+    await db.withExclusiveTransaction(async (transactionDb) => {
+      const lock = await transactionDb.get<{ value: string }>(
+        'SELECT value FROM app_settings WHERE key = ?',
+        [GMAIL_SYNC_LOCK_KEY],
+      );
+      if (!lock) return;
+      await transactionDb.run('DELETE FROM app_settings WHERE key = ?', [GMAIL_SYNC_LOCK_KEY]);
+      cleared = true;
+    });
+  } catch {
+    console.warn('[gmail-sync] orphan_lock_cleanup_failed');
+  }
+  return cleared;
+}
+
+export async function reconcileGmailSyncState(db?: DbClient): Promise<GmailSyncState> {
+  const state = await getGmailSyncState();
+  if (!state.account) return state;
+
+  let workStatus: GmailWorkStatus | null = null;
+  try {
+    workStatus = await getGmailSyncWorkStatus();
+  } catch {
+    workStatus = null;
+  }
+
+  // If WorkManager reports the unique job is actively RUNNING, reflect that truthfully.
+  if (workStatus?.exists && workStatus.state === 'RUNNING') {
+    const nextState: GmailSyncState = {
+      ...state,
+      status: 'running',
+      workRequestId: workStatus.workRequestId ?? state.workRequestId ?? null,
+      lastMode: workStatus.mode ?? state.lastMode ?? null,
+    };
+    if (
+      state.status !== nextState.status ||
+      state.workRequestId !== nextState.workRequestId ||
+      state.lastMode !== nextState.lastMode
+    ) {
+      await saveGmailSyncState(nextState);
+    }
+    return nextState;
+  }
+
+  // If WorkManager reports the unique job is ENQUEUED or BLOCKED (e.g. waiting for network),
+  // reflect queued state without starting a duplicate job.
+  if (workStatus?.exists && (workStatus.state === 'ENQUEUED' || workStatus.state === 'BLOCKED')) {
+    const nextState: GmailSyncState = {
+      ...state,
+      status: 'queued',
+      workRequestId: workStatus.workRequestId ?? state.workRequestId ?? null,
+      lastMode: workStatus.mode ?? state.lastMode ?? null,
+      activeSyncId: null,
+    };
+    if (
+      state.status !== nextState.status ||
+      state.workRequestId !== nextState.workRequestId ||
+      state.activeSyncId !== null
+    ) {
+      await saveGmailSyncState(nextState);
+    }
+    return nextState;
+  }
+
+  // Otherwise, WorkManager has no active job. If no in-process JS sync is active either,
+  // clear any orphaned SQLite lock and recover any stale queued/running state left by process death.
+  if (!activeSync) {
+    if (db) {
+      await clearOrphanedGmailSyncLock(db);
+    }
+    if (state.status === 'running' || state.status === 'queued') {
+      const recoveredStatus = workStatus?.state === 'CANCELLED' ? 'cancelled' : 'failed';
+      const nextState: GmailSyncState = {
+        ...state,
+        status: recoveredStatus,
+        activeSyncId: null,
+        lastErrorCategory:
+          recoveredStatus === 'cancelled' ? null : (state.lastErrorCategory ?? 'api'),
+      };
+      await saveGmailSyncState(nextState);
+      return nextState;
+    }
+  }
+
+  return state;
+}
+
 export function synchronizeGmailTransactions(
   db: DbClient,
   config: GoogleOAuthConfig,
   mode: GmailSyncMode = 'automatic',
+  options?: GmailSyncExecutionOptions,
 ): Promise<GmailSyncResult> {
   return getGmailSyncState().then((state) => {
     if (!state.account || !state.connectionId) {
@@ -299,7 +416,7 @@ export function synchronizeGmailTransactions(
       return queuedSync.promise;
     }
     if (!activeSync) {
-      return startActiveSync(db, config, connectionId, mode);
+      return startActiveSync(db, config, connectionId, mode, options);
     }
 
     const waitFor = queuedSync?.promise ?? activeSync.promise;
@@ -313,9 +430,9 @@ export function synchronizeGmailTransactions(
           }
           if (activeSync) {
             if (queuedSync?.promise === queuedOperation) queuedSync = null;
-            return synchronizeGmailTransactions(db, config, mode);
+            return synchronizeGmailTransactions(db, config, mode, options);
           }
-          const operation = startActiveSync(db, config, connectionId, mode);
+          const operation = startActiveSync(db, config, connectionId, mode, options);
           if (queuedSync?.promise === queuedOperation) queuedSync = null;
           return operation;
         } catch (cause) {
@@ -339,12 +456,13 @@ export function synchronizeGmailTransactions(
 export function isGmailSyncDue(state: GmailSyncState, now = Date.now()): boolean {
   if (!state.account || state.status === 'reconnect_required') return false;
   if (state.detectionEnabled === false) return false;
+  // Never start a duplicate sync while one is already queued or running.
+  if (state.status === 'running' || state.status === 'queued') return false;
   const intervalMs = normalizeGmailSyncIntervalHours(state.syncIntervalHours) * 60 * 60_000;
-  if (state.status === 'syncing') return true;
-  if (state.status === 'failed') {
-    // After network retries are exhausted, wait for the next configured automatic cycle
-    // instead of immediately restarting another retry loop on foreground resume.
-    if (state.lastErrorCategory === 'network' && state.lastAttemptAt) {
+  if (state.status === 'failed' || state.status === 'cancelled') {
+    // Avoid repeatedly launching a new full sync every time the user opens the app
+    // right after a failure/interruption; wait for the next interval or manual trigger.
+    if (state.lastAttemptAt) {
       const lastAttemptAt = Date.parse(state.lastAttemptAt);
       if (
         Number.isFinite(lastAttemptAt) &&
@@ -408,7 +526,7 @@ async function performGmailSync(
   config: GoogleOAuthConfig,
   connectionId: string,
   mode: GmailSyncMode,
-  options?: { suppressFailureNotification?: boolean },
+  options?: { suppressFailureNotification?: boolean; workRequestId?: string },
 ): Promise<GmailSyncResult> {
   const ownerId = createId();
   if (!(await acquireGmailSyncLock(db, ownerId))) throw new GmailSyncBusyError();
@@ -446,8 +564,10 @@ async function performGmailSync(
       normalizeGmailSyncIntervalHours(await getGmailSyncIntervalHours()) * 60 * 60_000;
     await saveGmailSyncState({
       ...state,
-      status: 'syncing',
+      status: 'running',
       activeSyncId: ownerId,
+      workRequestId: options?.workRequestId ?? state.workRequestId ?? null,
+      lastMode: mode,
       lastAttemptAt: startedAtIso,
       lastErrorCategory: null,
     });
@@ -834,7 +954,7 @@ async function performGmailSync(
       checkpointAt: nextCheckpointAt,
       lastSuccessfulAt: nextLastSuccessfulAt,
       lastAttemptAt: startedAtIso,
-      status: result.partial ? 'failed' : 'success',
+      status: result.partial ? 'failed' : 'completed',
       activeSyncId: null,
       lastErrorCategory: result.partial ? partialErrorCategory : null,
     });

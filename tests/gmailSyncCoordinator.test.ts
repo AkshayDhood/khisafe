@@ -176,7 +176,7 @@ describe('Gmail sync coordinator reliability', () => {
       ...DEFAULT_GMAIL_SYNC_STATE,
       account: { id: 'acct-1', email: 'user@example.com' },
       connectionId: 'conn-1',
-      status: 'success',
+      status: 'completed',
       checkpointAt: new Date(now - 3 * dayMs).toISOString(),
       lastSuccessfulAt: new Date(now - 3 * dayMs).toISOString(),
     });
@@ -446,7 +446,7 @@ describe('Gmail sync coordinator reliability', () => {
       ...DEFAULT_GMAIL_SYNC_STATE,
       account: { id: 'acct-1', email: 'user@example.com' },
       connectionId: 'conn-1',
-      status: 'success',
+      status: 'completed',
       checkpointAt: futureCheckpoint,
       lastSuccessfulAt: futureCheckpoint,
     });
@@ -458,7 +458,7 @@ describe('Gmail sync coordinator reliability', () => {
       ...DEFAULT_GMAIL_SYNC_STATE,
       account: { id: 'acct-1', email: 'user@example.com' },
       connectionId: 'conn-1',
-      status: 'success',
+      status: 'completed',
       checkpointAt: new Date(now - 60 * 60 * 1000).toISOString(),
       lastSuccessfulAt: new Date(now - 60 * 60 * 1000).toISOString(),
     });
@@ -552,7 +552,7 @@ describe('Gmail sync coordinator reliability', () => {
       ...DEFAULT_GMAIL_SYNC_STATE,
       account: { id: 'acct-1', email: 'user@example.com' },
       connectionId: 'conn-1',
-      status: 'success',
+      status: 'completed',
       checkpointAt: new Date(now - 3 * dayMs).toISOString(),
       lastSuccessfulAt: new Date(now - 3 * dayMs).toISOString(),
     });
@@ -708,7 +708,7 @@ describe('Gmail sync coordinator reliability', () => {
       ...DEFAULT_GMAIL_SYNC_STATE,
       account: { id: 'acct-1', email: 'user@example.com' },
       connectionId: 'conn-1',
-      status: 'success',
+      status: 'completed',
       checkpointAt: nearCutoff,
       lastSuccessfulAt: nearCutoff,
     });
@@ -724,7 +724,7 @@ describe('Gmail sync coordinator reliability', () => {
       ...DEFAULT_GMAIL_SYNC_STATE,
       account: { id: 'acct-1', email: 'user@example.com' },
       connectionId: 'conn-1',
-      status: 'success',
+      status: 'completed',
       checkpointAt: longAgo,
       lastSuccessfulAt: longAgo,
     });
@@ -741,7 +741,7 @@ describe('Gmail sync coordinator reliability', () => {
       ...DEFAULT_GMAIL_SYNC_STATE,
       account: { id: 'acct-1', email: 'user@example.com' },
       connectionId: 'conn-1',
-      status: 'success',
+      status: 'completed',
       checkpointAt: futureCheckpoint,
       lastSuccessfulAt: futureCheckpoint,
     });
@@ -962,7 +962,7 @@ describe('Gmail sync coordinator reliability', () => {
         ...DEFAULT_GMAIL_SYNC_STATE,
         account: { id: 'acct-1', email: 'user@example.com' },
         connectionId: 'conn-1',
-        status: 'success',
+        status: 'completed',
         checkpointAt: new Date(hdfcNow - 6 * hourMs).toISOString(),
         lastSuccessfulAt: new Date(hdfcNow - 6 * hourMs).toISOString(),
       });
