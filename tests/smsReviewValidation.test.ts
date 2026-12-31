@@ -2,7 +2,6 @@ import { describe, expect, it } from '@jest/globals';
 import {
   isDuplicateConstraintError,
   maskReferenceId,
-  normalizeLegacyReferenceHash,
   requireTransactionTime,
   requireValidReferenceHmac,
   requireValidPendingSource,
@@ -40,9 +39,8 @@ describe('SMS review validation helpers', () => {
     expect(() => requireTransactionTime('25:00')).toThrow(ValidationError);
   });
 
-  it('preserves reference normalization and masking', () => {
+  it('preserves reference masking and HMAC validation', () => {
     expect(maskReferenceId('AB12-CD34')).toBe('XXXXCD34');
-    expect(normalizeLegacyReferenceHash('A'.repeat(64))).toBe('a'.repeat(64));
     expect(() => requireValidReferenceHmac('short')).toThrow(ValidationError);
   });
 
@@ -76,7 +74,6 @@ describe('SMS review validation helpers', () => {
       id: 'pending-1',
       source: 'sms',
       fingerprint: 'sms-1',
-      sms_reference_hash: null,
       reference_hmac: null,
       dedupe_key: null,
       reference_id: null,

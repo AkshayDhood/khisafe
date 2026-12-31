@@ -31,7 +31,6 @@ describe('PendingTransactionsView', () => {
     id: 'pending-1',
     source: 'sms',
     fingerprint: 'sms-1',
-    smsReferenceHash: null,
     referenceHmac: null,
     dedupeKey: null,
     referenceId: null,

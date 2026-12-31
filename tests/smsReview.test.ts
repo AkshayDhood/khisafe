@@ -478,20 +478,20 @@ describe('local SMS transaction review', () => {
     ).toBe(true);
   });
 
-  it('matches new reference hashes against preserved legacy SMS SHA-256 fields', async () => {
+  it('matches new reference HMACs against dismissed pending transactions', async () => {
     const accounts = await listAccounts(db);
     const accountId = accounts.find((item) => item.type === 'bank')?.id ?? accounts[0].id;
-    const legacyReferenceHash = 'b'.repeat(64);
+    const referenceHmac = 'c'.repeat(64);
     await insertPendingSmsFixture(
       db,
       candidate({
-        fingerprint: 'legacy-sms-reference',
-        smsReferenceHash: legacyReferenceHash,
+        fingerprint: 'dismissed-sms-reference',
+        referenceHmac,
         accountId,
       }),
     );
     await db.run("UPDATE pending_transactions SET status = 'dismissed' WHERE id = ?", [
-      'pending-legacy-sms-reference',
+      'pending-dismissed-sms-reference',
     ]);
 
     await expect(
@@ -511,7 +511,7 @@ describe('local SMS transaction review', () => {
         counterpartyAccountId: null,
         linkedTransactionId: null,
       }),
-    ).resolves.toMatchObject({ outcome: 'duplicate', id: 'pending-legacy-sms-reference' });
+    ).resolves.toMatchObject({ outcome: 'duplicate', id: 'pending-dismissed-sms-reference' });
   });
 
   it('keeps same-account fallback matches reviewable instead of discarding them', async () => {
@@ -701,9 +701,10 @@ describe('local SMS transaction review', () => {
     const categories = await listCategories(db);
     const account = accounts.find((item) => item.type === 'bank')!;
     const category = categories.find((item) => item.kind === 'expense')!;
+    const acceptedRefHmac = 'a'.repeat(64);
     await insertPendingSmsFixture(
       db,
-      candidate({ fingerprint: 'accepted-sms-fingerprint', smsReferenceHash: 'accepted-ref-hash' }),
+      candidate({ fingerprint: 'accepted-sms-fingerprint', referenceHmac: acceptedRefHmac }),
     );
     const [pending] = await listPendingTransactions(db);
     const input = {
@@ -733,12 +734,12 @@ describe('local SMS transaction review', () => {
       ]),
     ).toBeUndefined();
     const finalized = await db.get<{
-      sms_fingerprint: string | null;
-      sms_reference_hash: string | null;
-    }>('SELECT sms_fingerprint, sms_reference_hash FROM transactions');
+      source_fingerprint: string | null;
+      reference_hmac: string | null;
+    }>('SELECT source_fingerprint, reference_hmac FROM transactions');
     expect(finalized).toEqual({
-      sms_fingerprint: 'accepted-sms-fingerprint',
-      sms_reference_hash: 'accepted-ref-hash',
+      source_fingerprint: 'accepted-sms-fingerprint',
+      reference_hmac: acceptedRefHmac,
     });
     expect(
       await db.get<{ value: string }>(`SELECT value FROM app_settings WHERE key = ?`, [
@@ -1336,7 +1337,7 @@ describe('local SMS transaction review', () => {
 
 type PendingSmsFixture = {
   fingerprint: string;
-  smsReferenceHash?: string | null;
+  referenceHmac?: string | null;
   referenceId: string | null;
   maskedAccount: string | null;
   type: 'income' | 'expense' | 'refund' | 'transfer' | 'credit_card_payment';
@@ -1360,7 +1361,7 @@ async function insertPendingSmsFixture(db: DbClient, fixture: PendingSmsFixture)
     `INSERT INTO pending_transactions (
       id, fingerprint, reference_id, masked_account, suggested_type, amount_paise,
       local_date, local_time, transaction_datetime, merchant, payment_method, confidence,
-      category_id, account_id, counterparty_account_id, sms_reference_hash,
+      category_id, account_id, counterparty_account_id, reference_hmac,
       status, created_at, updated_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
     [
@@ -1379,7 +1380,7 @@ async function insertPendingSmsFixture(db: DbClient, fixture: PendingSmsFixture)
       fixture.categoryId ?? null,
       fixture.accountId ?? null,
       fixture.counterpartyAccountId ?? null,
-      fixture.smsReferenceHash ?? null,
+      fixture.referenceHmac ?? null,
       '2026-10-12T12:30:00.000Z',
       '2026-10-12T12:30:00.000Z',
     ],

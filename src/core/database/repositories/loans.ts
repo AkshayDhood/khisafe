@@ -1,5 +1,5 @@
 import { canRepay, loanOutstanding } from '../../../features/home/services/accounting';
-import { nowIso } from '../../../shared/utils/dates';
+import { isFutureLocalDate, nowIso } from '../../../shared/utils/dates';
 import { createId } from '../../../shared/utils/ids';
 import { addPaise } from '../../../shared/utils/money';
 import type {
@@ -12,7 +12,6 @@ import type {
 import {
   ValidationError,
   requireLocalDate,
-  requireNotFutureTransactionDate,
   requirePositivePaise,
 } from '../../../shared/utils/validation';
 import type { DbClient } from '../connection/adapter';
@@ -132,7 +131,9 @@ export async function addRepayment(
 ): Promise<LoanRepayment> {
   requirePositivePaise(input.amountPaise);
   requireLocalDate(input.localDate);
-  requireNotFutureTransactionDate('loan_repayment', input.localDate);
+  if (isFutureLocalDate(input.localDate)) {
+    throw new ValidationError('Repayments cannot be dated in the future');
+  }
   const repayment = await db.withExclusiveTransaction((transactionDb) =>
     createRepaymentInTransaction(transactionDb, input),
   );
@@ -156,10 +157,9 @@ export async function addLoanAmount(
   await db.withExclusiveTransaction(async (transactionDb) => {
     const loan = await getLoan(transactionDb, input.loanId);
     if (!loan) throw new ValidationError('Loan not found');
-    requireNotFutureTransactionDate(
-      loan.direction === 'lent' ? 'loan_given' : 'loan_received',
-      input.localDate,
-    );
+    if (isFutureLocalDate(input.localDate)) {
+      throw new ValidationError('Transactions cannot be dated in the future');
+    }
 
     const timestamp = nowIso();
     const newPrincipal = addPaise(loan.principalPaise, input.amountPaise);
@@ -191,7 +191,9 @@ export async function settleLoan(
   input: { loanId: string; localDate: string; accountId: string; note?: string | null },
 ): Promise<LoanRepayment | null> {
   requireLocalDate(input.localDate);
-  requireNotFutureTransactionDate('loan_repayment', input.localDate);
+  if (isFutureLocalDate(input.localDate)) {
+    throw new ValidationError('Repayments cannot be dated in the future');
+  }
   const repayment = await db.withExclusiveTransaction(async (transactionDb) => {
     const loan = await getLoan(transactionDb, input.loanId);
     if (!loan) throw new ValidationError('Loan not found');
@@ -259,8 +261,8 @@ async function createRepaymentInTransaction(
   }
   await db.run(
     `INSERT INTO loan_repayments (
-      id, loan_id, amount_paise, local_date, account_id, note, transaction_id, emi_entry_id, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
+      id, loan_id, amount_paise, local_date, account_id, note, emi_entry_id, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       repaymentId,
       loan.id,
@@ -282,7 +284,6 @@ async function createRepaymentInTransaction(
         localDate: input.localDate,
         accountId: input.accountId,
         note: input.note,
-        transactionId: null,
         emiEntryId: input.emiEntryId ?? null,
         createdAt: timestamp,
       },
@@ -304,7 +305,6 @@ async function createRepaymentInTransaction(
     localDate: input.localDate,
     accountId: input.accountId,
     note: input.note,
-    transactionId: null,
     emiEntryId: input.emiEntryId ?? null,
     createdAt: timestamp,
   };
@@ -320,11 +320,6 @@ export async function deleteRepayment(db: DbClient, id: string): Promise<void> {
       return;
     }
     await transactionDb.run('DELETE FROM loan_repayments WHERE id = ?', [id]);
-    if (row.transaction_id) {
-      await transactionDb.run('UPDATE transactions SET loan_id = NULL WHERE id = ?', [
-        row.transaction_id,
-      ]);
-    }
     const loan = await getLoan(transactionDb, row.loan_id);
     if (loan) {
       const settled = loanOutstanding(loan, await listRepayments(transactionDb, loan.id)) <= 0;
@@ -353,7 +348,6 @@ export async function deleteLoan(db: DbClient, id: string): Promise<void> {
     }
     await transactionDb.run('DELETE FROM loan_emi_schedules WHERE loan_id = ?', [id]);
     await transactionDb.run('DELETE FROM loan_activities WHERE loan_id = ?', [id]);
-    await transactionDb.run('UPDATE transactions SET loan_id = NULL WHERE loan_id = ?', [id]);
     await transactionDb.run('DELETE FROM loans WHERE id = ?', [id]);
   });
   await notifyDataChanged('loans');

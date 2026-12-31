@@ -37,8 +37,6 @@ export type PortableVaultItem = {
 };
 
 export type BackupTransactionRow = TransactionRow & {
-  sms_fingerprint?: string | null;
-  sms_reference_hash?: string | null;
   source_fingerprint?: string | null;
   reference_hmac?: string | null;
   dedupe_key?: string | null;
@@ -66,7 +64,6 @@ export type PendingTransactionRow = {
   created_at: string;
   updated_at: string;
   institution_code: string | null;
-  sms_reference_hash: string | null;
   source: string;
   reference_hmac: string | null;
   dedupe_key: string | null;

@@ -8,7 +8,6 @@ import {
   listRefundableExpenses,
   findMatchingRefundExpense,
   hasDuplicateTransaction,
-  getLoanDirections,
 } from '../src/core/database/repositories/transactions';
 import { createLoan } from '../src/core/database/repositories/loans';
 import { createAccount, listAccounts } from '../src/core/database/repositories/accounts';
@@ -202,9 +201,8 @@ describe('Data Lifecycle & Integrity Tests (Audit Fixes)', () => {
         localDate: '2026-11-02',
       });
 
-      const directions = await getLoanDirections(db);
-      expect(directions.get(loan1.id)).toBe('lent');
-      expect(directions.get(loan2.id)).toBe('borrowed');
+      expect(loan1.direction).toBe('lent');
+      expect(loan2.direction).toBe('borrowed');
     });
   });
 

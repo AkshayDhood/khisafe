@@ -26,7 +26,7 @@ export type SmsReviewConfirmInput = {
 const PENDING_DUPLICATE_CONSTRAINT_PATTERN =
   /\bUNIQUE\s+constraint\s+failed:\s*pending_transactions\.(?:id|fingerprint|dedupe_key)\b/i;
 const LEDGER_DUPLICATE_CONSTRAINT_PATTERN =
-  /\bUNIQUE\s+constraint\s+failed:\s*transactions\.(?:source_fingerprint|dedupe_key|sms_fingerprint)\b/i;
+  /\bUNIQUE\s+constraint\s+failed:\s*transactions\.(?:source_fingerprint|dedupe_key)\b/i;
 
 export function isDuplicateConstraintError(
   error: unknown,
@@ -78,14 +78,6 @@ export function requireValidReferenceHmac(value: string | null | undefined): voi
   if (value != null && !/^[a-f0-9]{64}$/i.test(value)) {
     throw new ValidationError('Reference fingerprint is invalid');
   }
-}
-
-export function normalizeLegacyReferenceHash(value: string | null | undefined): string | null {
-  if (value == null) return null;
-  if (!/^[a-f0-9]{64}$/i.test(value)) {
-    throw new ValidationError('Legacy reference fingerprint is invalid');
-  }
-  return value.toLowerCase();
 }
 
 export function requireNonEmpty(value: string, message: string): void {

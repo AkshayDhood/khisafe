@@ -75,7 +75,7 @@ export function useLoansData(enabled: boolean) {
       if (!cancelled && enabled) {
         void fetchLoans();
       }
-    }, ['loans', 'transactions', 'all']);
+    }, ['loans', 'all']);
 
     const activeVersionRef = versionRef;
     return () => {

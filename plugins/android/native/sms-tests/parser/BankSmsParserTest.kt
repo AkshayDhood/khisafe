@@ -112,11 +112,10 @@ class BankSmsParserTest {
             "sms-2f829bd35c926f5f4550e4bf41b22c77c5039696a72114e211108e19feeb48f8",
             result?.fingerprint,
     )
-    assertTrue(result?.smsReferenceHash?.matches(Regex("""[a-f0-9]{64}""")) == true)
   }
 
   @Test
-  fun hashesNormalizedSmsReferencesWithoutRetainingThePlaintext() {
+  fun extractsNormalizedSmsReferencesForHmacDeduplication() {
     val dashed =
             BankSmsParser.parse(
                     "HDFCBK",
@@ -132,8 +131,6 @@ class BankSmsParserTest {
 
     assertEquals("ABC-1234567", dashed?.referenceId)
     assertEquals("abc1234567", compact?.referenceId)
-    assertEquals(dashed?.smsReferenceHash, compact?.smsReferenceHash)
-    assertFalse(dashed?.smsReferenceHash?.contains("ABC") == true)
   }
 
   @Test

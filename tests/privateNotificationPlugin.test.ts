@@ -62,15 +62,7 @@ describe('private notification startup registration', () => {
       await config.runMod(input);
       await config.runMod(input);
       const result = fs.readFileSync(application, 'utf8');
-      expect(result.match(/PrivateNotificationMigration\.migrate\(this\)/g)).toHaveLength(1);
-      expect(result.indexOf('PrivateNotificationMigration.migrate(this)')).toBeLessThan(
-        result.indexOf('loadReactNative(this)'),
-      );
-      const source = fs.readFileSync(
-        path.join(packageRoot, 'notification', 'PrivateNotificationMigration.kt'),
-        'utf8',
-      );
-      expect(source).toContain('package com.khisafe.app.notification');
+      expect(result).not.toContain('PrivateNotificationMigration');
       expect(fs.readFileSync(path.join(android, 'app', 'build.gradle'), 'utf8')).toContain(
         'org.robolectric:robolectric:4.16.1',
       );

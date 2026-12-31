@@ -500,7 +500,7 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
     const baseV2 = {
       format: 'khisafe-backup',
       version: BACKUP_VERSION,
-      schemaVersion: 5,
+      schemaVersion: 1,
       exportedAt: '2026-11-26T00:00:00.000Z',
       data: {
         accounts: [],
@@ -679,12 +679,9 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
             local_date: '2026-11-26',
             note: null,
             merchant: null,
-            loan_id: null,
             linked_transaction_id: null,
             created_at: '2026-11-26T00:00:00.000Z',
             updated_at: '2026-11-26T00:00:00.000Z',
-            sms_fingerprint: null,
-            sms_reference_hash: null,
             source_fingerprint: null,
             reference_hmac: null,
             dedupe_key: null,
@@ -788,7 +785,7 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
     const financeOnly: BackupPayload = {
       format: 'khisafe-backup',
       version: BACKUP_VERSION,
-      schemaVersion: 5,
+      schemaVersion: 1,
       exportedAt: '2026-11-26T00:00:00.000Z',
       data: {
         accounts: [
@@ -834,12 +831,9 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
             local_date: '2026-11-26',
             note: null,
             merchant: null,
-            loan_id: null,
             linked_transaction_id: null,
             created_at: '2026-11-26T00:00:00.000Z',
             updated_at: '2026-11-26T00:00:00.000Z',
-            sms_fingerprint: null,
-            sms_reference_hash: null,
             source_fingerprint: null,
             reference_hmac: null,
             dedupe_key: null,
@@ -883,7 +877,7 @@ describe('Portable Vault Backup & Cross-Device Restore (Backup V2)', () => {
     const baseV2 = {
       format: 'khisafe-backup',
       version: BACKUP_VERSION,
-      schemaVersion: 5,
+      schemaVersion: 1,
       exportedAt: '2026-11-26T00:00:00.000Z',
       data: {
         accounts: [],

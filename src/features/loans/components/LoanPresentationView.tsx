@@ -1,16 +1,19 @@
+import { useMemo, useState } from 'react';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Card from '../../../shared/components/Card/Card';
-import EmptyState from '../../../shared/components/EmptyState/EmptyState';
 import HeaderActions from '../../../shared/components/HeaderActions/HeaderActions';
-import MetricCard from '../../../shared/components/MetricCard/MetricCard';
-import MoneyAmount from '../../../shared/components/MoneyAmount/MoneyAmount';
-import SectionHeading from '../../../shared/components/SectionHeading/SectionHeading';
-import Button from '../../../shared/components/Button/Button';
 import type { Palette, makeStyles } from '../../../shared/theme/makeStyles';
-import type { Loan, LoanDirection, LoanEmiSchedule } from '../../../shared/types/domain';
-import { formatDisplayDate } from '../../../shared/utils/dates';
+import type {
+  Loan,
+  LoanDirection,
+  LoanEmiSchedule,
+} from '../../../shared/types/domain';
 import { formatPaise } from '../../../shared/utils/format';
+import type { LoanPortfolioSummary, LoanStatus } from '../services/loanPresentation';
+import { LoanActionSheet, type LoanSheetAction } from './LoanActionSheet';
+import { LoanCard } from './LoanCard';
+import { LoanSummaryCard } from './LoanSummaryCard';
 
 export type LoanAdditionalHistoryView = {
   id: string;
@@ -33,6 +36,7 @@ export type LoanCardView = {
   outstandingPaise: number;
   settledAmountPaise: number;
   emiSchedule: LoanEmiSchedule | null;
+  nextEmiDueDate?: string | null;
   missedEntriesAmountPaise: number;
   missedInstalmentCount: number;
   overdue: boolean;
@@ -54,6 +58,12 @@ export type LoanGroupView = {
   showSeeAll: boolean;
 };
 
+function resolveCardStatus(card: LoanCardView): LoanStatus {
+  if (card.settled) return 'settled';
+  if (card.overdue) return 'overdue';
+  return 'active';
+}
+
 export function LoanPresentationView({
   styles,
   colors,
@@ -61,10 +71,12 @@ export function LoanPresentationView({
   showLoansDetails,
   loansDetailsTitle,
   lentAndBorrowed,
+  portfolioSummary,
   loading,
   groups,
   onBack,
   onNavigateToDetails,
+  onOpenLoanDetail,
   onNavigateVault,
   onNavigateSettings,
   onAddLoan,
@@ -72,10 +84,10 @@ export function LoanPresentationView({
   onEditLoan,
   onRecordRepayment,
   onReopenLoan,
-  onToggleAdditionalHistory,
-  onToggleRepaymentHistory,
-  onDeleteRepayment,
-  onDeleteLoan,
+  onToggleAdditionalHistory: _onToggleAdditionalHistory,
+  onToggleRepaymentHistory: _onToggleRepaymentHistory,
+  onDeleteRepayment: _onDeleteRepayment,
+  onDeleteLoan: _onDeleteLoan,
 }: {
   styles: ReturnType<typeof makeStyles>;
   colors: Palette;
@@ -83,10 +95,12 @@ export function LoanPresentationView({
   showLoansDetails: boolean;
   loansDetailsTitle: string;
   lentAndBorrowed: { lentPaise: number; borrowedPaise: number };
+  portfolioSummary?: LoanPortfolioSummary;
   loading: boolean;
   groups: readonly LoanGroupView[];
   onBack: () => void;
   onNavigateToDetails: (direction: LoanDirection | 'settled') => void;
+  onOpenLoanDetail?: (loanId: string) => void;
   onNavigateVault: () => void;
   onNavigateSettings: () => void;
   onAddLoan: (direction: Exclude<LoanDirection, 'settled'>) => void;
@@ -99,321 +113,662 @@ export function LoanPresentationView({
   onDeleteRepayment: (repaymentId: string) => void;
   onDeleteLoan: (loan: Loan) => void;
 }) {
-  const renderCard = (card: LoanCardView, loanIndex: number) => {
-    const { loan, direction } = card;
+  const [segment, setSegment] = useState<'borrowed' | 'lent'>('borrowed');
+  const [menuCard, setMenuCard] = useState<LoanCardView | null>(null);
+  const [showSettled, setShowSettled] = useState(false);
+
+  const allCards = useMemo(() => {
+    const map = new Map<string, LoanCardView>();
+    for (const group of groups) {
+      for (const card of group.loans) {
+        if (!map.has(card.loan.id)) map.set(card.loan.id, card);
+      }
+    }
+    return [...map.values()];
+  }, [groups]);
+
+  const borrowedActiveCards = useMemo(
+    () => allCards.filter((card) => card.loan.direction === 'borrowed' && !card.settled),
+    [allCards],
+  );
+  const borrowedSettledCards = useMemo(
+    () => allCards.filter((card) => card.loan.direction === 'borrowed' && card.settled),
+    [allCards],
+  );
+  const lentActiveCards = useMemo(
+    () => allCards.filter((card) => card.loan.direction === 'lent' && !card.settled),
+    [allCards],
+  );
+  const lentSettledCards = useMemo(
+    () => allCards.filter((card) => card.loan.direction === 'lent' && card.settled),
+    [allCards],
+  );
+
+  const summary: LoanPortfolioSummary = useMemo(() => {
+    if (portfolioSummary) return portfolioSummary;
+    const sumPrincipal = (cards: readonly LoanCardView[]) =>
+      cards.reduce((sum, card) => sum + card.loan.principalPaise, 0);
+    const borrowedAll = [...borrowedActiveCards, ...borrowedSettledCards];
+    const lentAll = [...lentActiveCards, ...lentSettledCards];
+    return {
+      totalBorrowedPrincipalPaise: sumPrincipal(borrowedAll),
+      totalLentPrincipalPaise: sumPrincipal(lentAll),
+      borrowedOutstandingPaise: lentAndBorrowed.borrowedPaise,
+      lentOutstandingPaise: lentAndBorrowed.lentPaise,
+      borrowedCount: borrowedAll.length,
+      lentCount: lentAll.length,
+      activeBorrowedCount: borrowedActiveCards.length,
+      activeLentCount: lentActiveCards.length,
+      overdueBorrowedCount: borrowedActiveCards.filter((c) => c.overdue).length,
+      overdueLentCount: lentActiveCards.filter((c) => c.overdue).length,
+    };
+  }, [
+    portfolioSummary,
+    borrowedActiveCards,
+    borrowedSettledCards,
+    lentActiveCards,
+    lentSettledCards,
+    lentAndBorrowed,
+  ]);
+
+  const handleOpenCard = (card: LoanCardView) => {
+    if (onOpenLoanDetail) {
+      onOpenLoanDetail(card.loan.id);
+    } else {
+      onNavigateToDetails(card.direction);
+    }
+  };
+
+  const renderLoanCard = (card: LoanCardView) => (
+    <LoanCard
+      key={card.loan.id}
+      loan={card.loan}
+      outstandingPaise={card.outstandingPaise}
+      repaidPaise={card.settledAmountPaise}
+      status={resolveCardStatus(card)}
+      emiSchedule={card.emiSchedule}
+      nextEmiDueDate={card.nextEmiDueDate ?? card.emiSchedule?.nextDueDate ?? null}
+      hideAmounts={hideAmounts}
+      colors={colors}
+      onPress={() => handleOpenCard(card)}
+      onOpenMenu={() => setMenuCard(card)}
+    />
+  );
+
+  const menuActions: LoanSheetAction[] = menuCard
+    ? [
+        {
+          key: 'details',
+          label: 'View details',
+          subtitle: 'Balance breakdown, EMI schedule, history & timeline',
+          icon: 'file-document-outline',
+          onPress: () => handleOpenCard(menuCard),
+        },
+        ...(!menuCard.settled && menuCard.outstandingPaise > 0
+          ? [
+              {
+                key: 'repayment',
+                label: 'Record repayment',
+                subtitle:
+                  menuCard.loan.direction === 'borrowed'
+                    ? 'Record money you paid back'
+                    : 'Record money received back',
+                icon: 'cash-check' as const,
+                onPress: () => onRecordRepayment(menuCard.loan),
+              },
+            ]
+          : []),
+        {
+          key: 'add-amount',
+          label: 'Add amount',
+          subtitle: 'Increase principal with a dedicated loan activity',
+          icon: 'plus-circle-outline',
+          onPress: () => onAddAmount(menuCard.loan),
+        },
+        {
+          key: 'edit',
+          label: 'Edit loan',
+          subtitle: 'Update name, dates, notes, or EMI schedule',
+          icon: 'pencil-outline',
+          onPress: () => onEditLoan(menuCard.loan),
+        },
+        ...(menuCard.settled
+          ? [
+              {
+                key: 'reopen',
+                label: 'Reopen loan',
+                subtitle: 'Move back to active loans',
+                icon: 'restore' as const,
+                onPress: () => onReopenLoan(menuCard.loan),
+              },
+            ]
+          : []),
+      ]
+    : [];
+
+  const renderEmpty = (kind: 'borrowed' | 'lent') => {
+    const isBorrowed = kind === 'borrowed';
     return (
-      <View key={loan.id} style={[styles.loanCard, loanIndex === 0 ? { borderTopWidth: 0 } : null]}>
-        <View style={styles.rowBetween}>
-          <View>
-            <Text style={styles.rowTitle}>{loan.personName}</Text>
-            {direction === 'settled' ? (
-              <Text style={styles.smallMuted}>
-                {loan.direction === 'lent' ? 'Loaned' : 'Borrowed'}
-              </Text>
-            ) : null}
-            <Text style={styles.smallMuted}>
-              Started {formatDisplayDate(loan.localDate)}
-              {loan.dueDate ? ` · Due ${formatDisplayDate(loan.dueDate)}` : ''}
-            </Text>
-            {card.emiSchedule ? (
-              <Text style={styles.smallMuted}>
-                EMI{' '}
-                {formatPaise(
-                  Math.min(card.emiSchedule.amountPaise, card.outstandingPaise),
-                  hideAmounts,
-                )}{' '}
-                · Monthly · Next {formatDisplayDate(card.emiSchedule.nextDueDate)}
-              </Text>
-            ) : null}
-          </View>
-          <Text
-            style={[
-              styles.statusTag,
-              card.settled
-                ? styles.settledTag
-                : card.overdue
-                  ? styles.overdueTag
-                  : styles.activeTag,
-            ]}
-          >
-            {card.settled ? 'Settled' : card.overdue ? 'Overdue' : 'Active'}
-          </Text>
+      <View
+        style={[
+          dashboardStyles.emptyCard,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}
+      >
+        <View style={[dashboardStyles.emptyIconWrap, { backgroundColor: colors.surfaceAlt }]}>
+          <MaterialCommunityIcons
+            name={isBorrowed ? 'hand-coin-outline' : 'account-cash-outline'}
+            size={30}
+            color={colors.accent}
+          />
         </View>
-        <View style={styles.rowBetween}>
-          <View>
-            <Text style={styles.smallMuted}>
-              {card.settled ? 'Original amount' : 'Outstanding'}
-            </Text>
-            <MoneyAmount
-              amountPaise={card.settled ? loan.principalPaise : card.outstandingPaise}
-              hideAmounts={hideAmounts}
-              align="start"
-              style={styles.loanAmount}
-            />
-          </View>
-          <View style={styles.loanActions}>
-            <Button
-              compact
-              secondary
-              label="+ Add Amount"
-              onPress={() => onAddAmount(loan)}
-              styles={styles}
-              colors={colors}
-            />
-            <Button
-              compact
-              secondary
-              label="Edit"
-              onPress={() => onEditLoan(loan)}
-              styles={styles}
-              colors={colors}
-            />
-            {card.outstandingPaise > 0 && !loan.isSettled && (
-              <Button
-                small
-                label="Repayment"
-                onPress={() => onRecordRepayment(loan)}
-                styles={styles}
-                colors={colors}
-              />
-            )}
-            {card.settled && (
-              <Button
-                small
-                secondary
-                label="Reopen"
-                onPress={() => onReopenLoan(loan)}
-                styles={styles}
-                colors={colors}
-              />
-            )}
-          </View>
-        </View>
-        {card.settled ? (
-          <Text style={styles.smallMuted}>
-            Settled amount: {formatPaise(card.settledAmountPaise, hideAmounts)}
-          </Text>
-        ) : null}
-        {loan.notes ? <Text style={styles.smallMuted}>{loan.notes}</Text> : null}
-        {card.emiSchedule ? (
-          <Text style={styles.smallMuted}>
-            Due-date notification: {card.emiSchedule.onDayNotification ? 'On' : 'Off'} · Advance
-            reminder:{' '}
-            {card.emiSchedule.advanceNotification
-              ? `${card.emiSchedule.advanceDays} day${card.emiSchedule.advanceDays === 1 ? '' : 's'} before`
-              : 'Off'}
-          </Text>
-        ) : null}
-        {card.missedEntriesAmountPaise > 0 ? (
-          <Text style={styles.smallMuted}>
-            Consolidated missed EMI: {formatPaise(card.missedEntriesAmountPaise, hideAmounts)}{' '}
-            across {card.missedInstalmentCount} instalments
-          </Text>
-        ) : null}
-        {!showLoansDetails &&
-        (card.repaymentHistoryCount > 0 || card.additionalHistoryCount > 0) ? (
-          <Pressable
-            style={styles.cancelButton}
-            accessibilityRole="button"
-            onPress={() => onNavigateToDetails(direction)}
-          >
-            <Text style={styles.cancelText}>View history</Text>
-          </Pressable>
-        ) : null}
-        {showLoansDetails && card.additionalHistoryCount > 0 ? (
-          <View style={styles.repaymentHistory}>
-            <Text style={styles.formLabel}>
-              {loan.direction === 'borrowed'
-                ? 'Additional borrowed history'
-                : 'Additional amount history'}
-            </Text>
-            {card.additionalHistory.map((transaction) => (
-              <View key={transaction.id} style={styles.repaymentRow}>
-                <View style={styles.transactionDescription}>
-                  <Text style={styles.rowTitle}>{formatDisplayDate(transaction.localDate)}</Text>
-                  <Text style={styles.smallMuted}>{transaction.note}</Text>
-                </View>
-                <MoneyAmount
-                  amountPaise={transaction.amountPaise}
-                  hideAmounts={hideAmounts}
-                  style={styles.amount}
-                />
-              </View>
-            ))}
-            {card.additionalHistoryCount > 2 ? (
-              <Pressable
-                style={styles.cancelButton}
-                onPress={() => onToggleAdditionalHistory(loan.id)}
-                accessibilityRole="button"
-              >
-                <Text style={styles.cancelText}>
-                  {card.additionalExpanded ? 'Show less' : 'See All'}
-                </Text>
-              </Pressable>
-            ) : null}
-          </View>
-        ) : null}
-        {showLoansDetails && card.repaymentHistoryCount > 0 ? (
-          <View style={styles.repaymentHistory}>
-            <Text style={styles.formLabel}>Repayment history</Text>
-            {card.repaymentHistory.map((repayment) => (
-              <View key={repayment.id} style={styles.repaymentRow}>
-                <View style={styles.transactionDescription}>
-                  <Text style={styles.rowTitle}>{formatDisplayDate(repayment.localDate)}</Text>
-                  <Text style={styles.smallMuted}>{repayment.note}</Text>
-                  <Text style={styles.smallMuted}>
-                    Remaining balance: {formatPaise(repayment.remainingBalancePaise, hideAmounts)}
-                  </Text>
-                </View>
-                <MoneyAmount
-                  amountPaise={repayment.amountPaise}
-                  hideAmounts={hideAmounts}
-                  style={styles.amount}
-                />
-                <Pressable
-                  style={styles.iconButton}
-                  accessibilityLabel="Delete repayment"
-                  onPress={() => onDeleteRepayment(repayment.id)}
-                >
-                  <MaterialCommunityIcons name="delete-outline" size={19} color={colors.danger} />
-                </Pressable>
-              </View>
-            ))}
-            {card.repaymentHistoryCount > 2 ? (
-              <Pressable
-                style={styles.cancelButton}
-                onPress={() => onToggleRepaymentHistory(loan.id)}
-                accessibilityRole="button"
-              >
-                <Text style={styles.cancelText}>
-                  {card.historyExpanded ? 'Show less' : 'See All'}
-                </Text>
-              </Pressable>
-            ) : null}
-          </View>
-        ) : null}
+        <Text style={[dashboardStyles.emptyTitle, { color: colors.text }]}>
+          {isBorrowed ? 'No borrowed loans yet' : 'No lent loans yet'}
+        </Text>
+        <Text style={[dashboardStyles.emptyBody, { color: colors.muted }]}>
+          {isBorrowed
+            ? 'Track money you owe to people, banks, or institutions with repayments and EMIs.'
+            : 'Track money others owe you and stay on top of repayments and due dates.'}
+        </Text>
         <Pressable
-          style={styles.loanDelete}
-          onPress={() => onDeleteLoan(loan)}
           accessibilityRole="button"
+          accessibilityLabel={`Create ${isBorrowed ? 'borrowed' : 'lent'} loan`}
+          onPress={() => onAddLoan(kind)}
+          style={({ pressed }) => [
+            dashboardStyles.emptyCta,
+            { backgroundColor: colors.accentFill },
+            pressed && { opacity: 0.88 },
+          ]}
         >
-          <Text style={styles.smallMuted}>Delete loan</Text>
+          <MaterialCommunityIcons name="plus" size={18} color={colors.onAccent} />
+          <Text style={[dashboardStyles.emptyCtaText, { color: colors.onAccent }]}>
+            Create Loan
+          </Text>
         </Pressable>
       </View>
     );
   };
 
-  return (
-    <View style={styles.flex}>
-      {showLoansDetails ? (
-        <View style={styles.transactionHeader}>
-          <Pressable style={styles.headerIcon} onPress={onBack} accessibilityLabel="Back">
+  // Filtered preset mode (e.g., opened from HomeScreen "Money lent" / "Money borrowed")
+  if (showLoansDetails) {
+    const presetGroup = groups[0];
+    const presetCards = presetGroup?.loans ?? [];
+    const presetDirection =
+      presetGroup?.direction === 'lent' || presetGroup?.direction === 'borrowed'
+        ? presetGroup.direction
+        : null;
+
+    return (
+      <View style={styles.flex}>
+        <View style={dashboardStyles.detailsHeader}>
+          <Pressable
+            style={styles.headerIcon}
+            onPress={onBack}
+            accessibilityRole="button"
+            accessibilityLabel="Back"
+          >
             <MaterialCommunityIcons name="arrow-left" size={22} color={colors.text} />
           </Pressable>
-          <Text style={styles.pageTitle}>{loansDetailsTitle}</Text>
-          <HeaderActions
-            styles={styles}
-            colors={colors}
-            onOpenVault={onNavigateVault}
-            onOpenSettings={onNavigateSettings}
-          />
+          <Text style={[dashboardStyles.detailsTitle, { color: colors.text }]} numberOfLines={1}>
+            {loansDetailsTitle}
+          </Text>
+          {presetDirection ? (
+            <Pressable
+              style={styles.headerIcon}
+              onPress={() => onAddLoan(presetDirection)}
+              accessibilityRole="button"
+              accessibilityLabel={`Add ${presetDirection} loan`}
+            >
+              <MaterialCommunityIcons name="plus" size={22} color={colors.accent} />
+            </Pressable>
+          ) : (
+            <HeaderActions
+              styles={styles}
+              colors={colors}
+              onOpenVault={onNavigateVault}
+              onOpenSettings={onNavigateSettings}
+            />
+          )}
         </View>
-      ) : null}
-      <ScrollView contentContainerStyle={styles.content}>
-        {!showLoansDetails ? (
-          <>
-            <View style={styles.header}>
-              <View>
-                <Text style={styles.eyebrow}>LENDING & BORROWING</Text>
-                <Text style={styles.pageTitle}>Loans</Text>
-              </View>
-              <HeaderActions
-                styles={styles}
-                colors={colors}
-                onOpenVault={onNavigateVault}
-                onOpenSettings={onNavigateSettings}
-              />
-            </View>
-            <View style={styles.metricGrid}>
-              <MetricCard
-                title="Money lent"
-                amountPaise={lentAndBorrowed.lentPaise}
-                hideAmounts={hideAmounts}
-                icon="arrow-up-right"
-                styles={styles}
-              />
-              <MetricCard
-                title="Money borrowed"
-                amountPaise={lentAndBorrowed.borrowedPaise}
-                hideAmounts={hideAmounts}
-                icon="arrow-down-left"
-                styles={styles}
-              />
-            </View>
-          </>
-        ) : null}
-        {loading ? (
-          [0, 1].map((item) => (
-            <Card key={item} styles={styles}>
+        <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+          {loading ? (
+            [0, 1].map((item) => (
+              <Card key={item} styles={styles}>
+                <View
+                  style={{
+                    backgroundColor: colors.surfaceAlt,
+                    borderRadius: 6,
+                    width: '68%',
+                    height: 16,
+                  }}
+                />
+                <View
+                  style={{
+                    backgroundColor: colors.surfaceAlt,
+                    borderRadius: 6,
+                    width: '42%',
+                    height: 12,
+                    marginTop: 10,
+                  }}
+                />
+              </Card>
+            ))
+          ) : presetCards.length === 0 ? (
+            presetDirection ? (
+              renderEmpty(presetDirection)
+            ) : (
               <View
-                style={{
-                  backgroundColor: colors.surfaceAlt,
-                  borderRadius: 6,
-                  width: '70%',
-                  height: 16,
-                }}
-              />
-              <View
-                style={{
-                  backgroundColor: colors.surfaceAlt,
-                  borderRadius: 6,
-                  width: '45%',
-                  height: 12,
-                  marginTop: 10,
-                }}
-              />
-            </Card>
-          ))
-        ) : (
-          <>
-            {groups.map((group) => {
-              const addDirection =
-                group.direction === 'lent' || group.direction === 'borrowed'
-                  ? group.direction
-                  : null;
-              return (
-                <Card key={group.direction} styles={styles} style={styles.loanSectionCard}>
-                  <SectionHeading
-                    title={group.title}
-                    divider
-                    compact
-                    actionLabel={
-                      !showLoansDetails && group.direction !== 'settled' && group.showSeeAll
-                        ? 'See all'
-                        : undefined
-                    }
-                    onAction={() => onNavigateToDetails(group.direction)}
-                    onAdd={addDirection ? () => onAddLoan(addDirection) : undefined}
-                    addAccessibilityLabel={
-                      group.direction === 'lent'
-                        ? 'Add Money Lent'
-                        : group.direction === 'borrowed'
-                          ? 'Add Money Borrowed'
-                          : undefined
-                    }
-                    styles={styles}
+                style={[
+                  dashboardStyles.emptyCard,
+                  { backgroundColor: colors.surface, borderColor: colors.border },
+                ]}
+              >
+                <View
+                  style={[dashboardStyles.emptyIconWrap, { backgroundColor: colors.surfaceAlt }]}
+                >
+                  <MaterialCommunityIcons
+                    name="check-circle-outline"
+                    size={28}
+                    color={colors.positive}
                   />
-                  {group.loans.length === 0 ? (
-                    <EmptyState title={group.emptyTitle} body={group.emptyBody} />
-                  ) : (
-                    group.loans.map((card, loanIndex) => renderCard(card, loanIndex))
-                  )}
-                </Card>
-              );
-            })}
-          </>
+                </View>
+                <Text style={[dashboardStyles.emptyTitle, { color: colors.text }]}>
+                  {presetGroup?.emptyTitle ?? 'No settled loans'}
+                </Text>
+                <Text style={[dashboardStyles.emptyBody, { color: colors.muted }]}>
+                  {presetGroup?.emptyBody ?? 'Fully repaid loans will appear here.'}
+                </Text>
+              </View>
+            )
+          ) : (
+            <View style={dashboardStyles.cardsStack}>
+              {presetCards.map(renderLoanCard)}
+            </View>
+          )}
+        </ScrollView>
+
+        <LoanActionSheet
+          visible={menuCard !== null}
+          title={menuCard?.loan.personName ?? ''}
+          subtitle={
+            menuCard
+              ? `${menuCard.loan.direction === 'borrowed' ? 'Borrowed' : 'Lent'} · ${formatPaise(menuCard.outstandingPaise, hideAmounts)} outstanding`
+              : undefined
+          }
+          actions={menuActions}
+          colors={colors}
+          onClose={() => setMenuCard(null)}
+        />
+      </View>
+    );
+  }
+
+  const activeList = segment === 'borrowed' ? borrowedActiveCards : lentActiveCards;
+  const settledList = segment === 'borrowed' ? borrowedSettledCards : lentSettledCards;
+  const segmentHasAny = activeList.length > 0 || settledList.length > 0;
+
+  return (
+    <View style={styles.flex}>
+      <ScrollView contentContainerStyle={dashboardStyles.scrollContent} showsVerticalScrollIndicator={false}>
+        {/* A. Header */}
+        <View style={dashboardStyles.header}>
+          <View style={dashboardStyles.headerTextBlock}>
+            <Text style={styles.pageTitle}>Loans</Text>
+            <Text style={[dashboardStyles.subtitle, { color: colors.muted }]}>
+              Manage money borrowed and lent.
+            </Text>
+          </View>
+          <View style={dashboardStyles.headerActions}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Add ${segment} loan`}
+              onPress={() => onAddLoan(segment)}
+              style={({ pressed }) => [
+                dashboardStyles.addButton,
+                { backgroundColor: colors.accentFill },
+                pressed && { opacity: 0.85, transform: [{ scale: 0.96 }] },
+              ]}
+            >
+              <MaterialCommunityIcons name="plus" size={20} color={colors.onAccent} />
+            </Pressable>
+            <HeaderActions
+              styles={styles}
+              colors={colors}
+              onOpenVault={onNavigateVault}
+              onOpenSettings={onNavigateSettings}
+            />
+          </View>
+        </View>
+
+        {/* B. Overall Loan Summary */}
+        <LoanSummaryCard summary={summary} hideAmounts={hideAmounts} colors={colors} />
+
+        {/* C. Segmented Control: Borrowed | Lent */}
+        <View
+          style={[
+            dashboardStyles.segmentTrack,
+            { backgroundColor: colors.surfaceAlt, borderColor: colors.border },
+          ]}
+        >
+          {(['borrowed', 'lent'] as const).map((option) => {
+            const selected = segment === option;
+            const count =
+              option === 'borrowed'
+                ? borrowedActiveCards.length + borrowedSettledCards.length
+                : lentActiveCards.length + lentSettledCards.length;
+            return (
+              <Pressable
+                key={option}
+                accessibilityRole="tab"
+                accessibilityState={{ selected }}
+                accessibilityLabel={option === 'borrowed' ? 'Borrowed loans' : 'Lent loans'}
+                onPress={() => {
+                  setSegment(option);
+                  setShowSettled(false);
+                }}
+                style={[
+                  dashboardStyles.segmentPill,
+                  selected && {
+                    backgroundColor: colors.surface,
+                    borderColor: colors.border,
+                    borderWidth: 1,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    dashboardStyles.segmentLabel,
+                    { color: selected ? colors.text : colors.muted },
+                  ]}
+                >
+                  {option === 'borrowed' ? 'Borrowed' : 'Lent'}
+                </Text>
+                {count > 0 ? (
+                  <View
+                    style={[
+                      dashboardStyles.segmentCount,
+                      {
+                        backgroundColor: selected ? colors.accentSoft : colors.surface,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        dashboardStyles.segmentCountText,
+                        { color: selected ? colors.accent : colors.muted },
+                      ]}
+                    >
+                      {count}
+                    </Text>
+                  </View>
+                ) : null}
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {/* Loan Cards / Empty / Loading */}
+        {loading ? (
+          <View style={dashboardStyles.cardsStack}>
+            {[0, 1].map((item) => (
+              <View
+                key={item}
+                style={[
+                  dashboardStyles.skeletonCard,
+                  { backgroundColor: colors.surface, borderColor: colors.border },
+                ]}
+              >
+                <View
+                  style={{
+                    backgroundColor: colors.surfaceAlt,
+                    borderRadius: 6,
+                    width: '60%',
+                    height: 16,
+                  }}
+                />
+                <View
+                  style={{
+                    backgroundColor: colors.surfaceAlt,
+                    borderRadius: 6,
+                    width: '40%',
+                    height: 24,
+                    marginTop: 12,
+                  }}
+                />
+                <View
+                  style={{
+                    backgroundColor: colors.surfaceAlt,
+                    borderRadius: 4,
+                    width: '100%',
+                    height: 6,
+                    marginTop: 12,
+                  }}
+                />
+              </View>
+            ))}
+          </View>
+        ) : !segmentHasAny ? (
+          renderEmpty(segment)
+        ) : (
+          <View style={dashboardStyles.cardsStack}>
+            {activeList.length > 0 ? (
+              activeList.map(renderLoanCard)
+            ) : (
+              <View
+                style={[
+                  dashboardStyles.allSettledBanner,
+                  { backgroundColor: colors.positiveSoft },
+                ]}
+              >
+                <MaterialCommunityIcons
+                  name="check-circle-outline"
+                  size={18}
+                  color={colors.positive}
+                />
+                <Text style={[dashboardStyles.allSettledText, { color: colors.positive }]}>
+                  All {segment} loans are settled.
+                </Text>
+              </View>
+            )}
+
+            {settledList.length > 0 ? (
+              <View style={dashboardStyles.settledSection}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`${showSettled ? 'Hide' : 'Show'} settled ${segment} loans`}
+                  onPress={() => setShowSettled((current) => !current)}
+                  style={[
+                    dashboardStyles.settledToggle,
+                    { backgroundColor: colors.surfaceAlt, borderColor: colors.border },
+                  ]}
+                >
+                  <Text style={[dashboardStyles.settledToggleText, { color: colors.text }]}>
+                    Settled ({settledList.length})
+                  </Text>
+                  <MaterialCommunityIcons
+                    name={showSettled ? 'chevron-up' : 'chevron-down'}
+                    size={18}
+                    color={colors.muted}
+                  />
+                </Pressable>
+                {showSettled ? (
+                  <View style={dashboardStyles.cardsStack}>{settledList.map(renderLoanCard)}</View>
+                ) : null}
+              </View>
+            ) : null}
+          </View>
         )}
       </ScrollView>
+
+      <LoanActionSheet
+        visible={menuCard !== null}
+        title={menuCard?.loan.personName ?? ''}
+        subtitle={
+          menuCard
+            ? `${menuCard.loan.direction === 'borrowed' ? 'Borrowed' : 'Lent'} · ${formatPaise(menuCard.outstandingPaise, hideAmounts)} outstanding`
+            : undefined
+        }
+        actions={menuActions}
+        colors={colors}
+        onClose={() => setMenuCard(null)}
+      />
     </View>
   );
 }
+
+const dashboardStyles = StyleSheet.create({
+  scrollContent: {
+    paddingHorizontal: 18,
+    paddingTop: 14,
+    paddingBottom: 30,
+    gap: 14,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  headerTextBlock: {
+    flex: 1,
+    gap: 2,
+  },
+  subtitle: {
+    fontSize: 13,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  addButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  detailsHeader: {
+    minHeight: 62,
+    paddingHorizontal: 18,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  detailsTitle: {
+    flex: 1,
+    textAlign: 'center',
+    fontSize: 20,
+    fontWeight: '800',
+    letterSpacing: -0.3,
+  },
+  segmentTrack: {
+    flexDirection: 'row',
+    padding: 4,
+    borderRadius: 14,
+    borderWidth: 1,
+    gap: 4,
+  },
+  segmentPill: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingVertical: 10,
+    borderRadius: 10,
+  },
+  segmentLabel: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  segmentCount: {
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 6,
+  },
+  segmentCountText: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  cardsStack: {
+    gap: 12,
+  },
+  emptyCard: {
+    borderRadius: 20,
+    borderWidth: 1,
+    paddingVertical: 30,
+    paddingHorizontal: 22,
+    alignItems: 'center',
+    gap: 10,
+  },
+  emptyIconWrap: {
+    width: 60,
+    height: 60,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  emptyTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  emptyBody: {
+    fontSize: 13,
+    textAlign: 'center',
+    lineHeight: 19,
+  },
+  emptyCta: {
+    marginTop: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 18,
+    paddingVertical: 11,
+    borderRadius: 13,
+  },
+  emptyCtaText: {
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  skeletonCard: {
+    borderRadius: 18,
+    borderWidth: 1,
+    padding: 16,
+  },
+  allSettledBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 13,
+  },
+  allSettledText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  settledSection: {
+    gap: 10,
+    marginTop: 2,
+  },
+  settledToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  settledToggleText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+});

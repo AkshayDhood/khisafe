@@ -30,7 +30,6 @@ import {
 import {
   isDuplicateConstraintError,
   maskReferenceId,
-  normalizeLegacyReferenceHash,
   requireNonEmpty,
   requireTransactionTime,
   requireValidPendingSource,
@@ -262,11 +261,10 @@ export async function approvePendingTransaction(
         const pending = await transactionDb.get<{
           fingerprint: string;
           source: PendingTransactionSource;
-          sms_reference_hash: string | null;
           reference_hmac: string | null;
           dedupe_key: string | null;
         }>(
-          `SELECT fingerprint, source, sms_reference_hash, reference_hmac, dedupe_key
+          `SELECT fingerprint, source, reference_hmac, dedupe_key
          FROM pending_transactions
          WHERE id = ? AND status = 'pending'`,
           [id],
@@ -283,7 +281,6 @@ export async function approvePendingTransaction(
           pending.source,
           pending.fingerprint,
           pending.dedupe_key,
-          pending.sms_reference_hash,
           pending.reference_hmac,
         );
         const possibleDuplicate = await findFallbackDuplicate(transactionDb, input, id);
@@ -297,7 +294,6 @@ export async function approvePendingTransaction(
           input,
           pending.source,
           pending.fingerprint,
-          pending.sms_reference_hash,
           pending.reference_hmac,
           pending.dedupe_key,
         );
@@ -364,7 +360,6 @@ export async function createPendingTransaction(
     allowVpaMerchant: true,
   });
   const normalizedReferenceHmac = referenceFingerprints.referenceHmac;
-  const legacyReferenceHash = referenceFingerprints.legacyReferenceHash;
   const dedupeKey = normalizedReferenceHmac ? `ref:${normalizedReferenceHmac}` : null;
 
   let result: CreatePendingTransactionResult = { outcome: 'inserted', id: input.id };
@@ -379,7 +374,6 @@ export async function createPendingTransaction(
         null,
         input.fingerprint,
         dedupeKey,
-        legacyReferenceHash,
         normalizedReferenceHmac,
         input.id,
       );
@@ -401,7 +395,6 @@ export async function createPendingTransaction(
             confidence: input.confidence ?? 0,
             maskedReference: referenceFingerprints.maskedReference,
             referenceHmac: normalizedReferenceHmac,
-            legacyReferenceHash,
             dedupeKey,
           });
         }
@@ -420,7 +413,6 @@ export async function createPendingTransaction(
         maskedAccount: input.maskedAccount ?? null,
         institutionCode: input.institutionCode ?? null,
         referenceHmac: normalizedReferenceHmac,
-        legacyReferenceHash,
       });
       if (crossSourcePending) {
         duplicateLookupFound = true;
@@ -443,7 +435,6 @@ export async function createPendingTransaction(
               confidence: input.confidence ?? 0,
               maskedReference: referenceFingerprints.maskedReference,
               referenceHmac: normalizedReferenceHmac,
-              legacyReferenceHash,
               dedupeKey,
             },
           );
@@ -463,7 +454,6 @@ export async function createPendingTransaction(
         maskedAccount: input.maskedAccount ?? null,
         institutionCode: input.institutionCode ?? null,
         referenceHmac: normalizedReferenceHmac,
-        legacyReferenceHash,
       });
       if (crossSourceLedger) {
         duplicateLookupFound = true;
@@ -481,9 +471,9 @@ export async function createPendingTransaction(
             amount_paise, local_date, local_time, transaction_datetime, merchant,
             payment_method, confidence, category_id, account_id, counterparty_account_id,
             linked_transaction_id, status, transaction_id, institution_code,
-            sms_reference_hash, reference_hmac, dedupe_key, created_at, updated_at
+            reference_hmac, dedupe_key, created_at, updated_at
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending',
-            NULL, ?, ?, ?, ?, ?, ?)`,
+            NULL, ?, ?, ?, ?, ?)`,
           [
             input.id,
             input.source,
@@ -503,7 +493,6 @@ export async function createPendingTransaction(
             input.counterpartyAccountId,
             input.linkedTransactionId,
             input.institutionCode ?? null,
-            legacyReferenceHash,
             normalizedReferenceHmac,
             dedupeKey,
             nowIso(),
@@ -518,7 +507,6 @@ export async function createPendingTransaction(
             null,
             input.fingerprint,
             dedupeKey,
-            legacyReferenceHash,
             normalizedReferenceHmac,
             input.id,
           );
@@ -542,7 +530,6 @@ export async function createPendingTransaction(
                   confidence: input.confidence ?? 0,
                   maskedReference: referenceFingerprints.maskedReference,
                   referenceHmac: normalizedReferenceHmac,
-                  legacyReferenceHash,
                   dedupeKey,
                 },
               );
@@ -608,13 +595,12 @@ export async function autoAddSmsTransaction(
           const markerKey = `${AUTO_ADDED_FINGERPRINT_PREFIX}${fingerprint}`;
           const dedupeKey = normalizedReferenceHmac
             ? `ref:${normalizedReferenceHmac}`
-            : `legacy:${fingerprint}`;
+            : `source:${fingerprint}`;
           const duplicate = await findStrongDuplicate(
             transactionDb,
             null,
             fingerprint,
             dedupeKey,
-            referenceFingerprints.legacyReferenceHash,
             normalizedReferenceHmac,
           );
           const legacyMarker = await transactionDb.get<{ marker: number }>(
@@ -636,7 +622,6 @@ export async function autoAddSmsTransaction(
             maskedAccount: normalizedMaskedAccount,
             institutionCode: normalizedInstitutionCode,
             referenceHmac: normalizedReferenceHmac,
-            legacyReferenceHash: referenceFingerprints.legacyReferenceHash,
           };
           const crossSourcePending = await findCrossSourcePendingMatch(
             transactionDb,
@@ -659,7 +644,6 @@ export async function autoAddSmsTransaction(
                 confidence: 100,
                 maskedReference: referenceFingerprints.maskedReference,
                 referenceHmac: normalizedReferenceHmac,
-                legacyReferenceHash: referenceFingerprints.legacyReferenceHash,
                 dedupeKey,
               });
             }
@@ -676,7 +660,6 @@ export async function autoAddSmsTransaction(
             input,
             'sms',
             fingerprint,
-            referenceFingerprints.legacyReferenceHash,
             normalizedReferenceHmac,
             dedupeKey,
             referenceId,
@@ -709,7 +692,6 @@ async function insertFinalizedTransaction(
   input: ConfirmPendingTransactionInput,
   source: PendingTransactionSource,
   fingerprint: string,
-  smsReferenceHash: string | null,
   referenceHmac: string | null,
   dedupeKey: string | null,
   referenceId: string | null = null,
@@ -727,26 +709,14 @@ async function insertFinalizedTransaction(
     merchant: sanitizeMerchantForPersistence(input.merchant, referenceId, {
       allowVpaMerchant: true,
     }),
-    loanId: null,
     linkedTransactionId: input.linkedTransactionId,
     preserveNullPaymentMethod: source === 'email',
   });
   await db.run(
     `UPDATE transactions
-     SET source_fingerprint = ?, reference_hmac = ?, dedupe_key = ?,
-         sms_fingerprint = CASE WHEN ? = 'sms' THEN ? ELSE sms_fingerprint END,
-         sms_reference_hash = CASE WHEN ? = 'sms' THEN ? ELSE sms_reference_hash END
+     SET source_fingerprint = ?, reference_hmac = ?, dedupe_key = ?
      WHERE id = ? AND source_fingerprint IS NULL`,
-    [
-      fingerprint,
-      referenceHmac,
-      dedupeKey,
-      source,
-      fingerprint,
-      source,
-      smsReferenceHash,
-      transaction.id,
-    ],
+    [fingerprint, referenceHmac, dedupeKey, transaction.id],
   );
   await requireDatabaseRowChange(db, 'Could not persist pending transaction metadata');
   return transaction;
@@ -758,17 +728,9 @@ async function requireUnprocessedFingerprint(
   source: PendingTransactionSource,
   fingerprint: string,
   dedupeKey: string | null,
-  legacyReferenceHash: string | null,
   referenceHmac: string | null = null,
 ): Promise<void> {
-  const exact = await findStrongDuplicate(
-    db,
-    pendingId,
-    fingerprint,
-    dedupeKey,
-    legacyReferenceHash,
-    referenceHmac,
-  );
+  const exact = await findStrongDuplicate(db, pendingId, fingerprint, dedupeKey, referenceHmac);
   const marker =
     source === 'sms'
       ? await db.get<{ processed: number }>(
@@ -786,7 +748,6 @@ async function findStrongDuplicate(
   excludedPendingId: string | null,
   fingerprint: string,
   dedupeKey: string | null,
-  legacyReferenceHash: string | null = null,
   referenceHmac: string | null = null,
   candidatePendingId: string | null = null,
 ): Promise<
@@ -816,10 +777,6 @@ async function findStrongDuplicate(
     pendingMatchClauses.push('reference_hmac = ?');
     pendingParams.push(referenceHmac);
   }
-  if (legacyReferenceHash) {
-    pendingMatchClauses.push('sms_reference_hash = ?');
-    pendingParams.push(legacyReferenceHash);
-  }
   const pending = await db.get<{ id: string; status: PendingTransaction['status'] }>(
     `SELECT id, status FROM pending_transactions
      WHERE ${pendingWhere}(${pendingMatchClauses.join(' OR ')})
@@ -844,8 +801,8 @@ async function findStrongDuplicate(
     }
   }
 
-  const ledgerMatchClauses: string[] = ['source_fingerprint = ?', 'sms_fingerprint = ?'];
-  const ledgerParams: string[] = [fingerprint, fingerprint];
+  const ledgerMatchClauses: string[] = ['source_fingerprint = ?'];
+  const ledgerParams: string[] = [fingerprint];
   if (dedupeKey) {
     ledgerMatchClauses.push('dedupe_key = ?');
     ledgerParams.push(dedupeKey);
@@ -853,10 +810,6 @@ async function findStrongDuplicate(
   if (referenceHmac) {
     ledgerMatchClauses.push('reference_hmac = ?');
     ledgerParams.push(referenceHmac);
-  }
-  if (legacyReferenceHash) {
-    ledgerMatchClauses.push('sms_reference_hash = ?', 'sms_fingerprint = ?');
-    ledgerParams.push(legacyReferenceHash, legacyReferenceHash);
   }
   const ledger = await db.get<{ id: string }>(
     `SELECT id FROM transactions
@@ -892,7 +845,6 @@ type PendingEnrichmentInput = {
   confidence: number;
   maskedReference: string | null;
   referenceHmac: string | null;
-  legacyReferenceHash: string | null;
   dedupeKey: string | null;
 };
 
@@ -902,7 +854,7 @@ async function findCrossSourcePendingMatch(
 ): Promise<{ id: string; status: PendingTransaction['status'] } | undefined> {
   const rows = await db.all<CrossSourceRow & { status: PendingTransaction['status'] }>(
     `SELECT id, status, local_time, merchant, account_id, masked_account,
-            institution_code, reference_hmac, sms_reference_hash
+            institution_code, reference_hmac
      FROM pending_transactions
      WHERE status IN ('pending', 'dismissed')
        AND suggested_type = ?
@@ -924,11 +876,10 @@ async function findCrossSourceLedgerMatch(
     merchant: string | null;
     account_id: string | null;
     reference_hmac: string | null;
-    sms_reference_hash: string | null;
     institution_code: string | null;
     last_four_digits: string | null;
   }>(
-    `SELECT t.id, t.local_time, t.merchant, t.account_id, t.reference_hmac, t.sms_reference_hash,
+    `SELECT t.id, t.local_time, t.merchant, t.account_id, t.reference_hmac,
             a.institution_code, a.last_four_digits
      FROM transactions t
      LEFT JOIN accounts a ON a.id = t.account_id
@@ -948,7 +899,6 @@ async function findCrossSourceLedgerMatch(
           masked_account: row.last_four_digits ? `XXXX${row.last_four_digits}` : null,
           institution_code: row.institution_code,
           reference_hmac: row.reference_hmac,
-          sms_reference_hash: row.sms_reference_hash,
         },
         incoming,
       ) !== null,
@@ -983,7 +933,6 @@ async function enrichPendingTransaction(
   const mergedInstitutionCode = existing.institution_code ?? incoming.institutionCode;
   const mergedReferenceId = existing.reference_id ?? incoming.maskedReference;
   const mergedReferenceHmac = existing.reference_hmac ?? incoming.referenceHmac;
-  const mergedLegacyReferenceHash = existing.sms_reference_hash ?? incoming.legacyReferenceHash;
   const mergedDedupeKey = existing.dedupe_key?.startsWith('ref:')
     ? existing.dedupe_key
     : incoming.dedupeKey?.startsWith('ref:')
@@ -1007,7 +956,6 @@ async function enrichPendingTransaction(
     mergedInstitutionCode !== (existing.institution_code ?? null) ||
     mergedReferenceId !== existing.reference_id ||
     mergedReferenceHmac !== existing.reference_hmac ||
-    mergedLegacyReferenceHash !== existing.sms_reference_hash ||
     mergedDedupeKey !== existing.dedupe_key ||
     mergedConfidence !== existing.confidence ||
     mergedSource !== existing.source ||
@@ -1029,7 +977,6 @@ async function enrichPendingTransaction(
         account_id = ?,
         counterparty_account_id = ?,
         institution_code = ?,
-        sms_reference_hash = ?,
         reference_hmac = ?,
         dedupe_key = ?,
         updated_at = ?
@@ -1048,7 +995,6 @@ async function enrichPendingTransaction(
         mergedAccountId,
         mergedCounterpartyAccountId,
         mergedInstitutionCode,
-        mergedLegacyReferenceHash,
         mergedReferenceHmac,
         mergedDedupeKey,
         nowIso(),
@@ -1211,12 +1157,11 @@ async function validateEmailApprovalInput(
 
 async function createReferenceFingerprints(referenceId: string | null | undefined): Promise<{
   referenceHmac: string | null;
-  legacyReferenceHash: string | null;
   maskedReference: string | null;
 }> {
   const rawReference = referenceId?.trim() ?? '';
   if (!rawReference) {
-    return { referenceHmac: null, legacyReferenceHash: null, maskedReference: null };
+    return { referenceHmac: null, maskedReference: null };
   }
 
   const fingerprints = await fingerprintReference(rawReference);
@@ -1228,7 +1173,6 @@ async function createReferenceFingerprints(referenceId: string | null | undefine
   requireValidReferenceHmac(fingerprints.referenceHmac);
   return {
     referenceHmac: fingerprints.referenceHmac.toLowerCase(),
-    legacyReferenceHash: normalizeLegacyReferenceHash(fingerprints.legacyReferenceHash),
     maskedReference: maskReferenceId(rawReference),
   };
 }

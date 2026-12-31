@@ -464,7 +464,6 @@ function validateBackupPayload(backup: BackupPayload): BackupPayload {
   }
 
   const transactionIds = collectUniqueRecordIds(backup.data.transactions, 'transaction');
-  const seenSmsFingerprints = new Set<string>();
   const seenSourceFingerprints = new Set<string>();
   const seenTransactionDedupeKeys = new Set<string>();
   for (const tx of backup.data.transactions) {
@@ -496,55 +495,32 @@ function validateBackupPayload(backup: BackupPayload): BackupPayload {
         `Backup transaction references missing counterparty account "${tx.counterparty_account_id}"`,
       );
     }
-    if (tx.loan_id && !loanIds.has(tx.loan_id)) {
-      throw new ValidationError(`Backup transaction references missing loan "${tx.loan_id}"`);
-    }
     if (tx.linked_transaction_id && !transactionIds.has(tx.linked_transaction_id)) {
       throw new ValidationError(
         `Backup transaction references missing linked transaction "${tx.linked_transaction_id}"`,
       );
     }
-    for (const value of [
-      tx.sms_fingerprint,
-      tx.sms_reference_hash,
-      tx.source_fingerprint,
-      tx.reference_hmac,
-      tx.dedupe_key,
-    ]) {
+    for (const value of [tx.source_fingerprint, tx.reference_hmac, tx.dedupe_key]) {
       if (value !== null && value !== undefined && typeof value !== 'string') {
-        throw new ValidationError('Backup transaction contains invalid SMS identity data');
+        throw new ValidationError('Backup transaction contains invalid identity data');
       }
     }
     if (
-      [
-        tx.sms_fingerprint,
-        tx.sms_reference_hash,
-        tx.source_fingerprint,
-        tx.reference_hmac,
-        tx.dedupe_key,
-      ].some((value) => value === undefined)
+      [tx.source_fingerprint, tx.reference_hmac, tx.dedupe_key].some((value) => value === undefined)
     ) {
-      throw new ValidationError('Backup transaction is missing SMS identity metadata fields');
+      throw new ValidationError('Backup transaction is missing identity metadata fields');
     }
-    if (tx.sms_fingerprint) {
-      if (seenSmsFingerprints.has(tx.sms_fingerprint)) {
-        throw new ValidationError('Backup contains duplicate legacy SMS fingerprints');
-      }
-      seenSmsFingerprints.add(tx.sms_fingerprint);
-    }
-    const sourceFingerprint = tx.source_fingerprint ?? tx.sms_fingerprint;
-    if (sourceFingerprint) {
-      if (seenSourceFingerprints.has(sourceFingerprint)) {
+    if (tx.source_fingerprint) {
+      if (seenSourceFingerprints.has(tx.source_fingerprint)) {
         throw new ValidationError('Backup contains duplicate transaction source fingerprints');
       }
-      seenSourceFingerprints.add(sourceFingerprint);
+      seenSourceFingerprints.add(tx.source_fingerprint);
     }
-    const dedupeKey = tx.dedupe_key ?? (tx.sms_fingerprint ? `legacy:${tx.sms_fingerprint}` : null);
-    if (dedupeKey) {
-      if (seenTransactionDedupeKeys.has(dedupeKey)) {
+    if (tx.dedupe_key) {
+      if (seenTransactionDedupeKeys.has(tx.dedupe_key)) {
         throw new ValidationError('Backup contains duplicate transaction deduplication keys');
       }
-      seenTransactionDedupeKeys.add(dedupeKey);
+      seenTransactionDedupeKeys.add(tx.dedupe_key);
     }
   }
 
@@ -578,7 +554,6 @@ function validateBackupPayload(backup: BackupPayload): BackupPayload {
       pending.transaction_datetime,
       pending.merchant,
       pending.institution_code,
-      pending.sms_reference_hash,
       pending.reference_hmac,
       pending.dedupe_key,
     ]) {
@@ -655,11 +630,6 @@ function validateBackupPayload(backup: BackupPayload): BackupPayload {
     if (repayment.account_id && !accountIds.has(repayment.account_id)) {
       throw new ValidationError(
         `Backup loan repayment references missing account "${repayment.account_id}"`,
-      );
-    }
-    if (repayment.transaction_id && !transactionIds.has(repayment.transaction_id)) {
-      throw new ValidationError(
-        `Backup loan repayment references missing transaction "${repayment.transaction_id}"`,
       );
     }
   }
@@ -2198,10 +2168,9 @@ export async function restoreBackup(
         await transactionDb.run(
           `INSERT INTO transactions (
             id, type, amount_paise, category_id, account_id, counterparty_account_id, payment_method,
-            local_date, note, merchant, loan_id, linked_transaction_id, created_at, updated_at, local_time,
-            transaction_datetime, sms_fingerprint, sms_reference_hash, source_fingerprint,
-            reference_hmac, dedupe_key
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            local_date, note, merchant, linked_transaction_id, created_at, updated_at, local_time,
+            transaction_datetime, source_fingerprint, reference_hmac, dedupe_key
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(id) DO UPDATE SET
             type = excluded.type,
             amount_paise = excluded.amount_paise,
@@ -2212,14 +2181,11 @@ export async function restoreBackup(
             local_date = excluded.local_date,
             note = excluded.note,
             merchant = excluded.merchant,
-            loan_id = excluded.loan_id,
             linked_transaction_id = NULL,
             created_at = excluded.created_at,
             updated_at = excluded.updated_at,
             local_time = excluded.local_time,
             transaction_datetime = excluded.transaction_datetime,
-            sms_fingerprint = excluded.sms_fingerprint,
-            sms_reference_hash = excluded.sms_reference_hash,
             source_fingerprint = excluded.source_fingerprint,
             reference_hmac = excluded.reference_hmac,
             dedupe_key = excluded.dedupe_key`,
@@ -2234,14 +2200,11 @@ export async function restoreBackup(
             row.local_date,
             row.note ?? null,
             sanitizeMerchantForPersistence(row.merchant, null, { allowVpaMerchant: true }),
-            row.loan_id ?? null,
             null,
             row.created_at,
             row.updated_at,
             row.local_time ?? null,
             canonicalDatetime,
-            row.sms_fingerprint ?? null,
-            row.sms_reference_hash ?? null,
             row.source_fingerprint ?? null,
             row.reference_hmac ?? null,
             row.dedupe_key ?? null,
@@ -2263,9 +2226,9 @@ export async function restoreBackup(
              id, fingerprint, reference_id, masked_account, suggested_type, amount_paise,
              local_date, local_time, transaction_datetime, merchant, payment_method, confidence,
              category_id, account_id, counterparty_account_id, linked_transaction_id, status,
-             transaction_id, created_at, updated_at, institution_code, sms_reference_hash,
+             transaction_id, created_at, updated_at, institution_code,
              source, reference_hmac, dedupe_key
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET
              fingerprint = excluded.fingerprint,
              reference_id = excluded.reference_id,
@@ -2287,7 +2250,6 @@ export async function restoreBackup(
              created_at = excluded.created_at,
              updated_at = excluded.updated_at,
              institution_code = excluded.institution_code,
-             sms_reference_hash = excluded.sms_reference_hash,
              source = excluded.source,
              reference_hmac = excluded.reference_hmac,
              dedupe_key = excluded.dedupe_key`,
@@ -2313,7 +2275,6 @@ export async function restoreBackup(
             row.created_at,
             row.updated_at,
             row.institution_code,
-            row.sms_reference_hash,
             row.source,
             row.reference_hmac,
             row.dedupe_key,
@@ -2324,15 +2285,14 @@ export async function restoreBackup(
       for (const row of backup.data.loan_repayments) {
         await transactionDb.run(
           `INSERT INTO loan_repayments (
-            id, loan_id, amount_paise, local_date, account_id, note, transaction_id, emi_entry_id, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            id, loan_id, amount_paise, local_date, account_id, note, emi_entry_id, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET
              loan_id = excluded.loan_id,
              amount_paise = excluded.amount_paise,
              local_date = excluded.local_date,
              account_id = excluded.account_id,
              note = excluded.note,
-             transaction_id = excluded.transaction_id,
              emi_entry_id = excluded.emi_entry_id,
              created_at = excluded.created_at`,
           [
@@ -2342,7 +2302,6 @@ export async function restoreBackup(
             row.local_date,
             mapBackupAccountId(row.account_id, accountIdMap),
             row.note ?? null,
-            row.transaction_id,
             row.emi_entry_id ?? null,
             row.created_at,
           ],

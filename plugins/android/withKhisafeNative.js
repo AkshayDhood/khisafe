@@ -275,21 +275,19 @@ function cleanStaleGeneratedSources(androidProjectRoot, mainRoot) {
     for (const knownPackage of KNOWN_PACKAGES) {
         const knownPackagePath = knownPackage.split(".").join(path.sep);
 
-        for (const folder of ["sms", "security", "birthday"]) {
+        for (const folder of ["sms", "security", "birthday", "notification"]) {
             fs.rmSync(path.join(mainRoot, "java", knownPackagePath, folder), {
                 recursive: true,
                 force: true,
             });
         }
 
-        fs.rmSync(
-            path.join(androidProjectRoot, "app", "src", "test", "java", knownPackagePath, "sms"),
-            { recursive: true, force: true },
-        );
-        fs.rmSync(
-            path.join(androidProjectRoot, "app", "src", "test", "java", knownPackagePath, "birthday"),
-            { recursive: true, force: true },
-        );
+        for (const folder of ["sms", "birthday", "notification"]) {
+            fs.rmSync(
+                path.join(androidProjectRoot, "app", "src", "test", "java", knownPackagePath, folder),
+                { recursive: true, force: true },
+            );
+        }
     }
 }
 
@@ -317,7 +315,6 @@ function registerNativePackages(mainApplicationPath, packageName) {
     const imports = [
         `import ${packageName}.sms.module.KhisafeSmsPackage`,
         `import ${packageName}.security.KhisafeAuthPackage`,
-        `import ${packageName}.notification.PrivateNotificationMigration`,
     ];
 
     for (const importLine of imports) {
@@ -336,17 +333,6 @@ function registerNativePackages(mainApplicationPath, packageName) {
                 `PackageList(this).packages.apply {\n          ${registration}\n`,
             );
         }
-    }
-
-    if (!contents.includes("PrivateNotificationMigration.migrate(this)")) {
-        contents = contents.replace(
-            /(^[ \t]*super\.onCreate\(\)\r?\n)/m,
-            "$1    PrivateNotificationMigration.migrate(this)\n",
-        );
-    }
-    if (!contents.includes("PrivateNotificationMigration.migrate(this)") ||
-        !contents.includes(`import ${packageName}.notification.PrivateNotificationMigration`)) {
-        throw new Error("Could not register the startup private notification migration.");
     }
 
     fs.writeFileSync(mainApplicationPath, contents, "utf8");
@@ -453,10 +439,6 @@ function withKhisafeNative(config) {
             );
             const securityRoot = path.join(mainRoot, "java", packagePath, "security");
             const birthdayRoot = path.join(mainRoot, "java", packagePath, "birthday");
-            const notificationRoot = path.join(mainRoot, "java", packagePath, "notification");
-            const notificationTestRoot = path.join(
-                androidProjectRoot, "app", "src", "test", "java", packagePath, "notification",
-            );
             const birthdayTestRoot = path.join(
                 androidProjectRoot,
                 "app",
@@ -468,17 +450,6 @@ function withKhisafeNative(config) {
             );
 
             const baseReplacements = { __PACKAGE__: packageName };
-
-            copyTemplateFile(
-                path.join(sourceRoot, "notification", "PrivateNotificationMigration.kt"),
-                path.join(notificationRoot, "PrivateNotificationMigration.kt"),
-                baseReplacements,
-            );
-            copyTemplateFile(
-                path.join(sourceRoot, "notification-tests", "PrivateNotificationMigrationTest.kt"),
-                path.join(notificationTestRoot, "PrivateNotificationMigrationTest.kt"),
-                baseReplacements,
-            );
 
             for (const [folder, filename] of SMS_SOURCE_FILES) {
                 copyTemplateFile(

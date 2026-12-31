@@ -1009,36 +1009,38 @@ describe('Gmail sync coordinator reliability', () => {
         subject: hdfcSubject,
         body: hdfcHtmlBody,
       };
-      jest.spyOn(GoogleApiClient.prototype, 'requestJson').mockImplementation(async (url: string) => {
-        const parsed = new URL(url);
-        if (parsed.pathname === '/gmail/v1/users/me/messages') {
-          return { messages: [{ id: msg.id }] };
-        }
-        const format = parsed.searchParams.get('format');
-        if (format === 'metadata') {
+      jest
+        .spyOn(GoogleApiClient.prototype, 'requestJson')
+        .mockImplementation(async (url: string) => {
+          const parsed = new URL(url);
+          if (parsed.pathname === '/gmail/v1/users/me/messages') {
+            return { messages: [{ id: msg.id }] };
+          }
+          const format = parsed.searchParams.get('format');
+          if (format === 'metadata') {
+            return {
+              id: msg.id,
+              labelIds: ['INBOX'],
+              internalDate: String(msg.internalDate),
+              payload: {
+                mimeType: 'multipart/alternative',
+                headers: [
+                  { name: 'From', value: msg.from },
+                  { name: 'Subject', value: msg.subject },
+                ],
+              },
+            };
+          }
           return {
             id: msg.id,
             labelIds: ['INBOX'],
             internalDate: String(msg.internalDate),
             payload: {
-              mimeType: 'multipart/alternative',
-              headers: [
-                { name: 'From', value: msg.from },
-                { name: 'Subject', value: msg.subject },
-              ],
+              mimeType: 'text/html',
+              body: { data: toBase64Url(msg.body) },
             },
           };
-        }
-        return {
-          id: msg.id,
-          labelIds: ['INBOX'],
-          internalDate: String(msg.internalDate),
-          payload: {
-            mimeType: 'text/html',
-            body: { data: toBase64Url(msg.body) },
-          },
-        };
-      });
+        });
 
       const result = await synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic');
       expect(result.insertedTransactions).toBe(1);
@@ -1075,14 +1077,14 @@ describe('Gmail sync coordinator reliability', () => {
 
     it('does not insert a duplicate pending transaction when a matching ledger transaction exists', async () => {
       const { fingerprintReference } = await import('../src/services/referenceFingerprint');
-      const refFingerprints = await fingerprintReference('925991121447');
+      const refFingerprints = await fingerprintReference('925981121447');
       await db.run(
         `INSERT INTO transactions (
           id, type, amount_paise, category_id, account_id, counterparty_account_id,
           payment_method, local_date, local_time, transaction_datetime, note, merchant,
-          loan_id, linked_transaction_id, source_fingerprint, reference_hmac, dedupe_key,
+          linked_transaction_id, source_fingerprint, reference_hmac, dedupe_key,
           created_at, updated_at
-        ) VALUES (?, 'expense', 450000, NULL, NULL, NULL, 'upi', '2026-12-31', NULL, '2026-12-31T00:00:00', NULL, 'AKSHAY BABURAO DHOOD', NULL, NULL, 'existing-ledger-fp', ?, ?, '2026-12-31T03:58:46.000Z', '2026-12-31T03:58:46.000Z')`,
+        ) VALUES (?, 'expense', 450000, NULL, NULL, NULL, 'upi', '2026-12-31', NULL, '2026-12-31T00:00:00', NULL, 'AKSHAY BABURAO DHOOD', NULL, 'existing-ledger-fp', ?, ?, '2026-12-31T03:58:46.000Z', '2026-12-31T03:58:46.000Z')`,
         ['ledger-hdfc-1', refFingerprints.referenceHmac, `ref:${refFingerprints.referenceHmac}`],
       );
 
@@ -1114,7 +1116,7 @@ describe('Gmail sync coordinator reliability', () => {
         internalDate: tenMinAgo + 60_000,
         from: hdfcSender,
         subject: hdfcSubject,
-        body: hdfcPlainBody.replace('925991121447', '925991121448'),
+        body: hdfcPlainBody.replace('925981121447', '925981121448'),
       };
       createFakeGmailHarness(
         [[msgOne, msgTwo]],

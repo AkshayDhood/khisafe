@@ -10,7 +10,6 @@ export type PendingTransactionRow = {
   id: string;
   source: PendingTransactionSource;
   fingerprint: string;
-  sms_reference_hash: string | null;
   reference_hmac: string | null;
   dedupe_key: string | null;
   reference_id: string | null;
@@ -38,7 +37,6 @@ export function mapPendingTransaction(row: PendingTransactionRow): PendingTransa
     id: row.id,
     source: row.source,
     fingerprint: row.fingerprint,
-    smsReferenceHash: row.sms_reference_hash,
     referenceHmac: row.reference_hmac,
     dedupeKey: row.dedupe_key,
     referenceId: row.reference_id,

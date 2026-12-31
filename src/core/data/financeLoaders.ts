@@ -91,7 +91,6 @@ export type HomeData = {
   pendingTransactionCount: number;
   monthRange: DateRange;
   currentDate: string;
-  loanDirectionMap: ReadonlyMap<string, 'lent' | 'borrowed' | 'settled'>;
 };
 
 export type ReportsMonthlyPoint = {
@@ -130,7 +129,6 @@ export type LoansData = {
   emiSchedules: LoanEmiSchedule[];
   emiEntries: LoanEmiEntry[];
   lentAndBorrowed: { lentPaise: number; borrowedPaise: number };
-  loanDirectionMap: ReadonlyMap<string, 'lent' | 'borrowed' | 'settled'>;
 };
 
 export type InvestmentsData = {
@@ -226,7 +224,6 @@ export async function loadHomeDataFromDb(): Promise<{
 
   const { accountBalances, dues } = await getAccountBalancesAndDues(db, accounts);
   const lentAndBorrowed = loanTotals(loans, repayments);
-  const loanDirectionMap = new Map(loans.map((loan) => [loan.id, loan.direction]));
 
   const recent20 = recentRows.slice(0, RECENT_TRANSACTIONS_CACHE_LIMIT);
   const hasMoreInDb = recentRows.length > RECENT_TRANSACTIONS_CACHE_LIMIT;
@@ -245,7 +242,6 @@ export async function loadHomeDataFromDb(): Promise<{
     pendingTransactionCount,
     monthRange,
     currentDate,
-    loanDirectionMap,
   };
 
   return {
@@ -253,7 +249,6 @@ export async function loadHomeDataFromDb(): Promise<{
     recentCache: {
       items: recent20,
       hasMoreInDb,
-      loanDirectionMap,
       currentDate,
     },
   };
@@ -445,7 +440,6 @@ export async function loadLoansDataFromDb(): Promise<LoansData> {
   ]);
 
   const lentAndBorrowed = loanTotals(loans, repayments);
-  const loanDirectionMap = new Map(loans.map((loan) => [loan.id, loan.direction]));
 
   return {
     currentDate,
@@ -455,7 +449,6 @@ export async function loadLoansDataFromDb(): Promise<LoansData> {
     emiSchedules,
     emiEntries,
     lentAndBorrowed,
-    loanDirectionMap,
   };
 }
 

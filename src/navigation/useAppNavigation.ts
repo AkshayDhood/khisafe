@@ -80,6 +80,8 @@ export function useAppNavigation() {
       }),
     openLoansDetailsPreset: (path: 'lent' | 'borrowed' | 'settled') =>
       router.push({ pathname: '/loans-details', params: { path } }),
+    openLoanDetail: (loanId: string) =>
+      router.push({ pathname: '/loans-details', params: { id: loanId } }),
     openInvestmentActivity: () => router.push('/investment-activity'),
     openInvestment: (activity: InvestmentActivity) =>
       router.navigate({

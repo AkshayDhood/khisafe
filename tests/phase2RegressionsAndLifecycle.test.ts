@@ -524,7 +524,6 @@ describe('pendingTransactionIdentity direct boundary tests', () => {
     masked_account: 'XXXX1234',
     institution_code: 'HDFC',
     reference_hmac: null,
-    sms_reference_hash: null,
   };
   const baseIncoming: CrossSourceCandidate = {
     type: 'expense',
@@ -536,7 +535,6 @@ describe('pendingTransactionIdentity direct boundary tests', () => {
     maskedAccount: 'XXXX1234',
     institutionCode: 'HDFC',
     referenceHmac: null,
-    legacyReferenceHash: null,
   };
 
   it('normalizes institution codes, last-four digits, merchants, and times', () => {
@@ -561,12 +559,6 @@ describe('pendingTransactionIdentity direct boundary tests', () => {
       matchCrossSourceRow(
         { ...baseRow, reference_hmac: 'aaa' },
         { ...baseIncoming, referenceHmac: 'bbb' },
-      ),
-    ).toBeNull();
-    expect(
-      matchCrossSourceRow(
-        { ...baseRow, sms_reference_hash: 'xxx' },
-        { ...baseIncoming, legacyReferenceHash: 'yyy' },
       ),
     ).toBeNull();
     expect(matchCrossSourceRow(baseRow, { ...baseIncoming, institutionCode: 'ICICI' })).toBeNull();

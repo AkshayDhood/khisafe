@@ -17,9 +17,6 @@ export const VALID_TRANSACTION_TYPES = new Set([
   'income',
   'expense',
   'transfer',
-  'loan_given',
-  'loan_received',
-  'loan_repayment',
   'credit_card_payment',
   'refund',
 ]);

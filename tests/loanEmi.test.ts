@@ -258,6 +258,8 @@ describe('independent loan EMI schedules', () => {
     await restoreBackup(restored, parseAndValidateBackup(JSON.stringify(await createBackup(db))));
     expect(await listLoanEmiSchedules(restored)).toHaveLength(1);
     expect(await listLoanEmiEntries(restored)).toHaveLength(1);
-    expect(await listRepayments(restored)).toMatchObject([{ transactionId: null }]);
+    expect(await listRepayments(restored)).toMatchObject([
+      { emiEntryId: null, amountPaise: 100_000, note: 'Partial' },
+    ]);
   });
 });

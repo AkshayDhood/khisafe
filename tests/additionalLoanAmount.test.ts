@@ -85,9 +85,7 @@ describe('adding amounts to existing loans', () => {
 
     const updatedLoan = (await listLoans(db)).find((item) => item.id === loan.id)!;
     const transactions = await listTransactions(db);
-    const additional = transactions.filter(
-      (item) => item.loanId === loan.id && item.note?.startsWith('Additional amount'),
-    );
+    const additional = transactions.filter((item) => item.note?.startsWith('Additional amount'));
     expect(updatedLoan.principalPaise).toBe(parseRupeeInput('135.50'));
     expect(updatedLoan.isSettled).toBe(false);
     expect(transactions).toEqual(originalTransactions);
@@ -111,6 +109,7 @@ describe('adding amounts to existing loans', () => {
 
   it('increases outstanding and total borrowed balance without creating another loan', async () => {
     const loan = await makeLoan('borrowed');
+    const originalTransactions = await listTransactions(db);
     const initialTotals = loanTotals([loan], []);
     await addLoanAmount(db, {
       loanId: loan.id,
@@ -128,12 +127,13 @@ describe('adding amounts to existing loans', () => {
     expect(loanTotals(loans, []).borrowedPaise).toBe(
       initialTotals.borrowedPaise + parseRupeeInput('25.00'),
     );
-    expect(transactions.filter((item) => item.loanId === loan.id)).toHaveLength(0);
+    expect(transactions).toEqual(originalTransactions);
     expect(await listLoanActivities(db, loan.id)).toHaveLength(1);
   });
 
   it('retains existing repayment history and recalculates outstanding after an added amount', async () => {
     const loan = await makeLoan('borrowed');
+    const originalTransactions = await listTransactions(db);
     const repayment = await addRepayment(db, {
       loanId: loan.id,
       amountPaise: parseRupeeInput('30.00'),
@@ -158,7 +158,7 @@ describe('adding amounts to existing loans', () => {
       note: 'First repayment',
     });
     expect(loanOutstanding(updatedLoan, repayments)).toBe(parseRupeeInput('90.00'));
-    expect((await listTransactions(db)).filter((item) => item.loanId === loan.id)).toHaveLength(0);
+    expect(await listTransactions(db)).toEqual(originalTransactions);
     expect(await listLoanActivities(db, loan.id)).toHaveLength(1);
 
     const secondRepayment = await addRepayment(db, {

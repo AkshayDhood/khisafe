@@ -12,7 +12,6 @@ import { createId } from '../../../shared/utils/ids';
 import type {
   Account,
   LedgerTransaction,
-  LoanDirection,
   PaymentMethod,
   TransactionType,
 } from '../../../shared/types/domain';
@@ -46,7 +45,7 @@ type TransactionFilters = {
   limit?: number;
   offset?: number;
   creditCardAccountIds?: string[];
-  kind?: 'all' | 'expense' | 'income' | 'loans' | 'credit_card_dues';
+  kind?: 'all' | 'expense' | 'income' | 'credit_card_dues';
 };
 
 function buildTransactionWhere(
@@ -66,8 +65,6 @@ function buildTransactionWhere(
     clauses.push("type IN ('expense', 'refund')");
   } else if (filters.kind === 'income') {
     clauses.push("type = 'income'");
-  } else if (filters.kind === 'loans') {
-    clauses.push("type IN ('loan_given', 'loan_received', 'loan_repayment')");
   } else if (filters.kind === 'credit_card_dues') {
     const cardIds = filters.creditCardAccountIds ?? [];
     if (cardIds.length > 0) {
@@ -84,8 +81,6 @@ function buildTransactionWhere(
   } else if (filters.types?.length) {
     clauses.push(`type IN (${filters.types.map(() => '?').join(', ')})`);
     params.push(...filters.types);
-  } else {
-    clauses.push("type NOT IN ('loan_given', 'loan_received', 'loan_repayment')");
   }
 
   if (filters.categoryId) {
@@ -284,7 +279,6 @@ type UpsertTransactionInput = {
   localTime?: string | null;
   note?: string | null;
   merchant?: string | null;
-  loanId?: string | null;
   linkedTransactionId?: string | null;
 };
 
@@ -396,13 +390,6 @@ export async function hasDuplicateTransaction(
   return Boolean(row);
 }
 
-export async function getLoanDirections(db: DbClient): Promise<Map<string, LoanDirection>> {
-  const rows = await db.all<{ id: string; direction: LoanDirection }>(
-    'SELECT id, direction FROM loans',
-  );
-  return new Map(rows.map((r) => [r.id, r.direction]));
-}
-
 export async function getAccountBalancesAndDues(
   db: DbClient,
   accounts: Account[],
@@ -434,7 +421,6 @@ export async function getAccountBalancesAndDues(
          ), 0) AS card_delta
        FROM transactions t
        WHERE t.account_id IS NOT NULL
-         AND t.type NOT IN ('loan_given', 'loan_received', 'loan_repayment')
        GROUP BY t.account_id`,
     ),
     db.all<{ account_id: string; asset_delta: number; card_delta: number }>(
@@ -551,7 +537,6 @@ export async function insertTransaction(
     counterpartyAccountId: input.counterpartyAccountId ?? null,
     paymentMethod,
     localDate: input.localDate,
-    loanId: input.loanId ?? null,
     linkedTransactionId: input.linkedTransactionId ?? null,
     accounts,
   });
@@ -579,8 +564,8 @@ export async function insertTransaction(
   await db.run(
     `INSERT INTO transactions (
       id, type, amount_paise, category_id, account_id, counterparty_account_id, payment_method,
-      local_date, note, merchant, loan_id, linked_transaction_id, created_at, updated_at, local_time, transaction_datetime
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      local_date, note, merchant, linked_transaction_id, created_at, updated_at, local_time, transaction_datetime
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       id,
       input.type,
@@ -592,7 +577,6 @@ export async function insertTransaction(
       input.localDate,
       input.note ?? null,
       sanitizeMerchantForPersistence(input.merchant, null, { allowVpaMerchant: true }),
-      input.loanId ?? null,
       input.linkedTransactionId ?? null,
       timestamp,
       timestamp,
@@ -621,13 +605,6 @@ export async function updateTransaction(
       }
       if (existing.type !== input.type) {
         throw new ValidationError('Transaction type cannot be changed');
-      }
-      if (
-        existing.type === 'loan_given' ||
-        existing.type === 'loan_received' ||
-        existing.type === 'loan_repayment'
-      ) {
-        throw new ValidationError('Edit this record from the Loans tab');
       }
       const accounts = await listAccounts(transactionDb, true);
       const linkedTransactionId =
@@ -667,7 +644,6 @@ export async function updateTransaction(
         counterpartyAccountId: input.counterpartyAccountId ?? null,
         paymentMethod,
         localDate: input.localDate,
-        loanId: existing.loanId,
         linkedTransactionId,
         accounts,
       });
@@ -770,18 +746,12 @@ export async function deleteTransaction(db: DbClient, id: string): Promise<void>
     if (!existing) {
       return;
     }
-    if (existing.type === 'loan_repayment') {
-      throw new ValidationError('Delete repayments from the loan screen');
-    }
-    if (existing.type === 'loan_given' || existing.type === 'loan_received') {
-      throw new ValidationError('Delete loans from the Loans tab');
-    }
     if (existing.type === 'expense') {
       const refunds = await listTransactions(transactionDb, {
         types: ['refund'],
         linkedTransactionId: existing.id,
       });
-      assertCanDeleteTransaction(existing, refunds, []);
+      assertCanDeleteTransaction(existing, refunds);
     }
     // pending_transactions can reference either the pending review or the
     // confirmed ledger row. Detach those links before deleting the ledger row

@@ -3,21 +3,10 @@ export type AccountType = 'cash' | 'bank' | 'credit_card';
 export type PaymentMethod =
   'cash' | 'upi' | 'debit_card' | 'credit_card' | 'bank_transfer' | 'other';
 
-export type TransactionType =
-  | 'income'
-  | 'expense'
-  | 'transfer'
-  | 'loan_given'
-  | 'loan_received'
-  | 'loan_repayment'
-  | 'credit_card_payment'
-  | 'refund';
+export type TransactionType = 'income' | 'expense' | 'transfer' | 'credit_card_payment' | 'refund';
 
 export type PendingTransactionSource = 'sms' | 'email';
-export type PendingTransactionType = Exclude<
-  TransactionType,
-  'loan_given' | 'loan_received' | 'loan_repayment'
->;
+export type PendingTransactionType = TransactionType;
 
 export type CategoryKind = 'income' | 'expense';
 
@@ -71,7 +60,6 @@ export type LedgerTransaction = {
   transactionDatetime?: string | null;
   note: string | null;
   merchant: string | null;
-  loanId: string | null;
   linkedTransactionId: string | null;
   createdAt: string;
   updatedAt: string;
@@ -82,7 +70,6 @@ export type PendingTransaction = {
   source: PendingTransactionSource;
   sources?: PendingTransactionSource[];
   fingerprint: string;
-  smsReferenceHash: string | null;
   referenceHmac: string | null;
   dedupeKey: string | null;
   referenceId: string | null;
@@ -126,7 +113,6 @@ export type LoanRepayment = {
   localDate: string;
   accountId: string | null;
   note: string | null;
-  transactionId: string | null;
   emiEntryId?: string | null;
   createdAt: string;
 };

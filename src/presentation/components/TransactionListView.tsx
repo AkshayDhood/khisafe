@@ -20,7 +20,6 @@ export function TransactionListView({
   hideAmounts,
   accountMap,
   categoryMap,
-  loanDirectionMap,
   styles,
   colors,
   onEdit,
@@ -32,7 +31,6 @@ export function TransactionListView({
   hideAmounts: boolean;
   accountMap: ReadonlyMap<string, Account>;
   categoryMap: ReadonlyMap<string, Category>;
-  loanDirectionMap: ReadonlyMap<string, 'lent' | 'borrowed' | 'settled'>;
   styles: ReturnType<typeof makeStyles>;
   colors: Palette;
   onEdit: (item: LedgerTransaction) => void;
@@ -45,12 +43,10 @@ export function TransactionListView({
       ) : (
         items.map((item) => {
           const category = item.categoryId ? categoryMap.get(item.categoryId) : undefined;
-          const loanDirection = item.loanId ? loanDirectionMap.get(item.loanId) : undefined;
           const scopedDirection = scopedAccountId
             ? formatAccountTransactionDirection(item, scopedAccountId, accountMap)
             : { label: null };
-          const sign =
-            scopedDirection.signOverride ?? transactionDisplaySign(item.type, loanDirection);
+          const sign = scopedDirection.signOverride ?? transactionDisplaySign(item.type);
           return (
             <Pressable
               key={item.id}
@@ -97,21 +93,17 @@ export function TransactionListView({
                   sign === '-' && styles.negative,
                 ]}
               />
-              {item.type !== 'loan_given' &&
-                item.type !== 'loan_received' &&
-                item.type !== 'loan_repayment' && (
-                  <Pressable
-                    style={styles.iconButton}
-                    accessibilityRole="button"
-                    accessibilityLabel="Delete transaction"
-                    onPress={(event) => {
-                      event.stopPropagation();
-                      onDelete(item);
-                    }}
-                  >
-                    <MaterialCommunityIcons name="delete-outline" size={18} color={colors.muted} />
-                  </Pressable>
-                )}
+              <Pressable
+                style={styles.iconButton}
+                accessibilityRole="button"
+                accessibilityLabel="Delete transaction"
+                onPress={(event) => {
+                  event.stopPropagation();
+                  onDelete(item);
+                }}
+              >
+                <MaterialCommunityIcons name="delete-outline" size={18} color={colors.muted} />
+              </Pressable>
             </Pressable>
           );
         })

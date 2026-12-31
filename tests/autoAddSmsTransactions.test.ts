@@ -107,18 +107,16 @@ describe('Auto Add SMS transactions', () => {
     ]);
     expect(
       await db.get<{
-        sms_fingerprint: string;
-        sms_reference_hash: string | null;
+        source_fingerprint: string;
         reference_hmac: string | null;
         dedupe_key: string | null;
       }>(
-        `SELECT sms_fingerprint, sms_reference_hash, reference_hmac, dedupe_key
+        `SELECT source_fingerprint, reference_hmac, dedupe_key
          FROM transactions WHERE id = ?`,
         [created!.id],
       ),
     ).toEqual({
-      sms_fingerprint: 'auto-mode-fingerprint-create',
-      sms_reference_hash: 'e'.repeat(64),
+      source_fingerprint: 'auto-mode-fingerprint-create',
       reference_hmac: 'd'.repeat(64),
       dedupe_key: `ref:${'d'.repeat(64)}`,
     });

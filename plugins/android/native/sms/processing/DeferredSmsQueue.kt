@@ -240,7 +240,6 @@ internal class DeferredSmsQueue(
                     encodeNullable(parsed.secondaryMaskedAccount),
                     encodeNullable(null),
                     encodeNullable(normalizeInstitutionCode(parsed.institutionCode)),
-                    encodeNullable(parsed.smsReferenceHash),
                     encodeNullable(transaction.referenceHmac),
                     encodeNullable(sanitizeSender(transaction.sender)),
             )
@@ -360,11 +359,10 @@ internal class DeferredSmsQueue(
                     fingerprint = decodeRequired(fields[2]),
                     secondaryMaskedAccount = decodeNullable(fields[12]),
                     institutionCode = normalizeInstitutionCode(decodeNullable(fields[14])),
-                    smsReferenceHash = decodeNullable(fields[15]),
             )
     val matchText = decodeNullable(fields[13])
-    val referenceHmac = decodeNullable(fields[16])
-    val sender = sanitizeSender(decodeNullable(fields[17]))
+    val referenceHmac = decodeNullable(fields[15])
+    val sender = sanitizeSender(decodeNullable(fields[16]))
     return DeferredSmsTransaction(fields[1].toLong(), parsed, matchText, referenceHmac, sender)
   }
 
@@ -416,7 +414,7 @@ internal class DeferredSmsQueue(
     private const val KEY_PREFIX = "deferred_sms:"
     private const val FORMAT_VERSION = "1"
     private const val FIELD_SEPARATOR = "\t"
-    private const val FIELD_COUNT = 18
+    private const val FIELD_COUNT = 17
     private const val UTF_8 = "UTF-8"
     private const val MAX_QUEUE_SIZE = 100
     private val REFERENCE_HMAC_PATTERN = Regex("""[a-fA-F0-9]{64}""")

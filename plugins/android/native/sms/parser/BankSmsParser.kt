@@ -21,7 +21,6 @@ data class ParsedBankTransaction(
         val fingerprint: String,
         val secondaryMaskedAccount: String? = null,
         val institutionCode: String? = null,
-        val smsReferenceHash: String? = null,
 )
 
 object BankSmsParser {
@@ -455,7 +454,6 @@ object BankSmsParser {
             fingerprint,
             secondaryMaskedAccount,
             senderMatch?.institutionCode,
-            hashSmsReference(referenceId),
     )
   }
 

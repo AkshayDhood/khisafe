@@ -14,7 +14,6 @@ export type CrossSourceCandidate = {
   maskedAccount: string | null;
   institutionCode: string | null;
   referenceHmac: string | null;
-  legacyReferenceHash: string | null;
   paymentMethod?: PaymentMethod | null;
 };
 
@@ -26,7 +25,6 @@ export type CrossSourceRow = {
   masked_account: string | null;
   institution_code: string | null;
   reference_hmac: string | null;
-  sms_reference_hash: string | null;
 };
 
 export function normalizeInstitutionIdentity(value: string | null | undefined): string | null {
@@ -116,13 +114,6 @@ export function matchCrossSourceRow(
     existing.reference_hmac &&
     incoming.referenceHmac &&
     existing.reference_hmac.toLowerCase() !== incoming.referenceHmac.toLowerCase()
-  ) {
-    return null;
-  }
-  if (
-    existing.sms_reference_hash &&
-    incoming.legacyReferenceHash &&
-    existing.sms_reference_hash.toLowerCase() !== incoming.legacyReferenceHash.toLowerCase()
   ) {
     return null;
   }

@@ -745,7 +745,6 @@ describe('CSV export, money, formatting, validation, overview, loanHistory, and 
         counterpartyAccountId: 'b1',
         paymentMethod: null,
         localDate: '2026-12-01',
-        loanId: null,
         linkedTransactionId: null,
         accounts: [bank, card],
       }),
@@ -760,45 +759,36 @@ describe('CSV export, money, formatting, validation, overview, loanHistory, and 
         counterpartyAccountId: 'b1',
         paymentMethod: null,
         localDate: '2026-12-01',
-        loanId: null,
         linkedTransactionId: null,
         accounts: [bank, card],
       }),
     ).toThrow('credit card being paid');
 
-    const loanTx: LedgerTransaction = {
+    const expenseTx: LedgerTransaction = {
       id: 't1',
-      type: 'loan_given',
+      type: 'expense',
       amountPaise: 1000,
-      categoryId: null,
+      categoryId: 'c1',
       accountId: 'b1',
       counterpartyAccountId: null,
-      paymentMethod: null,
+      paymentMethod: 'upi',
       localDate: '2026-12-01',
       localTime: null,
       note: null,
       merchant: null,
-      loanId: 'l1',
       linkedTransactionId: null,
       createdAt: '',
       updatedAt: '',
     };
-    const loan: Loan = {
-      id: 'l1',
-      direction: 'lent',
-      personName: 'Sam',
-      principalPaise: 1000,
-      accountId: 'b1',
-      localDate: '2026-12-01',
-      dueDate: null,
-      notes: null,
-      isSettled: false,
-      createdAt: '',
-      updatedAt: '',
+    const refundTx: LedgerTransaction = {
+      ...expenseTx,
+      id: 't2',
+      type: 'refund',
+      linkedTransactionId: 't1',
     };
-    expect(() =>
-      assertCanDeleteTransaction(loanTx, [{ ...loanTx, id: 't2', type: 'loan_repayment' }], [loan]),
-    ).toThrow('Delete loan repayments');
+    expect(() => assertCanDeleteTransaction(expenseTx, [refundTx])).toThrow(
+      'Delete related refunds',
+    );
   });
 
   it('accountOverview, loanHistory, and formValidation cover edge branches', () => {
@@ -861,7 +851,6 @@ describe('CSV export, money, formatting, validation, overview, loanHistory, and 
       localTime: null,
       note: null,
       merchant: null,
-      loanId: null,
       linkedTransactionId: null,
       createdAt: '',
       updatedAt: '',
@@ -906,7 +895,6 @@ describe('CSV export, money, formatting, validation, overview, loanHistory, and 
       accountId: 'b1',
       localDate: '2026-12-02',
       note: null,
-      transactionId: null,
       createdAt: '2026-12-02T12:00:00Z',
     };
     const act: LoanActivity = {

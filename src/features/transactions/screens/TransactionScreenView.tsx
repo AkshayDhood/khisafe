@@ -135,12 +135,6 @@ export function TransactionScreenView({
             styles={styles}
           />
           <Chip
-            label="Loans"
-            selected={transactionTypeFilter === 'loans'}
-            onPress={() => onSelectType('loans')}
-            styles={styles}
-          />
-          <Chip
             label="Credit card dues"
             selected={transactionTypeFilter === 'credit_card_dues'}
             onPress={() => onSelectType('credit_card_dues')}

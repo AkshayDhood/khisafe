@@ -25,7 +25,6 @@ const transactions: LedgerTransaction[] = [
     localDate: '2026-02-05',
     note: 'Lunch',
     merchant: 'Cafe',
-    loanId: null,
     linkedTransactionId: null,
     createdAt: '',
     updatedAt: '',
@@ -41,23 +40,6 @@ const transactions: LedgerTransaction[] = [
     localDate: '2026-02-10',
     note: 'Payday',
     merchant: null,
-    loanId: null,
-    linkedTransactionId: null,
-    createdAt: '',
-    updatedAt: '',
-  },
-  {
-    id: 'loan-feb',
-    type: 'loan_given',
-    amountPaise: 100000,
-    categoryId: null,
-    accountId: 'bank',
-    counterpartyAccountId: null,
-    paymentMethod: 'bank_transfer',
-    localDate: '2026-02-11',
-    note: null,
-    merchant: 'Asha',
-    loanId: 'loan',
     linkedTransactionId: null,
     createdAt: '',
     updatedAt: '',
@@ -73,7 +55,6 @@ const transactions: LedgerTransaction[] = [
     localDate: '2026-01-31',
     note: 'Dinner',
     merchant: null,
-    loanId: null,
     linkedTransactionId: null,
     createdAt: '',
     updatedAt: '',
@@ -217,9 +198,6 @@ describe('transaction list filtering', () => {
         (item) => item.id,
       ),
     ).toEqual(['income-feb']);
-    expect(
-      filterTransactions(transactions, { ...defaultOptions, kind: 'loans' }).map((item) => item.id),
-    ).toEqual(['loan-feb']);
   });
 
   it('applies inclusive date and minimum/maximum amount filters', () => {
@@ -230,7 +208,7 @@ describe('transaction list filtering', () => {
         minimumPaise: 100000,
         maximumPaise: 500000,
       }).map((item) => item.id),
-    ).toEqual(['income-feb', 'loan-feb']);
+    ).toEqual(['income-feb']);
     expect(
       filterTransactions(transactions, {
         ...defaultOptions,
@@ -273,7 +251,7 @@ describe('transaction list filtering', () => {
 
     expect(
       filterTransactions(rows, { ...defaultOptions, accountId: 'bank' }).map((item) => item.id),
-    ).toEqual(['expense-feb', 'income-feb', 'loan-feb', 'transfer']);
+    ).toEqual(['expense-feb', 'income-feb', 'transfer']);
     expect(
       filterTransactions(rows, {
         ...defaultOptions,
@@ -419,13 +397,10 @@ describe('transaction account details', () => {
 });
 
 describe('transaction amount signs', () => {
-  it('shows income and loan receipts as positive, lent principal as negative, and repayments by loan direction', () => {
+  it('shows income and refund as positive, expense as negative, and transfers/card payments without a sign', () => {
     expect(transactionDisplaySign('income')).toBe('+');
-    expect(transactionDisplaySign('loan_received')).toBe('+');
-    expect(transactionDisplaySign('loan_given')).toBe('-');
-    expect(transactionDisplaySign('loan_repayment', 'lent')).toBe('+');
-    expect(transactionDisplaySign('loan_repayment', 'borrowed')).toBe('-');
-    expect(transactionDisplaySign('loan_repayment')).toBe('');
+    expect(transactionDisplaySign('refund')).toBe('+');
+    expect(transactionDisplaySign('expense')).toBe('-');
     expect(transactionDisplaySign('transfer')).toBe('');
     expect(transactionDisplaySign('credit_card_payment')).toBe('');
   });

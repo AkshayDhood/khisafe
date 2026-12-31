@@ -183,16 +183,15 @@ describe('Phase 8: Backup, Restore & Data Integrity Verification', () => {
     });
 
     // SMS review records remain local and are intentionally excluded from backups.
-    const utrHash = 'sha256-reference-hash';
     await srcDb.run(
       `INSERT INTO pending_transactions (
          id, fingerprint, reference_id, masked_account, suggested_type, amount_paise,
          local_date, local_time, merchant, payment_method, confidence, category_id,
-         account_id, status, institution_code, sms_reference_hash, created_at, updated_at
+         account_id, status, institution_code, created_at, updated_at
        ) VALUES
-       ('sms-d', 'fp-d', 'XXXX4321', 'XXXX1234', 'expense', 20000, '2026-11-15', '10:00:00', NULL, 'bank_transfer', 90, NULL, ?, 'pending', 'HDFC', ?, '2026-11-15', '2026-11-15'),
-       ('sms-c', 'fp-c', 'XXXX4321', 'XXXX5678', 'income', 20000, '2026-11-15', '10:02:00', NULL, 'bank_transfer', 90, NULL, ?, 'pending', 'SBI', ?, '2026-11-15', '2026-11-15')`,
-      [hdfc.id, utrHash, sbi.id, utrHash],
+       ('sms-d', 'fp-d', 'XXXX4321', 'XXXX1234', 'expense', 20000, '2026-11-15', '10:00:00', NULL, 'bank_transfer', 90, NULL, ?, 'pending', 'HDFC', '2026-11-15', '2026-11-15'),
+       ('sms-c', 'fp-c', 'XXXX4321', 'XXXX5678', 'income', 20000, '2026-11-15', '10:02:00', NULL, 'bank_transfer', 90, NULL, ?, 'pending', 'SBI', '2026-11-15', '2026-11-15')`,
+      [hdfc.id, sbi.id],
     );
 
     // Snapshot financial values before backup

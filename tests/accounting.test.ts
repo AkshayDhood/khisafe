@@ -329,9 +329,7 @@ describe('financial accounting', () => {
       await settleLoan(db, { loanId: loan.id, localDate: '2026-02-06', accountId: cash.id }),
     ).toBeNull();
     expect(await listRepayments(db, loan.id)).toHaveLength(2);
-    expect(
-      (await listTransactions(db)).filter((item) => item.type === 'loan_repayment'),
-    ).toHaveLength(0);
+    expect(await listTransactions(db)).toHaveLength(0);
     await deleteRepayment(db, finalRepayment!.id);
     expect((await listLoans(db)).find((item) => item.id === loan.id)?.isSettled).toBe(false);
     expect(loanOutstanding(loan, await listRepayments(db, loan.id))).toBe(parseRupeeInput('150'));

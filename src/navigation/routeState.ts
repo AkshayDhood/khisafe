@@ -41,8 +41,7 @@ export function getAppRouteState(pathname: string): AppRouteState {
   const showTransactions = pathname === '/transactions';
   const showAccountDetails = pathname === '/account-details';
   const showLoansDetails = pathname === '/loans-details';
-  const showPendingTransactions =
-    pathname === '/pending-transactions' || pathname === '/sms-review';
+  const showPendingTransactions = pathname === '/pending-transactions';
   const showRecurringReminders = pathname === '/recurring-reminders';
   const showRdPending = pathname === '/rd-pending';
   const showInvestmentActivity = pathname === '/investment-activity';

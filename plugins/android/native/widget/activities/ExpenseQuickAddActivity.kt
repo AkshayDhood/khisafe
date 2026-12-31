@@ -258,7 +258,6 @@ class ExpenseQuickAddActivity : Activity() {
                       put("transaction_datetime", "${transactionDate}T${localTime}")
                       putNull("note")
                       putNull("merchant")
-                      putNull("loan_id")
                       putNull("linked_transaction_id")
                       put("created_at", now)
                       put("updated_at", now)

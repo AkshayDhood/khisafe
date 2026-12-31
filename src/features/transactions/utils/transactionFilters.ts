@@ -6,7 +6,7 @@ import {
 } from '../../../shared/utils/dates';
 import type { Account, DateRange, LedgerTransaction } from '../../../shared/types/domain';
 
-export type TransactionKindFilter = 'all' | 'expense' | 'income' | 'loans' | 'credit_card_dues';
+export type TransactionKindFilter = 'all' | 'expense' | 'income' | 'credit_card_dues';
 type HomeTransactionPreset = 'today-spending' | 'credit-card-dues';
 
 type TransactionFilterOptions = {
@@ -49,11 +49,7 @@ export function categoryTransactionRouteParams(input: {
 
 function isTransactionKindFilter(value: string | undefined): value is TransactionKindFilter {
   return (
-    value === 'all' ||
-    value === 'expense' ||
-    value === 'income' ||
-    value === 'loans' ||
-    value === 'credit_card_dues'
+    value === 'all' || value === 'expense' || value === 'income' || value === 'credit_card_dues'
   );
 }
 
@@ -143,13 +139,6 @@ export function filterTransactions(
       return false;
     if (options.kind === 'income' && transaction.type !== 'income') return false;
     if (
-      options.kind === 'loans' &&
-      transaction.type !== 'loan_given' &&
-      transaction.type !== 'loan_received' &&
-      transaction.type !== 'loan_repayment'
-    )
-      return false;
-    if (
       options.kind === 'credit_card_dues' &&
       !options.creditCardAccountIds?.some(
         (accountId) =>
@@ -187,7 +176,7 @@ export function accountsForTransactionKind(
   if (kind === 'credit_card_dues') {
     return accounts.filter((account) => account.type === 'credit_card');
   }
-  return accounts.filter((account) => kind !== 'loans' || account.type !== 'credit_card');
+  return [...accounts];
 }
 
 export function normalizeTransactionAccountFilter(
@@ -237,13 +226,8 @@ export function transactionAccountFieldLabel(type: string, field: string): strin
   return 'Account';
 }
 
-export function transactionDisplaySign(
-  type: LedgerTransaction['type'],
-  loanDirection?: 'lent' | 'borrowed' | 'settled',
-): '+' | '-' | '' {
-  if (type === 'income' || type === 'refund' || type === 'loan_received') return '+';
-  if (type === 'loan_repayment')
-    return loanDirection === 'borrowed' ? '-' : loanDirection === 'lent' ? '+' : '';
-  if (type === 'expense' || type === 'loan_given') return '-';
+export function transactionDisplaySign(type: LedgerTransaction['type']): '+' | '-' | '' {
+  if (type === 'income' || type === 'refund') return '+';
+  if (type === 'expense') return '-';
   return '';
 }

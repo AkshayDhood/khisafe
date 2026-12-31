@@ -1,7 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 import { createSqlJsClient } from '../src/core/database/transactions/sqljs';
-import type { DbClient } from '../src/core/database/connection/adapter';
-import { MIGRATIONS, migrate } from '../src/core/database/initialization/migrate';
+import { migrate } from '../src/core/database/initialization/migrate';
 import { seedIfEmpty } from '../src/core/database/initialization/seed';
 import {
   archiveAccount,
@@ -21,16 +20,6 @@ import {
   ValidationError,
   isAccountCompatibleWithPaymentMethod,
 } from '../src/shared/utils/validation';
-
-async function migrateUpToVersion(db: DbClient, maxVersion: number): Promise<void> {
-  await db.exec('PRAGMA foreign_keys = ON;');
-  for (const migration of MIGRATIONS) {
-    if (migration.version <= maxVersion) {
-      await db.exec(migration.sql);
-      await db.exec(`PRAGMA user_version = ${migration.version};`);
-    }
-  }
-}
 
 describe('Phase 1: Individual Bank Accounts Foundation', () => {
   it('1. creates a generic Cash account without bank metadata', async () => {
@@ -340,33 +329,33 @@ describe('Phase 1: Individual Bank Accounts Foundation', () => {
     ).toThrow(/Unsupported backup schema version/i);
   });
 
-  it('13. leaves existing account and transaction records unchanged after migration 005', async () => {
+  it('13. leaves existing account and transaction records unchanged when re-running baseline migration', async () => {
     const db = await createSqlJsClient();
-    await migrateUpToVersion(db, 4);
+    await migrate(db);
 
     await db.run(
       `INSERT INTO accounts (id, name, type, opening_balance_paise, credit_limit_paise, is_archived, created_at, updated_at)
        VALUES
-         ('acc-cash-v4', 'Cash', 'cash', 25000, NULL, 0, '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z'),
-         ('acc-arch-v4', 'Old Bank', 'bank', 80000, NULL, 1, '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z')`,
+         ('acc-cash-v1', 'Cash', 'cash', 25000, NULL, 0, '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z'),
+         ('acc-arch-v1', 'Old Bank', 'bank', 80000, NULL, 1, '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z')`,
     );
     await db.run(
       `INSERT INTO categories (id, name, kind, icon, color, is_archived, sort_order, created_at, updated_at)
-       VALUES ('cat-food-v4', 'Food', 'expense', 'food', '#ff9800', 0, 0, '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z')`,
+       VALUES ('cat-food-v1', 'Food', 'expense', 'food', '#ff9800', 0, 0, '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z')`,
     );
     await db.run(
-      `INSERT INTO transactions (id, type, amount_paise, category_id, account_id, counterparty_account_id, payment_method, local_date, note, merchant, loan_id, linked_transaction_id, created_at, updated_at, local_time, transaction_datetime)
-       VALUES ('tx-v4', 'expense', 4500, 'cat-food-v4', 'acc-cash-v4', NULL, 'cash', '2026-11-20', 'Dinner', NULL, NULL, NULL, '2026-11-20T19:00:00Z', '2026-11-20T19:00:00Z', '19:00:00', '2026-11-20T19:00:00')`,
+      `INSERT INTO transactions (id, type, amount_paise, category_id, account_id, counterparty_account_id, payment_method, local_date, note, merchant, linked_transaction_id, created_at, updated_at, local_time, transaction_datetime)
+       VALUES ('tx-v1', 'expense', 4500, 'cat-food-v1', 'acc-cash-v1', NULL, 'cash', '2026-11-20', 'Dinner', NULL, NULL, '2026-11-20T19:00:00Z', '2026-11-20T19:00:00Z', '19:00:00', '2026-11-20T19:00:00')`,
     );
 
-    // Run forward migration to v5
+    // Re-running baseline migration must be idempotent
     await migrate(db);
 
     const accountsAfter = await listAccounts(db, true);
-    const cashAfter = accountsAfter.find((a) => a.id === 'acc-cash-v4');
-    const archivedAfter = accountsAfter.find((a) => a.id === 'acc-arch-v4');
+    const cashAfter = accountsAfter.find((a) => a.id === 'acc-cash-v1');
+    const archivedAfter = accountsAfter.find((a) => a.id === 'acc-arch-v1');
     expect(cashAfter).toEqual({
-      id: 'acc-cash-v4',
+      id: 'acc-cash-v1',
       name: 'Cash',
       type: 'cash',
       openingBalancePaise: 25_000,
@@ -389,11 +378,11 @@ describe('Phase 1: Individual Bank Accounts Foundation', () => {
     const txsAfter = await listTransactions(db);
     expect(txsAfter).toHaveLength(1);
     expect(txsAfter[0]).toMatchObject({
-      id: 'tx-v4',
+      id: 'tx-v1',
       type: 'expense',
       amountPaise: 4500,
-      accountId: 'acc-cash-v4',
-      categoryId: 'cat-food-v4',
+      accountId: 'acc-cash-v1',
+      categoryId: 'cat-food-v1',
       paymentMethod: 'cash',
       localDate: '2026-11-20',
       note: 'Dinner',

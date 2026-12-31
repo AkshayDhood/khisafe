@@ -179,11 +179,17 @@ import HomeScreen, { HomeLoading } from '../features/home/screens/HomeScreen';
 import { makeInvestmentStyles } from '../features/investments/utils/investmentStyles';
 import { investmentMutations } from '../features/investments/services/investmentMutations';
 import { InvestmentPresentationView } from '../features/investments/components/InvestmentPresentationView';
+import { LoanDetailsView } from '../features/loans/components/LoanDetailsView';
 import {
   LoanPresentationView,
   type LoanCardView,
   type LoanGroupView,
 } from '../features/loans/components/LoanPresentationView';
+import {
+  buildLoanEmiSummary,
+  computeLoanPortfolioSummary,
+  resolveLoanStatus,
+} from '../features/loans/services/loanPresentation';
 import { saveExport } from '../services/export/saveExport';
 import {
   exportKhisafeBackup,
@@ -410,6 +416,7 @@ export default function KhisafeMainContent({
   );
   const [showFullBalance, setShowFullBalance] = useState(false);
   const processingPendingIdsRef = useRef(new Set<string>());
+  const repaymentSubmitInFlightRef = useRef(false);
   const {
     showTransactions,
     showAccountDetails,
@@ -1267,15 +1274,6 @@ export default function KhisafeMainContent({
     () => new Map(snapshot?.accounts.map((account) => [account.id, account]) ?? []),
     [snapshot?.accounts],
   );
-  const loanDirectionMap: ReadonlyMap<string, 'lent' | 'borrowed' | 'settled'> =
-    (loansData.data?.loanDirectionMap && loansData.data.loanDirectionMap.size > 0
-      ? loansData.data.loanDirectionMap
-      : undefined) ??
-    (paginatedTransactions.loanDirectionMap.size > 0
-      ? paginatedTransactions.loanDirectionMap
-      : undefined) ??
-    homeData.data?.loanDirectionMap ??
-    new Map();
   const activeTransactions = paginatedTransactions.transactions;
 
   async function exportFile(filename: string, content: string, mimeType: string): Promise<void> {
@@ -2092,7 +2090,7 @@ export default function KhisafeMainContent({
     );
   };
 
-  const addRepaymentForm = (loan: Loan) => {
+  const addRepaymentForm = (loan: Loan, defaultEmiEntryId?: string) => {
     if (!snapshot) return;
     const accounts = snapshot.accounts.filter(
       (item) => !item.isArchived && item.type !== 'credit_card',
@@ -2104,39 +2102,45 @@ export default function KhisafeMainContent({
       loan,
       activeRepayments.filter((repayment) => repayment.loanId === loan.id),
     );
+    const unpaidEmiOptions = emiEntries
+      .filter((entry) => {
+        if (entry.loanId !== loan.id) return false;
+        const paid = activeRepayments
+          .filter((repayment) => repayment.emiEntryId === entry.id)
+          .reduce((sum, repayment) => sum + repayment.amountPaise, 0);
+        return paid < entry.amountPaise;
+      })
+      .map((entry) => {
+        const paid = activeRepayments
+          .filter((repayment) => repayment.emiEntryId === entry.id)
+          .reduce((sum, repayment) => sum + repayment.amountPaise, 0);
+        const remainingForEntry = Math.min(entry.amountPaise - paid, outstandingPaise);
+        return {
+          id: entry.id,
+          remainingForEntry,
+          label: `${formatDisplayDate(entry.scheduledDate)} · ${formatPaise(
+            remainingForEntry,
+            snapshot.hideAmounts,
+          )}`,
+          value: entry.id,
+        };
+      });
+    const selectedEmiOption = defaultEmiEntryId
+      ? unpaidEmiOptions.find((option) => option.id === defaultEmiEntryId)
+      : undefined;
     const validate = (values: Record<string, string>) =>
       validateRepaymentForm(values, accountIds, outstandingPaise, toLocalDateString());
     const validateSettlement = (values: Record<string, string>) =>
       validateLoanSettlementForm(values, accountIds, toLocalDateString());
     openForm(
-      'Record repayment',
+      loan.direction === 'borrowed' ? 'Record repayment (paid)' : 'Record repayment (received)',
       [
         {
           key: 'emiEntryId',
           label: 'Apply to EMI (optional)',
           options: [
             { label: 'General repayment', value: '' },
-            ...emiEntries
-              .filter((entry) => {
-                if (entry.loanId !== loan.id) return false;
-                const paid = activeRepayments
-                  .filter((repayment) => repayment.emiEntryId === entry.id)
-                  .reduce((sum, repayment) => sum + repayment.amountPaise, 0);
-                return paid < entry.amountPaise;
-              })
-              .map((entry) => {
-                const paid = activeRepayments
-                  .filter((repayment) => repayment.emiEntryId === entry.id)
-                  .reduce((sum, repayment) => sum + repayment.amountPaise, 0);
-                const remainingForEntry = Math.min(entry.amountPaise - paid, outstandingPaise);
-                return {
-                  label: `${formatDisplayDate(entry.scheduledDate)} · ${formatPaise(
-                    remainingForEntry,
-                    snapshot.hideAmounts,
-                  )}`,
-                  value: entry.id,
-                };
-              }),
+            ...unpaidEmiOptions.map(({ label, value }) => ({ label, value })),
           ],
         },
         { key: 'amount', label: 'Amount (₹)', placeholder: '0.00', keyboardType: 'decimal-pad' },
@@ -2153,17 +2157,23 @@ export default function KhisafeMainContent({
         { key: 'note', label: 'Note (optional)', placeholder: 'Add a note' },
       ],
       async (values) => {
+        if (repaymentSubmitInFlightRef.current) return;
         const validationError = validate(values);
         if (validationError) throw new ValidationError(validationError);
-        const db = await openDatabase();
-        await addRepayment(db, {
-          loanId: loan.id,
-          amountPaise: parseRupeeInput(values.amount),
-          accountId: values.accountId,
-          localDate: parseDateInput(values.localDate),
-          note: values.note?.trim() || null,
-          emiEntryId: values.emiEntryId || null,
-        });
+        repaymentSubmitInFlightRef.current = true;
+        try {
+          const db = await openDatabase();
+          await addRepayment(db, {
+            loanId: loan.id,
+            amountPaise: parseRupeeInput(values.amount),
+            accountId: values.accountId,
+            localDate: parseDateInput(values.localDate),
+            note: values.note?.trim() || null,
+            emiEntryId: values.emiEntryId || null,
+          });
+        } finally {
+          repaymentSubmitInFlightRef.current = false;
+        }
       },
       {
         submitLabel: 'Save repayment',
@@ -2171,19 +2181,28 @@ export default function KhisafeMainContent({
         validateSecondary: validateSettlement,
         secondaryActionLabel: 'Settle remaining balance',
         onSecondaryAction: async (values) => {
+          if (repaymentSubmitInFlightRef.current) return;
           const validationError = validateSettlement(values);
           if (validationError) throw new ValidationError(validationError);
-          await settleLoan(await openDatabase(), {
-            loanId: loan.id,
-            accountId: values.accountId ?? '',
-            localDate: parseDateInput(values.localDate),
-            note: values.note?.trim() || 'Loan settlement',
-          });
+          repaymentSubmitInFlightRef.current = true;
+          try {
+            await settleLoan(await openDatabase(), {
+              loanId: loan.id,
+              accountId: values.accountId ?? '',
+              localDate: parseDateInput(values.localDate),
+              note: values.note?.trim() || 'Loan settlement',
+            });
+          } finally {
+            repaymentSubmitInFlightRef.current = false;
+          }
         },
         initialValues: {
-          emiEntryId: '',
+          emiEntryId: selectedEmiOption?.value ?? '',
+          amount: selectedEmiOption ? paiseToRupeeInput(selectedEmiOption.remainingForEntry) : '',
           localDate: formatDisplayDate(currentDate),
-          accountId: accounts[0]?.id ?? '',
+          accountId: accounts.some((item) => item.id === loan.accountId)
+            ? loan.accountId
+            : (accounts[0]?.id ?? ''),
         },
       },
     );
@@ -3931,33 +3950,20 @@ export default function KhisafeMainContent({
       hideAmounts={snapshot.hideAmounts}
       accountMap={accountMap}
       categoryMap={categoryMap}
-      loanDirectionMap={loanDirectionMap}
       styles={styles}
       colors={colors}
       onEdit={(item) => {
-        if (
-          item.type === 'loan_given' ||
-          item.type === 'loan_received' ||
-          item.type === 'loan_repayment'
-        ) {
-          Alert.alert('Loan record', 'Manage loan records and repayments from the Loans tab.');
-        } else {
-          startTransactionForm(item);
-        }
+        startTransactionForm(item);
       }}
       onDelete={(item) => {
-        Alert.alert(
-          'Delete transaction?',
-          'This cannot be undone. Linked refunds and loan records are protected.',
-          [
-            { text: 'Cancel', style: 'cancel' },
-            {
-              text: 'Delete',
-              style: 'destructive',
-              onPress: () => void dbAction((db) => deleteTransaction(db, item.id)),
-            },
-          ],
-        );
+        Alert.alert('Delete transaction?', 'This cannot be undone. Linked refunds are protected.', [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Delete',
+            style: 'destructive',
+            onPress: () => void dbAction((db) => deleteTransaction(db, item.id)),
+          },
+        ]);
       }}
     />
   );
@@ -3968,6 +3974,78 @@ export default function KhisafeMainContent({
     const activeLoanActivities = loansData.data?.loanActivities ?? [];
     const activeEmiSchedules = loansData.data?.emiSchedules ?? [];
     const activeEmiEntries = loansData.data?.emiEntries ?? [];
+    const selectedLoanId = showLoansDetails
+      ? Array.isArray(routeItemId)
+        ? routeItemId[0]
+        : routeItemId
+      : undefined;
+
+    if (showLoansDetails && selectedLoanId) {
+      const selectedLoan = activeLoans.find((item) => item.id === selectedLoanId);
+      const selectedSchedule =
+        activeEmiSchedules.find((schedule) => schedule.loanId === selectedLoanId) ?? null;
+
+      return (
+        <LoanDetailsView
+          loan={selectedLoan}
+          repayments={activeRepayments}
+          activities={activeLoanActivities}
+          emiSchedule={selectedSchedule}
+          emiEntries={activeEmiEntries}
+          accountMap={accountMap}
+          currentDate={currentDate}
+          hideAmounts={snapshot.hideAmounts}
+          loading={loansData.loading && !loansData.data}
+          styles={styles}
+          colors={colors}
+          onBack={navigation.goBack}
+          onRecordRepayment={addRepaymentForm}
+          onAddAmount={addLoanAmountForm}
+          onEditLoan={editLoanForm}
+          onReopenLoan={(loan) => void dbAction((db) => setLoanSettled(db, loan.id, false))}
+          onDeleteRepayment={(repaymentId) =>
+            Alert.alert(
+              'Delete repayment?',
+              'The outstanding loan balance will be recalculated.',
+              [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                  text: 'Delete',
+                  style: 'destructive',
+                  onPress: () => void dbAction((db) => deleteRepayment(db, repaymentId)),
+                },
+              ],
+            )
+          }
+          onDeleteLoan={(loan) =>
+            Alert.alert(
+              'Delete loan?',
+              'Loans with repayment or EMI history cannot be deleted.',
+              [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                  text: 'Delete',
+                  style: 'destructive',
+                  onPress: () => {
+                    void dbAction(async (db) => {
+                      await deleteLoan(db, loan.id);
+                      navigation.goBack();
+                    });
+                  },
+                },
+              ],
+            )
+          }
+        />
+      );
+    }
+
+    const portfolioSummary = computeLoanPortfolioSummary(
+      activeLoans,
+      activeRepayments,
+      activeEmiEntries,
+      currentDate,
+    );
 
     const buildGroup = (direction: Loan['direction'] | 'settled', title: string): LoanGroupView => {
       const loans = sortLoansByLatestActivity(
@@ -3979,7 +4057,6 @@ export default function KhisafeMainContent({
         activeRepayments,
         activeLoanActivities,
       );
-      const shownLoans = showLoansDetails || direction === 'settled' ? loans : loans.slice(0, 3);
 
       let loansEmptyTitle: string;
       let loansEmptyBody: string;
@@ -3998,10 +4075,10 @@ export default function KhisafeMainContent({
           break;
       }
 
-      const loanCards: LoanCardView[] = shownLoans.map((loan) => {
+      const loanCards: LoanCardView[] = loans.map((loan) => {
         const repayments = activeRepayments.filter((item) => item.loanId === loan.id);
         const repaymentsWithBalance = repaymentsWithRemainingBalance(loan, repayments);
-        const outstanding = loanOutstanding(loan, repayments);
+        const outstanding = Math.max(0, loanOutstanding(loan, repayments));
         const addedAmountTransactions = activeLoanActivities.filter(
           (activity) => activity.loanId === loan.id,
         );
@@ -4009,9 +4086,18 @@ export default function KhisafeMainContent({
           activeEmiSchedules.find((schedule) => schedule.loanId === loan.id && schedule.isActive) ??
           null;
         const emiEntries = activeEmiEntries.filter((entry) => entry.loanId === loan.id);
+        const emiSummary = buildLoanEmiSummary(
+          loan,
+          outstanding,
+          emiSchedule,
+          emiEntries,
+          repayments,
+          currentDate,
+        );
         const missedEntries = emiEntries.filter((entry) => entry.isConsolidated);
-        const overdue = Boolean(loan.dueDate && loan.dueDate < currentDate && outstanding > 0);
-        const settled = loan.isSettled;
+        const status = resolveLoanStatus(loan, outstanding, emiEntries, repayments, currentDate);
+        const overdue = status === 'overdue';
+        const settled = status === 'settled';
         const historyExpanded = expandedRepaymentLoans.has(loan.id);
         const additionalExpanded = expandedAdditionalLoans.has(loan.id);
         const shownAdditional = visibleLoanHistory(addedAmountTransactions, additionalExpanded);
@@ -4027,6 +4113,7 @@ export default function KhisafeMainContent({
           outstandingPaise: outstanding,
           settledAmountPaise: settledAmount,
           emiSchedule,
+          nextEmiDueDate: emiSummary?.nextDueDate ?? emiSchedule?.nextDueDate ?? null,
           missedEntriesAmountPaise: missedEntries.reduce(
             (total, entry) => total + entry.amountPaise,
             0,
@@ -4069,7 +4156,7 @@ export default function KhisafeMainContent({
         emptyTitle: loansEmptyTitle,
         emptyBody: loansEmptyBody,
         loans: loanCards,
-        showSeeAll: !showLoansDetails && direction !== 'settled' && loans.length > 3,
+        showSeeAll: false,
       };
     };
 
@@ -4100,10 +4187,12 @@ export default function KhisafeMainContent({
         showLoansDetails={showLoansDetails}
         loansDetailsTitle={loansDetailsTitle}
         lentAndBorrowed={lentAndBorrowed}
+        portfolioSummary={portfolioSummary}
         loading={loansData.loading && !loansData.data}
         groups={groups}
         onBack={navigation.goBack}
         onNavigateToDetails={navigateToLoansDetails}
+        onOpenLoanDetail={navigation.openLoanDetail}
         onNavigateVault={navigation.openVault}
         onNavigateSettings={() => navigation.openSettings('finance')}
         onAddLoan={addLoan}

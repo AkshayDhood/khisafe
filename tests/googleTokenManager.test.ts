@@ -21,7 +21,7 @@ const config: GoogleOAuthConfig = {
 const refreshAsync = jest.mocked(AuthSession.refreshAsync);
 const originalFetch = globalThis.fetch;
 
-describe('Google token scope isolation', () => {
+describe('Unified Google token management', () => {
   beforeEach(() => {
     clearMockSecureStore();
     refreshAsync.mockReset();
@@ -31,131 +31,123 @@ describe('Google token scope isolation', () => {
     globalThis.fetch = originalFetch;
   });
 
-  it('uses the per-file Drive scope when refreshing tokens', async () => {
+  it('refreshes unified tokens covering both Drive and Gmail scopes', async () => {
     refreshAsync.mockResolvedValue({
       accessToken: 'refreshed-access-token',
       issuedAt: Date.now(),
       expiresIn: 3600,
       tokenType: 'bearer',
+      scope: `${GOOGLE_DRIVE_SCOPE} ${GOOGLE_GMAIL_READONLY_SCOPE}`,
     } as unknown as Awaited<ReturnType<typeof AuthSession.refreshAsync>>);
 
-    const tokenManager = new GoogleTokenManager(config);
-    await tokenManager.saveSignInTokens(
-      { accessToken: 'expired-access-token', refreshToken: 'refresh-token' },
+    const driveManager = new GoogleTokenManager(config, 'drive');
+    await driveManager.saveUnifiedSignInTokens(
+      {
+        accessToken: 'expired-access-token',
+        refreshToken: 'refresh-token',
+        scope: `${GOOGLE_DRIVE_SCOPE} ${GOOGLE_GMAIL_READONLY_SCOPE}`,
+      },
       false,
     );
 
-    await expect(tokenManager.getAccessToken()).resolves.toBe('refreshed-access-token');
+    await expect(driveManager.getAccessToken()).resolves.toBe('refreshed-access-token');
     expect(refreshAsync).toHaveBeenCalledWith(
-      expect.objectContaining({ scopes: [GOOGLE_DRIVE_SCOPE] }),
+      expect.objectContaining({
+        scopes: expect.arrayContaining([GOOGLE_DRIVE_SCOPE, GOOGLE_GMAIL_READONLY_SCOPE]),
+      }),
       expect.anything(),
     );
   });
 
-  it('preserves legacy broad-scope tokens for migration and requires a fresh sign-in', async () => {
-    await SecureStore.setItemAsync('google_drive_access_token', 'legacy-access-token');
-    await SecureStore.setItemAsync('google_drive_refresh_token', 'legacy-refresh-token');
-    await SecureStore.setItemAsync('google_drive_access_token_expiry', String(Date.now() + 60_000));
-    const revokeFetch = jest.fn(
-      async (_input: RequestInfo | URL, _init?: RequestInit): Promise<Response> =>
-        ({ ok: true }) as Response,
-    );
-    globalThis.fetch = revokeFetch as typeof fetch;
-
-    const tokenManager = new GoogleTokenManager(config);
+  it('requires reauthorization when no unified token is committed', async () => {
+    const tokenManager = new GoogleTokenManager(config, 'drive');
 
     await expect(tokenManager.getAccessToken()).rejects.toBeInstanceOf(
       GoogleReauthorizationRequiredError,
-    );
-    expect(revokeFetch).not.toHaveBeenCalled();
-    expect(await SecureStore.getItemAsync('google_drive_access_token')).toBe('legacy-access-token');
-    expect(await SecureStore.getItemAsync('google_drive_refresh_token')).toBe(
-      'legacy-refresh-token',
     );
     expect(refreshAsync).not.toHaveBeenCalled();
   });
 
-  it('refreshes Gmail with only its read-only scope', async () => {
-    refreshAsync.mockResolvedValue({
-      accessToken: 'gmail-access-token',
-      issuedAt: Date.now(),
-      expiresIn: 3600,
-      tokenType: 'bearer',
-    } as unknown as Awaited<ReturnType<typeof AuthSession.refreshAsync>>);
-
+  it('returns Gmail access token from the committed unified token', async () => {
     const tokenManager = new GoogleTokenManager(config, 'gmail');
-    await tokenManager.saveSignInTokens(
-      { accessToken: 'expired-gmail-token', refreshToken: 'gmail-refresh-token' },
+    await tokenManager.saveUnifiedSignInTokens(
+      {
+        accessToken: 'fresh-unified-token',
+        refreshToken: 'unified-refresh-token',
+        expiresIn: 3600,
+        scope: `${GOOGLE_DRIVE_SCOPE} ${GOOGLE_GMAIL_READONLY_SCOPE}`,
+      },
       false,
     );
 
-    await expect(tokenManager.getAccessToken()).resolves.toBe('gmail-access-token');
-    expect(refreshAsync).toHaveBeenCalledWith(
-      expect.objectContaining({ scopes: [GOOGLE_GMAIL_READONLY_SCOPE] }),
-      expect.anything(),
-    );
+    await expect(tokenManager.getAccessToken()).resolves.toBe('fresh-unified-token');
+    expect(refreshAsync).not.toHaveBeenCalled();
   });
 
-  it('revokes and clears both unified/legacy Drive and Gmail credentials on disconnect', async () => {
-    await SecureStore.setItemAsync('google_gmail_access_token', 'gmail-access-token');
-    await SecureStore.setItemAsync('google_gmail_refresh_token', 'gmail-refresh-token');
-    await SecureStore.setItemAsync('google_drive_access_token', 'drive-access-token');
-    await SecureStore.setItemAsync('google_drive_refresh_token', 'drive-refresh-token');
+  it('revokes and clears unified Google credentials on disconnect', async () => {
+    const tokenManager = new GoogleTokenManager(config, 'gmail');
+    await tokenManager.saveUnifiedSignInTokens(
+      {
+        accessToken: 'unified-access-token',
+        refreshToken: 'unified-refresh-token',
+        expiresIn: 3600,
+        scope: `${GOOGLE_DRIVE_SCOPE} ${GOOGLE_GMAIL_READONLY_SCOPE}`,
+      },
+      false,
+    );
     const revokeFetch = jest.fn(
       async (_input: RequestInfo | URL, _init?: RequestInit): Promise<Response> =>
         ({ ok: true }) as Response,
     );
     globalThis.fetch = revokeFetch as typeof fetch;
 
-    await new GoogleTokenManager(config, 'gmail').revokeAndClear();
+    await tokenManager.revokeAndClear();
 
     expect(revokeFetch).toHaveBeenCalledWith(
       'https://oauth2.googleapis.com/revoke',
-      expect.objectContaining({ body: 'token=drive-refresh-token' }),
+      expect.objectContaining({ body: 'token=unified-refresh-token' }),
     );
-    expect(revokeFetch).toHaveBeenCalledWith(
-      'https://oauth2.googleapis.com/revoke',
-      expect.objectContaining({ body: 'token=gmail-refresh-token' }),
-    );
-    expect(await SecureStore.getItemAsync('google_gmail_access_token')).toBeNull();
-    expect(await SecureStore.getItemAsync('google_gmail_refresh_token')).toBeNull();
-    expect(await SecureStore.getItemAsync('google_drive_access_token')).toBeNull();
-    expect(await SecureStore.getItemAsync('google_drive_refresh_token')).toBeNull();
+    expect(await SecureStore.getItemAsync('google_account_access_token')).toBeNull();
+    expect(await SecureStore.getItemAsync('google_account_refresh_token')).toBeNull();
+    expect(await SecureStore.getItemAsync('google_account_scope_version')).toBeNull();
   });
 
-  it('preserves a Gmail refresh token after a temporary refresh error', async () => {
+  it('preserves the unified refresh token after a temporary refresh error', async () => {
     refreshAsync.mockRejectedValue(new Error('Temporary network error'));
     const tokenManager = new GoogleTokenManager(config, 'gmail');
-    await tokenManager.saveSignInTokens(
-      { accessToken: 'expired-gmail-token', refreshToken: 'gmail-refresh-token' },
+    await tokenManager.saveUnifiedSignInTokens(
+      {
+        accessToken: 'expired-token',
+        refreshToken: 'unified-refresh-token',
+        scope: `${GOOGLE_DRIVE_SCOPE} ${GOOGLE_GMAIL_READONLY_SCOPE}`,
+      },
       false,
     );
 
     await expect(tokenManager.getAccessToken()).rejects.toThrow('Temporary network error');
-    expect(await SecureStore.getItemAsync('google_gmail_refresh_token')).toBe(
-      'gmail-refresh-token',
+    expect(await SecureStore.getItemAsync('google_account_refresh_token')).toBe(
+      'unified-refresh-token',
     );
   });
 
-  it('clears only Gmail credentials when Google rejects its refresh token', async () => {
+  it('clears unified credentials when Google rejects the refresh token with invalid_grant', async () => {
     refreshAsync.mockRejectedValue({
       params: { error: 'invalid_grant' },
     } as unknown as Error);
-    await SecureStore.setItemAsync('google_drive_access_token', 'drive-access-token');
-    await SecureStore.setItemAsync('google_drive_refresh_token', 'drive-refresh-token');
     const tokenManager = new GoogleTokenManager(config, 'gmail');
-    await tokenManager.saveSignInTokens(
-      { accessToken: 'expired-gmail-token', refreshToken: 'invalid-gmail-refresh-token' },
+    await tokenManager.saveUnifiedSignInTokens(
+      {
+        accessToken: 'expired-token',
+        refreshToken: 'invalid-refresh-token',
+        scope: `${GOOGLE_DRIVE_SCOPE} ${GOOGLE_GMAIL_READONLY_SCOPE}`,
+      },
       false,
     );
 
     await expect(tokenManager.getAccessToken()).rejects.toBeInstanceOf(
       GoogleReauthorizationRequiredError,
     );
-    expect(await SecureStore.getItemAsync('google_gmail_refresh_token')).toBeNull();
-    expect(await SecureStore.getItemAsync('google_drive_access_token')).toBe('drive-access-token');
-    expect(await SecureStore.getItemAsync('google_drive_refresh_token')).toBe(
-      'drive-refresh-token',
-    );
+    expect(await SecureStore.getItemAsync('google_account_refresh_token')).toBeNull();
+    expect(await SecureStore.getItemAsync('google_account_access_token')).toBeNull();
   });
 });

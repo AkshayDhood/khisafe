@@ -75,7 +75,6 @@ export type TransactionRow = {
   transaction_datetime?: string | null;
   note: string | null;
   merchant: string | null;
-  loan_id: string | null;
   linked_transaction_id: string | null;
   created_at: string;
   updated_at: string;
@@ -102,7 +101,6 @@ export type LoanRepaymentRow = {
   local_date: string;
   account_id: string | null;
   note: string | null;
-  transaction_id: string | null;
   emi_entry_id?: string | null;
   created_at: string;
 };
@@ -301,7 +299,6 @@ export function mapTransaction(row: TransactionRow): LedgerTransaction {
     transactionDatetime: row.transaction_datetime ?? null,
     note: row.note,
     merchant: row.merchant,
-    loanId: row.loan_id,
     linkedTransactionId: row.linked_transaction_id,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -332,7 +329,6 @@ export function mapRepayment(row: LoanRepaymentRow): LoanRepayment {
     localDate: row.local_date,
     accountId: row.account_id,
     note: row.note,
-    transactionId: row.transaction_id,
     emiEntryId: row.emi_entry_id ?? null,
     createdAt: row.created_at,
   };

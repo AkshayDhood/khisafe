@@ -613,9 +613,8 @@ export function GoogleDriveBackupProvider({
     if (previousConnectionId) {
       try {
         const db = await getDatabase();
-        await db.run('DELETE FROM app_settings WHERE key IN (?, ?)', [
+        await db.run('DELETE FROM app_settings WHERE key = ?', [
           `gmail_msg_retry_state:${previousConnectionId}`,
-          `gmail_recovery_last_scan_at:${previousConnectionId}`,
         ]);
       } catch {
         console.warn('[gmail-sync] disconnect_runtime_state_cleanup_failed');

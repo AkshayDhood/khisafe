@@ -10,12 +10,7 @@ import {
 
 export type GoogleService = 'drive' | 'gmail';
 
-type GoogleTokenStorageKeys = {
-  accessToken: string;
-  refreshToken: string;
-  accessTokenExpiry: string;
-  scopeVersion: string;
-  currentScopeVersion: string;
+type GoogleServiceMetadata = {
   scope: string;
   serviceName: string;
   permissionDescription: string;
@@ -30,23 +25,13 @@ const UNIFIED_KEYS = {
   currentScopeVersion: 'unified.drive-gmail.v1',
 } as const;
 
-const TOKEN_STORAGE_KEYS: Record<GoogleService, GoogleTokenStorageKeys> = {
+const SERVICE_METADATA: Record<GoogleService, GoogleServiceMetadata> = {
   drive: {
-    accessToken: 'google_drive_access_token',
-    refreshToken: 'google_drive_refresh_token',
-    accessTokenExpiry: 'google_drive_access_token_expiry',
-    scopeVersion: 'google_drive_scope_version',
-    currentScopeVersion: 'drive.file.v1',
     scope: GOOGLE_DRIVE_SCOPE,
     serviceName: 'Google Drive',
     permissionDescription: 'Google Drive file',
   },
   gmail: {
-    accessToken: 'google_gmail_access_token',
-    refreshToken: 'google_gmail_refresh_token',
-    accessTokenExpiry: 'google_gmail_access_token_expiry',
-    scopeVersion: 'google_gmail_scope_version',
-    currentScopeVersion: 'gmail.readonly.v1',
     scope: GOOGLE_GMAIL_READONLY_SCOPE,
     serviceName: 'Gmail',
     permissionDescription: 'Gmail read-only',
@@ -122,26 +107,14 @@ function isTokenFresh(accessToken: string | null, expiryValue: string | null): b
 }
 
 export async function getUnifiedGrantedScopes(): Promise<string[]> {
-  const [unifiedScopeValue, unifiedScopeVersion, driveScopeVersion, gmailScopeVersion] =
-    await Promise.all([
-      SecureStore.getItemAsync(UNIFIED_KEYS.grantedScopes),
-      SecureStore.getItemAsync(UNIFIED_KEYS.scopeVersion),
-      SecureStore.getItemAsync(TOKEN_STORAGE_KEYS.drive.scopeVersion),
-      SecureStore.getItemAsync(TOKEN_STORAGE_KEYS.gmail.scopeVersion),
-    ]);
+  const [unifiedScopeValue, unifiedScopeVersion] = await Promise.all([
+    SecureStore.getItemAsync(UNIFIED_KEYS.grantedScopes),
+    SecureStore.getItemAsync(UNIFIED_KEYS.scopeVersion),
+  ]);
   if (unifiedScopeVersion === UNIFIED_KEYS.currentScopeVersion) {
     return parseScopes(unifiedScopeValue);
   }
-
-  // Infer legacy granted scopes without mutating legacy storage.
-  const inferred: string[] = [];
-  if (driveScopeVersion === TOKEN_STORAGE_KEYS.drive.currentScopeVersion) {
-    inferred.push(GOOGLE_DRIVE_SCOPE);
-  }
-  if (gmailScopeVersion === TOKEN_STORAGE_KEYS.gmail.currentScopeVersion) {
-    inferred.push(GOOGLE_GMAIL_READONLY_SCOPE);
-  }
-  return inferred;
+  return [];
 }
 
 export async function getMissingGoogleScopes(): Promise<string[]> {
@@ -152,36 +125,27 @@ export async function getMissingGoogleScopes(): Promise<string[]> {
 }
 
 export class GoogleTokenManager {
-  private readonly keys: GoogleTokenStorageKeys;
+  private readonly metadata: GoogleServiceMetadata;
 
   constructor(
     private readonly config: GoogleOAuthConfig,
     readonly service: GoogleService = 'drive',
   ) {
-    this.keys = TOKEN_STORAGE_KEYS[service];
+    this.metadata = SERVICE_METADATA[service];
   }
 
   /**
    * Saves tokens into the unified Google account namespace using `scopeVersion`
-   * as a commit marker. Legacy per-service keys are cleared only after the
-   * unified commit succeeds, and legacy cleanup failures are non-fatal.
+   * as a commit marker.
    */
   async saveUnifiedSignInTokens(
     tokens: GoogleSignInTokens,
     preserveRefreshToken: boolean,
   ): Promise<string[]> {
-    const [
-      existingScopesValue,
-      existingScopeVersion,
-      existingUnifiedRefresh,
-      legacyDriveRefresh,
-      legacyGmailRefresh,
-    ] = await Promise.all([
+    const [existingScopesValue, existingScopeVersion, existingUnifiedRefresh] = await Promise.all([
       SecureStore.getItemAsync(UNIFIED_KEYS.grantedScopes),
       SecureStore.getItemAsync(UNIFIED_KEYS.scopeVersion),
       SecureStore.getItemAsync(UNIFIED_KEYS.refreshToken),
-      SecureStore.getItemAsync(TOKEN_STORAGE_KEYS.drive.refreshToken),
-      SecureStore.getItemAsync(TOKEN_STORAGE_KEYS.gmail.refreshToken),
     ]);
 
     const committedExistingScopes =
@@ -200,10 +164,7 @@ export class GoogleTokenManager {
     }
 
     const refreshToKeep =
-      tokens.refreshToken ??
-      (preserveRefreshToken
-        ? (existingUnifiedRefresh ?? legacyDriveRefresh ?? legacyGmailRefresh)
-        : null);
+      tokens.refreshToken ?? (preserveRefreshToken ? existingUnifiedRefresh : null);
 
     // 1. Invalidate commit marker before writing so partial writes are never usable.
     await SecureStore.deleteItemAsync(UNIFIED_KEYS.scopeVersion);
@@ -225,42 +186,10 @@ export class GoogleTokenManager {
     await SecureStore.setItemAsync(UNIFIED_KEYS.scopeVersion, UNIFIED_KEYS.currentScopeVersion);
     unifiedCredentialGeneration += 1;
 
-    // 4. Non-fatal cleanup of legacy per-service keys.
-    for (const legacyService of ['drive', 'gmail'] as const) {
-      try {
-        await clearLegacyServiceKeys(legacyService);
-      } catch {
-        console.warn(`[google-auth] legacy_${legacyService}_cleanup_failed`);
-      }
-    }
-
     return effectiveScopes;
   }
 
-  async saveSignInTokens(tokens: GoogleSignInTokens, preserveRefreshToken: boolean): Promise<void> {
-    const grantedScopes = parseScopes(tokens.scope);
-    if (grantedScopes.length > 0 && !grantedScopes.includes(this.keys.scope)) {
-      throw new GoogleReauthorizationRequiredError(
-        `${this.keys.permissionDescription} permission was not granted. Reconnect and approve the requested access.`,
-      );
-    }
-
-    const scopeVersion = await SecureStore.getItemAsync(this.keys.scopeVersion);
-    await SecureStore.setItemAsync(this.keys.accessToken, tokens.accessToken);
-    await SecureStore.setItemAsync(
-      this.keys.accessTokenExpiry,
-      tokens.expiresIn ? String(Date.now() + tokens.expiresIn * 1000) : '',
-    );
-    if (tokens.refreshToken) {
-      await SecureStore.setItemAsync(this.keys.refreshToken, tokens.refreshToken);
-    } else if (!preserveRefreshToken || scopeVersion !== this.keys.currentScopeVersion) {
-      await SecureStore.deleteItemAsync(this.keys.refreshToken);
-    }
-    await SecureStore.setItemAsync(this.keys.scopeVersion, this.keys.currentScopeVersion);
-  }
-
   async getAccessToken(forceRefresh = false): Promise<string> {
-    // 1. Prefer committed unified Google account credentials only when scopeVersion is valid.
     const [unifiedAccess, unifiedRefresh, unifiedExpiry, unifiedScopesValue, unifiedScopeVersion] =
       await Promise.all([
         SecureStore.getItemAsync(UNIFIED_KEYS.accessToken),
@@ -274,7 +203,7 @@ export class GoogleTokenManager {
     const unifiedScopes = unifiedCommitted ? parseScopes(unifiedScopesValue) : [];
     const hasUnifiedToken = unifiedCommitted && Boolean(unifiedAccess || unifiedRefresh);
     const unifiedCoversService =
-      unifiedScopes.length > 0 && unifiedScopes.includes(this.keys.scope);
+      unifiedScopes.length > 0 && unifiedScopes.includes(this.metadata.scope);
 
     if (hasUnifiedToken && unifiedCoversService) {
       if (!forceRefresh && isTokenFresh(unifiedAccess, unifiedExpiry)) {
@@ -285,64 +214,9 @@ export class GoogleTokenManager {
       }
     }
 
-    // 2. Fall back to legacy per-service credentials without deleting them prematurely.
-    const [accessToken, refreshToken, expiryValue, scopeVersion] = await Promise.all([
-      SecureStore.getItemAsync(this.keys.accessToken),
-      SecureStore.getItemAsync(this.keys.refreshToken),
-      SecureStore.getItemAsync(this.keys.accessTokenExpiry),
-      SecureStore.getItemAsync(this.keys.scopeVersion),
-    ]);
-
-    if ((accessToken || refreshToken) && scopeVersion !== this.keys.currentScopeVersion) {
-      throw new GoogleReauthorizationRequiredError(
-        `${this.keys.serviceName} access has changed. Reconnect Google Account to continue.`,
-      );
-    }
-
-    if (!forceRefresh && isTokenFresh(accessToken, expiryValue)) {
-      return accessToken!;
-    }
-
-    if (!refreshToken) {
-      throw new GoogleReauthorizationRequiredError(
-        `Reconnect Google Account to enable ${this.keys.serviceName}.`,
-      );
-    }
-
-    try {
-      const refreshed = await AuthSession.refreshAsync(
-        {
-          clientId: this.config.androidClientId,
-          refreshToken,
-          scopes: [this.keys.scope],
-        },
-        Google.discovery,
-      );
-      await this.saveSignInTokens(
-        {
-          accessToken: refreshed.accessToken,
-          refreshToken: refreshed.refreshToken,
-          expiresIn: refreshed.expiresIn,
-          scope: refreshed.scope,
-        },
-        true,
-      );
-      return refreshed.accessToken;
-    } catch (cause) {
-      const errorCode = oauthErrorCode(cause);
-      if (errorCode === 'invalid_grant') {
-        await this.clear();
-        throw new GoogleReauthorizationRequiredError(
-          `Google ${this.keys.serviceName} authorization is no longer valid. Reconnect Google Account to continue.`,
-        );
-      }
-      if (errorCode === 'invalid_scope' || errorCode === 'unauthorized_client') {
-        throw new GoogleReauthorizationRequiredError(
-          `Google ${this.keys.serviceName} authorization needs attention. Check the OAuth configuration and reconnect.`,
-        );
-      }
-      throw cause;
-    }
+    throw new GoogleReauthorizationRequiredError(
+      `Reconnect Google Account to enable ${this.metadata.serviceName}.`,
+    );
   }
 
   private async refreshUnifiedToken(
@@ -422,63 +296,43 @@ export class GoogleTokenManager {
       }
     }
 
-    if (!result.grantedScopes.includes(this.keys.scope)) {
+    if (!result.grantedScopes.includes(this.metadata.scope)) {
       throw new GoogleReauthorizationRequiredError(
-        `${this.keys.permissionDescription} permission is not granted. Reconnect Google Account to approve it.`,
+        `${this.metadata.permissionDescription} permission is not granted. Reconnect Google Account to approve it.`,
       );
     }
     return result.accessToken;
   }
 
   /**
-   * Revokes the shared unified token (and any distinct legacy tokens) and clears
-   * all Google credential namespaces on this device.
+   * Revokes the shared unified token and clears all unified Google credentials
+   * on this device.
    */
   async revokeAndClearAll(): Promise<void> {
-    // Invalidate any in-flight refresh immediately so it cannot commit fresh tokens
-    // or fire stale invalid_grant handlers while revocation requests are running.
     unifiedCredentialGeneration += 1;
     inFlightUnifiedRefresh = null;
 
-    const [unifiedAccess, unifiedRefresh, driveAccess, driveRefresh, gmailAccess, gmailRefresh] =
-      await Promise.all([
-        SecureStore.getItemAsync(UNIFIED_KEYS.accessToken),
-        SecureStore.getItemAsync(UNIFIED_KEYS.refreshToken),
-        SecureStore.getItemAsync(TOKEN_STORAGE_KEYS.drive.accessToken),
-        SecureStore.getItemAsync(TOKEN_STORAGE_KEYS.drive.refreshToken),
-        SecureStore.getItemAsync(TOKEN_STORAGE_KEYS.gmail.accessToken),
-        SecureStore.getItemAsync(TOKEN_STORAGE_KEYS.gmail.refreshToken),
-      ]);
+    const [unifiedAccess, unifiedRefresh] = await Promise.all([
+      SecureStore.getItemAsync(UNIFIED_KEYS.accessToken),
+      SecureStore.getItemAsync(UNIFIED_KEYS.refreshToken),
+    ]);
 
-    const tokensToRevoke = [
-      ...new Set(
-        [
-          unifiedRefresh || unifiedAccess,
-          driveRefresh || driveAccess,
-          gmailRefresh || gmailAccess,
-        ].filter((token): token is string => Boolean(token)),
-      ),
-    ];
-
+    const tokenToRevoke = unifiedRefresh || unifiedAccess;
     let revocationError: unknown;
-    for (const token of tokensToRevoke) {
+    if (tokenToRevoke) {
       try {
         const response = await fetch('https://oauth2.googleapis.com/revoke', {
           method: 'POST',
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: `token=${encodeURIComponent(token)}`,
+          body: `token=${encodeURIComponent(tokenToRevoke)}`,
         });
         if (!response.ok) throw new Error(`Google token revocation failed (${response.status}).`);
       } catch (cause) {
-        revocationError = revocationError ?? cause;
+        revocationError = cause;
       }
     }
 
-    await Promise.all([
-      clearUnifiedKeys(),
-      clearLegacyServiceKeys('drive'),
-      clearLegacyServiceKeys('gmail'),
-    ]);
+    await clearUnifiedKeys();
 
     if (revocationError) {
       throw new Error(
@@ -492,7 +346,7 @@ export class GoogleTokenManager {
   }
 
   async clear(): Promise<void> {
-    await clearLegacyServiceKeys(this.service);
+    await clearUnifiedKeys();
   }
 }
 
@@ -503,16 +357,6 @@ async function clearUnifiedKeys(): Promise<void> {
     SecureStore.deleteItemAsync(UNIFIED_KEYS.accessTokenExpiry),
     SecureStore.deleteItemAsync(UNIFIED_KEYS.grantedScopes),
     SecureStore.deleteItemAsync(UNIFIED_KEYS.scopeVersion),
-  ]);
-}
-
-async function clearLegacyServiceKeys(service: GoogleService): Promise<void> {
-  const keys = TOKEN_STORAGE_KEYS[service];
-  await Promise.all([
-    SecureStore.deleteItemAsync(keys.accessToken),
-    SecureStore.deleteItemAsync(keys.refreshToken),
-    SecureStore.deleteItemAsync(keys.accessTokenExpiry),
-    SecureStore.deleteItemAsync(keys.scopeVersion),
   ]);
 }
 

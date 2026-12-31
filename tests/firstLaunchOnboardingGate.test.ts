@@ -133,7 +133,6 @@ jest.mock('../src/features/home/hooks/useHomeData', () => ({
 jest.mock('../src/features/transactions/hooks/usePaginatedTransactions', () => ({
   usePaginatedTransactions: () => ({
     transactions: [],
-    loanDirectionMap: new Map(),
     loading: false,
     loadingMore: false,
     hasMore: false,

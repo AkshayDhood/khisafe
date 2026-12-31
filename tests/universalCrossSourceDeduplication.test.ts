@@ -100,7 +100,6 @@ function makeRow(overrides: Partial<CrossSourceRow> = {}): CrossSourceRow {
     masked_account: 'XXXX0178',
     institution_code: 'HDFC',
     reference_hmac: null,
-    sms_reference_hash: null,
     ...overrides,
   };
 }
@@ -116,7 +115,6 @@ function makeCandidate(overrides: Partial<CrossSourceCandidate> = {}): CrossSour
     maskedAccount: 'XXXX0178',
     institutionCode: 'HDFC',
     referenceHmac: null,
-    legacyReferenceHash: null,
     ...overrides,
   };
 }
@@ -153,14 +151,6 @@ describe('Universal cross-source transaction identity & matching', () => {
       matchCrossSourceRow(
         makeRow({ reference_hmac: '1'.repeat(64) }),
         makeCandidate({ referenceHmac: '2'.repeat(64) }),
-      ),
-    ).toBeNull();
-
-    // Conflicting legacy SHA-256 reference hash rejects
-    expect(
-      matchCrossSourceRow(
-        makeRow({ sms_reference_hash: 'a'.repeat(64) }),
-        makeCandidate({ legacyReferenceHash: 'b'.repeat(64) }),
       ),
     ).toBeNull();
 
@@ -808,7 +798,6 @@ describe('End-to-end HDFC Pixel Play UPI deduplication, VPA survival, and metada
       localTime: '20:05:00',
       note: null,
       merchant: '9876543210@ybl',
-      loanId: null,
       linkedTransactionId: null,
     });
     const backup = await createBackup(db);

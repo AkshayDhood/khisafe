@@ -7,9 +7,6 @@ export function labelForType(type: TransactionType): string {
     income: 'Income',
     expense: 'Expense',
     transfer: 'Transfer',
-    loan_given: 'Loan given',
-    loan_received: 'Loan received',
-    loan_repayment: 'Loan repayment',
     credit_card_payment: 'Card payment',
     refund: 'Refund',
   };

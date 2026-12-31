@@ -52,14 +52,11 @@ const EXPECTED_COLUMNS: Record<string, string[]> = {
     'local_date',
     'note',
     'merchant',
-    'loan_id',
     'linked_transaction_id',
     'created_at',
     'updated_at',
     'local_time',
     'transaction_datetime',
-    'sms_fingerprint',
-    'sms_reference_hash',
     'source_fingerprint',
     'reference_hmac',
     'dedupe_key',
@@ -86,7 +83,6 @@ const EXPECTED_COLUMNS: Record<string, string[]> = {
     'created_at',
     'updated_at',
     'institution_code',
-    'sms_reference_hash',
     'source',
     'reference_hmac',
     'dedupe_key',
@@ -123,7 +119,6 @@ const EXPECTED_COLUMNS: Record<string, string[]> = {
     'local_date',
     'account_id',
     'note',
-    'transaction_id',
     'emi_entry_id',
     'created_at',
   ],
@@ -349,12 +344,10 @@ const EXPECTED_COLUMNS: Record<string, string[]> = {
 
 const EXPECTED_INDEX_COLUMNS: Record<string, string[]> = {
   idx_accounts_institution_code: ['institution_code'],
-  idx_transactions_sms_fingerprint: ['sms_fingerprint'],
   idx_transactions_date: ['local_date'],
   idx_transactions_type: ['type'],
   idx_transactions_account: ['account_id'],
   idx_transactions_category: ['category_id'],
-  idx_transactions_loan: ['loan_id'],
   idx_transactions_linked: ['linked_transaction_id'],
   idx_transactions_account_date: ['account_id', 'local_date'],
   idx_transactions_date_created: ['local_date', 'created_at'],
@@ -402,42 +395,42 @@ async function tableExists(db: DbClient, table: string): Promise<boolean> {
 }
 
 describe('canonical modular migration database initialization', () => {
-  it('enforces canonical migrations in strictly ascending version order', () => {
-    expect(MIGRATIONS).toHaveLength(5);
-    expect(CURRENT_SCHEMA_VERSION).toBe(5);
-    expect(schemaConfig.version).toBe(5);
-    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4, 5]);
+  it('enforces consolidated baseline migration at schema version 1', () => {
+    expect(MIGRATIONS).toHaveLength(1);
+    expect(CURRENT_SCHEMA_VERSION).toBe(1);
+    expect(schemaConfig.version).toBe(1);
+    expect(MIGRATIONS.map((m) => m.version)).toEqual([1]);
   });
 
-  it('enforces transaction-level SMS fingerprint uniqueness on the fresh schema', async () => {
+  it('enforces transaction-level source fingerprint uniqueness on the fresh schema', async () => {
     const db = await createSqlJsClient();
     await migrate(db);
 
     const timestamp = '2026-01-01T00:00:00.000Z';
     await db.run(
       `INSERT INTO transactions (
-         id, type, amount_paise, local_date, created_at, updated_at, sms_fingerprint
-       ) VALUES ('confirmed-tx', 'expense', 100, '2026-01-01', ?, ?, 'sms-unique-fp')`,
+         id, type, amount_paise, local_date, created_at, updated_at, source_fingerprint
+       ) VALUES ('confirmed-tx', 'expense', 100, '2026-01-01', ?, ?, 'source-unique-fp')`,
       [timestamp, timestamp],
     );
     await expect(
       db.run(
         `INSERT INTO transactions (
-           id, type, amount_paise, local_date, created_at, updated_at, sms_fingerprint
-         ) VALUES ('duplicate-tx', 'expense', 100, '2026-01-01', ?, ?, 'sms-unique-fp')`,
+           id, type, amount_paise, local_date, created_at, updated_at, source_fingerprint
+         ) VALUES ('duplicate-tx', 'expense', 100, '2026-01-01', ?, ?, 'source-unique-fp')`,
         [timestamp, timestamp],
       ),
     ).rejects.toThrow();
   });
 
-  it('does not export SMS fingerprints or reference hashes in transaction backups', async () => {
+  it('exports unified identity fields without legacy SMS fingerprint columns in backups', async () => {
     const db = await createSqlJsClient();
     await migrate(db);
     await db.run(
       `INSERT INTO transactions (
          id, type, amount_paise, local_date, created_at, updated_at,
-         sms_fingerprint, sms_reference_hash
-       ) VALUES ('sms-tx', 'expense', 100, '2026-01-01', ?, ?, 'sms-fingerprint', 'ref-hash')`,
+         source_fingerprint, reference_hmac, dedupe_key
+       ) VALUES ('sms-tx', 'expense', 100, '2026-01-01', ?, ?, 'source-fp', 'ref-hmac', 'ref:ref-hmac')`,
       ['2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'],
     );
 
@@ -445,18 +438,22 @@ describe('canonical modular migration database initialization', () => {
 
     expect(backup.data.transactions).toHaveLength(1);
     expect(backup.data.transactions[0]).toMatchObject({
-      sms_fingerprint: 'sms-fingerprint',
-      sms_reference_hash: 'ref-hash',
+      source_fingerprint: 'source-fp',
+      reference_hmac: 'ref-hmac',
+      dedupe_key: 'ref:ref-hmac',
     });
+    expect(backup.data.transactions[0]).not.toHaveProperty('sms_fingerprint');
+    expect(backup.data.transactions[0]).not.toHaveProperty('sms_reference_hash');
+    expect(backup.data.transactions[0]).not.toHaveProperty('loan_id');
   });
 
   it('creates every table and all current schema columns on a fresh database', async () => {
     const db = await createSqlJsClient();
     await migrate(db);
 
-    expect(CURRENT_SCHEMA_VERSION).toBe(5);
+    expect(CURRENT_SCHEMA_VERSION).toBe(1);
     const userVersionRow = await db.get<{ user_version: number }>('PRAGMA user_version');
-    expect(userVersionRow?.user_version).toBe(5);
+    expect(userVersionRow?.user_version).toBe(1);
 
     const tables = await db.all<{ name: string }>(
       "SELECT name FROM sqlite_master WHERE type = 'table'",
@@ -497,8 +494,9 @@ describe('canonical modular migration database initialization', () => {
       'PRAGMA foreign_key_list(transactions)',
     );
     expect(transactionForeignKeys.map(({ from }) => from)).toEqual(
-      expect.arrayContaining(['category_id', 'account_id', 'counterparty_account_id', 'loan_id']),
+      expect.arrayContaining(['category_id', 'account_id', 'counterparty_account_id']),
     );
+    expect(transactionForeignKeys.map(({ from }) => from)).not.toContain('loan_id');
   });
 
   it('creates each existing and Vault index with its original column order', async () => {
@@ -531,7 +529,7 @@ describe('canonical modular migration database initialization', () => {
     await migrate(db);
 
     const userVersion = await db.get<{ user_version: number }>('PRAGMA user_version');
-    expect(userVersion?.user_version).toBe(5);
+    expect(userVersion?.user_version).toBe(1);
 
     expect(
       await db.all<{ name: string }>(
@@ -551,7 +549,7 @@ describe('canonical modular migration database initialization', () => {
     await Promise.all([migrate(db), migrate(db)]);
 
     const userVersion = await db.get<{ user_version: number }>('PRAGMA user_version');
-    expect(userVersion?.user_version).toBe(5);
+    expect(userVersion?.user_version).toBe(1);
     expect(await tableExists(db, 'fixed_deposits')).toBe(true);
     expect(await tableExists(db, 'vault_items')).toBe(true);
   });
@@ -570,8 +568,8 @@ describe('canonical modular migration database initialization', () => {
     );
     const backup = await createBackup(db);
 
-    expect(CURRENT_SCHEMA_VERSION).toBe(5);
-    expect(readyVersions).toEqual([5]);
-    expect(backup.schemaVersion).toBe(5);
+    expect(CURRENT_SCHEMA_VERSION).toBe(1);
+    expect(readyVersions).toEqual([1]);
+    expect(backup.schemaVersion).toBe(1);
   });
 });

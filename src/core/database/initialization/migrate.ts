@@ -1,10 +1,6 @@
 import type { DbClient } from '../connection/adapter';
 import schemaConfig from '../schemaVersion.json';
-import { MIGRATION_001_CORE_FINANCE } from '../migrations/001_core_finance';
-import { MIGRATION_002_TRANSACTIONS_AND_SMS } from '../migrations/002_transactions_and_sms';
-import { MIGRATION_003_LOAN_HISTORY_AND_EMI } from '../migrations/003_loan_history_and_emi';
-import { MIGRATION_004_INVESTMENTS } from '../migrations/004_investments';
-import { MIGRATION_005_VAULT } from '../migrations/005_vault';
+import { MIGRATION_001_INITIAL_SCHEMA } from '../migrations/001_initial_schema';
 
 export const CURRENT_SCHEMA_VERSION = schemaConfig.version;
 
@@ -15,17 +11,13 @@ interface Migration {
 }
 
 export const MIGRATIONS: readonly Migration[] = [
-  { version: 1, name: '001_core_finance', sql: MIGRATION_001_CORE_FINANCE },
-  { version: 2, name: '002_transactions_and_sms', sql: MIGRATION_002_TRANSACTIONS_AND_SMS },
-  { version: 3, name: '003_loan_history_and_emi', sql: MIGRATION_003_LOAN_HISTORY_AND_EMI },
-  { version: 4, name: '004_investments', sql: MIGRATION_004_INVESTMENTS },
-  { version: 5, name: '005_vault', sql: MIGRATION_005_VAULT },
+  { version: 1, name: '001_initial_schema', sql: MIGRATION_001_INITIAL_SCHEMA },
 ];
 
 /**
  * Migration orchestrator for Khisafe.
- * Applies consolidated migrations in deterministic version order up to CURRENT_SCHEMA_VERSION.
- * Configures foreign keys, WAL mode, busy timeout, and updates PRAGMA user_version.
+ * Applies the clean baseline schema for fresh installs and configures
+ * foreign keys, WAL journal mode, busy timeout, and PRAGMA user_version.
  */
 export async function migrate(db: DbClient, requireWal = false): Promise<void> {
   await db.exec('PRAGMA foreign_keys = ON;', 'migration_foreign_keys');

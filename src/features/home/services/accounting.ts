@@ -228,12 +228,6 @@ function applyAssetMovement(accountId: string, balance: number, tx: LedgerTransa
         return addPaise(balance, tx.amountPaise);
       }
       return balance;
-    case 'loan_given':
-      return balance;
-    case 'loan_received':
-      return balance;
-    case 'loan_repayment':
-      return balance;
     case 'credit_card_payment':
       if (tx.accountId === accountId && tx.counterpartyAccountId === accountId) return balance;
       if (tx.accountId === accountId) {

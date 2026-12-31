@@ -47,8 +47,7 @@ export function isGoogleIntegrationRuntimeSetting(key: string): boolean {
   return (
     key === 'drive_backup_runtime_lock' ||
     key === 'gmail_sync_runtime_lock' ||
-    key.startsWith('gmail_msg_retry_state:') ||
-    key.startsWith('gmail_recovery_last_scan_at:')
+    key.startsWith('gmail_msg_retry_state:')
   );
 }
 

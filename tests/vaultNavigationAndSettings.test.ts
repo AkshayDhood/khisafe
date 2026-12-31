@@ -1899,7 +1899,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     const emptyVaultPayload: BackupPayload = {
       format: 'khisafe-backup',
       version: 1,
-      schemaVersion: 5,
+      schemaVersion: 1,
       exportedAt: '2026-01-01T00:00:00Z',
       data: {
         accounts: backupPayload.data.accounts,

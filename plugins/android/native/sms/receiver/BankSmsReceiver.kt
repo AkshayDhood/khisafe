@@ -679,7 +679,6 @@ class BankSmsReceiver : BroadcastReceiver() {
                                   writeDb,
                                   parsed.fingerprint,
                                   referenceHmac,
-                                  parsed.smsReferenceHash,
                           )
                   if (strongPendingMatch != null) {
                     if (strongPendingMatch.second == "pending") {
@@ -705,7 +704,6 @@ class BankSmsReceiver : BroadcastReceiver() {
                                   writeDb,
                                   parsed.fingerprint,
                                   referenceHmac,
-                                  parsed.smsReferenceHash,
                           )
                   ) {
                     duplicate = true
@@ -827,11 +825,10 @@ class BankSmsReceiver : BroadcastReceiver() {
                             put("account_id", accountId)
                             put("counterparty_account_id", counterpartyAccountId)
                             put("status", "pending")
-                            put("sms_reference_hash", parsed.smsReferenceHash)
                             put("reference_hmac", referenceHmac)
                             put(
                               "dedupe_key",
-                              referenceHmac?.let { "ref:$it" } ?: "legacy:${parsed.fingerprint}",
+                              referenceHmac?.let { "ref:$it" } ?: "source:${parsed.fingerprint}",
                             )
                             put("institution_code", parsed.institutionCode)
                             put("created_at", java.time.Instant.now().toString())
@@ -858,7 +855,6 @@ class BankSmsReceiver : BroadcastReceiver() {
                                     writeDb,
                                     parsed.fingerprint,
                                     referenceHmac,
-                                    parsed.smsReferenceHash,
                             )
                     if (conflictingPending != null) {
                       if (conflictingPending.second == "pending") {
@@ -882,7 +878,6 @@ class BankSmsReceiver : BroadcastReceiver() {
                                       writeDb,
                                       parsed.fingerprint,
                                       referenceHmac,
-                                      parsed.smsReferenceHash,
                               )
                     }
                     if (!duplicate) {
@@ -985,7 +980,6 @@ class BankSmsReceiver : BroadcastReceiver() {
           db: SQLiteDatabase,
           fingerprint: String,
           referenceHmac: String?,
-          legacyReferenceHash: String?,
   ): Pair<String, String>? {
     // Build WHERE clauses dynamically so no null values are ever passed to Android
     // SQLCipher's rawQuery(String, String[]), which rejects null entries in selectionArgs.
@@ -996,10 +990,6 @@ class BankSmsReceiver : BroadcastReceiver() {
       args += "ref:$referenceHmac"
       clauses += "reference_hmac = ?"
       args += referenceHmac
-    }
-    if (!legacyReferenceHash.isNullOrBlank()) {
-      clauses += "sms_reference_hash = ?"
-      args += legacyReferenceHash
     }
     val directMatch =
             db.rawQuery(
@@ -1033,19 +1023,14 @@ class BankSmsReceiver : BroadcastReceiver() {
           db: SQLiteDatabase,
           fingerprint: String,
           referenceHmac: String?,
-          legacyReferenceHash: String?,
   ): Boolean {
-    val clauses = mutableListOf("sms_fingerprint = ?", "source_fingerprint = ?")
-    val args = mutableListOf(fingerprint, fingerprint)
+    val clauses = mutableListOf("source_fingerprint = ?")
+    val args = mutableListOf(fingerprint)
     if (!referenceHmac.isNullOrBlank()) {
       clauses += "dedupe_key = ?"
       args += "ref:$referenceHmac"
       clauses += "reference_hmac = ?"
       args += referenceHmac
-    }
-    if (!legacyReferenceHash.isNullOrBlank()) {
-      clauses += "sms_reference_hash = ?"
-      args += legacyReferenceHash
     }
     args += autoAddedFingerprintKey(fingerprint)
     args += ledgerTransactionFingerprintKey(fingerprint)
@@ -1121,7 +1106,6 @@ class BankSmsReceiver : BroadcastReceiver() {
           existingMaskedAccount: String?,
           existingInstitutionCode: String?,
           existingReferenceHmac: String?,
-          existingLegacyReferenceHash: String?,
           parsed: ParsedBankTransaction,
           sanitizedMerchant: String?,
           incomingAccountId: String?,
@@ -1131,13 +1115,6 @@ class BankSmsReceiver : BroadcastReceiver() {
             !existingReferenceHmac.isNullOrBlank() &&
                     !incomingReferenceHmac.isNullOrBlank() &&
                     !existingReferenceHmac.equals(incomingReferenceHmac, ignoreCase = true)
-    ) {
-      return false
-    }
-    if (
-            !existingLegacyReferenceHash.isNullOrBlank() &&
-                    !parsed.smsReferenceHash.isNullOrBlank() &&
-                    !existingLegacyReferenceHash.equals(parsed.smsReferenceHash, ignoreCase = true)
     ) {
       return false
     }
@@ -1227,7 +1204,7 @@ class BankSmsReceiver : BroadcastReceiver() {
   ): Pair<String, String>? {
     db.rawQuery(
                     """SELECT id, status, local_time, merchant, account_id, masked_account,
-                              institution_code, reference_hmac, sms_reference_hash
+                              institution_code, reference_hmac
                        FROM $PENDING_TABLE
                        WHERE status IN ('pending', 'dismissed')
                          AND suggested_type = ?
@@ -1251,7 +1228,6 @@ class BankSmsReceiver : BroadcastReceiver() {
                                 existingMaskedAccount = if (cursor.isNull(5)) null else cursor.getString(5),
                                 existingInstitutionCode = if (cursor.isNull(6)) null else cursor.getString(6),
                                 existingReferenceHmac = if (cursor.isNull(7)) null else cursor.getString(7),
-                                existingLegacyReferenceHash = if (cursor.isNull(8)) null else cursor.getString(8),
                                 parsed = parsed,
                                 sanitizedMerchant = sanitizedMerchant,
                                 incomingAccountId = incomingAccountId,
@@ -1272,7 +1248,7 @@ class BankSmsReceiver : BroadcastReceiver() {
   ): Boolean {
     db.rawQuery(
                     """SELECT t.local_time, t.merchant, t.account_id, t.reference_hmac,
-                              t.sms_reference_hash, a.institution_code, a.last_four_digits
+                              a.institution_code, a.last_four_digits
                        FROM transactions t
                        LEFT JOIN accounts a ON a.id = t.account_id
                        WHERE t.type = ?
@@ -1286,16 +1262,15 @@ class BankSmsReceiver : BroadcastReceiver() {
             )
             .use { cursor ->
               while (cursor.moveToNext()) {
-                val lastFour = if (cursor.isNull(6)) null else cursor.getString(6)
+                val lastFour = if (cursor.isNull(5)) null else cursor.getString(5)
                 val matches =
                         matchesCrossSourceRow(
                                 existingTime = if (cursor.isNull(0)) null else cursor.getString(0),
                                 existingMerchant = if (cursor.isNull(1)) null else cursor.getString(1),
                                 existingAccountId = if (cursor.isNull(2)) null else cursor.getString(2),
                                 existingMaskedAccount = lastFour?.let { "XXXX$it" },
-                                existingInstitutionCode = if (cursor.isNull(5)) null else cursor.getString(5),
+                                existingInstitutionCode = if (cursor.isNull(4)) null else cursor.getString(4),
                                 existingReferenceHmac = if (cursor.isNull(3)) null else cursor.getString(3),
-                                existingLegacyReferenceHash = if (cursor.isNull(4)) null else cursor.getString(4),
                                 parsed = parsed,
                                 sanitizedMerchant = sanitizedMerchant,
                                 incomingAccountId = incomingAccountId,
@@ -1323,7 +1298,7 @@ class BankSmsReceiver : BroadcastReceiver() {
                                       local_date, local_time, merchant, payment_method,
                                       confidence, category_id, account_id,
                                       counterparty_account_id, institution_code,
-                                      sms_reference_hash, reference_hmac, dedupe_key
+                                      reference_hmac, dedupe_key
                                FROM $PENDING_TABLE
                                WHERE id = ? AND status = 'pending'""",
                             arrayOf(pendingId),
@@ -1344,9 +1319,8 @@ class BankSmsReceiver : BroadcastReceiver() {
                               "account_id" to if (cursor.isNull(10)) null else cursor.getString(10),
                               "counterparty_account_id" to if (cursor.isNull(11)) null else cursor.getString(11),
                               "institution_code" to if (cursor.isNull(12)) null else cursor.getString(12),
-                              "sms_reference_hash" to if (cursor.isNull(13)) null else cursor.getString(13),
-                              "reference_hmac" to if (cursor.isNull(14)) null else cursor.getString(14),
-                              "dedupe_key" to if (cursor.isNull(15)) null else cursor.getString(15),
+                              "reference_hmac" to if (cursor.isNull(13)) null else cursor.getString(13),
+                              "dedupe_key" to if (cursor.isNull(14)) null else cursor.getString(14),
                       )
                     }
 
@@ -1375,9 +1349,8 @@ class BankSmsReceiver : BroadcastReceiver() {
     val mergedInstitutionCode = existing["institution_code"] ?: parsed.institutionCode
     val mergedReferenceId = existing["reference_id"] ?: maskSmsReferenceId(parsed.referenceId)
     val mergedReferenceHmac = existing["reference_hmac"] ?: referenceHmac
-    val mergedLegacyReferenceHash = existing["sms_reference_hash"] ?: parsed.smsReferenceHash
     val existingDedupeKey = existing["dedupe_key"]
-    val incomingDedupeKey = referenceHmac?.let { "ref:$it" } ?: "legacy:${parsed.fingerprint}"
+    val incomingDedupeKey = referenceHmac?.let { "ref:$it" } ?: "source:${parsed.fingerprint}"
     val mergedDedupeKey =
             when {
               existingDedupeKey?.startsWith("ref:") == true -> existingDedupeKey
@@ -1400,7 +1373,6 @@ class BankSmsReceiver : BroadcastReceiver() {
                     mergedInstitutionCode != existing["institution_code"] ||
                     mergedReferenceId != existing["reference_id"] ||
                     mergedReferenceHmac != existing["reference_hmac"] ||
-                    mergedLegacyReferenceHash != existing["sms_reference_hash"] ||
                     mergedDedupeKey != existingDedupeKey ||
                     mergedConfidence != (existing["confidence"]?.toIntOrNull() ?: 0)
 
@@ -1427,7 +1399,6 @@ class BankSmsReceiver : BroadcastReceiver() {
                 put("account_id", mergedAccountId)
                 put("counterparty_account_id", mergedCounterpartyAccountId)
                 put("institution_code", mergedInstitutionCode)
-                put("sms_reference_hash", mergedLegacyReferenceHash)
                 put("reference_hmac", mergedReferenceHmac)
                 put("dedupe_key", mergedDedupeKey)
                 put("updated_at", java.time.Instant.now().toString())
@@ -1829,16 +1800,13 @@ class BankSmsReceiver : BroadcastReceiver() {
                                 allowVpaMerchant = true,
                         ),
                 )
-                put("loan_id", null as String?)
                 put("linked_transaction_id", linkedTransactionId)
                 put("source_fingerprint", parsed.fingerprint)
                 put("reference_hmac", referenceHmac)
                 put(
                   "dedupe_key",
-                  referenceHmac?.let { "ref:$it" } ?: "legacy:${parsed.fingerprint}",
+                  referenceHmac?.let { "ref:$it" } ?: "source:${parsed.fingerprint}",
                 )
-                put("sms_fingerprint", parsed.fingerprint)
-                put("sms_reference_hash", parsed.smsReferenceHash)
                 put("created_at", timestamp)
                 put("updated_at", timestamp)
               }

@@ -214,7 +214,7 @@ class KhisafeSqlCipherDatabaseModule(context: ReactApplicationContext) :
     private const val MAX_SAFE_INTEGER = 9007199254740991.0
     private val KNOWN_UNIQUE_CONSTRAINT_PATTERN =
             Regex(
-                    "(?:pending_transactions\\.(?:id|fingerprint|dedupe_key)|transactions\\.(?:source_fingerprint|dedupe_key|sms_fingerprint))",
+                    "(?:pending_transactions\\.(?:id|fingerprint|dedupe_key)|transactions\\.(?:source_fingerprint|dedupe_key))",
                     RegexOption.IGNORE_CASE,
             )
   }

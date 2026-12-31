@@ -685,7 +685,6 @@ describe('requested app improvements', () => {
       localDate: '2026-01-01',
       note: null,
       merchant: null,
-      loanId: null,
       linkedTransactionId: null,
       createdAt: '',
       updatedAt: '',

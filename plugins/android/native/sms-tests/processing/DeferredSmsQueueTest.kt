@@ -241,7 +241,6 @@ class DeferredSmsQueueTest {
                             "0",
                             "0",
                             "0",
-                            "0",
                     )
                     .joinToString("\t")
     persistence.put(retryKey, record)
@@ -261,7 +260,7 @@ class DeferredSmsQueueTest {
     assertEquals(1, summary.fingerprintFailures)
     val protectedRetry = persistence.values[retryKey]!!.split("\t")
     assertEquals("1", protectedRetry[0])
-    assertEquals(18, protectedRetry.size)
+    assertEquals(17, protectedRetry.size)
     assertEquals("1ABC123456", protectedRetry[10])
     assertEquals("0", protectedRetry[13])
     assertFalse(persistence.values[retryKey]!!.contains(rawMatchText))
@@ -295,7 +294,6 @@ class DeferredSmsQueueTest {
                             "85",
                             "0",
                             "1${java.net.URLEncoder.encode("SMS body UTR ABC123456", "UTF-8")}",
-                            "0",
                             "0",
                             "0",
                             "0",
@@ -371,7 +369,6 @@ class DeferredSmsQueueTest {
                             "0",
                             "0",
                             "0",
-                            "0",
                         )
                     .joinToString("\t")
     persistence.put("deferred_sms:no-inst", noInstitution)
@@ -422,7 +419,7 @@ class DeferredSmsQueueTest {
     assertEquals(DeferredSmsEnqueueResult.ENQUEUED, queue.enqueue(current))
     val currentRecord = persistence.values.values.single().split("\t")
     assertEquals("1", currentRecord.first())
-    assertEquals(18, currentRecord.size)
+    assertEquals(17, currentRecord.size)
     assertEquals("b".repeat(64), queue.entries().single().transaction?.referenceHmac)
     assertEquals("XXXX3456", queue.entries().single().transaction?.parsed?.referenceId)
     val queueWithoutFingerprinting =
