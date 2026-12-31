@@ -14,8 +14,8 @@ export const LoanSummaryCard = memo(function LoanSummaryCard({
   hideAmounts: boolean;
   colors: Palette;
 }) {
-  const totalOutstanding =
-    summary.borrowedOutstandingPaise + summary.lentOutstandingPaise;
+  const netOutstanding =
+    summary.borrowedOutstandingPaise - summary.lentOutstandingPaise;
 
   return (
     <View
@@ -27,18 +27,26 @@ export const LoanSummaryCard = memo(function LoanSummaryCard({
       <View style={summaryStyles.topRow}>
         <View style={summaryStyles.totalBlock}>
           <Text style={[summaryStyles.eyebrow, { color: colors.muted }]}>
-            TOTAL OUTSTANDING
+            NET OUTSTANDING
           </Text>
           <MoneyAmount
-            amountPaise={totalOutstanding}
+            amountPaise={netOutstanding}
             hideAmounts={hideAmounts}
             align="start"
-            style={[summaryStyles.totalValue, { color: colors.text }]}
+            style={[
+              summaryStyles.totalValue,
+              {
+                color:
+                  netOutstanding > 0
+                    ? colors.text
+                    : netOutstanding < 0
+                      ? colors.positive
+                      : colors.text,
+              },
+            ]}
           />
           <Text style={[summaryStyles.totalHint, { color: colors.muted }]}>
-            {summary.activeBorrowedCount + summary.activeLentCount === 0
-              ? 'All loans are settled'
-              : `${summary.activeBorrowedCount} borrowed · ${summary.activeLentCount} lent active`}
+            You Owe − Owed to You
           </Text>
         </View>
         <View style={[summaryStyles.iconBadge, { backgroundColor: colors.accentSoft }]}>
@@ -63,7 +71,7 @@ export const LoanSummaryCard = memo(function LoanSummaryCard({
               />
             </View>
             <Text style={[summaryStyles.splitLabel, { color: colors.warning }]}>
-              I owe
+              You Owe
             </Text>
           </View>
           <MoneyAmount
@@ -73,15 +81,8 @@ export const LoanSummaryCard = memo(function LoanSummaryCard({
             style={[summaryStyles.splitAmount, { color: colors.text }]}
           />
           <Text style={[summaryStyles.splitMeta, { color: colors.muted }]} numberOfLines={1}>
-            Total borrowed
+            Borrowed outstanding
           </Text>
-          <MoneyAmount
-            amountPaise={summary.totalBorrowedPrincipalPaise}
-            hideAmounts={hideAmounts}
-            compact
-            align="start"
-            style={[summaryStyles.splitSubAmount, { color: colors.muted }]}
-          />
         </View>
 
         <View style={[summaryStyles.splitTile, { backgroundColor: colors.positiveSoft }]}>
@@ -94,7 +95,7 @@ export const LoanSummaryCard = memo(function LoanSummaryCard({
               />
             </View>
             <Text style={[summaryStyles.splitLabel, { color: colors.positive }]}>
-              Owed to me
+              Owed to You
             </Text>
           </View>
           <MoneyAmount
@@ -104,15 +105,8 @@ export const LoanSummaryCard = memo(function LoanSummaryCard({
             style={[summaryStyles.splitAmount, { color: colors.text }]}
           />
           <Text style={[summaryStyles.splitMeta, { color: colors.muted }]} numberOfLines={1}>
-            Total lent
+            Lent outstanding
           </Text>
-          <MoneyAmount
-            amountPaise={summary.totalLentPrincipalPaise}
-            hideAmounts={hideAmounts}
-            compact
-            align="start"
-            style={[summaryStyles.splitSubAmount, { color: colors.muted }]}
-          />
         </View>
       </View>
     </View>

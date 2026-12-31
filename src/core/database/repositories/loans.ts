@@ -52,7 +52,7 @@ export async function createLoan(
 ): Promise<Loan> {
   const principalPaise = input.principalPaise ?? input.amountPaise ?? 0;
   if (!input.personName.trim()) {
-    throw new ValidationError("Person's name is required");
+    throw new ValidationError('Lender / Borrower / Institution name is required');
   }
   requirePositivePaise(principalPaise);
   requireLocalDate(input.localDate);
@@ -380,7 +380,7 @@ export async function updateLoan(
   id: string,
   input: {
     personName: string;
-    direction: LoanDirection;
+    direction?: LoanDirection;
     localDate: string;
     dueDate?: string | null;
     notes?: string | null;
@@ -388,7 +388,9 @@ export async function updateLoan(
     emi?: LoanEmiInput | null;
   },
 ): Promise<Loan> {
-  if (!input.personName.trim()) throw new ValidationError("Person's name is required");
+  if (!input.personName.trim()) {
+    throw new ValidationError('Lender / Borrower / Institution name is required');
+  }
   requireLocalDate(input.localDate);
   if (input.dueDate) requireLocalDate(input.dueDate);
   if (input.principalPaise != null) requirePositivePaise(input.principalPaise);
@@ -402,6 +404,9 @@ export async function updateLoan(
   await db.withExclusiveTransaction(async (tx) => {
     const loan = await getLoan(tx, id);
     if (!loan) throw new ValidationError('Loan not found');
+    if (input.direction !== undefined && input.direction !== loan.direction) {
+      throw new ValidationError('Loan direction cannot be changed after creation.');
+    }
     const principalPaise = input.principalPaise ?? loan.principalPaise;
     if (input.emi) {
       const emiError = validateLoanEmiInput(input.emi, {
@@ -415,10 +420,9 @@ export async function updateLoan(
       throw new ValidationError('Principal cannot be less than repayments already recorded');
     }
     await tx.run(
-      `UPDATE loans SET direction = ?, person_name = ?, principal_paise = ?, local_date = ?,
+      `UPDATE loans SET person_name = ?, principal_paise = ?, local_date = ?,
        due_date = ?, notes = ?, updated_at = ? WHERE id = ?`,
       [
-        input.direction,
         input.personName.trim(),
         principalPaise,
         input.localDate,

@@ -37,6 +37,7 @@ export type LoanCardView = {
   settledAmountPaise: number;
   emiSchedule: LoanEmiSchedule | null;
   nextEmiDueDate?: string | null;
+  latestActivityMs?: number;
   missedEntriesAmountPaise: number;
   missedInstalmentCount: number;
   overdue: boolean;
@@ -64,12 +65,38 @@ function resolveCardStatus(card: LoanCardView): LoanStatus {
   return 'active';
 }
 
+function toTimestampMs(value: string | null | undefined): number {
+  if (!value?.trim()) return 0;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function sortCardsByActivity(cards: readonly LoanCardView[]): LoanCardView[] {
+  return [...cards].sort((left, right) => {
+    const leftMs =
+      left.latestActivityMs ??
+      Math.max(toTimestampMs(left.loan.createdAt), toTimestampMs(left.loan.updatedAt));
+    const rightMs =
+      right.latestActivityMs ??
+      Math.max(toTimestampMs(right.loan.createdAt), toTimestampMs(right.loan.updatedAt));
+    const diff = rightMs - leftMs;
+    if (diff !== 0) return diff;
+    if (right.loan.localDate !== left.loan.localDate) {
+      return right.loan.localDate.localeCompare(left.loan.localDate);
+    }
+    const createdDiff = toTimestampMs(right.loan.createdAt) - toTimestampMs(left.loan.createdAt);
+    if (createdDiff !== 0) return createdDiff;
+    return left.loan.id.localeCompare(right.loan.id);
+  });
+}
+
 export function LoanPresentationView({
   styles,
   colors,
   hideAmounts,
   showLoansDetails,
   loansDetailsTitle,
+  initialSegment = 'borrowed',
   lentAndBorrowed,
   portfolioSummary,
   loading,
@@ -94,6 +121,7 @@ export function LoanPresentationView({
   hideAmounts: boolean;
   showLoansDetails: boolean;
   loansDetailsTitle: string;
+  initialSegment?: 'borrowed' | 'lent';
   lentAndBorrowed: { lentPaise: number; borrowedPaise: number };
   portfolioSummary?: LoanPortfolioSummary;
   loading: boolean;
@@ -113,8 +141,9 @@ export function LoanPresentationView({
   onDeleteRepayment: (repaymentId: string) => void;
   onDeleteLoan: (loan: Loan) => void;
 }) {
-  const [segment, setSegment] = useState<'borrowed' | 'lent'>('borrowed');
+  const [segment, setSegment] = useState<'borrowed' | 'lent'>(initialSegment);
   const [menuCard, setMenuCard] = useState<LoanCardView | null>(null);
+  const [addSheetOpen, setAddSheetOpen] = useState(false);
   const [showSettled, setShowSettled] = useState(false);
 
   const allCards = useMemo(() => {
@@ -128,19 +157,31 @@ export function LoanPresentationView({
   }, [groups]);
 
   const borrowedActiveCards = useMemo(
-    () => allCards.filter((card) => card.loan.direction === 'borrowed' && !card.settled),
+    () =>
+      sortCardsByActivity(
+        allCards.filter((card) => card.loan.direction === 'borrowed' && !card.settled),
+      ),
     [allCards],
   );
   const borrowedSettledCards = useMemo(
-    () => allCards.filter((card) => card.loan.direction === 'borrowed' && card.settled),
+    () =>
+      sortCardsByActivity(
+        allCards.filter((card) => card.loan.direction === 'borrowed' && card.settled),
+      ),
     [allCards],
   );
   const lentActiveCards = useMemo(
-    () => allCards.filter((card) => card.loan.direction === 'lent' && !card.settled),
+    () =>
+      sortCardsByActivity(
+        allCards.filter((card) => card.loan.direction === 'lent' && !card.settled),
+      ),
     [allCards],
   );
   const lentSettledCards = useMemo(
-    () => allCards.filter((card) => card.loan.direction === 'lent' && card.settled),
+    () =>
+      sortCardsByActivity(
+        allCards.filter((card) => card.loan.direction === 'lent' && card.settled),
+      ),
     [allCards],
   );
 
@@ -194,6 +235,23 @@ export function LoanPresentationView({
       onOpenMenu={() => setMenuCard(card)}
     />
   );
+
+  const addLoanActions: LoanSheetAction[] = [
+    {
+      key: 'add-borrowed',
+      label: 'Borrowed Loan',
+      subtitle: 'Money borrowed from a bank, institution or person.',
+      icon: 'bank-outline',
+      onPress: () => onAddLoan('borrowed'),
+    },
+    {
+      key: 'add-lent',
+      label: 'Lent Loan',
+      subtitle: 'Money lent to someone.',
+      icon: 'account-arrow-right-outline',
+      onPress: () => onAddLoan('lent'),
+    },
+  ];
 
   const menuActions: LoanSheetAction[] = menuCard
     ? [
@@ -315,9 +373,9 @@ export function LoanPresentationView({
           {presetDirection ? (
             <Pressable
               style={styles.headerIcon}
-              onPress={() => onAddLoan(presetDirection)}
+              onPress={() => setAddSheetOpen(true)}
               accessibilityRole="button"
-              accessibilityLabel={`Add ${presetDirection} loan`}
+              accessibilityLabel="Add new loan"
             >
               <MaterialCommunityIcons name="plus" size={22} color={colors.accent} />
             </Pressable>
@@ -382,10 +440,19 @@ export function LoanPresentationView({
             )
           ) : (
             <View style={dashboardStyles.cardsStack}>
-              {presetCards.map(renderLoanCard)}
+              {sortCardsByActivity(presetCards).map(renderLoanCard)}
             </View>
           )}
         </ScrollView>
+
+        <LoanActionSheet
+          visible={addSheetOpen}
+          title="New Loan"
+          subtitle="Choose the type of loan to create."
+          actions={addLoanActions}
+          colors={colors}
+          onClose={() => setAddSheetOpen(false)}
+        />
 
         <LoanActionSheet
           visible={menuCard !== null}
@@ -409,27 +476,22 @@ export function LoanPresentationView({
 
   return (
     <View style={styles.flex}>
-      <ScrollView contentContainerStyle={dashboardStyles.scrollContent} showsVerticalScrollIndicator={false}>
-        {/* A. Header */}
-        <View style={dashboardStyles.header}>
-          <View style={dashboardStyles.headerTextBlock}>
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        {/* A. Header (matches Home & Reports) */}
+        <View style={styles.header}>
+          <View>
+            <Text style={styles.eyebrow}>LENDING & BORROWING</Text>
             <Text style={styles.pageTitle}>Loans</Text>
-            <Text style={[dashboardStyles.subtitle, { color: colors.muted }]}>
-              Manage money borrowed and lent.
-            </Text>
           </View>
           <View style={dashboardStyles.headerActions}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`Add ${segment} loan`}
-              onPress={() => onAddLoan(segment)}
-              style={({ pressed }) => [
-                dashboardStyles.addButton,
-                { backgroundColor: colors.accentFill },
-                pressed && { opacity: 0.85, transform: [{ scale: 0.96 }] },
-              ]}
+              accessibilityLabel="Add new loan"
+              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+              onPress={() => setAddSheetOpen(true)}
+              style={({ pressed }) => [styles.headerIcon, pressed && { opacity: 0.72 }]}
             >
-              <MaterialCommunityIcons name="plus" size={20} color={colors.onAccent} />
+              <MaterialCommunityIcons name="plus" size={22} color={colors.text} />
             </Pressable>
             <HeaderActions
               styles={styles}
@@ -443,14 +505,14 @@ export function LoanPresentationView({
         {/* B. Overall Loan Summary */}
         <LoanSummaryCard summary={summary} hideAmounts={hideAmounts} colors={colors} />
 
-        {/* C. Segmented Control: Borrowed | Lent */}
+        {/* C. Segmented Control: Lent (left) | Borrowed (right) */}
         <View
           style={[
             dashboardStyles.segmentTrack,
             { backgroundColor: colors.surfaceAlt, borderColor: colors.border },
           ]}
         >
-          {(['borrowed', 'lent'] as const).map((option) => {
+          {(['lent', 'borrowed'] as const).map((option) => {
             const selected = segment === option;
             const count =
               option === 'borrowed'
@@ -599,6 +661,15 @@ export function LoanPresentationView({
           </View>
         )}
       </ScrollView>
+
+      <LoanActionSheet
+        visible={addSheetOpen}
+        title="New Loan"
+        subtitle="Choose the type of loan to create."
+        actions={addLoanActions}
+        colors={colors}
+        onClose={() => setAddSheetOpen(false)}
+      />
 
       <LoanActionSheet
         visible={menuCard !== null}

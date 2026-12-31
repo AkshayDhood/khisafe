@@ -162,6 +162,7 @@ import {
 import { smsStatusMessage } from '../shared/presentation';
 import { useWidgetAddNavigation, type useAppNavigation } from '../navigation/useAppNavigation';
 import {
+  getLoanLatestActivityMs,
   sortLoansByLatestActivity,
   visibleLoanHistory,
 } from '../features/loans/services/loanHistory';
@@ -1799,7 +1800,7 @@ export default function KhisafeMainContent({
   };
 
   const validateLoanFormWithEmi = (values: Record<string, string>): string | null => {
-    if (!values.personName?.trim()) return "Person's name is required";
+    if (!values.personName?.trim()) return 'Lender / Borrower / Institution name is required';
     let principalPaise = 0;
     try {
       principalPaise = parseRupeeInput(values.amount ?? '');
@@ -1856,9 +1857,16 @@ export default function KhisafeMainContent({
       (item) => !item.isArchived && item.type !== 'credit_card',
     );
     openForm(
-      direction === 'lent' ? 'Add Money Lent' : 'Add Money Borrowed',
+      direction === 'lent' ? 'Add Lent Loan' : 'Add Borrowed Loan',
       [
-        { key: 'personName', label: "Person's name", placeholder: 'Name' },
+        {
+          key: 'personName',
+          label: direction === 'lent' ? 'Borrower / Recipient' : 'Lender / Institution',
+          placeholder:
+            direction === 'lent'
+              ? 'e.g. Rahul, Amit'
+              : 'e.g. HDFC Bank, ICICI Loan, Rahul',
+        },
         { key: 'amount', label: 'Principal (₹)', placeholder: '0.00', keyboardType: 'decimal-pad' },
         {
           key: 'accountId',
@@ -1974,18 +1982,15 @@ export default function KhisafeMainContent({
 
   const editLoanForm = (loan: Loan) => {
     const schedule = loansData.data?.emiSchedules.find((item) => item.loanId === loan.id);
+    const isLent = loan.direction === 'lent';
     openForm(
-      'Edit loan',
+      isLent ? 'Edit Lent Loan' : 'Edit Borrowed Loan',
       [
         {
-          key: 'direction',
-          label: 'Loan type',
-          options: [
-            { label: 'Money lent', value: 'lent' },
-            { label: 'Money borrowed', value: 'borrowed' },
-          ],
+          key: 'personName',
+          label: isLent ? 'Borrower / Recipient' : 'Lender / Institution',
+          placeholder: isLent ? 'e.g. Rahul, Amit' : 'e.g. HDFC Bank, ICICI Loan, Rahul',
         },
-        { key: 'personName', label: "Person's name", placeholder: 'Name' },
         { key: 'amount', label: 'Principal (₹)', placeholder: '0.00', keyboardType: 'decimal-pad' },
         { key: 'localDate', label: 'Date (DD MMM YYYY)', placeholder: 'DD MMM YYYY' },
         { key: 'dueDate', label: 'Due date (optional, DD MMM YYYY)', placeholder: 'DD MMM YYYY' },
@@ -2049,7 +2054,6 @@ export default function KhisafeMainContent({
       ],
       async (values) => {
         await updateLoan(await openDatabase(), loan.id, {
-          direction: values.direction as 'lent' | 'borrowed',
           personName: values.personName,
           principalPaise: parseRupeeInput(values.amount),
           localDate: parseDateInput(values.localDate),
@@ -2072,7 +2076,6 @@ export default function KhisafeMainContent({
         submitLabel: 'Save changes',
         validate: validateLoanFormWithEmi,
         initialValues: {
-          direction: loan.direction,
           personName: loan.personName,
           amount: paiseToRupeeInput(loan.principalPaise),
           localDate: formatDisplayDate(loan.localDate),
@@ -4002,7 +4005,19 @@ export default function KhisafeMainContent({
           onRecordRepayment={addRepaymentForm}
           onAddAmount={addLoanAmountForm}
           onEditLoan={editLoanForm}
-          onReopenLoan={(loan) => void dbAction((db) => setLoanSettled(db, loan.id, false))}
+          onReopenLoan={(loan) =>
+          Alert.alert(
+            'Reopen loan?',
+            'This loan will be moved back to active loans. Repayment history and EMI records will be preserved.',
+            [
+              { text: 'Cancel', style: 'cancel' },
+              {
+                text: 'Reopen',
+                onPress: () => void dbAction((db) => setLoanSettled(db, loan.id, false)),
+              },
+            ],
+          )
+        }
           onDeleteRepayment={(repaymentId) =>
             Alert.alert(
               'Delete repayment?',
@@ -4056,6 +4071,7 @@ export default function KhisafeMainContent({
         ),
         activeRepayments,
         activeLoanActivities,
+        activeEmiEntries,
       );
 
       let loansEmptyTitle: string;
@@ -4114,6 +4130,12 @@ export default function KhisafeMainContent({
           settledAmountPaise: settledAmount,
           emiSchedule,
           nextEmiDueDate: emiSummary?.nextDueDate ?? emiSchedule?.nextDueDate ?? null,
+          latestActivityMs: getLoanLatestActivityMs(
+            loan,
+            repayments,
+            addedAmountTransactions,
+            emiEntries,
+          ),
           missedEntriesAmountPaise: missedEntries.reduce(
             (total, entry) => total + entry.amountPaise,
             0,
@@ -4186,6 +4208,7 @@ export default function KhisafeMainContent({
         hideAmounts={snapshot.hideAmounts}
         showLoansDetails={showLoansDetails}
         loansDetailsTitle={loansDetailsTitle}
+        initialSegment={redirectionPath === 'lent' ? 'lent' : 'borrowed'}
         lentAndBorrowed={lentAndBorrowed}
         portfolioSummary={portfolioSummary}
         loading={loansData.loading && !loansData.data}
@@ -4199,7 +4222,19 @@ export default function KhisafeMainContent({
         onAddAmount={addLoanAmountForm}
         onEditLoan={editLoanForm}
         onRecordRepayment={addRepaymentForm}
-        onReopenLoan={(loan) => void dbAction((db) => setLoanSettled(db, loan.id, false))}
+        onReopenLoan={(loan) =>
+          Alert.alert(
+            'Reopen loan?',
+            'This loan will be moved back to active loans. Repayment history and EMI records will be preserved.',
+            [
+              { text: 'Cancel', style: 'cancel' },
+              {
+                text: 'Reopen',
+                onPress: () => void dbAction((db) => setLoanSettled(db, loan.id, false)),
+              },
+            ],
+          )
+        }
         onToggleAdditionalHistory={(loanId) =>
           setExpandedAdditionalLoans((current) => {
             const next = new Set(current);

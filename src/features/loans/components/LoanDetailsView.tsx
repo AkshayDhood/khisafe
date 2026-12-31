@@ -185,7 +185,7 @@ export function LoanDetailsView({
     ...(durationLabel ? [{ label: 'Loan duration', value: durationLabel }] : []),
     ...(hasEmi ? [{ label: 'Payment frequency', value: 'Monthly EMI' }] : []),
     {
-      label: isBorrowed ? 'Lender' : 'Borrower',
+      label: isBorrowed ? 'Lender / Institution' : 'Borrower / Recipient',
       value: loan.personName,
     },
     ...(accountName ? [{ label: 'Account', value: accountName }] : []),
@@ -256,7 +256,8 @@ export function LoanDetailsView({
             {loan.personName}
           </Text>
           <Text style={[detailStyles.headerSubtitle, { color: colors.muted }]} numberOfLines={1}>
-            Started {formatDisplayDate(loan.localDate)}
+            {isBorrowed ? `Loan from ${loan.personName}` : `Lent to ${loan.personName}`} ·{' '}
+            {formatDisplayDate(loan.localDate)}
           </Text>
         </View>
         <Pressable

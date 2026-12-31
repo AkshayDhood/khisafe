@@ -79,7 +79,7 @@ export function resolveLoanStatus(
   repayments: LoanRepayment[],
   currentDate: string,
 ): LoanStatus {
-  if (loan.isSettled || outstandingPaise <= 0) return 'settled';
+  if (loan.isSettled) return 'settled';
   if (loan.dueDate && loan.dueDate < currentDate && outstandingPaise > 0) return 'overdue';
   const hasOverdueEmi = emiEntries.some(
     (entry) =>

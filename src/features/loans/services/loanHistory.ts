@@ -1,4 +1,9 @@
-import type { Loan, LoanActivity, LoanRepayment } from '../../../shared/types/domain';
+import type {
+  Loan,
+  LoanActivity,
+  LoanEmiEntry,
+  LoanRepayment,
+} from '../../../shared/types/domain';
 
 export function visibleLoanHistory<T>(records: T[], expanded: boolean): T[] {
   return expanded ? records : records.slice(0, 2);
@@ -13,14 +18,16 @@ function toTimestampMs(value: string | null | undefined): number {
 /**
  * Returns the latest activity timestamp (ms) for a loan across:
  *  - loan creation (`createdAt`)
- *  - loan updates / settlement (`updatedAt`)
- *  - repayments (`repayment.createdAt`)
+ *  - loan updates / settlement / reopen (`updatedAt`)
+ *  - repayments & EMI payments (`repayment.createdAt`)
  *  - additional amounts (`activity.createdAt`)
+ *  - EMI entries (`emiEntry.createdAt`)
  */
 export function getLoanLatestActivityMs(
   loan: Loan,
   repayments: readonly LoanRepayment[],
   activities: readonly LoanActivity[],
+  emiEntries?: readonly LoanEmiEntry[],
 ): number {
   let latest = Math.max(toTimestampMs(loan.createdAt), toTimestampMs(loan.updatedAt));
   for (const repayment of repayments) {
@@ -33,6 +40,13 @@ export function getLoanLatestActivityMs(
     const ms = toTimestampMs(activity.createdAt);
     if (ms > latest) latest = ms;
   }
+  if (emiEntries) {
+    for (const entry of emiEntries) {
+      if (entry.loanId !== loan.id) continue;
+      const ms = toTimestampMs(entry.createdAt);
+      if (ms > latest) latest = ms;
+    }
+  }
   return latest;
 }
 
@@ -44,6 +58,7 @@ export function sortLoansByLatestActivity(
   loans: readonly Loan[],
   repayments: readonly LoanRepayment[],
   activities: readonly LoanActivity[],
+  emiEntries?: readonly LoanEmiEntry[],
 ): Loan[] {
   const latestByLoanId = new Map<string, number>();
   for (const loan of loans) {
@@ -63,6 +78,14 @@ export function sortLoansByLatestActivity(
     if (current === undefined) continue;
     const ms = toTimestampMs(activity.createdAt);
     if (ms > current) latestByLoanId.set(activity.loanId, ms);
+  }
+  if (emiEntries) {
+    for (const entry of emiEntries) {
+      const current = latestByLoanId.get(entry.loanId);
+      if (current === undefined) continue;
+      const ms = toTimestampMs(entry.createdAt);
+      if (ms > current) latestByLoanId.set(entry.loanId, ms);
+    }
   }
 
   return [...loans].sort((left, right) => {
