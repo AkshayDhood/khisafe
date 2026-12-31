@@ -46,7 +46,6 @@ export async function isDeviceAuthenticationRequired(): Promise<DeviceAuthentica
       const result = await authModule.isAuthenticationRequired();
       return result === 'required' || result === 'not_required' ? result : 'unknown';
     } catch {
-      console.warn('[auth] native isAuthenticationRequired error');
       return 'unknown';
     }
   }
@@ -55,7 +54,6 @@ export async function isDeviceAuthenticationRequired(): Promise<DeviceAuthentica
     const level = await LocalAuthentication.getEnrolledLevelAsync();
     return level !== LocalAuthentication.SecurityLevel.NONE ? 'required' : 'not_required';
   } catch {
-    console.warn('[auth] LocalAuthentication getEnrolledLevelAsync error');
     return 'unknown';
   }
 }
@@ -85,7 +83,6 @@ export async function authenticateUnlock(): Promise<boolean> {
       });
       return Boolean(nativeResult);
     } catch {
-      console.warn('[auth] native authenticate error');
       return false;
     }
   }

@@ -74,18 +74,27 @@ describe('PH2-01 — Clear Finance Data alias cleanup regression', () => {
 
   it('clears pending records, pending aliases, and finance settings while preserving app preferences', async () => {
     await setSetting(db, 'theme_mode', 'dark');
-    await setSetting(db, 'pending_tx_sources:p1', 'sms,email');
-    await setSetting(db, 'pending_tx_fingerprint:fp-old', 'p1');
+    await db.run(
+      `INSERT INTO pending_transaction_sources (pending_transaction_id, source, created_at)
+       VALUES ('p1', 'sms', '2026-12-10T00:00:00.000Z'),
+              ('p1', 'email', '2026-12-10T00:00:00.000Z')`,
+    );
+    await db.run(
+      `INSERT INTO pending_transaction_fingerprints (fingerprint, pending_transaction_id, created_at)
+       VALUES ('fp-old', 'p1', '2026-12-10T00:00:00.000Z')`,
+    );
     await setSetting(db, 'overall_monthly_budget_2026-12', '100000');
 
     await clearAllFinanceData(db);
 
-    const remaining = await db.all<{ key: string }>(
-      `SELECT key FROM app_settings WHERE key IN (
-        'pending_tx_sources:p1', 'pending_tx_fingerprint:fp-old', 'overall_monthly_budget_2026-12'
-      )`,
+    const remainingSources = await db.all('SELECT * FROM pending_transaction_sources');
+    const remainingFingerprints = await db.all('SELECT * FROM pending_transaction_fingerprints');
+    const remainingBudget = await db.all<{ key: string }>(
+      `SELECT key FROM app_settings WHERE key = 'overall_monthly_budget_2026-12'`,
     );
-    expect(remaining).toHaveLength(0);
+    expect(remainingSources).toHaveLength(0);
+    expect(remainingFingerprints).toHaveLength(0);
+    expect(remainingBudget).toHaveLength(0);
     const theme = await db.get<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', [
       'theme_mode',
     ]);
@@ -142,15 +151,15 @@ describe('PH2-01 — Clear Finance Data alias cleanup regression', () => {
       linkedTransactionId: null,
     });
 
-    const before = await db.all<{ key: string }>(
-      "SELECT key FROM app_settings WHERE key LIKE 'ledger_tx_fingerprint:%'",
+    const before = await db.all<{ fingerprint: string }>(
+      `SELECT fingerprint FROM transaction_fingerprints WHERE kind = 'ledger_alias'`,
     );
     expect(before.length).toBeGreaterThan(0);
 
     await clearAllFinanceData(db);
 
-    const after = await db.all<{ key: string }>(
-      "SELECT key FROM app_settings WHERE key LIKE 'ledger_tx_fingerprint:%'",
+    const after = await db.all<{ fingerprint: string }>(
+      `SELECT fingerprint FROM transaction_fingerprints WHERE kind = 'ledger_alias'`,
     );
     expect(after).toHaveLength(0);
 
@@ -376,7 +385,10 @@ describe('Pending transaction lifecycle, fingerprint aliases, and orphan handlin
     });
 
     // Plant an orphan alias pointing to a non-existent transaction ID
-    await setSetting(db, 'ledger_tx_fingerprint:fp-orphan', 'non-existent-tx-id');
+    await db.run(
+      `INSERT INTO transaction_fingerprints (fingerprint, kind, transaction_id, created_at)
+       VALUES ('fp-orphan', 'ledger_alias', 'non-existent-tx-id', '2026-12-10T00:00:00.000Z')`,
+    );
 
     // Backup and restore into fresh DB
     const backup = await createBackup(db);
@@ -453,8 +465,11 @@ describe('Pending transaction lifecycle, fingerprint aliases, and orphan handlin
     expect(afterDelete.outcome).toBe('inserted');
   });
 
-  it('legacy sms_auto_added_fingerprint marker suppresses auto-add re-ingestion', async () => {
-    await setSetting(db, 'sms_auto_added_fingerprint:legacy-fp-1', '1');
+  it('sms_auto_added fingerprint marker suppresses auto-add re-ingestion', async () => {
+    await db.run(
+      `INSERT INTO transaction_fingerprints (fingerprint, kind, transaction_id, created_at)
+       VALUES ('legacy-fp-1', 'sms_auto_added', '1', '2026-12-18T00:00:00.000Z')`,
+    );
     const created = await autoAddSmsTransaction(db, 'legacy-fp-1', {
       type: 'expense',
       amountPaise: 1000,

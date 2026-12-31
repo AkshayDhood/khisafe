@@ -1,7 +1,6 @@
 package __PACKAGE__.drive
 
 import android.content.Context
-import android.util.Log
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -150,7 +149,6 @@ class DriveBackupWorker(
           .cancelUniqueWork(SCHEDULED_WORK_NAME)
           .result
           .get()
-        Log.i(TAG, "Cancelled scheduled Drive backup gen=$nextGen")
       }
     }
 
@@ -167,7 +165,6 @@ class DriveBackupWorker(
       synchronized(scheduleLock) {
         val actualGeneration = currentGeneration(context)
         if (actualGeneration != expectedGeneration) {
-          Log.i(TAG, "Skipped deferred Drive schedule flush due to cancellation gen=$actualGeneration expected=$expectedGeneration")
           return false
         }
         val pendingTriggerMs = readPendingTriggerMsLocked(context) ?: return false
@@ -184,10 +181,8 @@ class DriveBackupWorker(
           // Only clear AFTER WorkManager durably accepts the chained request,
           // and only if no newer trigger replaced it in the meantime.
           clearPendingTriggerMsIfAtMostLocked(context, pendingTriggerMs)
-          Log.i(TAG, "Flushed deferred Drive backup schedule id=${request.id} delayMs=$delayMs")
           true
-        } catch (error: Throwable) {
-          Log.e(TAG, "Deferred Drive backup enqueue failed; retaining pending trigger", error)
+        } catch (_: Throwable) {
           false
         }
       }
@@ -258,7 +253,6 @@ class DriveBackupWorker(
         // via APPEND_OR_REPLACE once the current attempt finishes.
         if (existing?.state == WorkInfo.State.RUNNING) {
           savePendingTriggerMsLocked(context, triggerAtEpochMs)
-          Log.i(TAG, "Deferred Drive backup schedule triggerAt=$triggerAtEpochMs while running id=${existing.id}")
           return existing.id.toString() to existing.state
         }
 
@@ -303,7 +297,21 @@ class DriveBackupWorker(
     val startGeneration = currentGeneration(applicationContext)
     pendingOutcomes.remove(workRequestId)
 
-    Log.i(TAG, "Starting Drive backup worker id=$workRequestId source=$source trigger=$triggerKind attempt=$runAttemptCount")
+    if (runAttemptCount > MAX_RETRY_ATTEMPTS) {
+      KhisafeDriveBackupModule.emitStateChanged(
+        applicationContext,
+        workRequestId,
+        "FAILED",
+        source,
+        triggerKind,
+      )
+      return if (triggerKind == TRIGGER_SCHEDULED && flushPendingScheduledBackup(applicationContext, startGeneration)) {
+        Result.success()
+      } else {
+        Result.failure()
+      }
+    }
+
     KhisafeDriveBackupModule.emitStateChanged(
       applicationContext,
       workRequestId,
@@ -315,12 +323,10 @@ class DriveBackupWorker(
     try {
       val reactContext = awaitReactContext()
       if (reactContext == null) {
-        Log.w(TAG, "ReactContext unavailable for Drive backup worker id=$workRequestId")
         return if (runAttemptCount < MAX_RETRY_ATTEMPTS) Result.retry() else Result.failure()
       }
 
       val outcome = runHeadlessTask(reactContext, workRequestId, source, triggerKind)
-      Log.i(TAG, "Drive backup worker finished id=$workRequestId outcome=$outcome")
 
       return when (outcome) {
         OUTCOME_SUCCESS -> {
@@ -393,7 +399,6 @@ class DriveBackupWorker(
         }
       }
     } catch (cancelled: CancellationException) {
-      Log.i(TAG, "Drive backup worker cancelled id=$workRequestId")
       KhisafeDriveBackupModule.emitStateChanged(
         applicationContext,
         workRequestId,
@@ -402,8 +407,7 @@ class DriveBackupWorker(
         triggerKind,
       )
       throw cancelled
-    } catch (error: Throwable) {
-      Log.e(TAG, "Drive backup worker error id=$workRequestId", error)
+    } catch (_: Throwable) {
       KhisafeDriveBackupModule.emitStateChanged(
         applicationContext,
         workRequestId,
@@ -493,7 +497,6 @@ class DriveBackupWorker(
         true
       }
       if (completed != true) {
-        Log.w(TAG, "Drive backup headless task timed out id=$workRequestId")
         return OUTCOME_RETRY
       }
       return consumeOutcome(workRequestId) ?: OUTCOME_RETRY

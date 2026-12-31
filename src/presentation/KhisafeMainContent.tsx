@@ -241,6 +241,7 @@ import { shouldShowCreditCardOnboarding } from '../features/onboarding/services/
 import { useFinanceDataStore } from '../providers/FinanceDataContext';
 import { useGoogleDriveBackup } from '../providers/GoogleDriveBackupContext';
 import { useGoogleGmail } from '../providers/GoogleGmailContext';
+import { getGmailSyncStatusSummary } from '../services/gmail/gmailSyncState';
 import {
   clearDecryptedVaultCache,
   getVaultCacheGeneration,
@@ -669,7 +670,7 @@ export default function KhisafeMainContent({
     } catch (err) {
       const classified = classifyVaultError(err);
       if (!isLatest()) return;
-      console.warn('[vault] load error', classified.code);
+      // Ignore vault load error log.
       clearFailedRefresh(classified);
     }
   }, [locked, store, vaultFailure, clearVaultState]);
@@ -1090,7 +1091,7 @@ export default function KhisafeMainContent({
         }
       }
     } catch {
-      console.warn('[khisafe-export] stale_file_cleanup_failed');
+      // Ignore stale file cleanup failures.
     }
   }, []);
 
@@ -2636,24 +2637,8 @@ export default function KhisafeMainContent({
     });
 
     const smsStatus = smsStatusMessage(snapshot.smsLastProcessingStatus);
-    const emailStatus =
-      !gmail || !gmail.state.account
-        ? 'Reconnect required'
-        : !gmail.detectionEnabled
-          ? 'Off (disabled)'
-          : gmail.state.status === 'reconnect_required'
-            ? 'Permission required'
-            : gmail.state.status === 'queued'
-              ? 'Queued (waiting to start…)'
-              : gmail.syncing || gmail.state.status === 'running'
-                ? 'Syncing in background…'
-                : gmail.state.status === 'cancelled'
-                  ? 'Last sync cancelled'
-                  : gmail.state.status === 'failed'
-                    ? `Last sync unsuccessful${gmail.state.lastErrorCategory ? ` (${gmail.state.lastErrorCategory})` : ''}`
-                    : gmail.state.lastSuccessfulAt
-                      ? `Last synced ${new Date(gmail.state.lastSuccessfulAt).toLocaleString()}`
-                      : 'Active (read-only)';
+    const emailStatusSummary = getGmailSyncStatusSummary(gmail);
+    const emailStatus = emailStatusSummary.formattedLine;
 
     return (
       <PendingTransactionsView

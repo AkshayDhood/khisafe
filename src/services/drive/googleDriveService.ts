@@ -30,11 +30,11 @@ export function cleanupStaleDriveBackupTempFiles(): void {
       try {
         if (entry.exists) entry.delete();
       } catch {
-        console.warn('[drive-backup] stale_temp_file_delete_failed');
+        // Ignore stale temp file delete failures.
       }
     }
   } catch {
-    console.warn('[drive-backup] stale_temp_cleanup_failed');
+    // Ignore stale temp cleanup failures.
   }
 }
 

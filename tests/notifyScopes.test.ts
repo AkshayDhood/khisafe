@@ -436,7 +436,12 @@ describe('Notification Scope Contract & Snapshot Isolation', () => {
       ['sms_last_processing_status', 'private-status'],
       ['sms_last_failure_reason', 'private-reason'],
     ]) {
-      await settingsRepo.setSetting(db, key, value);
+      await db.run(
+        `INSERT INTO app_operational_state (key, value, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+        [key, value, '2026-11-27T00:00:00.000Z'],
+      );
     }
     await db.run(
       `INSERT INTO pending_transactions

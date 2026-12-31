@@ -260,7 +260,7 @@ export function useKhisafeSnapshot() {
       } else if (state === 'active' && wasBackgrounded) {
         wasBackgrounded = false;
         void requestDeferredSmsReplay().catch(() => {
-          console.error('[khisafe-sms] deferred replay request failed');
+          // Ignore deferred replay request failures.
         });
         return (async () => {
           await notifyDataChanged(['sms', 'pending', 'transactions']);

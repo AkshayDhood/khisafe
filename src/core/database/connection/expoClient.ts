@@ -43,7 +43,7 @@ async function openDatabaseConnection(): Promise<DbClient> {
       try {
         await closeSqlCipherConnection();
       } catch {
-        console.warn('[khisafe-sqlite] initialization_close_failed');
+        // Ignore close failures during failed initialization.
       }
     }
     throw cause;

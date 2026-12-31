@@ -13,7 +13,6 @@ import android.content.pm.PackageManager
 import android.Manifest
 import android.net.Uri
 import android.provider.Settings
-import android.util.Log
 import java.util.Calendar
 import java.util.TimeZone
 
@@ -24,7 +23,6 @@ class BirthdayAlarmReceiver : BroadcastReceiver() {
         val recordId = intent.getStringExtra(EXTRA_RECORD_ID) ?: return
         val record = BirthdayAlarmStore.read(context).firstOrNull { it.id == recordId } ?: return
         if (record.name == null) {
-          Log.w("KhisafeBirthday", "Cancelling birthday schedule without a name")
           BirthdayAlarmScheduler.cancel(context, record)
           return
         }

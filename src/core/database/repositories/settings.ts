@@ -35,17 +35,26 @@ export async function getAppSettings(db: DbClient): Promise<AppSettings> {
     KEYS.creditCardOnboardingCompleted,
     KEYS.smsDetectionEnabled,
     KEYS.smsAutoAddTransactionsEnabled,
-    KEYS.smsLastReceivedAt,
-    KEYS.smsLastProcessingStatus,
-    KEYS.smsLastFailureReason,
     KEYS.notificationsEnabled,
     KEYS.notificationTime,
   ];
-  const rows = await db.all<{ key: string; value: string }>(
-    `SELECT key, value FROM app_settings WHERE key IN (${keys.map(() => '?').join(', ')})`,
-    keys,
-  );
+  const smsOpKeys = [
+    KEYS.smsLastReceivedAt,
+    KEYS.smsLastProcessingStatus,
+    KEYS.smsLastFailureReason,
+  ];
+  const [rows, opRows] = await Promise.all([
+    db.all<{ key: string; value: string }>(
+      `SELECT key, value FROM app_settings WHERE key IN (${keys.map(() => '?').join(', ')})`,
+      keys,
+    ),
+    db.all<{ key: string; value: string }>(
+      `SELECT key, value FROM app_operational_state WHERE key IN (${smsOpKeys.map(() => '?').join(', ')})`,
+      smsOpKeys,
+    ),
+  ]);
   const map = new Map(rows.map((row) => [row.key, row.value]));
+  const opMap = new Map(opRows.map((row) => [row.key, row.value]));
   const theme = map.get(KEYS.themeMode);
   return {
     hideAmounts: map.get(KEYS.hideAmounts) === '1',
@@ -58,9 +67,9 @@ export async function getAppSettings(db: DbClient): Promise<AppSettings> {
     smsAutoAddTransactionsEnabled:
       map.get(KEYS.smsDetectionEnabled) === '1' &&
       map.get(KEYS.smsAutoAddTransactionsEnabled) === '1',
-    smsLastReceivedAt: map.get(KEYS.smsLastReceivedAt) ?? null,
-    smsLastProcessingStatus: map.get(KEYS.smsLastProcessingStatus) ?? null,
-    smsLastFailureReason: map.get(KEYS.smsLastFailureReason) ?? null,
+    smsLastReceivedAt: opMap.get(KEYS.smsLastReceivedAt) ?? null,
+    smsLastProcessingStatus: opMap.get(KEYS.smsLastProcessingStatus) ?? null,
+    smsLastFailureReason: opMap.get(KEYS.smsLastFailureReason) ?? null,
     notificationsEnabled: map.get(KEYS.notificationsEnabled) === '1',
     notificationTime: map.get(KEYS.notificationTime) ?? '09:00',
   };

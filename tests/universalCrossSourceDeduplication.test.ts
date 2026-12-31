@@ -722,17 +722,20 @@ describe('End-to-end HDFC Pixel Play UPI deduplication, VPA survival, and metada
       linkedTransactionId: null,
     });
     await db.run(
-      `INSERT INTO app_settings (key, value) VALUES ('pending_tx_sources:orphan-id', 'email,sms')`,
+      `INSERT INTO pending_transaction_sources (pending_transaction_id, source, created_at)
+       VALUES ('orphan-id', 'email', '2026-12-26T00:00:00.000Z'),
+              ('orphan-id', 'sms', '2026-12-26T00:00:00.000Z')`,
     );
 
     const backup = await createBackup(db);
-    // Reject retains pending_tx_sources:* linked to the dismissed tombstone for cross-source deduplication
+    // Reject retains pending_transaction_sources linked to the dismissed tombstone for cross-source deduplication
     await rejectPendingTransaction(db, 'pending-to-keep');
     expect(
-      await db.get<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', [
-        'pending_tx_sources:pending-to-keep',
-      ]),
-    ).toEqual({ value: 'sms' });
+      await db.all<{ source: string }>(
+        'SELECT source FROM pending_transaction_sources WHERE pending_transaction_id = ?',
+        ['pending-to-keep'],
+      ),
+    ).toEqual([{ source: 'sms' }]);
 
     // Restore into a fresh DB -> orphan key pruned, valid VPA preserved
     const dest = await createSqlJsClient();
@@ -740,18 +743,20 @@ describe('End-to-end HDFC Pixel Play UPI deduplication, VPA survival, and metada
     await seedIfEmpty(dest);
     await restoreBackup(dest, backup, { mode: 'replace', confirmed: true });
 
-    const orphan = await dest.get('SELECT value FROM app_settings WHERE key = ?', [
-      'pending_tx_sources:orphan-id',
-    ]);
-    expect(orphan).toBeUndefined();
+    const orphan = await dest.all(
+      'SELECT source FROM pending_transaction_sources WHERE pending_transaction_id = ?',
+      ['orphan-id'],
+    );
+    expect(orphan).toEqual([]);
 
-    // clearAllFinanceData wipes all pending_tx_sources:* keys
+    // clearAllFinanceData wipes all pending_transaction_sources rows
     await dest.run(
-      `INSERT INTO app_settings (key, value) VALUES ('pending_tx_sources:stale-1', 'sms')`,
+      `INSERT INTO pending_transaction_sources (pending_transaction_id, source, created_at)
+       VALUES ('stale-1', 'sms', '2026-12-26T00:00:00.000Z')`,
     );
     await clearAllFinanceData(dest);
-    const remaining = await dest.all<{ key: string }>(
-      `SELECT key FROM app_settings WHERE key LIKE 'pending_tx_sources:%'`,
+    const remaining = await dest.all<{ pending_transaction_id: string }>(
+      'SELECT pending_transaction_id FROM pending_transaction_sources',
     );
     expect(remaining).toEqual([]);
   });

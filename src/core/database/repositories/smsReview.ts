@@ -38,7 +38,6 @@ import {
 import {
   isEmailFingerprint,
   mapPendingTransaction,
-  parsePendingTransactionSources,
   type PendingTransactionRow,
 } from './smsReviewMapping';
 
@@ -76,10 +75,6 @@ export type CreatePendingTransactionResult =
 export type ApprovePendingTransactionResult = 'approved' | 'possible_duplicate';
 
 let confirmationQueue: Promise<void> = Promise.resolve();
-const AUTO_ADDED_FINGERPRINT_PREFIX = 'sms_auto_added_fingerprint:';
-const PENDING_TX_SOURCES_PREFIX = 'pending_tx_sources:';
-const PENDING_TX_FINGERPRINT_PREFIX = 'pending_tx_fingerprint:';
-const LEDGER_TX_FINGERPRINT_PREFIX = 'ledger_tx_fingerprint:';
 const SUPPORTED_PAYMENT_METHODS: readonly PaymentMethod[] = [
   'cash',
   'upi',
@@ -114,19 +109,24 @@ export async function listPendingTransactions(db: DbClient): Promise<PendingTran
      ORDER BY created_at DESC`,
   );
   if (rows.length === 0) return [];
-  const sourceKeys = rows.map((row) => `${PENDING_TX_SOURCES_PREFIX}${row.id}`);
-  const placeholders = sourceKeys.map(() => '?').join(', ');
-  const sourceRows = await db.all<{ key: string; value: string }>(
-    `SELECT key, value FROM app_settings WHERE key IN (${placeholders})`,
-    sourceKeys,
+  const pendingIds = rows.map((row) => row.id);
+  const placeholders = pendingIds.map(() => '?').join(', ');
+  const sourceRows = await db.all<{
+    pending_transaction_id: string;
+    source: PendingTransactionSource;
+  }>(
+    `SELECT pending_transaction_id, source
+     FROM pending_transaction_sources
+     WHERE pending_transaction_id IN (${placeholders})`,
+    pendingIds,
   );
   const sourcesByPendingId = new Map<string, PendingTransactionSource[]>();
   for (const sourceRow of sourceRows) {
-    const pendingId = sourceRow.key.slice(PENDING_TX_SOURCES_PREFIX.length);
-    const parsed = parsePendingTransactionSources(sourceRow.value);
-    if (parsed.length > 0) {
-      sourcesByPendingId.set(pendingId, [...new Set(parsed)].sort());
+    const existing = sourcesByPendingId.get(sourceRow.pending_transaction_id) ?? [];
+    if (!existing.includes(sourceRow.source)) {
+      existing.push(sourceRow.source);
     }
+    sourcesByPendingId.set(sourceRow.pending_transaction_id, existing.sort());
   }
 
   return rows.map((row) => {
@@ -225,21 +225,20 @@ export async function scrubPendingTransactionData(db: DbClient): Promise<void> {
      )`,
   );
   await db.run(
-    `DELETE FROM app_settings
-     WHERE key LIKE 'pending_tx_sources:%'
-       AND NOT EXISTS (
-         SELECT 1 FROM pending_transactions
-         WHERE id = substr(app_settings.key, length('pending_tx_sources:') + 1)
-           AND status IN ('pending', 'dismissed')
-       )`,
+    `DELETE FROM pending_transaction_sources
+     WHERE NOT EXISTS (
+       SELECT 1 FROM pending_transactions
+       WHERE id = pending_transaction_sources.pending_transaction_id
+         AND status IN ('pending', 'dismissed')
+     )`,
   );
   await db.run(
-    `DELETE FROM app_settings
-     WHERE key LIKE 'pending_tx_fingerprint:%'
-       AND NOT EXISTS (
-         SELECT 1 FROM pending_transactions
-         WHERE id = app_settings.value AND status IN ('pending', 'dismissed')
-       )`,
+    `DELETE FROM pending_transaction_fingerprints
+     WHERE NOT EXISTS (
+       SELECT 1 FROM pending_transactions
+       WHERE id = pending_transaction_fingerprints.pending_transaction_id
+         AND status IN ('pending', 'dismissed')
+     )`,
   );
 }
 
@@ -299,25 +298,28 @@ export async function approvePendingTransaction(
         if (pending.source === 'sms' && !isEmailFingerprint(pending.fingerprint)) {
           await recordProcessedSmsFingerprint(transactionDb, pending.fingerprint, transaction.id);
         }
-        const secondaryFingerprints = await transactionDb.all<{ key: string }>(
-          'SELECT key FROM app_settings WHERE key LIKE ? AND value = ?',
-          [`${PENDING_TX_FINGERPRINT_PREFIX}%`, id],
+        const secondaryFingerprints = await transactionDb.all<{ fingerprint: string }>(
+          'SELECT fingerprint FROM pending_transaction_fingerprints WHERE pending_transaction_id = ?',
+          [id],
         );
+        const aliasTimestamp = nowIso();
         for (const row of secondaryFingerprints) {
-          const secondaryFp = row.key.slice(PENDING_TX_FINGERPRINT_PREFIX.length).trim();
+          const secondaryFp = row.fingerprint.trim();
           if (!secondaryFp || secondaryFp === pending.fingerprint) continue;
           // Preserve all secondary source fingerprints (SMS, Gmail, or future sources)
           // under a source-neutral ledger alias that survives backup & restore.
           await transactionDb.run(
-            `INSERT INTO app_settings (key, value) VALUES (?, ?)
-             ON CONFLICT(key) DO NOTHING`,
-            [`${LEDGER_TX_FINGERPRINT_PREFIX}${secondaryFp}`, transaction.id],
+            `INSERT INTO transaction_fingerprints (fingerprint, kind, transaction_id, created_at)
+             VALUES (?, 'ledger_alias', ?, ?)
+             ON CONFLICT(fingerprint, kind) DO NOTHING`,
+            [secondaryFp, transaction.id, aliasTimestamp],
           );
           if (pending.source === 'sms' && secondaryFp.startsWith('sms-')) {
             await transactionDb.run(
-              `INSERT INTO app_settings (key, value) VALUES (?, ?)
-               ON CONFLICT(key) DO NOTHING`,
-              [`${AUTO_ADDED_FINGERPRINT_PREFIX}${secondaryFp}`, transaction.id],
+              `INSERT INTO transaction_fingerprints (fingerprint, kind, transaction_id, created_at)
+               VALUES (?, 'sms_auto_added', ?, ?)
+               ON CONFLICT(fingerprint, kind) DO NOTHING`,
+              [secondaryFp, transaction.id, aliasTimestamp],
             );
           }
         }
@@ -553,15 +555,6 @@ export async function createPendingTransaction(
       }
     }),
   ).catch((cause: unknown) => {
-    const errorRecord =
-      cause && typeof cause === 'object'
-        ? (cause as { code?: unknown; name?: unknown; message?: unknown })
-        : null;
-    const errorCode = typeof errorRecord?.code === 'string' ? errorRecord.code : 'unknown';
-    const errorName = typeof errorRecord?.name === 'string' ? errorRecord.name : 'unknown';
-    console.warn(
-      `[pending-tx] create_failed source=${input.source} op=${failingOperation} code=${errorCode} name=${errorName} dupFound=${duplicateLookupFound} hasRef=${Boolean(rawReference)}`,
-    );
     throw cause;
   });
 
@@ -594,7 +587,6 @@ export async function autoAddSmsTransaction(
     try {
       await withSqliteBusyRetry(() =>
         db.withExclusiveTransaction(async (transactionDb) => {
-          const markerKey = `${AUTO_ADDED_FINGERPRINT_PREFIX}${fingerprint}`;
           const dedupeKey = normalizedReferenceHmac
             ? `ref:${normalizedReferenceHmac}`
             : `source:${fingerprint}`;
@@ -606,8 +598,11 @@ export async function autoAddSmsTransaction(
             normalizedReferenceHmac,
           );
           const legacyMarker = await transactionDb.get<{ marker: number }>(
-            'SELECT EXISTS(SELECT 1 FROM app_settings WHERE key = ?) AS marker',
-            [markerKey],
+            `SELECT EXISTS(
+               SELECT 1 FROM transaction_fingerprints
+               WHERE fingerprint = ? AND kind = 'sms_auto_added'
+             ) AS marker`,
+            [fingerprint],
           );
           if (duplicate || legacyMarker?.marker) return;
 
@@ -737,8 +732,11 @@ async function requireUnprocessedFingerprint(
   const marker =
     source === 'sms'
       ? await db.get<{ processed: number }>(
-          'SELECT EXISTS(SELECT 1 FROM app_settings WHERE key = ?) AS processed',
-          [`${AUTO_ADDED_FINGERPRINT_PREFIX}${fingerprint}`],
+          `SELECT EXISTS(
+             SELECT 1 FROM transaction_fingerprints
+             WHERE fingerprint = ? AND kind = 'sms_auto_added'
+           ) AS processed`,
+          [fingerprint],
         )
       : undefined;
   if (exact || marker?.processed) {
@@ -790,14 +788,14 @@ async function findStrongDuplicate(
 
   // Consult secondary fingerprints retained during cross-source SMS/email merges
   // for both active pending items and dismissed tombstones.
-  const aliasRow = await db.get<{ value: string }>(
-    'SELECT value FROM app_settings WHERE key = ? LIMIT 1',
-    [`${PENDING_TX_FINGERPRINT_PREFIX}${fingerprint}`],
+  const aliasRow = await db.get<{ pending_transaction_id: string }>(
+    'SELECT pending_transaction_id FROM pending_transaction_fingerprints WHERE fingerprint = ? LIMIT 1',
+    [fingerprint],
   );
-  if (aliasRow?.value && aliasRow.value !== excludedPendingId) {
+  if (aliasRow?.pending_transaction_id && aliasRow.pending_transaction_id !== excludedPendingId) {
     const aliasPending = await db.get<{ id: string; status: PendingTransaction['status'] }>(
       `SELECT id, status FROM pending_transactions WHERE id = ? AND status IN ('pending', 'dismissed') LIMIT 1`,
-      [aliasRow.value],
+      [aliasRow.pending_transaction_id],
     );
     if (aliasPending) {
       return { id: aliasPending.id, table: 'pending', status: aliasPending.status };
@@ -823,14 +821,15 @@ async function findStrongDuplicate(
   if (ledger) return { id: ledger.id, table: 'transactions' };
 
   // Consult source-neutral secondary fingerprint aliases retained on approval.
-  const ledgerAliasRow = await db.get<{ value: string }>(
-    `SELECT s.value FROM app_settings s
-     WHERE s.key = ?
-       AND EXISTS(SELECT 1 FROM transactions t WHERE t.id = s.value)
+  const ledgerAliasRow = await db.get<{ transaction_id: string }>(
+    `SELECT f.transaction_id FROM transaction_fingerprints f
+     WHERE f.fingerprint = ?
+       AND f.kind = 'ledger_alias'
+       AND EXISTS(SELECT 1 FROM transactions t WHERE t.id = f.transaction_id)
      LIMIT 1`,
-    [`${LEDGER_TX_FINGERPRINT_PREFIX}${fingerprint}`],
+    [fingerprint],
   );
-  return ledgerAliasRow ? { id: ledgerAliasRow.value, table: 'transactions' } : undefined;
+  return ledgerAliasRow ? { id: ledgerAliasRow.transaction_id, table: 'transactions' } : undefined;
 }
 
 type PendingEnrichmentInput = {
@@ -1032,23 +1031,26 @@ async function recordPendingTransactionFingerprint(
 ): Promise<boolean> {
   const trimmed = fingerprint.trim();
   if (!trimmed) return false;
-  const key = `${PENDING_TX_FINGERPRINT_PREFIX}${trimmed}`;
-  const row = await db.get<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', [
-    key,
-  ]);
-  if (row?.value === pendingId) return false;
-  if (row?.value) {
+  const row = await db.get<{ pending_transaction_id: string }>(
+    'SELECT pending_transaction_id FROM pending_transaction_fingerprints WHERE fingerprint = ?',
+    [trimmed],
+  );
+  if (row?.pending_transaction_id === pendingId) return false;
+  if (row?.pending_transaction_id) {
     const activeOwner = await db.get<{ id: string }>(
       `SELECT id FROM pending_transactions WHERE id = ? AND status IN ('pending', 'dismissed') LIMIT 1`,
-      [row.value],
+      [row.pending_transaction_id],
     );
     // Never overwrite a fingerprint mapping owned by another active or dismissed pending transaction.
     if (activeOwner) return false;
   }
   await db.run(
-    `INSERT INTO app_settings (key, value) VALUES (?, ?)
-     ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-    [key, pendingId],
+    `INSERT INTO pending_transaction_fingerprints (fingerprint, pending_transaction_id, created_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(fingerprint) DO UPDATE SET
+       pending_transaction_id = excluded.pending_transaction_id,
+       created_at = excluded.created_at`,
+    [trimmed, pendingId, nowIso()],
   );
   return true;
 }
@@ -1057,8 +1059,7 @@ async function deletePendingTransactionFingerprints(
   db: DbClient,
   pendingId: string,
 ): Promise<void> {
-  await db.run('DELETE FROM app_settings WHERE key LIKE ? AND value = ?', [
-    `${PENDING_TX_FINGERPRINT_PREFIX}%`,
+  await db.run('DELETE FROM pending_transaction_fingerprints WHERE pending_transaction_id = ?', [
     pendingId,
   ]);
 }
@@ -1068,28 +1069,30 @@ async function recordPendingTransactionSources(
   pendingId: string,
   ...newSources: PendingTransactionSource[]
 ): Promise<boolean> {
-  const key = `${PENDING_TX_SOURCES_PREFIX}${pendingId}`;
-  const row = await db.get<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', [
-    key,
-  ]);
-  const existingSet = new Set(parsePendingTransactionSources(row?.value));
-  const previousValue = [...existingSet].sort().join(',');
-  for (const source of newSources) {
-    existingSet.add(source);
-  }
-  const nextValue = [...existingSet].sort().join(',');
-  if (row && nextValue === previousValue) return false;
-  await db.run(
-    `INSERT INTO app_settings (key, value) VALUES (?, ?)
-     ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-    [key, nextValue],
+  const rows = await db.all<{ source: PendingTransactionSource }>(
+    'SELECT source FROM pending_transaction_sources WHERE pending_transaction_id = ?',
+    [pendingId],
   );
-  return true;
+  const existingSet = new Set(rows.map((row) => row.source));
+  let changed = false;
+  const timestamp = nowIso();
+  for (const source of newSources) {
+    if (existingSet.has(source)) continue;
+    await db.run(
+      `INSERT INTO pending_transaction_sources (pending_transaction_id, source, created_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(pending_transaction_id, source) DO NOTHING`,
+      [pendingId, source, timestamp],
+    );
+    existingSet.add(source);
+    changed = true;
+  }
+  return changed;
 }
 
 async function deletePendingTransactionSources(db: DbClient, pendingId: string): Promise<void> {
-  await db.run('DELETE FROM app_settings WHERE key = ?', [
-    `${PENDING_TX_SOURCES_PREFIX}${pendingId}`,
+  await db.run('DELETE FROM pending_transaction_sources WHERE pending_transaction_id = ?', [
+    pendingId,
   ]);
 }
 
@@ -1188,9 +1191,10 @@ async function recordProcessedSmsFingerprint(
   transactionId: string,
 ): Promise<void> {
   await db.run(
-    `INSERT INTO app_settings (key, value) VALUES (?, ?)
-     ON CONFLICT(key) DO NOTHING`,
-    [`${AUTO_ADDED_FINGERPRINT_PREFIX}${fingerprint}`, transactionId],
+    `INSERT INTO transaction_fingerprints (fingerprint, kind, transaction_id, created_at)
+     VALUES (?, 'sms_auto_added', ?, ?)
+     ON CONFLICT(fingerprint, kind) DO NOTHING`,
+    [fingerprint, transactionId, nowIso()],
   );
   await requireDatabaseRowChange(db, 'Could not persist SMS fingerprint marker');
 }

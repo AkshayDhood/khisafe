@@ -340,6 +340,22 @@ const EXPECTED_COLUMNS: Record<string, string[]> = {
     'status',
   ],
   vault_settings: ['key', 'value', 'created_at', 'updated_at'],
+  app_operational_state: ['key', 'value', 'updated_at'],
+  gmail_message_retry_state: [
+    'connection_id',
+    'message_id',
+    'reason',
+    'status',
+    'attempts',
+    'first_seen_at',
+    'last_attempt_at',
+    'next_eligible_at',
+    'parser_version',
+    'internal_date_ms',
+  ],
+  transaction_fingerprints: ['fingerprint', 'kind', 'transaction_id', 'created_at'],
+  pending_transaction_fingerprints: ['fingerprint', 'pending_transaction_id', 'created_at'],
+  pending_transaction_sources: ['pending_transaction_id', 'source', 'created_at'],
 };
 
 const EXPECTED_INDEX_COLUMNS: Record<string, string[]> = {
@@ -392,6 +408,10 @@ const EXPECTED_INDEX_COLUMNS: Record<string, string[]> = {
   idx_transactions_counterparty_account: ['counterparty_account_id'],
   idx_transactions_type_amount_date: ['type', 'amount_paise', 'local_date'],
   idx_pending_transactions_match: ['status', 'suggested_type', 'amount_paise', 'local_date'],
+  idx_gmail_retry_connection_status: ['connection_id', 'status'],
+  idx_gmail_retry_connection_eligible: ['connection_id', 'status', 'next_eligible_at'],
+  idx_transaction_fingerprints_tx: ['transaction_id'],
+  idx_pending_tx_fingerprints_pending: ['pending_transaction_id'],
 };
 
 async function tableExists(db: DbClient, table: string): Promise<boolean> {

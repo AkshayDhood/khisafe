@@ -1,7 +1,6 @@
 package __PACKAGE__.gmail
 
 import android.content.Context
-import android.util.Log
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -139,7 +138,16 @@ class GmailSyncWorker(
     val workRequestId = id.toString()
     pendingOutcomes.remove(workRequestId)
 
-    Log.i(TAG, "Starting Gmail sync worker id=$workRequestId mode=$mode attempt=$runAttemptCount")
+    if (runAttemptCount > MAX_RETRY_ATTEMPTS) {
+      KhisafeGmailSyncModule.emitStateChanged(
+        applicationContext,
+        workRequestId,
+        "FAILED",
+        mode,
+      )
+      return Result.failure()
+    }
+
     KhisafeGmailSyncModule.emitStateChanged(
       applicationContext,
       workRequestId,
@@ -150,12 +158,10 @@ class GmailSyncWorker(
     try {
       val reactContext = awaitReactContext()
       if (reactContext == null) {
-        Log.w(TAG, "ReactContext unavailable for Gmail sync worker id=$workRequestId")
         return if (runAttemptCount < MAX_RETRY_ATTEMPTS) Result.retry() else Result.failure()
       }
 
       val outcome = runHeadlessTask(reactContext, workRequestId, mode)
-      Log.i(TAG, "Gmail sync worker finished id=$workRequestId outcome=$outcome")
 
       return when (outcome) {
         OUTCOME_SUCCESS -> {
@@ -206,7 +212,6 @@ class GmailSyncWorker(
         }
       }
     } catch (cancelled: CancellationException) {
-      Log.i(TAG, "Gmail sync worker cancelled id=$workRequestId")
       KhisafeGmailSyncModule.emitStateChanged(
         applicationContext,
         workRequestId,
@@ -214,8 +219,7 @@ class GmailSyncWorker(
         mode,
       )
       throw cancelled
-    } catch (error: Throwable) {
-      Log.e(TAG, "Gmail sync worker error id=$workRequestId", error)
+    } catch (_: Throwable) {
       KhisafeGmailSyncModule.emitStateChanged(
         applicationContext,
         workRequestId,
@@ -302,7 +306,6 @@ class GmailSyncWorker(
         true
       }
       if (completed != true) {
-        Log.w(TAG, "Gmail sync headless task timed out id=$workRequestId")
         return OUTCOME_RETRY
       }
       return consumeOutcome(workRequestId) ?: OUTCOME_RETRY

@@ -257,6 +257,26 @@ export async function createBackup(db: DbClient): Promise<BackupPayload> {
       vault_categories: vaultCategories,
       vault_items_portable: portableVaultItems,
       vault_settings: vaultSettings,
+      transaction_fingerprints: await db.all<{
+        fingerprint: string;
+        kind: 'sms_auto_added' | 'ledger_alias';
+        transaction_id: string;
+        created_at: string;
+      }>(
+        "SELECT fingerprint, kind, transaction_id, created_at FROM transaction_fingerprints WHERE kind = 'ledger_alias'",
+      ),
+      pending_transaction_fingerprints: await db.all<{
+        fingerprint: string;
+        pending_transaction_id: string;
+        created_at: string;
+      }>(
+        'SELECT fingerprint, pending_transaction_id, created_at FROM pending_transaction_fingerprints',
+      ),
+      pending_transaction_sources: await db.all<{
+        pending_transaction_id: string;
+        source: 'sms' | 'email';
+        created_at: string;
+      }>('SELECT pending_transaction_id, source, created_at FROM pending_transaction_sources'),
       app_settings: Object.entries(settings).map(([key, value]) => ({ key, value })),
     },
   };
@@ -996,6 +1016,9 @@ async function clearApplicationDataForReplacement(db: DbClient): Promise<void> {
   for (const table of REPLACE_CLEAR_TABLES) {
     await db.run(`DELETE FROM ${table}`);
   }
+  await db.run('DELETE FROM pending_transaction_sources');
+  await db.run('DELETE FROM pending_transaction_fingerprints');
+  await db.run("DELETE FROM transaction_fingerprints WHERE kind = 'ledger_alias'");
   for (const setting of localSettings) {
     await db.run('INSERT INTO app_settings (key, value) VALUES (?, ?)', [
       setting.key,
@@ -2423,6 +2446,50 @@ export async function restoreBackup(
       for (const row of backup.data.app_settings) {
         const key = row.key;
         if (isExcludedSmsDeviceSetting(key) || isGoogleIntegrationRuntimeSetting(key)) continue;
+        // Import legacy prefixed deduplication keys directly into normalized tables
+        // without ever writing them back into app_settings.
+        if (key.startsWith('pending_tx_sources:')) {
+          const pendingId = key.slice('pending_tx_sources:'.length).trim();
+          if (pendingId && row.value) {
+            const importTimestamp = nowIso();
+            for (const part of row.value.split(',')) {
+              const source = part.trim();
+              if (source === 'sms' || source === 'email') {
+                await transactionDb.run(
+                  `INSERT INTO pending_transaction_sources (pending_transaction_id, source, created_at)
+                   VALUES (?, ?, ?)
+                   ON CONFLICT(pending_transaction_id, source) DO NOTHING`,
+                  [pendingId, source, importTimestamp],
+                );
+              }
+            }
+          }
+          continue;
+        }
+        if (key.startsWith('pending_tx_fingerprint:')) {
+          const fp = key.slice('pending_tx_fingerprint:'.length).trim();
+          if (fp && row.value) {
+            await transactionDb.run(
+              `INSERT INTO pending_transaction_fingerprints (fingerprint, pending_transaction_id, created_at)
+               VALUES (?, ?, ?)
+               ON CONFLICT(fingerprint) DO NOTHING`,
+              [fp, row.value, nowIso()],
+            );
+          }
+          continue;
+        }
+        if (key.startsWith('ledger_tx_fingerprint:')) {
+          const fp = key.slice('ledger_tx_fingerprint:'.length).trim();
+          if (fp && row.value) {
+            await transactionDb.run(
+              `INSERT INTO transaction_fingerprints (fingerprint, kind, transaction_id, created_at)
+               VALUES (?, 'ledger_alias', ?, ?)
+               ON CONFLICT(fingerprint, kind) DO NOTHING`,
+              [fp, row.value, nowIso()],
+            );
+          }
+          continue;
+        }
         if (restoredKeys.has(key)) continue;
         restoredKeys.add(key);
 
@@ -2494,31 +2561,61 @@ export async function restoreBackup(
         ]);
       }
 
-      // Reconcile pending_tx_sources:* and pending_tx_fingerprint:* metadata so restores never leave orphans,
+      // Restore normalized deduplication tables idempotently.
+      for (const row of backup.data.transaction_fingerprints ?? []) {
+        if (!row.fingerprint || !row.transaction_id || row.kind !== 'ledger_alias') continue;
+        await transactionDb.run(
+          `INSERT INTO transaction_fingerprints (fingerprint, kind, transaction_id, created_at)
+           VALUES (?, 'ledger_alias', ?, ?)
+           ON CONFLICT(fingerprint, kind) DO NOTHING`,
+          [row.fingerprint, row.transaction_id, row.created_at || nowIso()],
+        );
+      }
+      for (const row of backup.data.pending_transaction_fingerprints ?? []) {
+        if (!row.fingerprint || !row.pending_transaction_id) continue;
+        await transactionDb.run(
+          `INSERT INTO pending_transaction_fingerprints (fingerprint, pending_transaction_id, created_at)
+           VALUES (?, ?, ?)
+           ON CONFLICT(fingerprint) DO NOTHING`,
+          [row.fingerprint, row.pending_transaction_id, row.created_at || nowIso()],
+        );
+      }
+      for (const row of backup.data.pending_transaction_sources ?? []) {
+        if (!row.pending_transaction_id || (row.source !== 'sms' && row.source !== 'email')) {
+          continue;
+        }
+        await transactionDb.run(
+          `INSERT INTO pending_transaction_sources (pending_transaction_id, source, created_at)
+           VALUES (?, ?, ?)
+           ON CONFLICT(pending_transaction_id, source) DO NOTHING`,
+          [row.pending_transaction_id, row.source, row.created_at || nowIso()],
+        );
+      }
+
+      // Reconcile pending source/fingerprint and ledger alias metadata so restores never leave orphans,
       // while preserving metadata linked to active pending items and dismissed tombstones.
       await transactionDb.run(
-        `DELETE FROM app_settings
-         WHERE key LIKE 'pending_tx_sources:%'
-           AND NOT EXISTS (
-             SELECT 1 FROM pending_transactions
-             WHERE id = substr(app_settings.key, length('pending_tx_sources:') + 1)
-               AND status IN ('pending', 'dismissed')
-           )`,
+        `DELETE FROM pending_transaction_sources
+         WHERE NOT EXISTS (
+           SELECT 1 FROM pending_transactions
+           WHERE id = pending_transaction_sources.pending_transaction_id
+             AND status IN ('pending', 'dismissed')
+         )`,
       );
       await transactionDb.run(
-        `DELETE FROM app_settings
-         WHERE key LIKE 'pending_tx_fingerprint:%'
-           AND NOT EXISTS (
-             SELECT 1 FROM pending_transactions
-             WHERE id = app_settings.value AND status IN ('pending', 'dismissed')
-           )`,
+        `DELETE FROM pending_transaction_fingerprints
+         WHERE NOT EXISTS (
+           SELECT 1 FROM pending_transactions
+           WHERE id = pending_transaction_fingerprints.pending_transaction_id
+             AND status IN ('pending', 'dismissed')
+         )`,
       );
       await transactionDb.run(
-        `DELETE FROM app_settings
-         WHERE key LIKE 'ledger_tx_fingerprint:%'
+        `DELETE FROM transaction_fingerprints
+         WHERE kind = 'ledger_alias'
            AND NOT EXISTS (
              SELECT 1 FROM transactions
-             WHERE id = app_settings.value
+             WHERE id = transaction_fingerprints.transaction_id
            )`,
       );
 

@@ -36,6 +36,7 @@ import type { GoogleDriveBackupController } from '../../../providers/GoogleDrive
 import type { GoogleGmailController } from '../../../providers/GoogleGmailContext';
 import {
   GMAIL_SYNC_INTERVAL_HOURS_OPTIONS,
+  getGmailSyncStatusSummary,
   type GmailSyncSummary,
 } from '../../../services/gmail/gmailSyncState';
 import type { BackupPayload } from '../../../services/backup/backup';
@@ -780,11 +781,40 @@ export default function SettingsScreen({
                 {smsFailureMessage(snapshot.smsLastFailureReason)}
               </Text>
             ) : null}
-            {gmail ? (
-              <Text style={styles.smallMuted}>
-                Last Synced: {formatGmailLastSynced(gmail.state.lastSuccessfulAt)}
-              </Text>
-            ) : null}
+            {(() => {
+              if (!gmail) {
+                return <Text style={styles.smallMuted}>Gmail status: Unavailable</Text>;
+              }
+              if (!gmail.state.account) {
+                return <Text style={styles.smallMuted}>Gmail status: Disconnected</Text>;
+              }
+              const statusSummary = getGmailSyncStatusSummary(gmail);
+              const isPartialOrFailed =
+                statusSummary.statusLabel === 'Partially completed' ||
+                statusSummary.statusLabel === 'Failed' ||
+                statusSummary.statusLabel === 'Cancelled';
+              const lastSuccessText = statusSummary.lastSuccessfulAt
+                ? new Date(statusSummary.lastSuccessfulAt).toLocaleString()
+                : null;
+              const lastAttemptText = statusSummary.lastAttemptAt
+                ? new Date(statusSummary.lastAttemptAt).toLocaleString()
+                : null;
+              return (
+                <>
+                  <Text style={styles.smallMuted}>
+                    Gmail status: {statusSummary.statusLabel}
+                    {!isPartialOrFailed && lastSuccessText
+                      ? ` · Last synced ${lastSuccessText}`
+                      : isPartialOrFailed && lastAttemptText
+                        ? ` · Last attempt ${lastAttemptText}`
+                        : ''}
+                  </Text>
+                  {isPartialOrFailed && lastSuccessText ? (
+                    <Text style={styles.smallMuted}>Last successful sync: {lastSuccessText}</Text>
+                  ) : null}
+                </>
+              );
+            })()}
           </Card>
 
           <Card styles={styles}>
@@ -928,10 +958,4 @@ export default function SettingsScreen({
       )}
     </ScrollView>
   );
-}
-
-function formatGmailLastSynced(value: string | null): string {
-  if (!value) return 'Never synced';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? 'Never synced' : date.toLocaleString();
 }

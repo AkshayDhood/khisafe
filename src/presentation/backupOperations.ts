@@ -50,7 +50,7 @@ export async function pickAndParseLocalBackup(): Promise<
         selectedFile.delete();
       }
     } catch {
-      console.warn('[khisafe-import] temporary_file_cleanup_failed');
+      // Ignore temporary file cleanup failures.
     }
   }
 }

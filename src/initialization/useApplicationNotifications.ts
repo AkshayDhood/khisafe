@@ -114,7 +114,6 @@ export function useApplicationNotifications(
                 includeDeleted: false,
               }),
             ]).catch(() => {
-              console.warn('[notifications] vault_items_read_failed');
               return null;
             })
           : Promise.resolve(null);
@@ -233,7 +232,6 @@ export function useApplicationNotifications(
             } catch {
               if (!isVaultContentCurrent()) break;
               unreadableReminderIds.push(item.id);
-              console.warn('[notifications] vault_reminder_read_failed');
             }
           }
           if (isVaultContentCurrent()) {

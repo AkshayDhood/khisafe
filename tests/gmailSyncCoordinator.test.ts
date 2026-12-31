@@ -12,7 +12,6 @@ import {
   GMAIL_MAX_LOOKBACK_MS,
   GMAIL_MESSAGE_MAX_RETRY_ATTEMPTS,
   GMAIL_NETWORK_RETRY_DELAYS_MINUTES,
-  GmailRetryStateCorruptError,
   synchronizeGmailTransactions,
 } from '../src/services/gmail/gmailSyncCoordinator';
 import {
@@ -569,6 +568,74 @@ describe('Gmail sync coordinator reliability', () => {
     expect(manualResult.partial).toBe(autoResult.partial);
   });
 
+  async function seedRetryRows(
+    targetDb: DbClient,
+    connectionId: string,
+    entries: {
+      messageId: string;
+      reason: string;
+      attempts: number;
+      firstSeenAt: string;
+      lastAttemptAt: string;
+      status: 'pending_retry' | 'deferred' | 'attention' | 'expired';
+      parserVersion?: number | null;
+      internalDateMs?: number | null;
+      nextEligibleAt?: string | null;
+    }[],
+  ): Promise<void> {
+    for (const entry of entries) {
+      await targetDb.run(
+        `INSERT INTO gmail_message_retry_state (
+           connection_id, message_id, reason, status, attempts, first_seen_at,
+           last_attempt_at, next_eligible_at, parser_version, internal_date_ms
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(connection_id, message_id) DO UPDATE SET
+           reason = excluded.reason,
+           status = excluded.status,
+           attempts = excluded.attempts,
+           first_seen_at = excluded.first_seen_at,
+           last_attempt_at = excluded.last_attempt_at,
+           next_eligible_at = excluded.next_eligible_at,
+           parser_version = excluded.parser_version,
+           internal_date_ms = excluded.internal_date_ms`,
+        [
+          connectionId,
+          entry.messageId,
+          entry.reason,
+          entry.status,
+          entry.attempts,
+          entry.firstSeenAt,
+          entry.lastAttemptAt,
+          entry.nextEligibleAt ?? null,
+          entry.parserVersion ?? null,
+          entry.internalDateMs ?? null,
+        ],
+      );
+    }
+  }
+
+  async function readRetryRows(targetDb: DbClient, connectionId: string) {
+    return targetDb.all<{
+      connection_id: string;
+      message_id: string;
+      reason: string;
+      status: string;
+      attempts: number;
+      first_seen_at: string;
+      last_attempt_at: string;
+      next_eligible_at: string | null;
+      parser_version: number | null;
+      internal_date_ms: number | null;
+    }>(
+      `SELECT connection_id, message_id, reason, status, attempts, first_seen_at,
+              last_attempt_at, next_eligible_at, parser_version, internal_date_ms
+       FROM gmail_message_retry_state
+       WHERE connection_id = ?
+       ORDER BY last_attempt_at DESC`,
+      [connectionId],
+    );
+  }
+
   it('retains more than 200 unresolved retry/attention entries without silent eviction', async () => {
     const seeded = Array.from({ length: 205 }, (_, i) => {
       // Keep all 205 entries within the strict 7-day retention window (1–205 minutes ago).
@@ -580,58 +647,79 @@ describe('Gmail sync coordinator reliability', () => {
         attempts: 3,
         firstSeenAt: timestampIso,
         lastAttemptAt: timestampIso,
-        status: 'attention',
+        status: 'attention' as const,
         parserVersion: GMAIL_PARSER_VERSION,
         internalDateMs: timestampMs,
       };
     });
-    await db.run(
-      `INSERT INTO app_settings (key, value) VALUES (?, ?)
-       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-      ['gmail_msg_retry_state:conn-1', JSON.stringify(seeded)],
-    );
+    await seedRetryRows(db, 'conn-1', seeded);
     createFakeGmailHarness([[]], new Map());
 
     const result = await synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic');
     expect(result.attentionMessages).toBe(205);
-    const stored = await db.get<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', [
-      'gmail_msg_retry_state:conn-1',
+    const stored = await readRetryRows(db, 'conn-1');
+    expect(stored).toHaveLength(205);
+  });
+
+  it('keeps retry state isolated per Gmail connection', async () => {
+    const recentMs = now - 60 * 60_000;
+    const recentIso = new Date(recentMs).toISOString();
+    await seedRetryRows(db, 'conn-1', [
+      {
+        messageId: 'conn1-msg',
+        reason: 'unparsed',
+        attempts: 3,
+        firstSeenAt: recentIso,
+        lastAttemptAt: recentIso,
+        status: 'attention',
+        parserVersion: GMAIL_PARSER_VERSION,
+        internalDateMs: recentMs,
+      },
     ]);
-    const parsed = JSON.parse(stored?.value ?? '[]') as { messageId: string }[];
-    expect(parsed).toHaveLength(205);
+    await seedRetryRows(db, 'conn-2', [
+      {
+        messageId: 'conn2-msg',
+        reason: 'unparsed',
+        attempts: 3,
+        firstSeenAt: recentIso,
+        lastAttemptAt: recentIso,
+        status: 'attention',
+        parserVersion: GMAIL_PARSER_VERSION,
+        internalDateMs: recentMs,
+      },
+    ]);
+    createFakeGmailHarness([[]], new Map());
+
+    const result = await synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic');
+    expect(result.attentionMessages).toBe(1);
+    expect((await readRetryRows(db, 'conn-1')).map((r) => r.message_id)).toEqual(['conn1-msg']);
+    expect((await readRetryRows(db, 'conn-2')).map((r) => r.message_id)).toEqual(['conn2-msg']);
   });
 
   it('purges expired retry entries older than 7 days before any API fetch or parser-version re-queue', async () => {
     const tenDaysAgo = new Date(now - 10 * dayMs).toISOString();
-    await db.run(
-      `INSERT INTO app_settings (key, value) VALUES (?, ?)
-       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-      [
-        'gmail_msg_retry_state:conn-1',
-        JSON.stringify([
-          {
-            messageId: 'old-pending-1',
-            reason: 'unparsed',
-            attempts: 1,
-            firstSeenAt: tenDaysAgo,
-            lastAttemptAt: tenDaysAgo,
-            status: 'pending_retry',
-            parserVersion: GMAIL_PARSER_VERSION,
-            internalDateMs: now - 10 * dayMs,
-          },
-          {
-            messageId: 'old-attention-1',
-            reason: 'unparsed',
-            attempts: 3,
-            firstSeenAt: tenDaysAgo,
-            lastAttemptAt: tenDaysAgo,
-            status: 'attention',
-            parserVersion: GMAIL_PARSER_VERSION - 1,
-            internalDateMs: now - 10 * dayMs,
-          },
-        ]),
-      ],
-    );
+    await seedRetryRows(db, 'conn-1', [
+      {
+        messageId: 'old-pending-1',
+        reason: 'unparsed',
+        attempts: 1,
+        firstSeenAt: tenDaysAgo,
+        lastAttemptAt: tenDaysAgo,
+        status: 'pending_retry',
+        parserVersion: GMAIL_PARSER_VERSION,
+        internalDateMs: now - 10 * dayMs,
+      },
+      {
+        messageId: 'old-attention-1',
+        reason: 'unparsed',
+        attempts: 3,
+        firstSeenAt: tenDaysAgo,
+        lastAttemptAt: tenDaysAgo,
+        status: 'attention',
+        parserVersion: GMAIL_PARSER_VERSION - 1,
+        internalDateMs: now - 10 * dayMs,
+      },
+    ]);
     const oldPendingMsg: FakeMessage = {
       id: 'old-pending-1',
       internalDate: now - 10 * dayMs,
@@ -662,15 +750,12 @@ describe('Gmail sync coordinator reliability', () => {
     expect(harness.requestedMessageIds).toEqual([]);
     expect((await getGmailSyncState()).checkpointAt).toBe(new Date(now).toISOString());
 
-    const stored = await db.get<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', [
-      'gmail_msg_retry_state:conn-1',
-    ]);
-    expect(stored).toBeUndefined();
+    expect(await readRetryRows(db, 'conn-1')).toEqual([]);
   });
 
   it('automatically re-queues in-window attention entries written under an older parserVersion', async () => {
     const twoDaysAgoMs = now - 2 * dayMs;
-    const oldEntry = [
+    await seedRetryRows(db, 'conn-1', [
       {
         messageId: 'upgraded-parser-1',
         reason: 'unparsed',
@@ -681,12 +766,7 @@ describe('Gmail sync coordinator reliability', () => {
         parserVersion: GMAIL_PARSER_VERSION - 1,
         internalDateMs: twoDaysAgoMs,
       },
-    ];
-    await db.run(
-      `INSERT INTO app_settings (key, value) VALUES (?, ?)
-       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-      ['gmail_msg_retry_state:conn-1', JSON.stringify(oldEntry)],
-    );
+    ]);
     const recoveredMsg: FakeMessage = {
       id: 'upgraded-parser-1',
       internalDate: twoDaysAgoMs,
@@ -756,26 +836,19 @@ describe('Gmail sync coordinator reliability', () => {
   it('keeps deferred transient entries deferred until nextEligibleAt, then allows one fresh retry cycle', async () => {
     const twoDaysAgoMs = now - 2 * dayMs;
     const futureEligibleIso = new Date(now + 6 * hourMs).toISOString();
-    await db.run(
-      `INSERT INTO app_settings (key, value) VALUES (?, ?)
-       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-      [
-        'gmail_msg_retry_state:conn-1',
-        JSON.stringify([
-          {
-            messageId: 'deferred-transient-1',
-            reason: 'transient_api',
-            attempts: 3,
-            firstSeenAt: new Date(twoDaysAgoMs).toISOString(),
-            lastAttemptAt: new Date(now - 60_000).toISOString(),
-            status: 'deferred',
-            parserVersion: GMAIL_PARSER_VERSION,
-            internalDateMs: twoDaysAgoMs,
-            nextEligibleAt: futureEligibleIso,
-          },
-        ]),
-      ],
-    );
+    await seedRetryRows(db, 'conn-1', [
+      {
+        messageId: 'deferred-transient-1',
+        reason: 'transient_api',
+        attempts: 3,
+        firstSeenAt: new Date(twoDaysAgoMs).toISOString(),
+        lastAttemptAt: new Date(now - 60_000).toISOString(),
+        status: 'deferred',
+        parserVersion: GMAIL_PARSER_VERSION,
+        internalDateMs: twoDaysAgoMs,
+        nextEligibleAt: futureEligibleIso,
+      },
+    ]);
     const recoveredMsg: FakeMessage = {
       id: 'deferred-transient-1',
       internalDate: twoDaysAgoMs,
@@ -792,18 +865,10 @@ describe('Gmail sync coordinator reliability', () => {
     const earlyManual = await synchronizeGmailTransactions(db, TEST_CONFIG, 'manual');
     expect(earlyManual.insertedTransactions).toBe(0);
     expect(earlyHarness.requestedMessageIds).toEqual([]);
-    const storedAfterEarly = await db.get<{ value: string }>(
-      'SELECT value FROM app_settings WHERE key = ?',
-      ['gmail_msg_retry_state:conn-1'],
-    );
-    const parsedAfterEarly = JSON.parse(storedAfterEarly?.value ?? '[]') as {
-      status: string;
-      attempts: number;
-      nextEligibleAt?: string;
-    }[];
-    expect(parsedAfterEarly[0]?.status).toBe('deferred');
-    expect(parsedAfterEarly[0]?.attempts).toBe(3);
-    expect(parsedAfterEarly[0]?.nextEligibleAt).toBe(futureEligibleIso);
+    const rowsAfterEarly = await readRetryRows(db, 'conn-1');
+    expect(rowsAfterEarly[0]?.status).toBe('deferred');
+    expect(rowsAfterEarly[0]?.attempts).toBe(3);
+    expect(rowsAfterEarly[0]?.next_eligible_at).toBe(futureEligibleIso);
 
     // Advance clock to nextEligibleAt: entry becomes eligible for one fresh retry cycle and succeeds.
     jest.spyOn(Date, 'now').mockReturnValue(now + 6 * hourMs);
@@ -812,70 +877,68 @@ describe('Gmail sync coordinator reliability', () => {
     expect(eligibleRes.insertedTransactions).toBe(1);
     expect(eligibleRes.retryPendingMessages).toBe(0);
     expect(eligibleRes.partial).toBe(false);
-    const storedAfterSuccess = await db.get<{ value: string }>(
-      'SELECT value FROM app_settings WHERE key = ?',
-      ['gmail_msg_retry_state:conn-1'],
-    );
-    expect(storedAfterSuccess).toBeUndefined();
+    expect(await readRetryRows(db, 'conn-1')).toEqual([]);
   });
 
   it('purges expired deferred entries regardless of a future nextEligibleAt', async () => {
     const tenDaysAgoMs = now - 10 * dayMs;
-    await db.run(
-      `INSERT INTO app_settings (key, value) VALUES (?, ?)
-       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-      [
-        'gmail_msg_retry_state:conn-1',
-        JSON.stringify([
-          {
-            messageId: 'expired-deferred-1',
-            reason: 'transient_api',
-            attempts: 3,
-            firstSeenAt: new Date(tenDaysAgoMs).toISOString(),
-            lastAttemptAt: new Date(now - hourMs).toISOString(),
-            status: 'deferred',
-            parserVersion: GMAIL_PARSER_VERSION,
-            internalDateMs: tenDaysAgoMs,
-            nextEligibleAt: new Date(now + 6 * hourMs).toISOString(),
-          },
-        ]),
-      ],
-    );
+    await seedRetryRows(db, 'conn-1', [
+      {
+        messageId: 'expired-deferred-1',
+        reason: 'transient_api',
+        attempts: 3,
+        firstSeenAt: new Date(tenDaysAgoMs).toISOString(),
+        lastAttemptAt: new Date(now - hourMs).toISOString(),
+        status: 'deferred',
+        parserVersion: GMAIL_PARSER_VERSION,
+        internalDateMs: tenDaysAgoMs,
+        nextEligibleAt: new Date(now + 6 * hourMs).toISOString(),
+      },
+    ]);
     const harness = createFakeGmailHarness([[]], new Map());
     await synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic');
     expect(harness.requestedMessageIds).toEqual([]);
-    const stored = await db.get<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', [
-      'gmail_msg_retry_state:conn-1',
-    ]);
-    expect(stored).toBeUndefined();
+    expect(await readRetryRows(db, 'conn-1')).toEqual([]);
   });
 
   it('preserves the 1/2/3-minute whole-sync network retry constants', () => {
     expect(GMAIL_NETWORK_RETRY_DELAYS_MINUTES).toEqual([1, 2, 3]);
   });
 
-  it('fails safely on corrupt retry state without overwriting it or advancing checkpoint', async () => {
+  it('fails safely when loading retry state fails without overwriting it or advancing checkpoint', async () => {
     const initialCheckpoint = new Date(now - 3 * dayMs).toISOString();
-    const corruptRaw = '{not-valid-json';
-    await db.run(
-      `INSERT INTO app_settings (key, value) VALUES (?, ?)
-       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-      ['gmail_msg_retry_state:conn-1', corruptRaw],
-    );
-    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
-    createFakeGmailHarness([[]], new Map());
-
-    await expect(synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic')).rejects.toBeInstanceOf(
-      GmailRetryStateCorruptError,
-    );
-    const stored = await db.get<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', [
-      'gmail_msg_retry_state:conn-1',
+    const recentMs = now - hourMs;
+    const recentIso = new Date(recentMs).toISOString();
+    await seedRetryRows(db, 'conn-1', [
+      {
+        messageId: 'existing-retry-1',
+        reason: 'unparsed',
+        attempts: 1,
+        firstSeenAt: recentIso,
+        lastAttemptAt: recentIso,
+        status: 'pending_retry',
+        parserVersion: GMAIL_PARSER_VERSION,
+        internalDateMs: recentMs,
+      },
     ]);
-    expect(stored?.value).toBe(corruptRaw);
+    createFakeGmailHarness([[]], new Map());
+    const originalAll = db.all.bind(db);
+    jest.spyOn(db, 'all').mockImplementation(async (sql, params) => {
+      if (sql.includes('FROM gmail_message_retry_state')) {
+        throw new Error('Retry state read failed');
+      }
+      return originalAll(sql, params);
+    });
+
+    await expect(synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic')).rejects.toThrow(
+      'Retry state read failed',
+    );
+    jest.restoreAllMocks();
+    const stored = await readRetryRows(db, 'conn-1');
+    expect(stored).toHaveLength(1);
+    expect(stored[0]?.message_id).toBe('existing-retry-1');
     const state = await getGmailSyncState();
     expect(state.checkpointAt).toBe(initialCheckpoint);
-    expect(state.lastErrorCategory).toBe('state');
-    expect(warnSpy).toHaveBeenCalledWith('[gmail-sync] retry_state_corrupt');
   });
 
   it('does not advance checkpoint when persisting retry state fails', async () => {
@@ -888,16 +951,19 @@ describe('Gmail sync coordinator reliability', () => {
       body: 'No recognizable amount format here.',
     };
     createFakeGmailHarness([[unparseable]], new Map([[unparseable.id, unparseable]]));
-    const originalRun = db.run.bind(db);
-    jest.spyOn(db, 'run').mockImplementation(async (sql, params) => {
-      if (
-        sql.includes('INSERT INTO app_settings') &&
-        params?.[0] === 'gmail_msg_retry_state:conn-1'
-      ) {
-        throw new Error('Disk full');
-      }
-      return originalRun(sql, params);
-    });
+    const originalWithTx = db.withExclusiveTransaction.bind(db);
+    jest.spyOn(db, 'withExclusiveTransaction').mockImplementation(async (callback) =>
+      originalWithTx(async (txDb) => {
+        const originalTxRun = txDb.run.bind(txDb);
+        jest.spyOn(txDb, 'run').mockImplementation(async (sql, params) => {
+          if (sql.includes('INSERT INTO gmail_message_retry_state')) {
+            throw new Error('Disk full');
+          }
+          return originalTxRun(sql, params);
+        });
+        return callback(txDb);
+      }),
+    );
 
     await expect(synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic')).rejects.toThrow(
       'Disk full',

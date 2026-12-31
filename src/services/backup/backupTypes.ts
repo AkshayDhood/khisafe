@@ -114,6 +114,22 @@ export type BackupPayload = {
     vault_categories?: VaultCategoryRow[];
     vault_items_portable?: PortableVaultItem[];
     vault_settings?: VaultSettingRow[];
+    transaction_fingerprints?: {
+      fingerprint: string;
+      kind: 'sms_auto_added' | 'ledger_alias';
+      transaction_id: string;
+      created_at: string;
+    }[];
+    pending_transaction_fingerprints?: {
+      fingerprint: string;
+      pending_transaction_id: string;
+      created_at: string;
+    }[];
+    pending_transaction_sources?: {
+      pending_transaction_id: string;
+      source: 'sms' | 'email';
+      created_at: string;
+    }[];
     app_settings: { key: string; value: string }[];
   };
 };

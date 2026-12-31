@@ -14,7 +14,6 @@ import android.database.sqlite.SQLiteException
 import android.net.Uri
 import android.os.Build
 import android.provider.Telephony
-import android.util.Log
 import net.zetetic.database.sqlcipher.SQLiteDatabase
 import __PACKAGE__.sms.bridge.PendingSmsChange
 import __PACKAGE__.sms.parser.BankSmsParser
@@ -795,8 +794,8 @@ class BankSmsReceiver : BroadcastReceiver() {
                                       referenceHmac,
                               )
                       writeDb.execSQL(
-                              "INSERT INTO app_settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                              arrayOf<Any?>(autoAddedFingerprintKey(parsed.fingerprint), pendingSmsId),
+                              "INSERT INTO transaction_fingerprints(fingerprint, kind, transaction_id, created_at) VALUES(?, 'sms_auto_added', ?, ?) ON CONFLICT(fingerprint, kind) DO UPDATE SET transaction_id = excluded.transaction_id, created_at = excluded.created_at",
+                              arrayOf<Any?>(parsed.fingerprint, pendingSmsId, java.time.Instant.now().toString()),
                       )
                       autoAdded = true
                       disposition = SmsProcessingDisposition.INSERTED
@@ -835,8 +834,8 @@ class BankSmsReceiver : BroadcastReceiver() {
                             put("updated_at", java.time.Instant.now().toString())
                           }
                   writeDb.execSQL(
-                          "INSERT INTO app_settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                          arrayOf<Any?>(pendingTransactionSourcesKey(pendingSmsId), "sms"),
+                          "INSERT INTO pending_transaction_sources(pending_transaction_id, source, created_at) VALUES(?, 'sms', ?) ON CONFLICT(pending_transaction_id, source) DO NOTHING",
+                          arrayOf<Any?>(pendingSmsId, java.time.Instant.now().toString()),
                   )
                   insertedRowId =
                           writeDb.insertWithOnConflict(
@@ -847,8 +846,8 @@ class BankSmsReceiver : BroadcastReceiver() {
                           )
                   if (insertedRowId == -1L) {
                     writeDb.execSQL(
-                            "DELETE FROM app_settings WHERE key = ?",
-                            arrayOf<Any?>(pendingTransactionSourcesKey(pendingSmsId)),
+                            "DELETE FROM pending_transaction_sources WHERE pending_transaction_id = ?",
+                            arrayOf<Any?>(pendingSmsId),
                     )
                     val conflictingPending =
                             findStrongPendingMatch(
@@ -1005,8 +1004,8 @@ class BankSmsReceiver : BroadcastReceiver() {
     // for both active pending items and dismissed tombstones.
     val aliasPendingId =
             db.rawQuery(
-                            "SELECT value FROM app_settings WHERE key = ? LIMIT 1",
-                            arrayOf(pendingTransactionFingerprintKey(fingerprint)),
+                            "SELECT pending_transaction_id FROM pending_transaction_fingerprints WHERE fingerprint = ? LIMIT 1",
+                            arrayOf(fingerprint),
                     )
                     .use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
     if (aliasPendingId.isNullOrBlank()) return null
@@ -1032,17 +1031,19 @@ class BankSmsReceiver : BroadcastReceiver() {
       clauses += "reference_hmac = ?"
       args += referenceHmac
     }
-    args += autoAddedFingerprintKey(fingerprint)
-    args += ledgerTransactionFingerprintKey(fingerprint)
+    args += fingerprint
+    args += fingerprint
     return db.rawQuery(
                     """SELECT 1 FROM transactions
                        WHERE ${clauses.joinToString(" OR ")}
                        UNION ALL
-                       SELECT 1 FROM app_settings WHERE key = ?
+                       SELECT 1 FROM transaction_fingerprints
+                       WHERE fingerprint = ? AND kind = 'sms_auto_added'
                        UNION ALL
-                       SELECT 1 FROM app_settings s
-                       WHERE s.key = ?
-                         AND EXISTS(SELECT 1 FROM transactions t WHERE t.id = s.value)
+                       SELECT 1 FROM transaction_fingerprints f
+                       WHERE f.fingerprint = ?
+                         AND f.kind = 'ledger_alias'
+                         AND EXISTS(SELECT 1 FROM transactions t WHERE t.id = f.transaction_id)
                        LIMIT 1""",
                     args.toTypedArray(),
             )
@@ -1406,31 +1407,29 @@ class BankSmsReceiver : BroadcastReceiver() {
       db.update(PENDING_TABLE, values, "id = ? AND status = 'pending'", arrayOf(pendingId))
     }
 
-    val sourcesKey = pendingTransactionSourcesKey(pendingId)
-    val previousSources =
-            db.rawQuery("SELECT value FROM app_settings WHERE key = ?", arrayOf(sourcesKey))
-                    .use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-    val previousNormalized =
-            previousSources.orEmpty()
-                    .split(',')
-                    .map { it.trim() }
+    val existingSources = mutableSetOf<String>()
+    db.rawQuery(
+            "SELECT source FROM pending_transaction_sources WHERE pending_transaction_id = ?",
+            arrayOf(pendingId),
+    ).use { cursor ->
+      while (cursor.moveToNext()) {
+        existingSources.add(cursor.getString(0))
+      }
+    }
+    val desiredSources =
+            (existingSources + listOfNotNull(existingSource, "sms"))
                     .filter { it == "sms" || it == "email" }
-                    .toSortedSet()
-                    .joinToString(",")
-    val sourceSet =
-            (previousSources.orEmpty()
-                    .split(',')
-                    .map { it.trim() }
-                    .filter { it == "sms" || it == "email" } +
-                    listOfNotNull(existingSource, "sms"))
-                    .toSortedSet()
-    val nextSources = sourceSet.joinToString(",")
-    val sourcesChanged = previousSources == null || nextSources != previousNormalized
-    if (sourcesChanged) {
-      db.execSQL(
-              "INSERT INTO app_settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-              arrayOf<Any?>(sourcesKey, nextSources),
-      )
+                    .toSet()
+    val timestamp = java.time.Instant.now().toString()
+    var sourcesChanged = false
+    for (source in desiredSources) {
+      if (!existingSources.contains(source)) {
+        db.execSQL(
+                "INSERT INTO pending_transaction_sources(pending_transaction_id, source, created_at) VALUES(?, ?, ?) ON CONFLICT(pending_transaction_id, source) DO NOTHING",
+                arrayOf<Any?>(pendingId, source, timestamp),
+        )
+        sourcesChanged = true
+      }
     }
 
     val existingFingerprintChanged =
@@ -1447,9 +1446,11 @@ class BankSmsReceiver : BroadcastReceiver() {
   ): Boolean {
     val trimmed = fingerprint.trim()
     if (trimmed.isEmpty()) return false
-    val key = pendingTransactionFingerprintKey(trimmed)
     val existing =
-            db.rawQuery("SELECT value FROM app_settings WHERE key = ?", arrayOf(key))
+            db.rawQuery(
+                            "SELECT pending_transaction_id FROM pending_transaction_fingerprints WHERE fingerprint = ?",
+                            arrayOf(trimmed),
+                    )
                     .use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
     if (existing == pendingId) return false
     if (!existing.isNullOrBlank()) {
@@ -1463,8 +1464,8 @@ class BankSmsReceiver : BroadcastReceiver() {
       if (hasActiveOwner) return false
     }
     db.execSQL(
-            "INSERT INTO app_settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            arrayOf<Any?>(key, pendingId),
+            "INSERT INTO pending_transaction_fingerprints(fingerprint, pending_transaction_id, created_at) VALUES(?, ?, ?) ON CONFLICT(fingerprint) DO UPDATE SET pending_transaction_id = excluded.pending_transaction_id, created_at = excluded.created_at",
+            arrayOf<Any?>(trimmed, pendingId, java.time.Instant.now().toString()),
     )
     return true
   }
@@ -1497,12 +1498,10 @@ class BankSmsReceiver : BroadcastReceiver() {
                   false
               }
               DeferredSmsEnqueueResult.FAILED -> {
-                  Log.e(TAG, "Deferred SMS was not saved because secure deferral processing failed")
                   false
               }
           }
       } catch (_error: RuntimeException) {
-          Log.e(TAG, "Deferred SMS was not saved because secure deferral processing failed")
           false
       }
   }
@@ -1821,8 +1820,8 @@ class BankSmsReceiver : BroadcastReceiver() {
             KhisafeDatabaseManager.get(context).withDatabase { db ->
               configureSmsDatabase(db)
               db.rawQuery(
-                              "SELECT 1 FROM transactions t JOIN app_settings s ON s.value = t.id WHERE t.id = ? AND s.key = ?",
-                              arrayOf(transactionId, autoAddedFingerprintKey(fingerprint)),
+                              "SELECT 1 FROM transactions t JOIN transaction_fingerprints f ON f.transaction_id = t.id WHERE t.id = ? AND f.fingerprint = ? AND f.kind = 'sms_auto_added'",
+                              arrayOf(transactionId, fingerprint),
                       )
                       .use { cursor -> cursor.moveToFirst() }
             }
@@ -1855,6 +1854,7 @@ class BankSmsReceiver : BroadcastReceiver() {
         if (!SmsDatabaseReadiness.isReady(context, db)) {
           return@withExclusiveTransaction
         }
+        val updatedAt = java.time.Instant.now().toString()
         listOf(
                         "sms_last_received_at" to receivedAt.toString(),
                         "sms_last_processing_status" to status,
@@ -1862,8 +1862,8 @@ class BankSmsReceiver : BroadcastReceiver() {
                 )
                 .forEach { (key, value) ->
                   db.execSQL(
-                          "INSERT INTO app_settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                          arrayOf<Any?>(key, value),
+                          "INSERT INTO app_operational_state(key, value, updated_at) VALUES(?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                          arrayOf<Any?>(key, value, updatedAt),
                   )
                 }
       }
@@ -2036,24 +2036,8 @@ class BankSmsReceiver : BroadcastReceiver() {
     private const val CUSTOM_SMS_RULES_SETTING_KEY = "custom_sms_rules_enabled"
     private const val NOTIFICATION_CHANNEL_ID = "sms_transaction_review"
     private const val URL_SCHEME_METADATA = "__PACKAGE__.url_scheme"
-    private const val AUTO_ADDED_FINGERPRINT_PREFIX = "sms_auto_added_fingerprint:"
-    private const val PENDING_TX_SOURCES_PREFIX = "pending_tx_sources:"
-    private const val PENDING_TX_FINGERPRINT_PREFIX = "pending_tx_fingerprint:"
-    private const val LEDGER_TX_FINGERPRINT_PREFIX = "ledger_tx_fingerprint:"
     private const val CROSS_SOURCE_TIME_TOLERANCE_SECONDS = 120
     private val executor = Executors.newSingleThreadExecutor()
-
-    private fun autoAddedFingerprintKey(fingerprint: String) =
-            "$AUTO_ADDED_FINGERPRINT_PREFIX$fingerprint"
-
-    private fun pendingTransactionSourcesKey(pendingId: String) =
-            "$PENDING_TX_SOURCES_PREFIX$pendingId"
-
-    private fun pendingTransactionFingerprintKey(fingerprint: String) =
-            "$PENDING_TX_FINGERPRINT_PREFIX$fingerprint"
-
-    private fun ledgerTransactionFingerprintKey(fingerprint: String) =
-            "$LEDGER_TX_FINGERPRINT_PREFIX$fingerprint"
 
     internal fun replayDeferredSms(context: Context) {
       val appContext = context.applicationContext
@@ -2117,21 +2101,12 @@ class BankSmsReceiver : BroadcastReceiver() {
           if (summary.removeFailures > 0) {
           }
           if (summary.fingerprintFailures > 0) {
-            Log.w(
-                    "KhisafeSms",
-                    "Deferred SMS entries retained because secure reference fingerprinting failed",
-            )
           }
           if (summary.persistenceFailures > 0) {
-            Log.e(
-                    "KhisafeSms",
-                    "Deferred SMS entries retained because encrypted persistence failed",
-            )
           }
           if (summary.retained > 0) {
           }
         } catch (_error: RuntimeException) {
-          Log.e(TAG, "Deferred SMS replay stopped because queue persistence failed")
         }
       }
     }

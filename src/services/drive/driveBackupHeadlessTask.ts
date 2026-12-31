@@ -128,7 +128,6 @@ async function runDriveBackupHeadlessTask(taskData: DriveBackupTaskData = {}): P
       await reportDriveBackupTaskResult(workRequestId, cause.retryable ? 'retry' : 'failed');
       return;
     }
-    console.warn('[drive-backup] headless_task_error');
     await reportDriveBackupTaskResult(workRequestId, 'failed');
   }
 }

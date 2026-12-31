@@ -61,7 +61,7 @@ export async function dismissGmailSyncNotification(): Promise<void> {
     }
     await SecureStore.deleteItemAsync(NOTIFICATION_ID_KEY);
   } catch {
-    console.warn('[gmail-sync] notification_dismiss_failed');
+    // Ignore notification dismiss failures.
   }
 }
 
@@ -76,7 +76,7 @@ export async function notifyGmailSyncStarted(db: DbClient): Promise<void> {
       autoDismiss: false,
     });
   } catch {
-    console.warn('[gmail-sync] started_notification_failed');
+    // Ignore started notification failures.
   }
 }
 
@@ -119,7 +119,7 @@ export async function notifyGmailSyncCompleted(
     });
     await SecureStore.setItemAsync(NOTIFICATION_ATTEMPT_KEY, attemptKey);
   } catch {
-    console.warn('[gmail-sync] completed_notification_failed');
+    // Ignore completed notification failures.
   }
 }
 
@@ -163,6 +163,6 @@ export async function notifyGmailSyncFailure(
     });
     await SecureStore.setItemAsync(NOTIFICATION_ATTEMPT_KEY, attemptKey);
   } catch {
-    console.warn('[gmail-sync] failure_notification_failed');
+    // Ignore failure notification failures.
   }
 }

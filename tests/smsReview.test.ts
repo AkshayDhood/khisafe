@@ -742,10 +742,11 @@ describe('local SMS transaction review', () => {
       reference_hmac: acceptedRefHmac,
     });
     expect(
-      await db.get<{ value: string }>(`SELECT value FROM app_settings WHERE key = ?`, [
-        'sms_auto_added_fingerprint:accepted-sms-fingerprint',
-      ]),
-    ).toEqual({ value: expect.any(String) });
+      await db.get<{ transaction_id: string }>(
+        `SELECT transaction_id FROM transaction_fingerprints WHERE fingerprint = ? AND kind = 'sms_auto_added'`,
+        ['accepted-sms-fingerprint'],
+      ),
+    ).toEqual({ transaction_id: expect.any(String) });
     expect(await autoAddSmsTransaction(db, 'accepted-sms-fingerprint', input)).toBeNull();
 
     for (const [index, type] of ['loan_given', 'loan_received', 'loan_repayment'].entries()) {
@@ -964,10 +965,11 @@ describe('local SMS transaction review', () => {
     expect(await listTransactions(db)).toHaveLength(1);
     expect(await listPendingTransactions(db)).toHaveLength(0);
     expect(
-      await db.get<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', [
-        `sms_auto_added_fingerprint:${pending.fingerprint}`,
-      ]),
-    ).toEqual({ value: expect.any(String) });
+      await db.get<{ transaction_id: string }>(
+        `SELECT transaction_id FROM transaction_fingerprints WHERE fingerprint = ? AND kind = 'sms_auto_added'`,
+        [pending.fingerprint],
+      ),
+    ).toEqual({ transaction_id: expect.any(String) });
   });
 
   it('confirms credit-card purchases as one expense in the existing ledger', async () => {
@@ -1182,9 +1184,10 @@ describe('local SMS transaction review', () => {
     expect(await listPendingTransactions(db)).toHaveLength(1);
     expect(await listTransactions(db)).toHaveLength(0);
     expect(
-      await db.get(`SELECT value FROM app_settings WHERE key = ?`, [
-        `sms_auto_added_fingerprint:${pending.fingerprint}`,
-      ]),
+      await db.get(
+        `SELECT transaction_id FROM transaction_fingerprints WHERE fingerprint = ? AND kind = 'sms_auto_added'`,
+        [pending.fingerprint],
+      ),
     ).toBeUndefined();
     expect(await db.get<{ integrity_check: string }>('PRAGMA integrity_check')).toEqual({
       integrity_check: 'ok',

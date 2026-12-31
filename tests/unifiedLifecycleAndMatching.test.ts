@@ -641,11 +641,11 @@ describe('PH1-03: Approved secondary source fingerprint preservation & backup/re
     expect(tx).toBeDefined();
 
     // Verify source-neutral ledger alias exists
-    const aliasRow = await db.get<{ value: string }>(
-      'SELECT value FROM app_settings WHERE key = ?',
-      ['ledger_tx_fingerprint:gmail:dddddddddddddddddddddddddddddddd'],
+    const aliasRow = await db.get<{ transaction_id: string }>(
+      `SELECT transaction_id FROM transaction_fingerprints WHERE fingerprint = ? AND kind = 'ledger_alias'`,
+      ['gmail:dddddddddddddddddddddddddddddddd'],
     );
-    expect(aliasRow?.value).toBe(tx!.id);
+    expect(aliasRow?.transaction_id).toBe(tx!.id);
 
     // 4. Re-ingest same Gmail fingerprint with NO reference and time > 120s away -> suppressed!
     const reingested = await createPendingTransaction(db, {
@@ -670,9 +670,10 @@ describe('PH1-03: Approved secondary source fingerprint preservation & backup/re
     expect(reingested.outcome).toBe('duplicate');
     expect(await listPendingTransactions(db)).toHaveLength(0);
 
-    // 5. Backup & restore into fresh DB preserves ledger_tx_fingerprint:* and prunes orphans
+    // 5. Backup & restore into fresh DB preserves ledger_alias fingerprints and prunes orphans
     await db.run(
-      `INSERT INTO app_settings (key, value) VALUES ('ledger_tx_fingerprint:orphan', 'missing-tx-id')`,
+      `INSERT INTO transaction_fingerprints (fingerprint, kind, transaction_id, created_at)
+       VALUES ('orphan', 'ledger_alias', 'missing-tx-id', '2026-12-24T00:00:00.000Z')`,
     );
     const backup = await createBackup(db);
     const dest = await createSqlJsClient();
@@ -681,14 +682,16 @@ describe('PH1-03: Approved secondary source fingerprint preservation & backup/re
     await restoreBackup(dest, backup, { mode: 'replace', confirmed: true });
 
     expect(
-      await dest.get<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', [
-        'ledger_tx_fingerprint:gmail:dddddddddddddddddddddddddddddddd',
-      ]),
-    ).toEqual({ value: tx!.id });
+      await dest.get<{ transaction_id: string }>(
+        `SELECT transaction_id FROM transaction_fingerprints WHERE fingerprint = ? AND kind = 'ledger_alias'`,
+        ['gmail:dddddddddddddddddddddddddddddddd'],
+      ),
+    ).toEqual({ transaction_id: tx!.id });
     expect(
-      await dest.get('SELECT value FROM app_settings WHERE key = ?', [
-        'ledger_tx_fingerprint:orphan',
-      ]),
+      await dest.get(
+        `SELECT transaction_id FROM transaction_fingerprints WHERE fingerprint = ? AND kind = 'ledger_alias'`,
+        ['orphan'],
+      ),
     ).toBeUndefined();
 
     // Post-restore duplicate suppression still works

@@ -74,11 +74,15 @@ export async function clearAllFinanceData(db: DbClient): Promise<void> {
       `DELETE FROM app_settings
        WHERE key IN (${placeholders})
           OR key LIKE 'last_used_account_%'
-          OR key LIKE 'pending_tx_sources:%'
-          OR key LIKE 'pending_tx_fingerprint:%'
-          OR key LIKE 'ledger_tx_fingerprint:%'
           OR key LIKE 'overall_monthly_budget_%'`,
       [...FINANCE_SETTING_KEYS],
+    );
+    await transactionDb.run('DELETE FROM pending_transaction_sources');
+    await transactionDb.run('DELETE FROM pending_transaction_fingerprints');
+    await transactionDb.run("DELETE FROM transaction_fingerprints WHERE kind = 'ledger_alias'");
+    await transactionDb.run(
+      `DELETE FROM app_operational_state
+       WHERE key IN ('sms_last_received_at', 'sms_last_processing_status', 'sms_last_failure_reason')`,
     );
 
     // Re-seed default finance records only — never touch Vault tables.

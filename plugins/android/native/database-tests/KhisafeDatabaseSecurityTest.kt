@@ -359,17 +359,20 @@ class KhisafeDatabaseSecurityTest {
       assertEquals("0", pragma(db, "SELECT COUNT(*) FROM transactions WHERE id = 'tx-rolled-back'"))
 
       // Live transaction + alias persisted atomically
+      db.execSQL(
+              "CREATE TABLE transaction_fingerprints (fingerprint TEXT NOT NULL, kind TEXT NOT NULL, transaction_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (fingerprint, kind))",
+      )
       db.beginTransaction()
       try {
         db.execSQL("INSERT INTO transactions(id, account_id) VALUES('tx-live', 'acc-1')")
         db.execSQL(
-                "INSERT INTO app_settings(key, value) VALUES('ledger_tx_fingerprint:fp-live', 'tx-live')",
+                "INSERT INTO transaction_fingerprints(fingerprint, kind, transaction_id, created_at) VALUES('fp-live', 'ledger_alias', 'tx-live', '2026-01-01T00:00:00.000Z')",
         )
         db.execSQL(
-                "INSERT INTO app_settings(key, value) VALUES('ledger_tx_fingerprint:fp-orphan', 'tx-deleted')",
+                "INSERT INTO transaction_fingerprints(fingerprint, kind, transaction_id, created_at) VALUES('fp-orphan', 'ledger_alias', 'tx-deleted', '2026-01-01T00:00:00.000Z')",
         )
         db.execSQL(
-                "INSERT INTO app_settings(key, value) VALUES('sms_auto_added_fingerprint:fp-legacy', '1')",
+                "INSERT INTO transaction_fingerprints(fingerprint, kind, transaction_id, created_at) VALUES('fp-legacy', 'sms_auto_added', 'tx-live', '2026-01-01T00:00:00.000Z')",
         )
         db.setTransactionSuccessful()
       } finally {
@@ -382,16 +385,15 @@ class KhisafeDatabaseSecurityTest {
     manager.withDatabase { db ->
       fun existsDuplicate(fingerprint: String): Boolean =
               db.rawQuery(
-                              """SELECT 1 FROM app_settings WHERE key = ?
+                              """SELECT 1 FROM transaction_fingerprints
+                                 WHERE fingerprint = ? AND kind = 'sms_auto_added'
                                  UNION ALL
-                                 SELECT 1 FROM app_settings s
-                                 WHERE s.key = ?
-                                   AND EXISTS(SELECT 1 FROM transactions t WHERE t.id = s.value)
+                                 SELECT 1 FROM transaction_fingerprints f
+                                 WHERE f.fingerprint = ?
+                                   AND f.kind = 'ledger_alias'
+                                   AND EXISTS(SELECT 1 FROM transactions t WHERE t.id = f.transaction_id)
                                  LIMIT 1""",
-                              arrayOf(
-                                      "sms_auto_added_fingerprint:$fingerprint",
-                                      "ledger_tx_fingerprint:$fingerprint",
-                              ),
+                              arrayOf(fingerprint, fingerprint),
                       )
                       .use { it.moveToFirst() }
 

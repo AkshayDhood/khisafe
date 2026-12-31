@@ -48,6 +48,50 @@ CREATE TABLE IF NOT EXISTS app_settings (
   value TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS app_operational_state (
+  key TEXT PRIMARY KEY NOT NULL,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS transaction_fingerprints (
+  fingerprint TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('sms_auto_added', 'ledger_alias')),
+  transaction_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (fingerprint, kind)
+);
+
+CREATE TABLE IF NOT EXISTS pending_transaction_fingerprints (
+  fingerprint TEXT PRIMARY KEY NOT NULL,
+  pending_transaction_id TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS pending_transaction_sources (
+  pending_transaction_id TEXT NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ('sms', 'email')),
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (pending_transaction_id, source)
+);
+
+CREATE TABLE IF NOT EXISTS gmail_message_retry_state (
+  connection_id TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  reason TEXT NOT NULL CHECK (reason IN (
+    'transient_api', 'subject_filtered', 'attachment_or_mime',
+    'oversized_or_no_text', 'empty_body', 'unparsed'
+  )),
+  status TEXT NOT NULL CHECK (status IN ('pending_retry', 'deferred', 'attention', 'expired')),
+  attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  first_seen_at TEXT NOT NULL,
+  last_attempt_at TEXT NOT NULL,
+  next_eligible_at TEXT,
+  parser_version INTEGER,
+  internal_date_ms INTEGER,
+  PRIMARY KEY (connection_id, message_id)
+);
+
 CREATE TABLE IF NOT EXISTS monthly_budgets (
   id TEXT PRIMARY KEY NOT NULL,
   category_id TEXT NOT NULL REFERENCES categories(id),
@@ -486,4 +530,15 @@ CREATE INDEX IF NOT EXISTS idx_transactions_type_amount_date
   ON transactions(type, amount_paise, local_date);
 CREATE INDEX IF NOT EXISTS idx_pending_transactions_match
   ON pending_transactions(status, suggested_type, amount_paise, local_date);
+
+CREATE INDEX IF NOT EXISTS idx_gmail_retry_connection_status
+  ON gmail_message_retry_state(connection_id, status);
+CREATE INDEX IF NOT EXISTS idx_gmail_retry_connection_eligible
+  ON gmail_message_retry_state(connection_id, status, next_eligible_at)
+  WHERE next_eligible_at IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_transaction_fingerprints_tx
+  ON transaction_fingerprints(transaction_id);
+CREATE INDEX IF NOT EXISTS idx_pending_tx_fingerprints_pending
+  ON pending_transaction_fingerprints(pending_transaction_id);
 `;

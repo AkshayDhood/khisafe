@@ -39,6 +39,8 @@ export type GmailSyncSummary = {
   duplicateTransactions: number;
   failedMessages: number;
   retryPendingMessages: number;
+  deferredMessages?: number;
+  expiredMessages?: number;
   attentionMessages: number;
   partial: boolean;
   completedAt: string;
@@ -328,9 +330,137 @@ function normalizeSyncSummary(value: unknown): GmailSyncSummary | null {
     duplicateTransactions: nonNegativeInt(record.duplicateTransactions),
     failedMessages: nonNegativeInt(record.failedMessages),
     retryPendingMessages: nonNegativeInt(record.retryPendingMessages),
+    deferredMessages: nonNegativeInt(record.deferredMessages),
+    expiredMessages: nonNegativeInt(record.expiredMessages),
     attentionMessages: nonNegativeInt(record.attentionMessages),
     partial: Boolean(record.partial),
     completedAt: record.completedAt,
+  };
+}
+
+export type GmailSyncDisplayStatus =
+  | 'Never synced'
+  | 'Queued'
+  | 'Syncing'
+  | 'Completed'
+  | 'Partially completed'
+  | 'Failed'
+  | 'Cancelled'
+  | 'Reconnect required'
+  | 'Off (disabled)';
+
+export type GmailSyncStatusView = {
+  statusLabel: GmailSyncDisplayStatus;
+  lastAttemptAt: string | null;
+  lastSuccessfulAt: string | null;
+  insertedTransactions: number;
+  duplicateTransactions: number;
+  failedMessages: number;
+  retryPendingMessages: number;
+  deferredMessages: number;
+  expiredMessages: number;
+  attentionMessages: number;
+  hasAttention: boolean;
+  formattedLine: string;
+};
+
+function formatSyncTimestamp(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const parsed = Date.parse(iso);
+  if (!Number.isFinite(parsed)) return null;
+  return new Date(parsed).toLocaleString();
+}
+
+export function getGmailSyncStatusSummary(
+  gmail:
+    | {
+        state: GmailSyncState;
+        syncing: boolean;
+        detectionEnabled: boolean;
+      }
+    | null
+    | undefined,
+): GmailSyncStatusView {
+  const empty: GmailSyncStatusView = {
+    statusLabel: 'Reconnect required',
+    lastAttemptAt: null,
+    lastSuccessfulAt: null,
+    insertedTransactions: 0,
+    duplicateTransactions: 0,
+    failedMessages: 0,
+    retryPendingMessages: 0,
+    deferredMessages: 0,
+    expiredMessages: 0,
+    attentionMessages: 0,
+    hasAttention: false,
+    formattedLine: 'Reconnect required',
+  };
+  if (!gmail || !gmail.state.account) return empty;
+
+  const { state, syncing, detectionEnabled } = gmail;
+  const lastResult = state.lastResult ?? null;
+  let statusLabel: GmailSyncDisplayStatus;
+  if (!detectionEnabled) {
+    statusLabel = 'Off (disabled)';
+  } else if (state.status === 'reconnect_required') {
+    statusLabel = 'Reconnect required';
+  } else if (state.status === 'queued') {
+    statusLabel = 'Queued';
+  } else if (syncing || state.status === 'running') {
+    statusLabel = 'Syncing';
+  } else if (state.status === 'cancelled') {
+    statusLabel = 'Cancelled';
+  } else if (lastResult?.status === 'partial' || lastResult?.partial) {
+    statusLabel = 'Partially completed';
+  } else if (state.status === 'failed') {
+    statusLabel = 'Failed';
+  } else if (state.status === 'completed' || state.lastSuccessfulAt) {
+    statusLabel = 'Completed';
+  } else {
+    statusLabel = 'Never synced';
+  }
+
+  const insertedTransactions = lastResult?.insertedTransactions ?? 0;
+  const duplicateTransactions = lastResult?.duplicateTransactions ?? 0;
+  const failedMessages = lastResult?.failedMessages ?? 0;
+  const retryPendingMessages = lastResult?.retryPendingMessages ?? 0;
+  const deferredMessages = lastResult?.deferredMessages ?? 0;
+  const expiredMessages = lastResult?.expiredMessages ?? 0;
+  const attentionMessages = lastResult?.attentionMessages ?? 0;
+  const hasAttention =
+    failedMessages > 0 ||
+    retryPendingMessages > 0 ||
+    deferredMessages > 0 ||
+    expiredMessages > 0 ||
+    attentionMessages > 0;
+
+  const parts: string[] = [statusLabel];
+  const lastAttemptText = formatSyncTimestamp(state.lastAttemptAt);
+  if (lastAttemptText) parts.push(`Last attempt: ${lastAttemptText}`);
+  if (lastResult) {
+    const countParts: string[] = [];
+    if (insertedTransactions > 0) countParts.push(`${insertedTransactions} added`);
+    if (failedMessages > 0) countParts.push(`${failedMessages} failed`);
+    if (retryPendingMessages > 0) countParts.push(`${retryPendingMessages} retry pending`);
+    if (deferredMessages > 0) countParts.push(`${deferredMessages} deferred`);
+    if (expiredMessages > 0) countParts.push(`${expiredMessages} expired`);
+    if (attentionMessages > 0) countParts.push(`${attentionMessages} need attention`);
+    if (countParts.length > 0) parts.push(countParts.join(', '));
+  }
+
+  return {
+    statusLabel,
+    lastAttemptAt: state.lastAttemptAt,
+    lastSuccessfulAt: state.lastSuccessfulAt,
+    insertedTransactions,
+    duplicateTransactions,
+    failedMessages,
+    retryPendingMessages,
+    deferredMessages,
+    expiredMessages,
+    attentionMessages,
+    hasAttention,
+    formattedLine: parts.join(' · '),
   };
 }
 

@@ -73,7 +73,7 @@ TaskManager.defineTask(DRIVE_BACKUP_TASK_NAME, async () => {
   try {
     config = getGoogleOAuthConfig();
   } catch {
-    console.warn('[google-background] configuration_read_failed');
+    // Ignore background configuration read failures.
   }
 
   let db: Awaited<ReturnType<typeof getDatabase>> | null = null;
@@ -100,11 +100,11 @@ TaskManager.defineTask(DRIVE_BACKUP_TASK_NAME, async () => {
     }
   } catch (cause) {
     if (cause instanceof GoogleApiError && cause.retryable) shouldRetry = true;
-    console.warn('[gmail-sync] background_task_failed');
+    // Ignore Gmail background task failures.
     try {
       await syncGoogleBackgroundScheduler();
     } catch {
-      console.warn('[google-background] scheduler_update_failed');
+      // Ignore scheduler update failures.
     }
   }
 
@@ -176,7 +176,7 @@ TaskManager.defineTask(DRIVE_BACKUP_TASK_NAME, async () => {
       ) {
         shouldRetry = true;
       } else if (!exhaustedNow) {
-        console.warn('[drive-backup] background_task_failed');
+        // Ignore Drive background task failures.
       }
     }
     return shouldRetry
@@ -189,7 +189,7 @@ TaskManager.defineTask(DRIVE_BACKUP_TASK_NAME, async () => {
     if (cause instanceof DriveBackupBusyError) {
       return BackgroundTask.BackgroundTaskResult.Failed;
     }
-    console.warn('[drive-backup] background_task_failed');
+    // Ignore Drive background task failures.
     return BackgroundTask.BackgroundTaskResult.Success;
   }
 });
@@ -272,7 +272,7 @@ async function syncGoogleBackgroundSchedulerNow(): Promise<void> {
             minimumInterval: previousInterval,
           });
         } catch {
-          console.warn('[google-background] previous_schedule_restore_failed');
+          // Ignore previous schedule restore failures.
         }
       }
       throw cause;

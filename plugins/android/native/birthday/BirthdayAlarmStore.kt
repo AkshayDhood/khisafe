@@ -4,7 +4,6 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
-import android.util.Log
 import java.nio.charset.StandardCharsets
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -51,7 +50,6 @@ object BirthdayAlarmStore {
       val array = JSONArray(String(decrypt(context, ciphertext), StandardCharsets.UTF_8))
       (0 until array.length()).map { index -> fromJson(array.getJSONObject(index)) }
     } catch (_: Exception) {
-      Log.e("KhisafeBirthday", "Could not read or migrate birthday schedules")
       throw IllegalStateException("Could not read or migrate birthday schedules")
     }
   }

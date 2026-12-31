@@ -86,9 +86,7 @@ export function useBiometricLock(onError: (message: string) => void) {
     if (isLocked) {
       sharedUnlocked = false;
       clearDecryptedVaultCache();
-      activeLockPromise = lockVault().catch((err) => {
-        console.warn('[vault] lockVault error', classifyVaultError(err).code);
-      });
+      activeLockPromise = lockVault().catch(() => undefined);
     }
   }, []);
 
@@ -119,13 +117,10 @@ export function useBiometricLock(onError: (message: string) => void) {
           // Vault encryption/keystore failure must never block normal finance functionality
           const info = classifyVaultError(vaultError);
           setVaultFailure(info);
-          console.warn('[vault] post-auth unlock warning', info.code);
         }
       } else {
         clearDecryptedVaultCache();
-        activeLockPromise = lockVault().catch((err) => {
-          console.warn('[vault] lockVault error', classifyVaultError(err).code);
-        });
+        activeLockPromise = lockVault().catch(() => undefined);
       }
 
       return unlocked;
@@ -151,9 +146,7 @@ export function useBiometricLock(onError: (message: string) => void) {
           sharedUnlocked = false;
           setLockedState(true);
           clearDecryptedVaultCache();
-          activeLockPromise = lockVault().catch((err) => {
-            console.warn('[vault] startup lock error', classifyVaultError(err).code);
-          });
+          activeLockPromise = lockVault().catch(() => undefined);
           onError('Could not verify device security. Khisafe remains locked; try again.');
           return;
         }
@@ -161,9 +154,7 @@ export function useBiometricLock(onError: (message: string) => void) {
           sharedUnlocked = false;
           setLockedState(true);
           clearDecryptedVaultCache();
-          activeLockPromise = lockVault().catch((err) => {
-            console.warn('[vault] startup lock error', classifyVaultError(err).code);
-          });
+          activeLockPromise = lockVault().catch(() => undefined);
           await unlock();
         } else {
           sharedUnlocked = true;

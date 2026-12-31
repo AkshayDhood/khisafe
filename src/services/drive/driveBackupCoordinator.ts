@@ -574,6 +574,6 @@ async function releaseBackupLock(db: DbClient, owner: string): Promise<void> {
       ]);
     });
   } catch {
-    console.warn('[drive-backup] backup_lock_release_failed');
+    // Ignore lock release failures.
   }
 }

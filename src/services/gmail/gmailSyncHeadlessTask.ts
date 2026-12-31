@@ -77,7 +77,6 @@ async function runGmailSyncHeadlessTask(taskData: GmailSyncTaskData = {}): Promi
     await reportGmailTaskResult(workRequestId, 'success');
   } catch (cause) {
     const retryable = isRetryableGmailSyncError(cause);
-    console.warn(`[gmail-sync] headless_task_error retryable=${retryable}`);
     await reportGmailTaskResult(workRequestId, retryable ? 'retry' : 'failed');
   }
 }

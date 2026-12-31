@@ -682,10 +682,16 @@ describe('C3 Safe Backup Merge Restore', () => {
     await setCustomSmsRulesEnabled(db, true);
     await setSmsDetectionEnabled(db, true);
     await setSmsAutoAddTransactionsEnabled(db, true);
-    await setSetting(db, 'sms_last_received_at', '2026-11-26T10:00:00Z');
-    await setSetting(db, 'sms_last_processing_status', 'parsed');
-    await setSetting(db, 'sms_last_failure_reason', 'none');
-    await setSetting(db, 'sms_auto_added_fingerprint:fp1', '1');
+    await db.run(
+      `INSERT INTO app_operational_state (key, value, updated_at)
+       VALUES ('sms_last_received_at', '2026-11-26T10:00:00Z', '2026-11-26T10:00:00Z'),
+              ('sms_last_processing_status', 'parsed', '2026-11-26T10:00:00Z'),
+              ('sms_last_failure_reason', 'none', '2026-11-26T10:00:00Z')`,
+    );
+    await db.run(
+      `INSERT INTO transaction_fingerprints (fingerprint, kind, transaction_id, created_at)
+       VALUES ('fp1', 'sms_auto_added', '1', '2026-11-26T10:00:00Z')`,
+    );
     await saveMonthlyBudget(db, {
       yearMonth: '2026-10',
       overallAmountPaise: 40_000,

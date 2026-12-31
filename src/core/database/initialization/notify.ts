@@ -44,19 +44,13 @@ export async function notifyDataChanged(
         const result = listener(event);
         if (result && typeof (result as Promise<void>).then === 'function') {
           promises.push(
-            (result as Promise<void>).catch((cause) => {
-              console.warn(
-                '[khisafe-notify] listener_failed',
-                cause instanceof Error ? cause.name : 'unknown',
-              );
+            (result as Promise<void>).catch(() => {
+              // Listener errors are isolated so other listeners still complete.
             }),
           );
         }
-      } catch (cause) {
-        console.warn(
-          '[khisafe-notify] listener_failed',
-          cause instanceof Error ? cause.name : 'unknown',
-        );
+      } catch {
+        // Listener errors are isolated so other listeners still complete.
       }
     }
   }

@@ -21,7 +21,7 @@ const THEME_KEY = 'khisafe_theme_mode';
 const PENDING = 'pending';
 
 void SplashScreen.preventAutoHideAsync().catch(() => {
-  console.error('[khisafe-theme] splash_retain_failed');
+  // Ignore splash retain failures.
 });
 
 type ThemeContextValue = {
@@ -80,7 +80,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (themeMode === null && error === null) return;
     void SplashScreen.hideAsync().catch(() => {
-      console.error('[khisafe-theme] splash_hide_failed');
+      // Ignore splash hide failures.
     });
   }, [themeMode, error]);
 
@@ -107,7 +107,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
           try {
             setThemeMode((await getAppSettings(await getDatabase())).themeMode);
           } catch {
-            console.error('[khisafe-theme] theme_recovery_failed');
+            // Ignore theme recovery failures.
           }
         }
         throw cause;

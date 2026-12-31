@@ -43,7 +43,7 @@ export async function notifyDriveBackupStatus(
     });
     await SecureStore.setItemAsync(NOTIFICATION_ID_KEY, notificationId);
   } catch {
-    console.warn('[drive-backup] status_notification_failed');
+    // Ignore status notification failures.
   }
 }
 

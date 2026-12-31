@@ -36,7 +36,6 @@ function recordNotificationFailure(
   key: string,
   _cause: unknown,
 ): void {
-  console.warn(`[notifications] ${operation}_failed`, { key });
   failures.push(`${operation}:${key}`);
 }
 

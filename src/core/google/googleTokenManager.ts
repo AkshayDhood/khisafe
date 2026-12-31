@@ -72,7 +72,7 @@ async function notifyUnifiedInvalidGrant(): Promise<void> {
     try {
       await handler();
     } catch {
-      console.warn('[google-auth] invalid_grant_handler_failed');
+      // Ignore invalid_grant callback failures.
     }
   }
 }

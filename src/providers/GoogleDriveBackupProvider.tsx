@@ -440,7 +440,7 @@ export function GoogleDriveBackupProvider({
         try {
           await syncGoogleBackgroundScheduler();
         } catch {
-          console.warn('[gmail-sync] scheduler_update_failed');
+          // Ignore scheduler update failures.
         }
         throw cause;
       } finally {
@@ -813,11 +813,11 @@ export function GoogleDriveBackupProvider({
     if (previousConnectionId) {
       try {
         const db = await getDatabase();
-        await db.run('DELETE FROM app_settings WHERE key = ?', [
-          `gmail_msg_retry_state:${previousConnectionId}`,
+        await db.run('DELETE FROM gmail_message_retry_state WHERE connection_id = ?', [
+          previousConnectionId,
         ]);
       } catch {
-        console.warn('[gmail-sync] disconnect_runtime_state_cleanup_failed');
+        // Ignore disconnect runtime state cleanup failures.
       }
     }
     setMetadata({ ...DEFAULT_DRIVE_BACKUP_METADATA });
@@ -1042,7 +1042,7 @@ export function GoogleDriveBackupProvider({
               : 'Could not record sync summary acknowledgement.',
           );
         }
-        console.warn('[gmail-sync] acknowledge_manual_result_failed');
+        // Ignore acknowledge manual result persistence log.
       });
   }, []);
 
