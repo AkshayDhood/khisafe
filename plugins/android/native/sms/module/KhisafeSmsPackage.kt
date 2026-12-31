@@ -7,6 +7,8 @@ import com.facebook.react.uimanager.ReactShadowNode
 import com.facebook.react.uimanager.ViewManager
 import __PACKAGE__.widget.module.WidgetModule
 import __PACKAGE__.birthday.BirthdayNotificationModule
+import __PACKAGE__.gmail.KhisafeGmailSyncModule
+import __PACKAGE__.drive.KhisafeDriveBackupModule
 
 class KhisafeSmsPackage : ReactPackage {
   override fun createNativeModules(reactContext: ReactApplicationContext): List<NativeModule> =
@@ -15,6 +17,8 @@ class KhisafeSmsPackage : ReactPackage {
                   WidgetModule(reactContext),
                   KhisafeExportModule(reactContext),
                   BirthdayNotificationModule(reactContext),
+                  KhisafeGmailSyncModule(reactContext),
+                  KhisafeDriveBackupModule(reactContext),
           )
 
   override fun createViewManagers(

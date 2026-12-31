@@ -2659,13 +2659,17 @@ export default function KhisafeMainContent({
           ? 'Off (disabled)'
           : gmail.state.status === 'reconnect_required'
             ? 'Permission required'
-            : gmail.syncing
-              ? 'Syncing…'
-              : gmail.state.status === 'failed'
-                ? `Last sync failed${gmail.state.lastErrorCategory ? ` (${gmail.state.lastErrorCategory})` : ''}`
-                : gmail.state.lastSuccessfulAt
-                  ? `Last synced ${new Date(gmail.state.lastSuccessfulAt).toLocaleString()}`
-                  : 'Active (read-only)';
+            : gmail.state.status === 'queued'
+              ? 'Queued (waiting to start…)'
+              : gmail.syncing || gmail.state.status === 'running'
+                ? 'Syncing in background…'
+                : gmail.state.status === 'cancelled'
+                  ? 'Last sync cancelled'
+                  : gmail.state.status === 'failed'
+                    ? `Last sync unsuccessful${gmail.state.lastErrorCategory ? ` (${gmail.state.lastErrorCategory})` : ''}`
+                    : gmail.state.lastSuccessfulAt
+                      ? `Last synced ${new Date(gmail.state.lastSuccessfulAt).toLocaleString()}`
+                      : 'Active (read-only)';
 
     return (
       <PendingTransactionsView
@@ -4198,7 +4202,7 @@ export default function KhisafeMainContent({
         hideAmounts={snapshot.hideAmounts}
         showLoansDetails={showLoansDetails}
         loansDetailsTitle={loansDetailsTitle}
-        initialSegment={redirectionPath === 'lent' ? 'lent' : 'borrowed'}
+        initialSegment={redirectionPath === 'borrowed' ? 'borrowed' : 'lent'}
         lentAndBorrowed={lentAndBorrowed}
         portfolioSummary={portfolioSummary}
         loading={loansData.loading && !loansData.data}

@@ -91,6 +91,7 @@ module.exports = {
       './plugins/android/withKhisafeSqlCipher',
       './plugins/android/withKhisafeSecurity',
       './plugins/android/withKhisafeSigning',
+      './plugins/android/withWorkDatabaseKeepRule',
     ],
 
     extra: {

@@ -92,7 +92,7 @@ export function LoanPresentationView({
   hideAmounts,
   showLoansDetails,
   loansDetailsTitle,
-  initialSegment = 'borrowed',
+  initialSegment = 'lent',
   lentAndBorrowed,
   portfolioSummary,
   loading,
@@ -234,18 +234,18 @@ export function LoanPresentationView({
 
   const addLoanActions: LoanSheetAction[] = [
     {
-      key: 'add-borrowed',
-      label: 'Borrowed Loan',
-      subtitle: 'Money borrowed from a bank, institution or person.',
-      icon: 'bank-outline',
-      onPress: () => onAddLoan('borrowed'),
-    },
-    {
       key: 'add-lent',
       label: 'Lent Loan',
       subtitle: 'Money lent to someone.',
       icon: 'account-arrow-right-outline',
       onPress: () => onAddLoan('lent'),
+    },
+    {
+      key: 'add-borrowed',
+      label: 'Borrowed Loan',
+      subtitle: 'Money borrowed from a bank, institution or person.',
+      icon: 'bank-outline',
+      onPress: () => onAddLoan('borrowed'),
     },
   ];
 

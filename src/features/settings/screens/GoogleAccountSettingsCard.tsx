@@ -69,9 +69,15 @@ export default function GoogleAccountSettingsCard({
                   ? 'Reconnect required'
                   : gmail.state.status === 'reconnect_required'
                     ? 'Permission required'
-                    : gmail.syncing
-                      ? 'Syncing…'
-                      : 'Active (read-only)'}
+                    : gmail.state.status === 'queued'
+                      ? 'Queued…'
+                      : gmail.syncing || gmail.state.status === 'running'
+                        ? 'Syncing in background…'
+                        : gmail.state.status === 'cancelled'
+                          ? 'Cancelled'
+                          : gmail.state.status === 'failed'
+                            ? 'Last sync unsuccessful'
+                            : 'Active (read-only)'}
           </Text>
           <Text style={styles.smallMuted}>
             • Google Drive backup & restore:{' '}

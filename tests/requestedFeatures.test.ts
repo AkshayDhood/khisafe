@@ -152,7 +152,7 @@ describe('requested app improvements', () => {
     expect(calculatePercentage(undefined, undefined)).toBe(0);
   });
 
-  it('retries only SQLite busy errors once and preserves persistent failures', async () => {
+  it('retries only SQLite busy errors up to 3 times and preserves persistent failures', async () => {
     let attempts = 0;
     await expect(
       withSqliteBusyRetry(async () => {
@@ -179,7 +179,7 @@ describe('requested app improvements', () => {
         throw Object.assign(new Error('database is locked'), { code: 'ERR_SQLITE_ERROR' });
       }),
     ).rejects.toThrow('database is locked');
-    expect(attempts).toBe(2);
+    expect(attempts).toBe(3);
 
     attempts = 0;
     await expect(

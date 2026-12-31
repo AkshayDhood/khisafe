@@ -17,15 +17,28 @@ import {
   MONTHLY_BACKUP_WORK_INTERVAL_MINUTES,
 } from './driveBackupSchedule';
 import { getDriveBackupMetadata, saveDriveBackupMetadata } from './driveBackupState';
-import { isGmailSyncDue, synchronizeGmailTransactions } from '../gmail/gmailSyncCoordinator';
+import {
+  isGmailSyncDue,
+  reconcileGmailSyncState,
+  synchronizeGmailTransactions,
+} from '../gmail/gmailSyncCoordinator';
+import { enqueueGmailBackgroundSync, isGmailWorkManagerAvailable } from '../gmail/gmailWorkManager';
 import {
   getGmailSyncIntervalHours,
   getGmailSyncState,
   saveGmailSyncState,
 } from '../gmail/gmailSyncState';
 
+import {
+  cancelScheduledDriveBackgroundBackup,
+  getDriveBackupWorkStatus,
+  isDriveBackupWorkManagerAvailable,
+  scheduleDriveBackgroundBackup,
+} from './driveBackupWorkManager';
+
 export const DRIVE_BACKUP_TASK_NAME = 'khisafe-google-drive-monthly-backup';
 const SCHEDULED_INTERVAL_KEY = 'google_background_task_interval';
+const DRIVE_SCHEDULED_TRIGGER_KEY = 'google_drive_scheduled_trigger_ms';
 
 async function markGoogleServicesReconnectRequired(): Promise<void> {
   const [drive, gmail] = await Promise.all([getDriveBackupMetadata(), getGmailSyncState()]);
@@ -65,13 +78,19 @@ TaskManager.defineTask(DRIVE_BACKUP_TASK_NAME, async () => {
 
   let db: Awaited<ReturnType<typeof getDatabase>> | null = null;
   try {
+    db = await getDatabase();
     const [gmailState, intervalHours] = await Promise.all([
-      getGmailSyncState(),
+      reconcileGmailSyncState(db),
       getGmailSyncIntervalHours(),
     ]);
     if (config && isGmailSyncDue({ ...gmailState, syncIntervalHours: intervalHours })) {
-      db = await getDatabase();
-      await synchronizeGmailTransactions(db, config);
+      if (isGmailWorkManagerAvailable()) {
+        await enqueueGmailBackgroundSync('automatic');
+      } else {
+        await synchronizeGmailTransactions(db, config, 'automatic', {
+          managedByWorkManager: true,
+        });
+      }
     } else if (gmailState.account && !config && gmailState.status !== 'reconnect_required') {
       await saveGmailSyncState({
         ...gmailState,
@@ -87,6 +106,15 @@ TaskManager.defineTask(DRIVE_BACKUP_TASK_NAME, async () => {
     } catch {
       console.warn('[google-background] scheduler_update_failed');
     }
+  }
+
+  // When the dedicated native Drive WorkManager worker is available on Android,
+  // Drive backup executes in its own independent unique work chain so Gmail sync
+  // and Drive backup never block, cancel, or duplicate each other.
+  if (isDriveBackupWorkManagerAvailable()) {
+    return shouldRetry
+      ? BackgroundTask.BackgroundTaskResult.Failed
+      : BackgroundTask.BackgroundTaskResult.Success;
   }
 
   try {
@@ -187,7 +215,32 @@ async function syncGoogleBackgroundSchedulerNow(): Promise<void> {
     Boolean(gmail.account) &&
     gmail.status !== 'reconnect_required' &&
     gmail.detectionEnabled !== false;
-  const shouldSchedule = driveEnabled || gmailEnabled;
+
+  // Keep Google Drive backup scheduled in its own independent WorkManager job
+  // on Android when the native module is available.
+  const useNativeDriveScheduler = isDriveBackupWorkManagerAvailable();
+  if (useNativeDriveScheduler) {
+    if (driveEnabled && drive.status !== 'reconnect_required' && drive.nextScheduledAt) {
+      const triggerAtMs = Date.parse(drive.nextScheduledAt);
+      if (Number.isFinite(triggerAtMs)) {
+        const storedTrigger = await SecureStore.getItemAsync(DRIVE_SCHEDULED_TRIGGER_KEY);
+        const workStatus = await getDriveBackupWorkStatus().catch(() => null);
+        const hasLiveScheduled =
+          workStatus?.scheduledState === 'ENQUEUED' ||
+          workStatus?.scheduledState === 'RUNNING' ||
+          workStatus?.scheduledState === 'BLOCKED';
+        if (!hasLiveScheduled || storedTrigger !== String(triggerAtMs)) {
+          await scheduleDriveBackgroundBackup(triggerAtMs);
+          await SecureStore.setItemAsync(DRIVE_SCHEDULED_TRIGGER_KEY, String(triggerAtMs));
+        }
+      }
+    } else {
+      await cancelScheduledDriveBackgroundBackup().catch(() => false);
+      await SecureStore.deleteItemAsync(DRIVE_SCHEDULED_TRIGGER_KEY);
+    }
+  }
+
+  const shouldSchedule = gmailEnabled || (!useNativeDriveScheduler && driveEnabled);
   const isRegistered = await TaskManager.isTaskRegisteredAsync(DRIVE_BACKUP_TASK_NAME);
 
   if (!shouldSchedule) {

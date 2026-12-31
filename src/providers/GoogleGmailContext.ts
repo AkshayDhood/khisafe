@@ -2,6 +2,8 @@ import { createContext, useContext } from 'react';
 import type { GmailSyncMode, GmailSyncResult } from '../services/gmail/gmailSyncCoordinator';
 import type { GmailSyncState } from '../services/gmail/gmailSyncState';
 
+export type GmailSyncDispatchResult = GmailSyncResult | { queued: true; state: GmailSyncState };
+
 export type GoogleGmailController = {
   configured: boolean;
   configurationError: string | null;
@@ -16,7 +18,7 @@ export type GoogleGmailController = {
   disconnect: () => Promise<void>;
   setDetectionEnabled: (enabled: boolean) => Promise<void>;
   setSyncIntervalHours: (hours: number) => Promise<void>;
-  syncNow: (mode?: GmailSyncMode) => Promise<GmailSyncResult>;
+  syncNow: (mode?: GmailSyncMode) => Promise<GmailSyncDispatchResult>;
   refresh: () => Promise<void>;
 };
 

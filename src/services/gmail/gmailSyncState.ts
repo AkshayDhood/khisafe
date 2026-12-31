@@ -1,7 +1,9 @@
 import * as SecureStore from 'expo-secure-store';
 import { createId } from '../../shared/utils/ids';
 
-export type GmailSyncStatus = 'idle' | 'syncing' | 'success' | 'reconnect_required' | 'failed';
+export type GmailSyncStatus =
+  'idle' | 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | 'reconnect_required';
+
 export type GmailSyncErrorCategory =
   | 'authentication'
   | 'permission'
@@ -26,6 +28,8 @@ export type GmailSyncState = {
   account: GmailAccount | null;
   connectionId: string | null;
   activeSyncId: string | null;
+  workRequestId?: string | null;
+  lastMode?: 'manual' | 'automatic' | null;
   checkpointAt: string | null;
   lastSuccessfulAt: string | null;
   lastAttemptAt: string | null;
@@ -38,6 +42,10 @@ export type GmailSyncState = {
 const STATE_KEY = 'google_gmail_sync_state';
 const EMAIL_DETECTION_PREF_KEY = 'google_gmail_detection_enabled';
 const SYNC_INTERVAL_PREF_KEY = 'google_gmail_sync_interval_hours';
+
+export function isGmailSyncActiveStatus(status: GmailSyncStatus): boolean {
+  return status === 'queued' || status === 'running';
+}
 
 export function normalizeGmailSyncIntervalHours(value: unknown): GmailSyncIntervalHours {
   const numeric =
@@ -84,6 +92,8 @@ export const DEFAULT_GMAIL_SYNC_STATE: GmailSyncState = {
   account: null,
   connectionId: null,
   activeSyncId: null,
+  workRequestId: null,
+  lastMode: null,
   checkpointAt: null,
   lastSuccessfulAt: null,
   lastAttemptAt: null,
@@ -103,28 +113,41 @@ export async function getGmailSyncState(): Promise<GmailSyncState> {
   if (raw === null) return { ...DEFAULT_GMAIL_SYNC_STATE };
 
   try {
-    const value = JSON.parse(raw) as Partial<GmailSyncState>;
-    if (!isStatus(value.status)) throw new Error('Invalid Gmail sync status');
+    const value = JSON.parse(raw) as Partial<GmailSyncState> & { status?: unknown };
+    const normalizedStatus = normalizeLegacyStatus(value.status);
+    if (!normalizedStatus) throw new Error('Invalid Gmail sync status');
     const account = isAccount(value.account) ? value.account : null;
     const connectionId = account ? (nonEmptyString(value.connectionId) ?? createId()) : null;
     const activeSyncId =
-      account && value.status === 'syncing' ? nonEmptyString(value.activeSyncId) : null;
+      account && (normalizedStatus === 'running' || normalizedStatus === 'queued')
+        ? nonEmptyString(value.activeSyncId)
+        : null;
+    const workRequestId = account ? nonEmptyString(value.workRequestId) : null;
+    const lastMode =
+      value.lastMode === 'manual' || value.lastMode === 'automatic' ? value.lastMode : null;
     const checkpointAt = nullableTimestamp(value.checkpointAt);
     const lastSuccessfulAt = nullableTimestamp(value.lastSuccessfulAt);
     const lastAttemptAt = nullableTimestamp(value.lastAttemptAt);
     const state: GmailSyncState = {
       ...DEFAULT_GMAIL_SYNC_STATE,
       ...value,
+      status: normalizedStatus,
       account,
       connectionId,
       activeSyncId,
+      workRequestId,
+      lastMode,
       checkpointAt,
       lastSuccessfulAt,
       lastAttemptAt,
       lastErrorCategory: isErrorCategory(value.lastErrorCategory) ? value.lastErrorCategory : null,
       syncIntervalHours: normalizeGmailSyncIntervalHours(value.syncIntervalHours),
     };
-    if (value.connectionId !== connectionId || value.activeSyncId !== activeSyncId) {
+    if (
+      value.status !== normalizedStatus ||
+      value.connectionId !== connectionId ||
+      value.activeSyncId !== activeSyncId
+    ) {
       await SecureStore.setItemAsync(STATE_KEY, JSON.stringify(state));
     }
     return state;
@@ -150,14 +173,21 @@ function isAccount(value: unknown): value is GmailAccount {
   return typeof account.id === 'string' && typeof account.email === 'string';
 }
 
-function isStatus(value: unknown): value is GmailSyncStatus {
-  return (
+function normalizeLegacyStatus(value: unknown): GmailSyncStatus | null {
+  if (value === 'syncing') return 'running';
+  if (value === 'success') return 'completed';
+  if (
     value === 'idle' ||
-    value === 'syncing' ||
-    value === 'success' ||
-    value === 'reconnect_required' ||
-    value === 'failed'
-  );
+    value === 'queued' ||
+    value === 'running' ||
+    value === 'completed' ||
+    value === 'failed' ||
+    value === 'cancelled' ||
+    value === 'reconnect_required'
+  ) {
+    return value;
+  }
+  return null;
 }
 
 function isErrorCategory(value: unknown): value is GmailSyncErrorCategory {

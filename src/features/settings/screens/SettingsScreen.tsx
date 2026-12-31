@@ -727,11 +727,19 @@ export default function SettingsScreen({
               colors={colors}
             />
             <Button
-              label={gmail?.syncing ? 'Syncing Gmail…' : 'Sync Gmail Now'}
+              label={
+                gmail?.state.status === 'queued'
+                  ? 'Gmail Sync Queued…'
+                  : gmail?.syncing || gmail?.state.status === 'running'
+                    ? 'Syncing Gmail…'
+                    : 'Sync Gmail Now'
+              }
               secondary
               disabled={
                 !gmail ||
                 gmail.syncing ||
+                gmail.state.status === 'queued' ||
+                gmail.state.status === 'running' ||
                 gmail.connecting ||
                 !gmail.state.account ||
                 gmail.state.status === 'reconnect_required' ||
@@ -760,6 +768,15 @@ export default function SettingsScreen({
                 void gmail
                   .syncNow('manual')
                   .then((result) => {
+                    if ('queued' in result) {
+                      showAppAlert(
+                        result.state.status === 'running'
+                          ? 'Gmail sync running'
+                          : 'Gmail sync scheduled',
+                        'Gmail sync will continue in the background even if you leave or close Khisafe from Recent Apps.',
+                      );
+                      return;
+                    }
                     const eligibleCount =
                       result.checkedMessages -
                       result.nonBankSendersSkipped -

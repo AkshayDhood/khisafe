@@ -41,10 +41,18 @@ import {
 } from '../services/drive/driveBackupSchedule';
 import { syncGoogleBackgroundScheduler } from '../services/drive/driveBackupScheduler';
 import {
+  cancelDriveBackgroundBackup,
+  cancelScheduledDriveBackgroundBackup,
+  enqueueDriveBackgroundBackup,
+  getDriveBackupWorkStatus,
+  isDriveBackupWorkManagerAvailable,
+  subscribeDriveBackupWorkState,
+} from '../services/drive/driveBackupWorkManager';
+import {
   isGmailSyncDue,
+  reconcileGmailSyncState,
   synchronizeGmailTransactions,
   type GmailSyncMode,
-  type GmailSyncResult,
 } from '../services/gmail/gmailSyncCoordinator';
 import {
   clearGmailSyncState,
@@ -53,17 +61,28 @@ import {
   getEmailDetectionEnabled,
   getGmailSyncIntervalHours,
   getGmailSyncState,
+  isGmailSyncActiveStatus,
   saveGmailSyncState,
   setEmailDetectionPreference,
   setGmailSyncIntervalHours as persistGmailSyncIntervalHours,
   type GmailSyncState,
 } from '../services/gmail/gmailSyncState';
 import {
+  cancelGmailBackgroundSync,
+  enqueueGmailBackgroundSync,
+  isGmailWorkManagerAvailable,
+  subscribeGmailWorkState,
+} from '../services/gmail/gmailWorkManager';
+import {
   GoogleDriveBackupContext,
   type DriveRestoreStage,
   type GoogleDriveBackupController,
 } from './GoogleDriveBackupContext';
-import { GoogleGmailContext, type GoogleGmailController } from './GoogleGmailContext';
+import {
+  GoogleGmailContext,
+  type GmailSyncDispatchResult,
+  type GoogleGmailController,
+} from './GoogleGmailContext';
 import { createId } from '../shared/utils/ids';
 
 export function GoogleDriveBackupProvider({
@@ -100,6 +119,7 @@ export function GoogleDriveBackupProvider({
   const pendingAutoAttempt = useRef<string | null>(null);
   const gmailOperationCount = useRef(0);
   const isMountedRef = useRef(true);
+  const tempCleanupDoneRef = useRef(false);
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
@@ -115,7 +135,8 @@ export function GoogleDriveBackupProvider({
   const refresh = useCallback(async () => {
     try {
       let stored = await getDriveBackupMetadata();
-      if (stored.status === 'running') {
+      const workStatus = await getDriveBackupWorkStatus().catch(() => null);
+      if (stored.status === 'running' && !workStatus?.running && !operationInProgress.current) {
         stored = await recoverAbandonedDriveBackup(await getDatabase());
       }
       setMetadata(stored);
@@ -152,6 +173,23 @@ export function GoogleDriveBackupProvider({
     const attemptKey = `${stored.pendingPeriod}:${stored.status}:${stored.retryCount}`;
     if (pendingAutoAttempt.current === attemptKey) return;
     pendingAutoAttempt.current = attemptKey;
+
+    if (isDriveBackupWorkManagerAvailable()) {
+      const workStatus = await getDriveBackupWorkStatus().catch(() => null);
+      if (workStatus?.running) return;
+      try {
+        await enqueueDriveBackgroundBackup('automatic');
+        if (isMountedRef.current) setUiError(null);
+      } catch (cause) {
+        if (isMountedRef.current) {
+          setUiError(
+            cause instanceof Error ? cause.message : 'Automatic backup could not be scheduled.',
+          );
+        }
+      }
+      return;
+    }
+
     operationInProgress.current = true;
     setBusy(true);
     setOperationType('backup');
@@ -180,11 +218,13 @@ export function GoogleDriveBackupProvider({
 
   const refreshGmail = useCallback(async () => {
     try {
+      const db = await getDatabase().catch(() => undefined);
       const [stored, prefEnabled, intervalHours] = await Promise.all([
-        getGmailSyncState(),
+        reconcileGmailSyncState(db),
         getEmailDetectionEnabled(),
         getGmailSyncIntervalHours(),
       ]);
+      if (!isMountedRef.current) return;
       setEmailDetectionEnabledState(prefEnabled);
       setGmailSyncIntervalHoursState(intervalHours);
       const effectiveState: GmailSyncState = {
@@ -193,18 +233,28 @@ export function GoogleDriveBackupProvider({
         syncIntervalHours: intervalHours,
       };
       setGmailState(effectiveState);
-      setGmailUiError(null);
+      setGmailSyncing(
+        gmailOperationCount.current > 0 || isGmailSyncActiveStatus(effectiveState.status),
+      );
+      if (effectiveState.status === 'completed' || effectiveState.status === 'idle') {
+        setGmailUiError(null);
+      }
       await syncGoogleBackgroundScheduler();
     } catch (cause) {
-      setGmailUiError(cause instanceof Error ? cause.message : 'Could not load Gmail settings.');
+      if (isMountedRef.current) {
+        setGmailUiError(cause instanceof Error ? cause.message : 'Could not load Gmail settings.');
+      }
     } finally {
-      setGmailLoading(false);
+      if (isMountedRef.current) setGmailLoading(false);
     }
   }, []);
 
   const setEmailDetectionEnabled = useCallback(async (enabled: boolean) => {
     await setEmailDetectionPreference(enabled);
     setEmailDetectionEnabledState(enabled);
+    if (!enabled) {
+      await cancelGmailBackgroundSync().catch(() => false);
+    }
     const [stored, intervalHours] = await Promise.all([
       getGmailSyncState(),
       getGmailSyncIntervalHours(),
@@ -213,11 +263,15 @@ export function GoogleDriveBackupProvider({
       ...stored,
       detectionEnabled: enabled,
       syncIntervalHours: intervalHours,
+      ...(!enabled && isGmailSyncActiveStatus(stored.status)
+        ? { status: 'cancelled' as const, activeSyncId: null, workRequestId: null }
+        : {}),
     };
     if (stored.account) {
       await saveGmailSyncState(updated);
     }
     setGmailState(updated);
+    setGmailSyncing(isGmailSyncActiveStatus(updated.status));
     setGmailUiError(null);
     await syncGoogleBackgroundScheduler();
   }, []);
@@ -243,7 +297,7 @@ export function GoogleDriveBackupProvider({
   }, []);
 
   const runGmailSync = useCallback(
-    async (mode: GmailSyncMode = 'automatic'): Promise<GmailSyncResult> => {
+    async (mode: GmailSyncMode = 'automatic'): Promise<GmailSyncDispatchResult> => {
       if (!appUnlocked) {
         throw new Error('Unlock Khisafe before synchronizing Gmail.');
       }
@@ -252,16 +306,82 @@ export function GoogleDriveBackupProvider({
         if (isMountedRef.current) setGmailUiError(message);
         throw new Error(message);
       }
-      // Delegate overlapping automatic/manual calls to synchronizeGmailTransactions(),
-      // which coalesces same-mode callers onto the in-flight promise and queues
-      // different-mode callers without launching duplicate concurrent syncs.
+
+      const db = await getDatabase();
+      // Reconcile persisted state with real WorkManager state first so a stale
+      // running/locked flag from a killed process never blocks a new sync.
+      const reconciled = await reconcileGmailSyncState(db);
+      if (!reconciled.account || !reconciled.connectionId) {
+        throw new Error('Connect Gmail before synchronizing transaction emails.');
+      }
+
+      // Preferred path on Android: schedule persistent WorkManager job so sync
+      // continues reliably when navigating away or removing app from Recent Apps.
+      if (isGmailWorkManagerAvailable()) {
+        if (isGmailSyncActiveStatus(reconciled.status)) {
+          if (isMountedRef.current) {
+            setGmailState(reconciled);
+            setGmailSyncing(true);
+            setGmailUiError(null);
+          }
+          return { queued: true, state: reconciled };
+        }
+
+        const queuedState: GmailSyncState = {
+          ...reconciled,
+          status: 'queued',
+          activeSyncId: null,
+          lastMode: mode,
+          lastErrorCategory: null,
+        };
+        await saveGmailSyncState(queuedState);
+        if (isMountedRef.current) {
+          setGmailState(queuedState);
+          setGmailSyncing(true);
+          setGmailUiError(null);
+        }
+
+        try {
+          const enqueued = await enqueueGmailBackgroundSync(mode);
+          const nextStatus = enqueued?.state === 'RUNNING' ? 'running' : 'queued';
+          const updated: GmailSyncState = {
+            ...queuedState,
+            status: nextStatus,
+            workRequestId: enqueued?.workRequestId ?? null,
+          };
+          await saveGmailSyncState(updated);
+          if (isMountedRef.current) {
+            setGmailState(updated);
+            setGmailSyncing(true);
+          }
+          return { queued: true, state: updated };
+        } catch (cause) {
+          const failedState: GmailSyncState = {
+            ...reconciled,
+            status: 'failed',
+            activeSyncId: null,
+            lastErrorCategory: 'state',
+          };
+          await saveGmailSyncState(failedState).catch(() => undefined);
+          if (isMountedRef.current) {
+            setGmailState(failedState);
+            setGmailSyncing(false);
+            setGmailUiError(
+              cause instanceof Error ? cause.message : 'Could not schedule Gmail sync.',
+            );
+          }
+          throw cause;
+        }
+      }
+
+      // Fallback path when native WorkManager module is unavailable.
       gmailOperationCount.current += 1;
       if (isMountedRef.current) {
         setGmailSyncing(true);
         setGmailUiError(null);
       }
       try {
-        const result = await synchronizeGmailTransactions(await getDatabase(), oauthConfig, mode);
+        const result = await synchronizeGmailTransactions(db, oauthConfig, mode);
         const latestState = await getGmailSyncState();
         if (isMountedRef.current) setGmailState(latestState);
         try {
@@ -334,8 +454,10 @@ export function GoogleDriveBackupProvider({
   }, [closeAuthFlow]);
 
   useEffect(() => {
+    if (!appUnlocked || tempCleanupDoneRef.current) return;
+    tempCleanupDoneRef.current = true;
     cleanupStaleDriveBackupTempFiles();
-  }, []);
+  }, [appUnlocked]);
 
   useEffect(() => {
     return onUnifiedInvalidGrant(async () => {
@@ -354,10 +476,56 @@ export function GoogleDriveBackupProvider({
   }, []);
 
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    if (!appUnlocked) return;
+    return subscribeDriveBackupWorkState((event) => {
+      if (!isMountedRef.current) return;
+      if (event.state === 'RUNNING') {
+        setBusy(true);
+        setOperationType('backup');
+        setMetadata((current) => ({ ...current, status: 'running' }));
+      } else if (event.state !== 'ENQUEUED' && event.state !== 'BLOCKED') {
+        if (!operationInProgress.current) {
+          setBusy(false);
+          setOperationType(null);
+        }
+        void refresh();
+      }
+    });
+  }, [appUnlocked, refresh]);
 
   useEffect(() => {
+    if (!appUnlocked) return;
+    void refresh();
+  }, [appUnlocked, refresh]);
+
+  useEffect(() => {
+    if (!appUnlocked) return;
+    return subscribeGmailWorkState((event) => {
+      if (!isMountedRef.current) return;
+      if (event.state === 'RUNNING') {
+        setGmailSyncing(true);
+        setGmailState((current) => ({
+          ...current,
+          status: 'running',
+          workRequestId: event.workRequestId ?? current.workRequestId ?? null,
+          lastMode: event.mode ?? current.lastMode ?? null,
+        }));
+      } else if (event.state === 'ENQUEUED' || event.state === 'BLOCKED') {
+        setGmailSyncing(true);
+        setGmailState((current) => ({
+          ...current,
+          status: 'queued',
+          workRequestId: event.workRequestId ?? current.workRequestId ?? null,
+          lastMode: event.mode ?? current.lastMode ?? null,
+        }));
+      } else {
+        void refreshGmail();
+      }
+    });
+  }, [appUnlocked, refreshGmail]);
+
+  useEffect(() => {
+    if (!appUnlocked) return;
     void refreshGmail()
       .then(async () => {
         if (!appUnlocked) return;
@@ -366,7 +534,7 @@ export function GoogleDriveBackupProvider({
           getGmailSyncIntervalHours(),
         ]);
         if (oauthConfig && isGmailSyncDue({ ...stored, syncIntervalHours: intervalHours })) {
-          await runGmailSync();
+          await runGmailSync('automatic');
         }
       })
       .catch((cause: unknown) => {
@@ -402,6 +570,7 @@ export function GoogleDriveBackupProvider({
   }, [authPrompt, finishAuthorization, pendingAuth]);
 
   useEffect(() => {
+    if (!appUnlocked) return;
     const subscription = AppState.addEventListener('change', (state: AppStateStatus) => {
       if (state !== 'active') return;
       pendingAutoAttempt.current = null;
@@ -595,6 +764,9 @@ export function GoogleDriveBackupProvider({
   );
 
   const disconnectUnified = useCallback(async () => {
+    await cancelGmailBackgroundSync().catch(() => false);
+    await cancelDriveBackgroundBackup().catch(() => false);
+    await cancelScheduledDriveBackgroundBackup().catch(() => false);
     let previousConnectionId: string | null = null;
     try {
       previousConnectionId = (await getGmailSyncState()).connectionId;

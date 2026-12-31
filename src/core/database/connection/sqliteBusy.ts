@@ -1,5 +1,5 @@
-const SQLITE_BUSY_RETRY_LIMIT = 1;
-const SQLITE_BUSY_RETRY_DELAY_MS = 100;
+const SQLITE_BUSY_RETRY_LIMIT = 2;
+const SQLITE_BUSY_BASE_DELAY_MS = 100;
 let sqliteWriteQueue: Promise<void> = Promise.resolve();
 
 export function isSqliteBusyError(cause: unknown): boolean {
@@ -16,7 +16,8 @@ export async function withSqliteBusyRetry<T>(operation: () => Promise<T>): Promi
       return await operation();
     } catch (cause) {
       if (attempt >= SQLITE_BUSY_RETRY_LIMIT || !isSqliteBusyError(cause)) throw cause;
-      await new Promise((resolve) => setTimeout(resolve, SQLITE_BUSY_RETRY_DELAY_MS));
+      const delayMs = SQLITE_BUSY_BASE_DELAY_MS * Math.pow(2, attempt);
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
   }
 }
