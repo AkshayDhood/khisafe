@@ -1,6 +1,13 @@
 import { useRef, useState } from 'react';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type ScrollViewInstance,
+} from 'react-native';
 import EmptyState from '../../../shared/components/EmptyState/EmptyState';
 import ProgressBar from '../../../shared/components/Charts/ProgressBar';
 import MoneyAmount from '../../../shared/components/MoneyAmount/MoneyAmount';
@@ -67,7 +74,7 @@ export function LoanDetailsView({
   onDeleteRepayment: (repaymentId: string) => void;
   onDeleteLoan: (loan: Loan) => void;
 }) {
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const emiSectionYRef = useRef<number>(0);
   const [menuOpen, setMenuOpen] = useState(false);
   const [showFullEmiSchedule, setShowFullEmiSchedule] = useState(false);
