@@ -65,7 +65,7 @@ export function TransactionListView({
                 <MaterialCommunityIcons
                   name={iconForCategory(category?.icon)}
                   size={18}
-                  color="#FFFFFF"
+                  color={colors.onAccent}
                 />
               </View>
               <View style={styles.transactionDescription}>

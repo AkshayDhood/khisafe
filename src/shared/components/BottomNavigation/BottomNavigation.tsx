@@ -2,6 +2,7 @@ import { memo } from 'react';
 import { Pressable, View } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { makeStyles } from '../../theme/makeStyles';
+import { useTheme } from '../../theme/ThemeProvider';
 import { useAppNavigation } from '../../../navigation/useAppNavigation';
 import type { AppTab } from '../../types/appTypes';
 import TabButton from '../TabButton/TabButton';
@@ -21,6 +22,7 @@ function BottomNavigation({
   onAdd: () => void;
   disabled?: boolean;
 }) {
+  const { colors } = useTheme();
   const tab = tabProp ?? navigation?.tab ?? 'home';
   const selectTab = onSelectTab ?? navigation?.selectTab ?? (() => undefined);
 
@@ -54,7 +56,7 @@ function BottomNavigation({
         ]}
         onPress={onAdd}
       >
-        <MaterialCommunityIcons name="plus" size={27} color="#FFFFFF" />
+        <MaterialCommunityIcons name="plus" size={27} color={colors.onAccent} />
       </Pressable>
       <TabButton
         label="Loans"

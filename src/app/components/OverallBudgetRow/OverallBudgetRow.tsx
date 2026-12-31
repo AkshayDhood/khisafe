@@ -23,11 +23,22 @@ export default function OverallBudgetRow({
   const exceeded = spentPaise > amountPaise;
   const remainingPaise = Math.max(0, amountPaise - spentPaise);
 
+  const ratio = percentUsed / 100;
+
   return (
     <View style={styles.budgetRow}>
       <View style={styles.rowBetween}>
         <Text style={styles.rowTitle}>{title}</Text>
-        <Text style={[styles.smallMuted, exceeded && styles.negative]}>
+        <Text
+          style={[
+            styles.smallMuted,
+            exceeded
+              ? styles.negative
+              : ratio >= 0.8
+                ? { color: colors.warning, fontWeight: '700' }
+                : null,
+          ]}
+        >
           {percentUsed}% {exceeded ? '· Over budget' : ''}
         </Text>
       </View>
@@ -37,7 +48,11 @@ export default function OverallBudgetRow({
             styles.progressFill,
             {
               width: `${Math.min(100, percentUsed)}%`,
-              backgroundColor: exceeded ? colors.danger : colors.accent,
+              backgroundColor: exceeded
+                ? colors.danger
+                : ratio >= 0.8
+                  ? colors.warning
+                  : colors.accent,
             },
           ]}
         />

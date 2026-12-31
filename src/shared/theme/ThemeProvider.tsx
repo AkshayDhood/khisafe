@@ -134,8 +134,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   if (themeMode === null) {
     if (!error) return null;
     return (
-      <View style={{ flex: 1, backgroundColor: '#101B35', justifyContent: 'center', padding: 28 }}>
-        <Text style={{ color: '#FFFFFF', textAlign: 'center' }}>{error}</Text>
+      <View
+        style={{ flex: 1, backgroundColor: DARK.background, justifyContent: 'center', padding: 28 }}
+      >
+        <Text style={{ color: DARK.text, textAlign: 'center' }}>{error}</Text>
         <Pressable
           accessibilityRole="button"
           onPress={() => {
@@ -143,7 +145,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
           }}
           style={{ alignSelf: 'center', padding: 16 }}
         >
-          <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>Retry</Text>
+          <Text style={{ color: DARK.accent, fontWeight: '700' }}>Retry</Text>
         </Pressable>
       </View>
     );

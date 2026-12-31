@@ -131,7 +131,7 @@ export function CustomSmsRulesListCard({
                 <MaterialCommunityIcons
                   name={iconForCategory(category?.icon)}
                   size={18}
-                  color="#FFFFFF"
+                  color={colors.onAccent}
                 />
               </View>
               <Pressable style={styles.transactionDescription} onPress={() => onEditRule(rule)}>

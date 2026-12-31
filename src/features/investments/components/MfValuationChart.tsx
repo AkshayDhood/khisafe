@@ -85,7 +85,7 @@ function MfValuationChart({ valuations, hideAmounts, colors, height = 124 }: Pro
   const returnSign = returnPaise > 0 ? '+' : '';
   const returnColor =
     returnPaise > 0 ? colors.positive : returnPaise < 0 ? colors.danger : colors.muted;
-  const strokeColor = colors.positive;
+  const strokeColor = returnColor;
 
   const firstLabel = formatDisplayDate(chronological[0]!.valuationDate);
   const lastLabel = formatDisplayDate(chronological[chronological.length - 1]!.valuationDate);

@@ -189,7 +189,7 @@ export default function BankOnboardingScreen({
                         <MaterialCommunityIcons
                           name="bank-outline"
                           size={20}
-                          color={selected ? '#FFFFFF' : colors.accent}
+                          color={selected ? colors.onAccent : colors.accent}
                         />
                       </View>
                       <View style={{ flex: 1 }}>

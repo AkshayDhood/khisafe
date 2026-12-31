@@ -260,7 +260,7 @@ export default function CreditCardOnboardingScreen({
                   value={draft.advanceReminderEnabled}
                   onValueChange={(value) => update(draft.key, 'advanceReminderEnabled', value)}
                   trackColor={{ false: colors.border, true: colors.accent }}
-                  thumbColor="#FFFFFF"
+                  thumbColor={colors.onAccent}
                 />
               </View>
               {draft.advanceReminderEnabled ? (
@@ -287,7 +287,7 @@ export default function CreditCardOnboardingScreen({
                   value={draft.dueDateReminderEnabled}
                   onValueChange={(value) => update(draft.key, 'dueDateReminderEnabled', value)}
                   trackColor={{ false: colors.border, true: colors.accent }}
-                  thumbColor="#FFFFFF"
+                  thumbColor={colors.onAccent}
                 />
               </View>
             </Card>

@@ -104,7 +104,7 @@ export function HomeLoading({
   colors: Palette;
 }) {
   const placeholder = { backgroundColor: colors.surfaceAlt, borderRadius: 6 };
-  const balancePlaceholder = { backgroundColor: '#FFFFFF', opacity: 0.3, borderRadius: 6 };
+  const balancePlaceholder = { backgroundColor: colors.onAccent, opacity: 0.3, borderRadius: 6 };
   return (
     <View
       style={styles.flex}
@@ -276,20 +276,20 @@ export default function HomeScreen({
               label="Income"
               amountPaise={totals?.incomePaise ?? 0}
               hideAmounts={snapshot.hideAmounts}
-              color="#B6F1DF"
+              color={colors.heroPositive}
             />
             <SummaryItem
               label="Expenses"
               amountPaise={totals?.expensePaise ?? 0}
               hideAmounts={snapshot.hideAmounts}
-              color="#FFD0C7"
+              color={colors.heroNegative}
             />
             {netCashFlow !== null ? (
               <SummaryItem
                 label="Net flow"
                 amountPaise={netCashFlow}
                 hideAmounts={snapshot.hideAmounts}
-                color={netCashFlow < 0 ? '#FFD0C7' : '#FFFFFF'}
+                color={netCashFlow < 0 ? colors.heroNegative : colors.onAccent}
               />
             ) : null}
           </View>
@@ -425,7 +425,16 @@ export default function HomeScreen({
                   <View key={budget.id} style={styles.budgetRow}>
                     <View style={styles.rowBetween}>
                       <Text style={styles.rowTitle}>{category?.name ?? 'Category'}</Text>
-                      <Text style={[styles.smallMuted, progress.exceeded && styles.negative]}>
+                      <Text
+                        style={[
+                          styles.smallMuted,
+                          progress.exceeded
+                            ? styles.negative
+                            : ratio >= 0.8
+                              ? { color: colors.warning, fontWeight: '700' }
+                              : null,
+                        ]}
+                      >
                         {progress.percentUsed}% {progress.exceeded ? '· Over budget' : ''}
                       </Text>
                     </View>
@@ -435,7 +444,11 @@ export default function HomeScreen({
                           styles.progressFill,
                           {
                             width: `${ratio * 100}%`,
-                            backgroundColor: progress.exceeded ? colors.danger : colors.accent,
+                            backgroundColor: progress.exceeded
+                              ? colors.danger
+                              : ratio >= 0.8
+                                ? colors.warning
+                                : colors.accent,
                           },
                         ]}
                       />
@@ -591,8 +604,12 @@ export function AccountsCard({
                   style={[styles.transactionRow, styles.compactRow]}
                   onPress={() => onOpenAccount?.(account.id)}
                 >
-                  <View style={[styles.categoryDot, { backgroundColor: colors.accentSoft }]}>
-                    <MaterialCommunityIcons name="wallet-outline" size={18} color={colors.accent} />
+                  <View style={[styles.categoryDot, { backgroundColor: colors.positiveSoft }]}>
+                    <MaterialCommunityIcons
+                      name="wallet-outline"
+                      size={18}
+                      color={colors.positive}
+                    />
                   </View>
                   <View style={styles.transactionDescription}>
                     <Text numberOfLines={1} style={styles.rowTitle}>
@@ -672,11 +689,11 @@ export function AccountsCard({
                     onPress={() => onOpenAccount?.(account.id)}
                   >
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 11 }}>
-                      <View style={[styles.categoryDot, { backgroundColor: colors.accentSoft }]}>
+                      <View style={[styles.categoryDot, { backgroundColor: colors.dangerSoft }]}>
                         <MaterialCommunityIcons
                           name="credit-card-outline"
                           size={18}
-                          color={colors.accent}
+                          color={colors.danger}
                         />
                       </View>
                       <View style={styles.transactionDescription}>
@@ -691,7 +708,10 @@ export function AccountsCard({
                         <MoneyAmount
                           amountPaise={outstandingDue}
                           hideAmounts={hideAmounts}
-                          style={styles.amount}
+                          style={[
+                            styles.amount,
+                            outstandingDue > 0 ? { color: colors.danger } : null,
+                          ]}
                         />
                         <Text style={styles.smallMuted}>
                           {hasLimit ? `${Math.round(ratio * 100)}% used` : 'Due'}
@@ -743,7 +763,13 @@ export function AccountsCard({
               <MoneyAmount
                 amountPaise={totalAvailable}
                 hideAmounts={hideAmounts}
-                style={[styles.amount, { fontWeight: '800', color: colors.accent }]}
+                style={[
+                  styles.amount,
+                  {
+                    fontWeight: '800',
+                    color: totalAvailable < 0 ? colors.danger : colors.text,
+                  },
+                ]}
               />
             </View>
           ) : null}

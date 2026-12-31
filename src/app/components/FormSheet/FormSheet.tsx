@@ -379,7 +379,7 @@ export default function FormSheet({
                       value={values[field.key] === '1' || values[field.key] === 'true'}
                       onValueChange={(val) => updateValue(field.key, val ? '1' : '0')}
                       trackColor={{ false: colors.border, true: colors.accent }}
-                      thumbColor="#FFFFFF"
+                      thumbColor={colors.onAccent}
                     />
                   </View>
                 ) : (

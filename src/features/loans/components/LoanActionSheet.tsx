@@ -28,7 +28,10 @@ export function LoanActionSheet({
 }) {
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable style={sheetStyles.backdrop} onPress={onClose}>
+      <Pressable
+        style={[sheetStyles.backdrop, { backgroundColor: colors.backdrop }]}
+        onPress={onClose}
+      >
         <Pressable
           style={[
             sheetStyles.sheet,
@@ -117,7 +120,6 @@ export function LoanActionSheet({
 const sheetStyles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(10, 18, 16, 0.48)',
     justifyContent: 'flex-end',
   },
   sheet: {

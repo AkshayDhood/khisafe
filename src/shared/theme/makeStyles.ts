@@ -21,6 +21,19 @@ export type Palette = {
   warningSoft: string;
   danger: string;
   dangerSoft: string;
+  income: string;
+  incomeSoft: string;
+  expense: string;
+  expenseSoft: string;
+  lent: string;
+  lentSoft: string;
+  borrowed: string;
+  borrowedSoft: string;
+  info: string;
+  infoSoft: string;
+  heroPositive: string;
+  heroNegative: string;
+  backdrop: string;
   vaultSurface: string;
   vaultSurfaceAlt: string;
   vaultBorder: string;
@@ -53,6 +66,19 @@ export const LIGHT: Palette = {
   warningSoft: '#FDF3E1',
   danger: '#C04233',
   dangerSoft: '#FDECE9',
+  income: '#0E7F55',
+  incomeSoft: '#E3F5ED',
+  expense: '#C04233',
+  expenseSoft: '#FDECE9',
+  lent: '#0E7F55',
+  lentSoft: '#E3F5ED',
+  borrowed: '#B26A00',
+  borrowedSoft: '#FDF3E1',
+  info: '#0B6E60',
+  infoSoft: '#E2F2EE',
+  heroPositive: '#B6F1DF',
+  heroNegative: '#FFD0C7',
+  backdrop: 'rgba(19, 32, 30, 0.48)',
   vaultSurface: '#132026',
   vaultSurfaceAlt: '#1B2D35',
   vaultBorder: '#283E48',
@@ -85,6 +111,19 @@ export const DARK: Palette = {
   warningSoft: '#352A14',
   danger: '#FF8A78',
   dangerSoft: '#3A211E',
+  income: '#68D3A4',
+  incomeSoft: '#183329',
+  expense: '#FF8A78',
+  expenseSoft: '#3A211E',
+  lent: '#68D3A4',
+  lentSoft: '#183329',
+  borrowed: '#F0B655',
+  borrowedSoft: '#352A14',
+  info: '#59C7A8',
+  infoSoft: '#1D3730',
+  heroPositive: '#B6F1DF',
+  heroNegative: '#FFD0C7',
+  backdrop: 'rgba(0, 0, 0, 0.64)',
   vaultSurface: '#0F1920',
   vaultSurfaceAlt: '#17252E',
   vaultBorder: '#253944',
@@ -565,7 +604,7 @@ function createStyles(c: Palette) {
       flex: 1,
       justifyContent: 'center',
       padding: 22,
-      backgroundColor: '#00000066',
+      backgroundColor: c.backdrop,
     },
     calendarCard: {
       backgroundColor: c.surface,
@@ -630,12 +669,6 @@ function createStyles(c: Palette) {
     },
     overdueTag: { color: c.danger, backgroundColor: c.dangerSoft },
     activeTag: { color: c.accent, backgroundColor: c.accentSoft },
-    settledTag: {
-      color: c.muted,
-      backgroundColor: c.surface,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: c.border,
-    },
     button: {
       minHeight: 44,
       paddingHorizontal: 15,
@@ -697,7 +730,7 @@ function createStyles(c: Palette) {
       fontSize: 14,
     },
     filterRow: { gap: 8 },
-    modalBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: '#00000066' },
+    modalBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: c.backdrop },
     formSheet: {
       maxHeight: '90%',
       backgroundColor: c.background,

@@ -111,7 +111,7 @@ export default function AppDialog({
           style={[
             localStyles.backdrop,
             {
-              backgroundColor: isDark ? 'rgba(0, 0, 0, 0.72)' : 'rgba(19, 32, 30, 0.48)',
+              backgroundColor: colors.backdrop,
               paddingTop: Math.max(24, insets.top + 16),
               paddingBottom: Math.max(24, insets.bottom + 16),
             },
@@ -191,7 +191,7 @@ export default function AppDialog({
                   const borderColor = isCancel || isSecondary ? colors.border : 'transparent';
                   const textColor =
                     isPrimary || isDestructive
-                      ? '#FFFFFF'
+                      ? colors.onAccent
                       : isSecondary
                         ? colors.accent
                         : colors.text;

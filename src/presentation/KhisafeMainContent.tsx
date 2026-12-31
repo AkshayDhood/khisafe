@@ -278,7 +278,7 @@ export default function KhisafeMainContent({
   snapshotState: ReturnType<typeof useKhisafeSnapshot>;
   biometric: ReturnType<typeof useBiometricLock>;
 }) {
-  const { themeMode, colors, isDark, updateTheme } = useTheme();
+  const { themeMode, colors, updateTheme } = useTheme();
   const insets = useSafeAreaInsets();
   const store = useFinanceDataStore();
   const driveBackup = useGoogleDriveBackup();
@@ -4748,7 +4748,7 @@ export default function KhisafeMainContent({
             <View
               style={{
                 flex: 1,
-                backgroundColor: isDark ? 'rgba(0, 0, 0, 0.45)' : 'rgba(19, 32, 30, 0.42)',
+                backgroundColor: colors.backdrop,
                 alignItems: 'center',
                 justifyContent: 'center',
                 padding: 24,

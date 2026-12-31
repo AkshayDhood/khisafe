@@ -1024,7 +1024,7 @@ export default function ReportsScreen({
                         hideAmounts={hideAmounts}
                         style={[
                           styles.amount,
-                          { color: item.type === 'income' ? colors.positive : colors.text },
+                          { color: item.type === 'income' ? colors.income : colors.expense },
                         ]}
                       />
                     </View>
