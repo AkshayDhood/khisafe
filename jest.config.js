@@ -3,6 +3,8 @@ module.exports = {
   testEnvironment: 'node',
   testMatch: ['<rootDir>/tests/**/*.test.ts'],
   setupFilesAfterEnv: ['<rootDir>/tests/setup/setupVaultTests.ts'],
+  // Coverage is never collected automatically so normal test runs produce zero report artifacts.
+  collectCoverage: false,
   moduleNameMapper: {
     '^expo-crypto$': '<rootDir>/tests/mocks/expoCrypto.ts',
     '^expo-auth-session/providers/google$': '<rootDir>/tests/mocks/expoGoogleAuthProvider.ts',

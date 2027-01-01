@@ -6,11 +6,16 @@ import {
   setEmailDetectionPreference,
 } from '../src/services/gmail/gmailSyncState';
 import { clearMockSecureStore } from './mocks/expoSecureStore';
-import '../src/services/gmail/gmailSyncHeadlessTask';
 
 let registeredTask: ((data?: Record<string, unknown>) => Promise<void>) | null = null;
 
-jest.mock('react-native', () => ({
+const mockGetDatabase = jest.fn<() => Promise<unknown>>();
+const mockGetGoogleOAuthConfig = jest.fn<() => unknown>();
+const mockClearOrphanedLock = jest.fn<() => Promise<boolean>>();
+const mockSynchronize = jest.fn<() => Promise<{ partial: boolean; completedAt: string }>>();
+const mockReportTaskResult = jest.fn<(...args: unknown[]) => Promise<void>>();
+
+jest.doMock('react-native', () => ({
   Platform: { OS: 'android' },
   AppRegistry: {
     registerHeadlessTask: (_key: string, factory: () => unknown) => {
@@ -23,28 +28,24 @@ jest.mock('react-native', () => ({
   },
 }));
 
-const mockGetDatabase = jest.fn<() => Promise<unknown>>();
-const mockGetGoogleOAuthConfig = jest.fn<() => unknown>();
-const mockClearOrphanedLock = jest.fn<() => Promise<boolean>>();
-const mockSynchronize = jest.fn<() => Promise<{ partial: boolean; completedAt: string }>>();
-const mockReportTaskResult = jest.fn<(...args: unknown[]) => Promise<void>>();
-
-jest.mock('../src/core/database/connection/expoClient', () => ({
+jest.doMock('../src/core/database/connection/expoClient', () => ({
   getDatabase: () => mockGetDatabase(),
 }));
 
-jest.mock('../src/core/google/googleOAuthConfig', () => ({
+jest.doMock('../src/core/google/googleOAuthConfig', () => ({
   getGoogleOAuthConfig: () => mockGetGoogleOAuthConfig(),
 }));
 
-jest.mock('../src/services/gmail/gmailSyncCoordinator', () => ({
+jest.doMock('../src/services/gmail/gmailSyncCoordinator', () => ({
   clearOrphanedGmailSyncLock: () => mockClearOrphanedLock(),
   synchronizeGmailTransactions: () => mockSynchronize(),
 }));
 
-jest.mock('../src/services/gmail/gmailWorkManager', () => ({
+jest.doMock('../src/services/gmail/gmailWorkManager', () => ({
   reportGmailTaskResult: (...args: unknown[]) => mockReportTaskResult(...args),
 }));
+
+require('../src/services/gmail/gmailSyncHeadlessTask');
 
 describe('gmailSyncHeadlessTask outcome reporting', () => {
   beforeEach(async () => {
