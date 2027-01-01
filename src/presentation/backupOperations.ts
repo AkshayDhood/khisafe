@@ -1,38 +1,29 @@
 import * as DocumentPicker from 'expo-document-picker';
 import { File, Paths } from 'expo-file-system';
-import { Alert, Platform } from 'react-native';
 import { getDatabase } from '../core/database/connection/expoClient';
 import {
   createBackup,
   parseAndValidateBackup,
   type BackupPayload,
 } from '../services/backup/backup';
-import {
-  acquireBackupOperationLock,
-  BackupOperationBusyError,
-} from '../services/backup/backupOperationLock';
+import { acquireBackupOperationLock } from '../services/backup/backupOperationLock';
 import { saveExport } from '../services/export/saveExport';
 
-export async function exportKhisafeBackup(currentDate: string): Promise<void> {
+export async function exportKhisafeBackup(
+  currentDate: string,
+  onBeforeOpenPicker?: () => void,
+): Promise<boolean> {
   let lock;
   try {
     const db = await getDatabase();
     lock = await acquireBackupOperationLock(db, 'manual_backup');
     const payload = await db.withTransaction((transactionDb) => createBackup(transactionDb));
     await lock.assertOwned();
-    const saved = await saveExport(
-      `khisafe-${currentDate}.json`,
-      JSON.stringify(payload, null, 2),
-      'application/json',
-    );
-    if (saved && Platform.OS === 'android') {
-      Alert.alert('Export saved', 'The file was saved to your selected location.');
-    }
-  } catch (cause) {
-    Alert.alert(
-      cause instanceof BackupOperationBusyError ? 'Operation in progress' : 'Backup failed',
-      cause instanceof Error ? cause.message : 'Could not create backup',
-    );
+    const content = JSON.stringify(payload, null, 2);
+    // Dismiss the blocking preparation modal right before launching the document picker
+    // so it never sits over the Android file manager.
+    onBeforeOpenPicker?.();
+    return await saveExport(`khisafe-${currentDate}.json`, content, 'application/json');
   } finally {
     await lock?.release();
   }

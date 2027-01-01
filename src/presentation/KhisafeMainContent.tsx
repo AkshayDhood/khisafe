@@ -172,7 +172,7 @@ import { useInvestmentsData } from '../features/investments/hooks/useInvestments
 import { usePendingTransactions } from '../features/pending-transactions/hooks/usePendingTransactions';
 import { makeStyles } from '../shared/theme/makeStyles';
 import { useTheme } from '../shared/theme/ThemeProvider';
-import { showAppAlert } from '../shared/components/AppDialog';
+import { showAppAlert, useAppDialog } from '../shared/components/AppDialog';
 import FormSheet from '../app/components/FormSheet/FormSheet';
 import HomeScreen, { HomeLoading } from '../features/home/screens/HomeScreen';
 import { makeInvestmentStyles } from '../features/investments/utils/investmentStyles';
@@ -291,6 +291,7 @@ export default function KhisafeMainContent({
         }
       : undefined,
   );
+  const { showAlert } = useAppDialog();
   const {
     snapshot,
     busy,
@@ -429,6 +430,13 @@ export default function KhisafeMainContent({
   const restoringDriveBackupRef = useRef(false);
   const [restoringLocalBackup, setRestoringLocalBackup] = useState(false);
   const restoringLocalBackupRef = useRef(false);
+  const [exportingLocalBackup, setExportingLocalBackup] = useState(false);
+  const exportingLocalBackupRef = useRef(false);
+  const [localBackupModalVisible, setLocalBackupModalVisible] = useState(false);
+  const [clearingFinanceData, setClearingFinanceData] = useState(false);
+  const clearingFinanceDataRef = useRef(false);
+  const [clearingVaultData, setClearingVaultData] = useState(false);
+  const clearingVaultDataRef = useRef(false);
 
   useLayoutEffect(() => {
     const state = vaultRefreshRef.current;
@@ -696,7 +704,19 @@ export default function KhisafeMainContent({
     );
   };
 
+  const getClearDataErrorMessage = (cause: unknown, scope: 'finance' | 'Vault'): string => {
+    if (cause instanceof ValidationError) return cause.message;
+    if (isSqliteBusyError(cause)) {
+      return 'The local database is busy. Please try again.';
+    }
+    if (cause instanceof Error && cause.message.trim()) {
+      return cause.message;
+    }
+    return `Could not clear ${scope} data. Please try again.`;
+  };
+
   const confirmClearFinancialData = () => {
+    if (clearingFinanceDataRef.current || clearingVaultDataRef.current) return;
     showAppAlert(
       'Clear all finance data?',
       'This permanently deletes all accounts, transactions, categories, budgets, recurring transactions, pending SMS/email items, SMS rules, loans, repayments, EMI schedules, fixed deposits, recurring deposits, mutual funds, and finance-specific preferences.\n\nDefault accounts and categories will be recreated. Your Vault data (items, categories, reminders, encrypted fields, and encryption keys) and app/device preferences will NOT be affected.',
@@ -706,16 +726,43 @@ export default function KhisafeMainContent({
           text: 'Clear finance data',
           style: 'destructive',
           onPress: () => {
+            if (clearingFinanceDataRef.current || clearingVaultDataRef.current) return;
+            clearingFinanceDataRef.current = true;
+            setClearingFinanceData(true);
             void (async () => {
-              const cleared = await dbAction(clearAllFinanceData);
-              if (!cleared) return;
-              clearHomeData();
-              clearTransactions();
-              clearReports();
-              clearLoans();
-              clearInvestments();
-              clearPendingTransactions();
-              await refresh();
+              let cleared = false;
+              let failure: unknown = null;
+              try {
+                await clearAllFinanceData(await openDatabase());
+                clearHomeData();
+                clearTransactions();
+                clearReports();
+                clearLoans();
+                clearInvestments();
+                clearPendingTransactions();
+                await refresh();
+                cleared = true;
+              } catch (cause) {
+                failure = cause;
+              } finally {
+                clearingFinanceDataRef.current = false;
+                setClearingFinanceData(false);
+              }
+              if (cleared) {
+                showAppAlert(
+                  'Finance data cleared',
+                  'Finance data cleared successfully.',
+                  [{ text: 'OK' }],
+                  { variant: 'success' },
+                );
+              } else {
+                showAppAlert(
+                  'Could not clear finance data',
+                  getClearDataErrorMessage(failure, 'finance'),
+                  [{ text: 'OK' }],
+                  { variant: 'error' },
+                );
+              }
             })();
           },
         },
@@ -725,6 +772,7 @@ export default function KhisafeMainContent({
   };
 
   const confirmClearVaultData = () => {
+    if (clearingFinanceDataRef.current || clearingVaultDataRef.current) return;
     showAppAlert(
       'Clear all Vault data?',
       'This permanently deletes all Vault items (notes, passwords, birthdays, reminders), stored Vault fields, custom Vault categories, and Vault settings on this device. Your Vault will return to its clean initial state.\n\nYour finance accounts, transactions, budgets, loans, investments, and device preferences will NOT be affected.',
@@ -734,14 +782,41 @@ export default function KhisafeMainContent({
           text: 'Clear Vault data',
           style: 'destructive',
           onPress: () => {
+            if (clearingFinanceDataRef.current || clearingVaultDataRef.current) return;
+            clearingVaultDataRef.current = true;
+            setClearingVaultData(true);
             void (async () => {
-              const cleared = await dbAction(clearAllVaultData);
-              if (!cleared) return;
-              if (store) {
-                store.vaultData = null;
-                store.vaultStale = true;
+              let cleared = false;
+              let failure: unknown = null;
+              try {
+                await clearAllVaultData(await openDatabase());
+                if (store) {
+                  store.vaultData = null;
+                  store.vaultStale = true;
+                }
+                await refreshVaultData();
+                cleared = true;
+              } catch (cause) {
+                failure = cause;
+              } finally {
+                clearingVaultDataRef.current = false;
+                setClearingVaultData(false);
               }
-              await refreshVaultData();
+              if (cleared) {
+                showAppAlert(
+                  'Vault data cleared',
+                  'Vault data cleared successfully.',
+                  [{ text: 'OK' }],
+                  { variant: 'success' },
+                );
+              } else {
+                showAppAlert(
+                  'Could not clear Vault data',
+                  getClearDataErrorMessage(failure, 'Vault'),
+                  [{ text: 'OK' }],
+                  { variant: 'error' },
+                );
+              }
             })();
           },
         },
@@ -1139,18 +1214,26 @@ export default function KhisafeMainContent({
     try {
       const saved = await saveExport(filename, content, mimeType);
       if (saved && Platform.OS === 'android') {
-        Alert.alert('Export saved', 'The file was saved to your selected location.');
+        showAlert(
+          'Export complete',
+          'Your transaction data was exported successfully.',
+          [{ text: 'OK' }],
+          { variant: 'success' },
+        );
       }
     } catch (cause) {
-      Alert.alert(
+      showAlert(
         'Export failed',
-        cause instanceof Error ? cause.message : 'Could not create the export file',
+        cause instanceof Error ? cause.message : 'Could not create the export file.',
+        [{ text: 'OK' }],
+        { variant: 'error' },
       );
     }
   }
 
   async function exportBackup(): Promise<void> {
-    Alert.alert(
+    if (exportingLocalBackupRef.current) return;
+    showAlert(
       'Export unencrypted backup?',
       'This backup contains your financial records and Vault items in readable (plaintext) form so it can be restored on another device. Anyone who obtains this file can read its contents. Store and share it securely.',
       [
@@ -1158,12 +1241,48 @@ export default function KhisafeMainContent({
         {
           text: 'Export backup',
           onPress: () => {
+            if (exportingLocalBackupRef.current) return;
+            exportingLocalBackupRef.current = true;
+            setExportingLocalBackup(true);
+            setLocalBackupModalVisible(true);
             void (async () => {
-              await exportKhisafeBackup(currentDate);
+              let saved = false;
+              let failure: unknown = null;
+              try {
+                saved = await exportKhisafeBackup(currentDate, () => {
+                  setLocalBackupModalVisible(false);
+                });
+              } catch (cause) {
+                failure = cause;
+              } finally {
+                setLocalBackupModalVisible(false);
+                exportingLocalBackupRef.current = false;
+                setExportingLocalBackup(false);
+              }
+              if (failure) {
+                const isBusy =
+                  failure instanceof Error && failure.name === 'BackupOperationBusyError';
+                showAlert(
+                  isBusy ? 'Operation in progress' : 'Backup failed',
+                  failure instanceof Error && failure.message.trim()
+                    ? failure.message
+                    : 'Could not create backup.',
+                  [{ text: 'OK' }],
+                  { variant: 'error' },
+                );
+              } else if (saved) {
+                showAlert(
+                  'Backup complete',
+                  'Your local backup was saved successfully.',
+                  [{ text: 'OK' }],
+                  { variant: 'success' },
+                );
+              }
             })();
           },
         },
       ],
+      { variant: 'confirm' },
     );
   }
 
@@ -4354,6 +4473,7 @@ export default function KhisafeMainContent({
                 restoreDriveBackup={restoreDriveBackup}
                 restoringBackup={restoringDriveBackup}
                 restoringLocalBackup={restoringLocalBackup}
+                exportingLocalBackup={exportingLocalBackup}
                 exportFile={exportFile}
                 openDatabase={openDatabase}
                 currentDate={currentDate}
@@ -4407,17 +4527,23 @@ export default function KhisafeMainContent({
         const isDriveDownloading = Boolean(
           driveBackup?.busy && driveBackup.operationType === 'restore',
         );
-        const modalMessage = restoringLocalBackup
-          ? 'Restoring local backup…'
-          : restoringDriveBackup
-            ? 'Restoring Google Drive backup…'
-            : isDriveDownloading
-              ? driveBackup?.operationStage === 'downloading'
-                ? 'Downloading backup…'
-                : driveBackup?.operationStage === 'verifying'
-                  ? 'Verifying backup…'
-                  : 'Preparing restore…'
-              : null;
+        const modalMessage = localBackupModalVisible
+          ? 'Creating local backup...'
+          : clearingFinanceData
+            ? 'Clearing finance data...'
+            : clearingVaultData
+              ? 'Clearing Vault data...'
+              : restoringLocalBackup
+                ? 'Restoring local backup…'
+                : restoringDriveBackup
+                  ? 'Restoring Google Drive backup…'
+                  : isDriveDownloading
+                    ? driveBackup?.operationStage === 'downloading'
+                      ? 'Downloading backup…'
+                      : driveBackup?.operationStage === 'verifying'
+                        ? 'Verifying backup…'
+                        : 'Preparing restore…'
+                    : null;
         if (!modalMessage) return null;
         return (
           <Modal

@@ -9,7 +9,6 @@ import {
   acquireBackupOperationLock,
   BackupOperationBusyError,
   getActiveBackupOperation,
-  subscribeBackupOperationLock,
   type BackupLockHandle,
 } from '../services/backup/backupOperationLock';
 import {
@@ -77,25 +76,6 @@ export function GoogleDriveBackupProvider({
     return () => {
       isMountedRef.current = false;
     };
-  }, []);
-
-  // Reflect the global shared operation lock in React state immediately.
-  useEffect(() => {
-    const syncFromLock = (activeKind: ReturnType<typeof getActiveBackupOperation>) => {
-      if (!isMountedRef.current) return;
-      if (activeKind === null) {
-        setBusy(false);
-        setOperationType(null);
-      } else if (activeKind === 'restore') {
-        setBusy(true);
-        setOperationType('restore');
-      } else {
-        setBusy(true);
-        setOperationType('backup');
-      }
-    };
-    syncFromLock(getActiveBackupOperation());
-    return subscribeBackupOperationLock(syncFromLock);
   }, []);
 
   const tokenManager = useMemo(
@@ -294,6 +274,8 @@ export function GoogleDriveBackupProvider({
     if (getActiveBackupOperation() !== null) {
       throw new DriveBackupBusyError();
     }
+    setBusy(true);
+    setOperationType('backup');
     setProgress(0);
     setUiError(null);
     try {
@@ -311,6 +293,8 @@ export function GoogleDriveBackupProvider({
       throw cause;
     } finally {
       if (isMountedRef.current) {
+        setBusy(false);
+        setOperationType(null);
         setProgress(null);
       }
     }
@@ -396,11 +380,11 @@ export function GoogleDriveBackupProvider({
         if (!handoffSucceeded) {
           await lock.release();
         }
-        if (getActiveBackupOperation() === null) {
+        if (isMountedRef.current) {
           setBusy(false);
           setOperationType(null);
+          setOperationStage(null);
         }
-        setOperationStage(null);
       }
     },
     [appUnlocked, configurationError, oauthConfig],

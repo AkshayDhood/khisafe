@@ -128,6 +128,7 @@ type Props = {
   importBackup: () => Promise<void>;
   restoringBackup?: boolean;
   restoringLocalBackup?: boolean;
+  exportingLocalBackup?: boolean;
   restoreDriveBackup?: (backup: BackupPayload, lock?: BackupLockHandle) => Promise<void>;
   exportFile: (filename: string, content: string, mimeType: string) => Promise<void>;
   openDatabase: () => Promise<DbClient>;
@@ -172,6 +173,7 @@ export default function SettingsScreen({
   importBackup,
   restoringBackup = false,
   restoringLocalBackup = false,
+  exportingLocalBackup = false,
   restoreDriveBackup,
   exportFile,
   openDatabase,
@@ -313,8 +315,8 @@ export default function SettingsScreen({
         <Card styles={styles}>
           <SectionHeading title={isVault ? 'Backup & restore' : 'Backup & Data'} styles={styles} />
           <Button
-            label="Create full backup"
-            disabled={restoringLocalBackup || restoringBackup || Boolean(driveBackup?.busy)}
+            label={exportingLocalBackup ? 'Creating local backup…' : 'Create full backup'}
+            disabled={exportingLocalBackup}
             onPress={() => void exportBackup()}
             styles={styles}
             colors={colors}
@@ -322,7 +324,7 @@ export default function SettingsScreen({
           <Button
             label={restoringLocalBackup ? 'Restoring local backup…' : 'Restore from backup'}
             secondary
-            disabled={restoringLocalBackup || restoringBackup || Boolean(driveBackup?.busy)}
+            disabled={restoringLocalBackup}
             styles={styles}
             colors={colors}
             onPress={() =>

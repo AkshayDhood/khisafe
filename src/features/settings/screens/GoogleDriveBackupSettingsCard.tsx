@@ -74,12 +74,13 @@ export default function GoogleDriveBackupSettingsCard({
     void current.release();
   }
 
-  const isRestoreDownloading = busy && operationType === 'restore';
-  const isRestoreActive = isRestoreDownloading || restoringBackup;
-  const isAnyOperationActive = busy || restoringBackup;
+  const isDriveRestoreDownloading = busy && operationType === 'restore';
+  const isDriveRestoreActive = isDriveRestoreDownloading || restoringBackup;
+  const isDriveBackupActive = busy && operationType !== 'restore';
+  const isAnyOperationActive = isDriveBackupActive || isDriveRestoreActive;
   const activeStage: DriveRestoreStage | null = restoringBackup
     ? 'restoring'
-    : isRestoreDownloading
+    : isDriveRestoreDownloading
       ? (operationStage ?? 'downloading')
       : null;
 
@@ -101,15 +102,9 @@ export default function GoogleDriveBackupSettingsCard({
       )}
 
       <Button
-        label={
-          isRestoreActive
-            ? restoreStageLabel(activeStage)
-            : busy
-              ? 'Drive backup in progress…'
-              : 'Back up to Google Drive now'
-        }
+        label={isDriveBackupActive ? 'Drive backup in progress…' : 'Back up to Google Drive now'}
         onPress={() => void runManualBackup()}
-        disabled={!connected || !configured || isAnyOperationActive || connecting || backup.loading}
+        disabled={!connected || !configured || isDriveBackupActive || connecting || backup.loading}
         styles={styles}
         colors={colors}
       />
@@ -118,11 +113,13 @@ export default function GoogleDriveBackupSettingsCard({
         <View style={{ gap: 8, marginBottom: 12 }}>
           <Button
             label={
-              backup.listingBackups
-                ? 'Finding Drive backups…'
-                : showAvailableBackups
-                  ? 'Refresh Drive backup list'
-                  : 'Restore from Google Drive'
+              isDriveRestoreActive
+                ? restoreStageLabel(activeStage)
+                : backup.listingBackups
+                  ? 'Finding Drive backups…'
+                  : showAvailableBackups
+                    ? 'Refresh Drive backup list'
+                    : 'Restore from Google Drive'
             }
             secondary
             onPress={() => void loadDriveBackups()}
@@ -131,7 +128,7 @@ export default function GoogleDriveBackupSettingsCard({
               !configured ||
               backup.loading ||
               connecting ||
-              isAnyOperationActive ||
+              isDriveRestoreActive ||
               backup.listingBackups
             }
             styles={styles}
@@ -153,7 +150,7 @@ export default function GoogleDriveBackupSettingsCard({
                       file.size === null ? 'size unavailable' : formatBytes(file.size)
                     }`}
                     secondary
-                    disabled={isAnyOperationActive}
+                    disabled={isDriveRestoreActive}
                     onPress={() => void prepareDriveBackup(file)}
                     styles={styles}
                     colors={colors}
@@ -163,7 +160,7 @@ export default function GoogleDriveBackupSettingsCard({
               <Button
                 label="Hide Drive backups"
                 secondary
-                disabled={isAnyOperationActive}
+                disabled={isDriveRestoreActive}
                 onPress={() => {
                   setShowAvailableBackups(false);
                 }}
@@ -175,7 +172,7 @@ export default function GoogleDriveBackupSettingsCard({
         </View>
       ) : null}
 
-      {busy && !isRestoreActive ? (
+      {isDriveBackupActive ? (
         <View
           accessibilityLiveRegion="polite"
           style={{
