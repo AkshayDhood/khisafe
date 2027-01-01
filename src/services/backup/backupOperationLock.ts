@@ -181,10 +181,11 @@ export async function acquireBackupOperationLock(
           const ts = Date.now();
           if (!parsed || parsed.owner !== owner || parsed.expiresAt <= ts) return;
           const expiresAt = Math.max(ts + LOCK_TTL_MS, parsed.expiresAt + 1);
-          await transactionDb.run(
-            'UPDATE app_settings SET value = ? WHERE key = ? AND value = ?',
-            [JSON.stringify({ owner, kind, expiresAt }), BACKUP_OPERATION_LOCK_KEY, row.value],
-          );
+          await transactionDb.run('UPDATE app_settings SET value = ? WHERE key = ? AND value = ?', [
+            JSON.stringify({ owner, kind, expiresAt }),
+            BACKUP_OPERATION_LOCK_KEY,
+            row.value,
+          ]);
           renewed = await didChangeRows(transactionDb);
         });
         if (!renewed) {

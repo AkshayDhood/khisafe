@@ -71,8 +71,8 @@ describe('Vault password-only encryption backup & restore round-trip', () => {
 
     // Restoring the same backup again does not duplicate Vault items
     await restoreBackup(destDb, parsed);
-    expect(await listVaultItems(destDb, { includeArchived: true, includeDeleted: true })).toHaveLength(
-      2,
-    );
+    expect(
+      await listVaultItems(destDb, { includeArchived: true, includeDeleted: true }),
+    ).toHaveLength(2);
   });
 });

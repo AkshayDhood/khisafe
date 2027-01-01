@@ -1686,19 +1686,17 @@ export async function restoreBackup(
   const preparedVault = {
     shouldRestoreVault,
     categories: backup.data.vault_categories ?? [],
-    items: vaultItems.map(
-      (item): VaultItemRow => ({
-        id: item.id,
-        type: item.type,
-        title: item.title.trim(),
-        category_id: item.category_id ?? null,
-        is_archived: item.is_archived ?? 0,
-        is_deleted: item.is_deleted ?? 0,
-        deleted_at: item.deleted_at ?? null,
-        created_at: item.created_at,
-        updated_at: item.updated_at,
-      }),
-    ),
+    items: vaultItems.map((item): VaultItemRow => ({
+      id: item.id,
+      type: item.type,
+      title: item.title.trim(),
+      category_id: item.category_id ?? null,
+      is_archived: item.is_archived ?? 0,
+      is_deleted: item.is_deleted ?? 0,
+      deleted_at: item.deleted_at ?? null,
+      created_at: item.created_at,
+      updated_at: item.updated_at,
+    })),
     dataRows: vaultItems.flatMap((item): VaultItemDataRow[] =>
       Object.entries(item.fields).map(([fieldKey, value]) => ({
         id: createId(),
@@ -1713,37 +1711,37 @@ export async function restoreBackup(
   };
 
   await db.withExclusiveTransaction(async (transactionDb) => {
-      if (replaceMode) {
-        await clearApplicationDataForReplacement(transactionDb);
-      }
+    if (replaceMode) {
+      await clearApplicationDataForReplacement(transactionDb);
+    }
 
-      // Accounts are always reconciled in both merge and replace modes:
-      // - Matched local accounts are updated (replace mode uses backup values; merge preserves local overrides).
-      // - Unmatched backup accounts are inserted.
-      // - Local accounts absent from the backup are NEVER deleted.
-      const localAccounts = await transactionDb.all<AccountRow>('SELECT * FROM accounts');
-      const { accountIdMap, matchedLocalByBackupId } = buildAccountMatchPlan(
-        backup.data.accounts,
-        localAccounts,
-      );
+    // Accounts are always reconciled in both merge and replace modes:
+    // - Matched local accounts are updated (replace mode uses backup values; merge preserves local overrides).
+    // - Unmatched backup accounts are inserted.
+    // - Local accounts absent from the backup are NEVER deleted.
+    const localAccounts = await transactionDb.all<AccountRow>('SELECT * FROM accounts');
+    const { accountIdMap, matchedLocalByBackupId } = buildAccountMatchPlan(
+      backup.data.accounts,
+      localAccounts,
+    );
 
-      for (const row of backup.data.accounts) {
-        const institutionCode = normalizeInstitutionCode(row.institution_code);
-        const institutionName = normalizeInstitutionName(row.institution_name);
-        const lastFourDigits = validateLastFourDigits(row.last_four_digits);
-        const incomingIsCard = row.type === 'credit_card';
-        const incomingClosingDay = incomingIsCard ? row.billing_cycle_closing_day : null;
-        const incomingDueDay = incomingIsCard ? row.payment_due_day : null;
-        const incomingAdvanceEnabled = incomingIsCard ? row.advance_reminder_enabled : 0;
-        const incomingReminderDays = incomingIsCard ? row.reminder_days_before : 3;
-        const incomingDueDateEnabled = incomingIsCard ? row.due_date_reminder_enabled : 0;
+    for (const row of backup.data.accounts) {
+      const institutionCode = normalizeInstitutionCode(row.institution_code);
+      const institutionName = normalizeInstitutionName(row.institution_name);
+      const lastFourDigits = validateLastFourDigits(row.last_four_digits);
+      const incomingIsCard = row.type === 'credit_card';
+      const incomingClosingDay = incomingIsCard ? row.billing_cycle_closing_day : null;
+      const incomingDueDay = incomingIsCard ? row.payment_due_day : null;
+      const incomingAdvanceEnabled = incomingIsCard ? row.advance_reminder_enabled : 0;
+      const incomingReminderDays = incomingIsCard ? row.reminder_days_before : 3;
+      const incomingDueDateEnabled = incomingIsCard ? row.due_date_reminder_enabled : 0;
 
-        const matchedLocal = matchedLocalByBackupId.get(row.id) ?? null;
+      const matchedLocal = matchedLocalByBackupId.get(row.id) ?? null;
 
-        if (matchedLocal) {
-          if (replaceMode) {
-            await transactionDb.run(
-              `UPDATE accounts SET
+      if (matchedLocal) {
+        if (replaceMode) {
+          await transactionDb.run(
+            `UPDATE accounts SET
                  name = ?,
                  type = ?,
                  opening_balance_paise = ?,
@@ -1759,59 +1757,59 @@ export async function restoreBackup(
                  due_date_reminder_enabled = ?,
                  updated_at = ?
                WHERE id = ?`,
-              [
-                row.name,
-                row.type,
-                row.opening_balance_paise,
-                row.credit_limit_paise ?? null,
-                row.is_archived ?? 0,
-                institutionCode,
-                institutionName,
-                lastFourDigits,
-                incomingClosingDay,
-                incomingDueDay,
-                incomingAdvanceEnabled,
-                incomingReminderDays,
-                incomingDueDateEnabled,
-                row.updated_at,
-                matchedLocal.id,
-              ],
-            );
-          } else {
-            const localIsCard = matchedLocal.type === 'credit_card';
-            const hasLocalBillingConfig =
-              localIsCard &&
-              (matchedLocal.billing_cycle_closing_day !== null ||
-                matchedLocal.payment_due_day !== null ||
-                matchedLocal.advance_reminder_enabled === 1 ||
-                matchedLocal.due_date_reminder_enabled === 1);
-            const mergedClosingDay = localIsCard
-              ? hasLocalBillingConfig
-                ? matchedLocal.billing_cycle_closing_day
-                : incomingClosingDay
-              : null;
-            const mergedDueDay = localIsCard
-              ? hasLocalBillingConfig
-                ? matchedLocal.payment_due_day
-                : incomingDueDay
-              : null;
-            const mergedAdvanceEnabled = localIsCard
-              ? hasLocalBillingConfig
-                ? matchedLocal.advance_reminder_enabled
-                : incomingAdvanceEnabled
-              : 0;
-            const mergedReminderDays = localIsCard
-              ? hasLocalBillingConfig
-                ? matchedLocal.reminder_days_before
-                : incomingReminderDays
-              : 3;
-            const mergedDueDateEnabled = localIsCard
-              ? hasLocalBillingConfig
-                ? matchedLocal.due_date_reminder_enabled
-                : incomingDueDateEnabled
-              : 0;
-            await transactionDb.run(
-              `UPDATE accounts SET
+            [
+              row.name,
+              row.type,
+              row.opening_balance_paise,
+              row.credit_limit_paise ?? null,
+              row.is_archived ?? 0,
+              institutionCode,
+              institutionName,
+              lastFourDigits,
+              incomingClosingDay,
+              incomingDueDay,
+              incomingAdvanceEnabled,
+              incomingReminderDays,
+              incomingDueDateEnabled,
+              row.updated_at,
+              matchedLocal.id,
+            ],
+          );
+        } else {
+          const localIsCard = matchedLocal.type === 'credit_card';
+          const hasLocalBillingConfig =
+            localIsCard &&
+            (matchedLocal.billing_cycle_closing_day !== null ||
+              matchedLocal.payment_due_day !== null ||
+              matchedLocal.advance_reminder_enabled === 1 ||
+              matchedLocal.due_date_reminder_enabled === 1);
+          const mergedClosingDay = localIsCard
+            ? hasLocalBillingConfig
+              ? matchedLocal.billing_cycle_closing_day
+              : incomingClosingDay
+            : null;
+          const mergedDueDay = localIsCard
+            ? hasLocalBillingConfig
+              ? matchedLocal.payment_due_day
+              : incomingDueDay
+            : null;
+          const mergedAdvanceEnabled = localIsCard
+            ? hasLocalBillingConfig
+              ? matchedLocal.advance_reminder_enabled
+              : incomingAdvanceEnabled
+            : 0;
+          const mergedReminderDays = localIsCard
+            ? hasLocalBillingConfig
+              ? matchedLocal.reminder_days_before
+              : incomingReminderDays
+            : 3;
+          const mergedDueDateEnabled = localIsCard
+            ? hasLocalBillingConfig
+              ? matchedLocal.due_date_reminder_enabled
+              : incomingDueDateEnabled
+            : 0;
+          await transactionDb.run(
+            `UPDATE accounts SET
                  opening_balance_paise = ?,
                  credit_limit_paise = ?,
                  institution_code = ?,
@@ -1824,27 +1822,27 @@ export async function restoreBackup(
                  due_date_reminder_enabled = ?,
                  updated_at = ?
                WHERE id = ?`,
-              [
-                row.opening_balance_paise,
-                matchedLocal.credit_limit_paise ?? row.credit_limit_paise ?? null,
-                normalizeInstitutionCode(matchedLocal.institution_code) ?? institutionCode,
-                normalizeInstitutionName(matchedLocal.institution_name) ?? institutionName,
-                matchedLocal.last_four_digits?.trim() || lastFourDigits,
-                mergedClosingDay,
-                mergedDueDay,
-                mergedAdvanceEnabled,
-                mergedReminderDays,
-                mergedDueDateEnabled,
-                row.updated_at,
-                matchedLocal.id,
-              ],
-            );
-          }
-          continue;
+            [
+              row.opening_balance_paise,
+              matchedLocal.credit_limit_paise ?? row.credit_limit_paise ?? null,
+              normalizeInstitutionCode(matchedLocal.institution_code) ?? institutionCode,
+              normalizeInstitutionName(matchedLocal.institution_name) ?? institutionName,
+              matchedLocal.last_four_digits?.trim() || lastFourDigits,
+              mergedClosingDay,
+              mergedDueDay,
+              mergedAdvanceEnabled,
+              mergedReminderDays,
+              mergedDueDateEnabled,
+              row.updated_at,
+              matchedLocal.id,
+            ],
+          );
         }
+        continue;
+      }
 
-        await transactionDb.run(
-          `INSERT INTO accounts (
+      await transactionDb.run(
+        `INSERT INTO accounts (
              id, name, type, opening_balance_paise, credit_limit_paise, is_archived,
              institution_code, institution_name, last_four_digits,
              billing_cycle_closing_day, payment_due_day, advance_reminder_enabled,
@@ -1868,43 +1866,43 @@ export async function restoreBackup(
              due_date_reminder_enabled = excluded.due_date_reminder_enabled,
              created_at = excluded.created_at,
              updated_at = excluded.updated_at`,
-          [
-            row.id,
-            row.name,
-            row.type,
-            row.opening_balance_paise,
-            row.credit_limit_paise ?? null,
-            row.is_archived ?? 0,
-            institutionCode,
-            institutionName,
-            lastFourDigits,
-            incomingClosingDay,
-            incomingDueDay,
-            incomingAdvanceEnabled,
-            incomingReminderDays,
-            incomingDueDateEnabled,
-            row.created_at,
-            row.updated_at,
-          ],
-        );
-      }
+        [
+          row.id,
+          row.name,
+          row.type,
+          row.opening_balance_paise,
+          row.credit_limit_paise ?? null,
+          row.is_archived ?? 0,
+          institutionCode,
+          institutionName,
+          lastFourDigits,
+          incomingClosingDay,
+          incomingDueDay,
+          incomingAdvanceEnabled,
+          incomingReminderDays,
+          incomingDueDateEnabled,
+          row.created_at,
+          row.updated_at,
+        ],
+      );
+    }
 
-      // Categories are always reconciled in both merge and replace modes:
-      // - Exact ID + kind matches first, then seeded identity, then (kind, name, icon, sort_order),
-      //   then (kind, name, icon). No name-only matching is performed.
-      // - Matched local categories are updated (replace mode uses backup values; merge preserves local overrides).
-      // - Unmatched backup categories are inserted.
-      // - Local categories absent from the backup are NEVER deleted.
-      const localCategories = await transactionDb.all<CategoryRow>('SELECT * FROM categories');
-      const { categoryIdMap, matchedLocalByBackupId: matchedLocalCategoryByBackupId } =
-        buildCategoryMatchPlan(backup.data.categories, localCategories);
+    // Categories are always reconciled in both merge and replace modes:
+    // - Exact ID + kind matches first, then seeded identity, then (kind, name, icon, sort_order),
+    //   then (kind, name, icon). No name-only matching is performed.
+    // - Matched local categories are updated (replace mode uses backup values; merge preserves local overrides).
+    // - Unmatched backup categories are inserted.
+    // - Local categories absent from the backup are NEVER deleted.
+    const localCategories = await transactionDb.all<CategoryRow>('SELECT * FROM categories');
+    const { categoryIdMap, matchedLocalByBackupId: matchedLocalCategoryByBackupId } =
+      buildCategoryMatchPlan(backup.data.categories, localCategories);
 
-      for (const row of backup.data.categories) {
-        const matchedLocal = matchedLocalCategoryByBackupId.get(row.id) ?? null;
-        if (matchedLocal) {
-          if (replaceMode) {
-            await transactionDb.run(
-              `UPDATE categories SET
+    for (const row of backup.data.categories) {
+      const matchedLocal = matchedLocalCategoryByBackupId.get(row.id) ?? null;
+      if (matchedLocal) {
+        if (replaceMode) {
+          await transactionDb.run(
+            `UPDATE categories SET
                  name = ?,
                  kind = ?,
                  icon = ?,
@@ -1913,40 +1911,40 @@ export async function restoreBackup(
                  sort_order = ?,
                  updated_at = ?
                WHERE id = ?`,
-              [
-                row.name,
-                row.kind,
-                row.icon,
-                row.color,
-                row.is_archived ?? 0,
-                row.sort_order ?? 0,
-                row.updated_at,
-                matchedLocal.id,
-              ],
-            );
-          } else {
-            await transactionDb.run(
-              `UPDATE categories SET
+            [
+              row.name,
+              row.kind,
+              row.icon,
+              row.color,
+              row.is_archived ?? 0,
+              row.sort_order ?? 0,
+              row.updated_at,
+              matchedLocal.id,
+            ],
+          );
+        } else {
+          await transactionDb.run(
+            `UPDATE categories SET
                  icon = ?,
                  color = ?,
                  is_archived = ?,
                  sort_order = ?,
                  updated_at = ?
                WHERE id = ?`,
-              [
-                matchedLocal.icon || row.icon,
-                matchedLocal.color || row.color,
-                matchedLocal.is_archived ?? row.is_archived ?? 0,
-                matchedLocal.sort_order ?? row.sort_order ?? 0,
-                row.updated_at,
-                matchedLocal.id,
-              ],
-            );
-          }
-          continue;
+            [
+              matchedLocal.icon || row.icon,
+              matchedLocal.color || row.color,
+              matchedLocal.is_archived ?? row.is_archived ?? 0,
+              matchedLocal.sort_order ?? row.sort_order ?? 0,
+              row.updated_at,
+              matchedLocal.id,
+            ],
+          );
         }
-        await transactionDb.run(
-          `INSERT INTO categories (id, name, kind, icon, color, is_archived, sort_order, created_at, updated_at)
+        continue;
+      }
+      await transactionDb.run(
+        `INSERT INTO categories (id, name, kind, icon, color, is_archived, sort_order, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET
              name = excluded.name,
@@ -1957,40 +1955,40 @@ export async function restoreBackup(
              sort_order = excluded.sort_order,
              created_at = excluded.created_at,
              updated_at = excluded.updated_at`,
-          [
-            row.id,
-            row.name,
-            row.kind,
-            row.icon,
-            row.color,
-            row.is_archived ?? 0,
-            row.sort_order ?? 0,
-            row.created_at,
-            row.updated_at,
-          ],
-        );
-      }
+        [
+          row.id,
+          row.name,
+          row.kind,
+          row.icon,
+          row.color,
+          row.is_archived ?? 0,
+          row.sort_order ?? 0,
+          row.created_at,
+          row.updated_at,
+        ],
+      );
+    }
 
-      // Safely clean up any pre-existing confirmed duplicate categories (same kind, normalized name,
-      // and either identical icon or same seeded default icon) and fold their IDs into categoryIdMap
-      // so every dependent record restored below references the surviving category ID.
-      // Pass final local IDs from categoryIdMap.values() so reconciled backup targets survive in replace mode.
-      const preferredCategoryIds = new Set(categoryIdMap.values());
-      const dedupedCategoryRemap = await deduplicateCategoriesInTransaction(transactionDb, {
-        preferredIds: preferredCategoryIds,
-      });
-      if (dedupedCategoryRemap.size > 0) {
-        for (const [backupId, mappedLocalId] of categoryIdMap.entries()) {
-          const finalId = dedupedCategoryRemap.get(mappedLocalId);
-          if (finalId) {
-            categoryIdMap.set(backupId, finalId);
-          }
+    // Safely clean up any pre-existing confirmed duplicate categories (same kind, normalized name,
+    // and either identical icon or same seeded default icon) and fold their IDs into categoryIdMap
+    // so every dependent record restored below references the surviving category ID.
+    // Pass final local IDs from categoryIdMap.values() so reconciled backup targets survive in replace mode.
+    const preferredCategoryIds = new Set(categoryIdMap.values());
+    const dedupedCategoryRemap = await deduplicateCategoriesInTransaction(transactionDb, {
+      preferredIds: preferredCategoryIds,
+    });
+    if (dedupedCategoryRemap.size > 0) {
+      for (const [backupId, mappedLocalId] of categoryIdMap.entries()) {
+        const finalId = dedupedCategoryRemap.get(mappedLocalId);
+        if (finalId) {
+          categoryIdMap.set(backupId, finalId);
         }
       }
+    }
 
-      for (const row of backup.data.custom_sms_rules ?? []) {
-        await transactionDb.run(
-          `INSERT INTO custom_sms_rules (
+    for (const row of backup.data.custom_sms_rules ?? []) {
+      await transactionDb.run(
+        `INSERT INTO custom_sms_rules (
              id, name, keyword, match_type, category_id, transaction_type, priority,
              is_enabled, created_at, updated_at
            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -2004,24 +2002,24 @@ export async function restoreBackup(
              is_enabled = excluded.is_enabled,
              created_at = excluded.created_at,
              updated_at = excluded.updated_at`,
-          [
-            row.id,
-            row.name,
-            row.keyword,
-            row.match_type,
-            mapBackupCategoryId(row.category_id, categoryIdMap)!,
-            row.transaction_type ?? null,
-            row.priority,
-            row.is_enabled,
-            row.created_at,
-            row.updated_at,
-          ],
-        );
-      }
+        [
+          row.id,
+          row.name,
+          row.keyword,
+          row.match_type,
+          mapBackupCategoryId(row.category_id, categoryIdMap)!,
+          row.transaction_type ?? null,
+          row.priority,
+          row.is_enabled,
+          row.created_at,
+          row.updated_at,
+        ],
+      );
+    }
 
-      for (const row of backup.data.loans) {
-        await transactionDb.run(
-          `INSERT INTO loans (id, direction, person_name, principal_paise, local_date, due_date, account_id, notes, created_at, updated_at, is_settled)
+    for (const row of backup.data.loans) {
+      await transactionDb.run(
+        `INSERT INTO loans (id, direction, person_name, principal_paise, local_date, due_date, account_id, notes, created_at, updated_at, is_settled)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET
              direction = excluded.direction,
@@ -2034,25 +2032,25 @@ export async function restoreBackup(
              created_at = excluded.created_at,
              updated_at = excluded.updated_at,
              is_settled = excluded.is_settled`,
-          [
-            row.id,
-            row.direction,
-            row.person_name,
-            row.principal_paise,
-            row.local_date,
-            row.due_date ?? null,
-            mapBackupAccountId(row.account_id, accountIdMap)!,
-            row.notes ?? null,
-            row.created_at,
-            row.updated_at,
-            row.is_settled ?? 0,
-          ],
-        );
-      }
+        [
+          row.id,
+          row.direction,
+          row.person_name,
+          row.principal_paise,
+          row.local_date,
+          row.due_date ?? null,
+          mapBackupAccountId(row.account_id, accountIdMap)!,
+          row.notes ?? null,
+          row.created_at,
+          row.updated_at,
+          row.is_settled ?? 0,
+        ],
+      );
+    }
 
-      for (const row of backup.data.loan_emi_schedules ?? []) {
-        await transactionDb.run(
-          `INSERT INTO loan_emi_schedules (
+    for (const row of backup.data.loan_emi_schedules ?? []) {
+      await transactionDb.run(
+        `INSERT INTO loan_emi_schedules (
             id, loan_id, amount_paise, frequency, start_date, next_due_date,
             on_day_notification, advance_notification, advance_days, is_active,
             generated_through, created_at, updated_at
@@ -2070,27 +2068,27 @@ export async function restoreBackup(
             generated_through = excluded.generated_through,
             created_at = excluded.created_at,
             updated_at = excluded.updated_at`,
-          [
-            row.id,
-            row.loan_id,
-            row.amount_paise,
-            row.frequency,
-            row.start_date,
-            row.next_due_date,
-            row.on_day_notification,
-            row.advance_notification,
-            row.advance_days,
-            row.is_active,
-            row.generated_through ?? null,
-            row.created_at,
-            row.updated_at,
-          ],
-        );
-      }
+        [
+          row.id,
+          row.loan_id,
+          row.amount_paise,
+          row.frequency,
+          row.start_date,
+          row.next_due_date,
+          row.on_day_notification,
+          row.advance_notification,
+          row.advance_days,
+          row.is_active,
+          row.generated_through ?? null,
+          row.created_at,
+          row.updated_at,
+        ],
+      );
+    }
 
-      for (const row of backup.data.loan_emi_entries ?? []) {
-        await transactionDb.run(
-          `INSERT INTO loan_emi_entries (
+    for (const row of backup.data.loan_emi_entries ?? []) {
+      await transactionDb.run(
+        `INSERT INTO loan_emi_entries (
             id, loan_id, schedule_id, stable_key, scheduled_date, amount_paise,
             instalment_count, period_start_date, period_end_date, is_consolidated, created_at
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -2105,25 +2103,25 @@ export async function restoreBackup(
             period_end_date = excluded.period_end_date,
             is_consolidated = excluded.is_consolidated,
             created_at = excluded.created_at`,
-          [
-            row.id,
-            row.loan_id,
-            row.schedule_id,
-            row.stable_key,
-            row.scheduled_date,
-            row.amount_paise,
-            row.instalment_count,
-            row.period_start_date,
-            row.period_end_date,
-            row.is_consolidated,
-            row.created_at,
-          ],
-        );
-      }
+        [
+          row.id,
+          row.loan_id,
+          row.schedule_id,
+          row.stable_key,
+          row.scheduled_date,
+          row.amount_paise,
+          row.instalment_count,
+          row.period_start_date,
+          row.period_end_date,
+          row.is_consolidated,
+          row.created_at,
+        ],
+      );
+    }
 
-      for (const row of backup.data.loan_activities ?? []) {
-        await transactionDb.run(
-          `INSERT INTO loan_activities (
+    for (const row of backup.data.loan_activities ?? []) {
+      await transactionDb.run(
+        `INSERT INTO loan_activities (
             id, loan_id, kind, amount_paise, local_date, note, account_id, created_at
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(id) DO UPDATE SET
@@ -2134,23 +2132,23 @@ export async function restoreBackup(
             note = excluded.note,
             account_id = excluded.account_id,
             created_at = excluded.created_at`,
-          [
-            row.id,
-            row.loan_id,
-            row.kind,
-            row.amount_paise,
-            row.local_date,
-            row.note ?? null,
-            mapBackupAccountId(row.account_id, accountIdMap),
-            row.created_at,
-          ],
-        );
-      }
+        [
+          row.id,
+          row.loan_id,
+          row.kind,
+          row.amount_paise,
+          row.local_date,
+          row.note ?? null,
+          mapBackupAccountId(row.account_id, accountIdMap),
+          row.created_at,
+        ],
+      );
+    }
 
-      // Pass 1 for fixed_deposits: upsert with null reinvestment links.
-      for (const row of backup.data.fixed_deposits ?? []) {
-        await transactionDb.run(
-          `INSERT INTO fixed_deposits (
+    // Pass 1 for fixed_deposits: upsert with null reinvestment links.
+    for (const row of backup.data.fixed_deposits ?? []) {
+      await transactionDb.run(
+        `INSERT INTO fixed_deposits (
             id, bank_name, principal_paise, interest_rate, start_date,
             tenure_years, tenure_months, tenure_days, maturity_date,
             payout_type, compounding_frequency, created_at, updated_at,
@@ -2186,54 +2184,54 @@ export async function restoreBackup(
             reinvested_amount_paise = excluded.reinvested_amount_paise,
             retained_proceeds_paise = excluded.retained_proceeds_paise,
             notes = excluded.notes`,
-          [
-            row.id,
-            row.bank_name,
-            row.principal_paise,
-            row.interest_rate,
-            row.start_date,
-            row.tenure_years,
-            row.tenure_months,
-            row.tenure_days,
-            row.maturity_date,
-            row.payout_type,
-            row.compounding_frequency,
-            row.created_at,
-            row.updated_at,
-            row.closure_date ?? null,
-            row.closure_interest_rate ?? null,
-            row.closure_penalty_paise ?? null,
-            row.closure_actual_amount_paise ?? null,
-            row.closure_estimated_amount_paise ?? null,
-            row.closure_accrued_interest_paise ?? null,
-            row.closure_paid_interest_paise ?? null,
-            row.closure_notes ?? null,
-            null,
-            null,
-            row.reinvested_amount_paise ?? null,
-            row.retained_proceeds_paise ?? null,
-            row.notes ?? null,
-          ],
-        );
-      }
+        [
+          row.id,
+          row.bank_name,
+          row.principal_paise,
+          row.interest_rate,
+          row.start_date,
+          row.tenure_years,
+          row.tenure_months,
+          row.tenure_days,
+          row.maturity_date,
+          row.payout_type,
+          row.compounding_frequency,
+          row.created_at,
+          row.updated_at,
+          row.closure_date ?? null,
+          row.closure_interest_rate ?? null,
+          row.closure_penalty_paise ?? null,
+          row.closure_actual_amount_paise ?? null,
+          row.closure_estimated_amount_paise ?? null,
+          row.closure_accrued_interest_paise ?? null,
+          row.closure_paid_interest_paise ?? null,
+          row.closure_notes ?? null,
+          null,
+          null,
+          row.reinvested_amount_paise ?? null,
+          row.retained_proceeds_paise ?? null,
+          row.notes ?? null,
+        ],
+      );
+    }
 
-      // Pass 2 for fixed_deposits: restore reinvestment links safely.
-      for (const row of backup.data.fixed_deposits ?? []) {
-        await transactionDb.run(
-          `UPDATE fixed_deposits SET reinvested_to_id = ?, reinvested_from_id = ? WHERE id = ?`,
-          [row.reinvested_to_id ?? null, row.reinvested_from_id ?? null, row.id],
-        );
-      }
+    // Pass 2 for fixed_deposits: restore reinvestment links safely.
+    for (const row of backup.data.fixed_deposits ?? []) {
+      await transactionDb.run(
+        `UPDATE fixed_deposits SET reinvested_to_id = ?, reinvested_from_id = ? WHERE id = ?`,
+        [row.reinvested_to_id ?? null, row.reinvested_from_id ?? null, row.id],
+      );
+    }
 
-      // Pass 1 for transactions: upsert with linked_transaction_id = NULL because self-FK is non-deferrable.
-      for (const row of backup.data.transactions) {
-        const canonicalDatetime =
-          row.transaction_datetime ??
-          (row.local_date
-            ? `${row.local_date}T${row.local_time ? row.local_time.padStart(8, '0') : '00:00:00'}`
-            : null);
-        await transactionDb.run(
-          `INSERT INTO transactions (
+    // Pass 1 for transactions: upsert with linked_transaction_id = NULL because self-FK is non-deferrable.
+    for (const row of backup.data.transactions) {
+      const canonicalDatetime =
+        row.transaction_datetime ??
+        (row.local_date
+          ? `${row.local_date}T${row.local_time ? row.local_time.padStart(8, '0') : '00:00:00'}`
+          : null);
+      await transactionDb.run(
+        `INSERT INTO transactions (
             id, type, amount_paise, category_id, account_id, counterparty_account_id, payment_method,
             local_date, note, merchant, linked_transaction_id, created_at, updated_at, local_time,
             transaction_datetime, source_fingerprint, reference_hmac, dedupe_key
@@ -2256,40 +2254,40 @@ export async function restoreBackup(
             source_fingerprint = excluded.source_fingerprint,
             reference_hmac = excluded.reference_hmac,
             dedupe_key = excluded.dedupe_key`,
-          [
-            row.id,
-            row.type,
-            row.amount_paise,
-            mapBackupCategoryId(row.category_id, categoryIdMap),
-            mapBackupAccountId(row.account_id, accountIdMap),
-            mapBackupAccountId(row.counterparty_account_id, accountIdMap),
-            row.payment_method ?? null,
-            row.local_date,
-            row.note ?? null,
-            sanitizeMerchantForPersistence(row.merchant, null, { allowVpaMerchant: true }),
-            null,
-            row.created_at,
-            row.updated_at,
-            row.local_time ?? null,
-            canonicalDatetime,
-            row.source_fingerprint ?? null,
-            row.reference_hmac ?? null,
-            row.dedupe_key ?? null,
-          ],
-        );
-      }
-
-      // Pass 2 for transactions: apply backup linked_transaction_id (including explicit nulls).
-      for (const row of backup.data.transactions) {
-        await transactionDb.run(`UPDATE transactions SET linked_transaction_id = ? WHERE id = ?`, [
-          row.linked_transaction_id ?? null,
+        [
           row.id,
-        ]);
-      }
+          row.type,
+          row.amount_paise,
+          mapBackupCategoryId(row.category_id, categoryIdMap),
+          mapBackupAccountId(row.account_id, accountIdMap),
+          mapBackupAccountId(row.counterparty_account_id, accountIdMap),
+          row.payment_method ?? null,
+          row.local_date,
+          row.note ?? null,
+          sanitizeMerchantForPersistence(row.merchant, null, { allowVpaMerchant: true }),
+          null,
+          row.created_at,
+          row.updated_at,
+          row.local_time ?? null,
+          canonicalDatetime,
+          row.source_fingerprint ?? null,
+          row.reference_hmac ?? null,
+          row.dedupe_key ?? null,
+        ],
+      );
+    }
 
-      for (const row of backup.data.pending_transactions ?? []) {
-        await transactionDb.run(
-          `INSERT INTO pending_transactions (
+    // Pass 2 for transactions: apply backup linked_transaction_id (including explicit nulls).
+    for (const row of backup.data.transactions) {
+      await transactionDb.run(`UPDATE transactions SET linked_transaction_id = ? WHERE id = ?`, [
+        row.linked_transaction_id ?? null,
+        row.id,
+      ]);
+    }
+
+    for (const row of backup.data.pending_transactions ?? []) {
+      await transactionDb.run(
+        `INSERT INTO pending_transactions (
              id, fingerprint, reference_id, masked_account, suggested_type, amount_paise,
              local_date, local_time, transaction_datetime, merchant, payment_method, confidence,
              category_id, account_id, counterparty_account_id, linked_transaction_id, status,
@@ -2320,38 +2318,38 @@ export async function restoreBackup(
              source = excluded.source,
              reference_hmac = excluded.reference_hmac,
              dedupe_key = excluded.dedupe_key`,
-          [
-            row.id,
-            row.fingerprint,
-            row.reference_id,
-            row.masked_account,
-            row.suggested_type,
-            row.amount_paise,
-            row.local_date,
-            row.local_time,
-            row.transaction_datetime,
-            sanitizeMerchantForPersistence(row.merchant, null, { allowVpaMerchant: true }),
-            row.payment_method,
-            row.confidence,
-            mapBackupCategoryId(row.category_id, categoryIdMap),
-            mapBackupAccountId(row.account_id, accountIdMap),
-            mapBackupAccountId(row.counterparty_account_id, accountIdMap),
-            row.linked_transaction_id,
-            row.status,
-            row.transaction_id,
-            row.created_at,
-            row.updated_at,
-            row.institution_code,
-            row.source,
-            row.reference_hmac,
-            row.dedupe_key,
-          ],
-        );
-      }
+        [
+          row.id,
+          row.fingerprint,
+          row.reference_id,
+          row.masked_account,
+          row.suggested_type,
+          row.amount_paise,
+          row.local_date,
+          row.local_time,
+          row.transaction_datetime,
+          sanitizeMerchantForPersistence(row.merchant, null, { allowVpaMerchant: true }),
+          row.payment_method,
+          row.confidence,
+          mapBackupCategoryId(row.category_id, categoryIdMap),
+          mapBackupAccountId(row.account_id, accountIdMap),
+          mapBackupAccountId(row.counterparty_account_id, accountIdMap),
+          row.linked_transaction_id,
+          row.status,
+          row.transaction_id,
+          row.created_at,
+          row.updated_at,
+          row.institution_code,
+          row.source,
+          row.reference_hmac,
+          row.dedupe_key,
+        ],
+      );
+    }
 
-      for (const row of backup.data.loan_repayments) {
-        await transactionDb.run(
-          `INSERT INTO loan_repayments (
+    for (const row of backup.data.loan_repayments) {
+      await transactionDb.run(
+        `INSERT INTO loan_repayments (
             id, loan_id, amount_paise, local_date, account_id, note, emi_entry_id, created_at
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET
@@ -2362,34 +2360,34 @@ export async function restoreBackup(
              note = excluded.note,
              emi_entry_id = excluded.emi_entry_id,
              created_at = excluded.created_at`,
-          [
-            row.id,
-            row.loan_id,
-            row.amount_paise,
-            row.local_date,
-            mapBackupAccountId(row.account_id, accountIdMap),
-            row.note ?? null,
-            row.emi_entry_id ?? null,
-            row.created_at,
-          ],
-        );
-      }
+        [
+          row.id,
+          row.loan_id,
+          row.amount_paise,
+          row.local_date,
+          mapBackupAccountId(row.account_id, accountIdMap),
+          row.note ?? null,
+          row.emi_entry_id ?? null,
+          row.created_at,
+        ],
+      );
+    }
 
-      // Reconcile monthly_budgets respecting both PK id and UNIQUE(category_id, year_month).
-      for (const row of backup.data.monthly_budgets) {
-        const mappedCategoryId = mapBackupCategoryId(row.category_id, categoryIdMap)!;
-        const existingByCombo = await transactionDb.get<{ id: string }>(
-          'SELECT id FROM monthly_budgets WHERE category_id = ? AND year_month = ?',
-          [mappedCategoryId, row.year_month],
+    // Reconcile monthly_budgets respecting both PK id and UNIQUE(category_id, year_month).
+    for (const row of backup.data.monthly_budgets) {
+      const mappedCategoryId = mapBackupCategoryId(row.category_id, categoryIdMap)!;
+      const existingByCombo = await transactionDb.get<{ id: string }>(
+        'SELECT id FROM monthly_budgets WHERE category_id = ? AND year_month = ?',
+        [mappedCategoryId, row.year_month],
+      );
+      if (existingByCombo) {
+        await transactionDb.run(
+          `UPDATE monthly_budgets SET amount_paise = ?, updated_at = ? WHERE id = ?`,
+          [row.amount_paise, row.updated_at, existingByCombo.id],
         );
-        if (existingByCombo) {
-          await transactionDb.run(
-            `UPDATE monthly_budgets SET amount_paise = ?, updated_at = ? WHERE id = ?`,
-            [row.amount_paise, row.updated_at, existingByCombo.id],
-          );
-        } else {
-          await transactionDb.run(
-            `INSERT INTO monthly_budgets (id, category_id, year_month, amount_paise, created_at, updated_at)
+      } else {
+        await transactionDb.run(
+          `INSERT INTO monthly_budgets (id, category_id, year_month, amount_paise, created_at, updated_at)
              VALUES (?, ?, ?, ?, ?, ?)
              ON CONFLICT(id) DO UPDATE SET
                category_id = excluded.category_id,
@@ -2397,21 +2395,21 @@ export async function restoreBackup(
                amount_paise = excluded.amount_paise,
                created_at = excluded.created_at,
                updated_at = excluded.updated_at`,
-            [
-              row.id,
-              mappedCategoryId,
-              row.year_month,
-              row.amount_paise,
-              row.created_at,
-              row.updated_at,
-            ],
-          );
-        }
+          [
+            row.id,
+            mappedCategoryId,
+            row.year_month,
+            row.amount_paise,
+            row.created_at,
+            row.updated_at,
+          ],
+        );
       }
+    }
 
-      for (const row of backup.data.recurring_transactions) {
-        await transactionDb.run(
-          `INSERT INTO recurring_transactions (
+    for (const row of backup.data.recurring_transactions) {
+      await transactionDb.run(
+        `INSERT INTO recurring_transactions (
             id, type, amount_paise, category_id, account_id, payment_method, frequency,
             next_due_date, notes, is_active, last_notified_date, created_at, updated_at
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -2428,302 +2426,300 @@ export async function restoreBackup(
             last_notified_date = excluded.last_notified_date,
             created_at = excluded.created_at,
             updated_at = excluded.updated_at`,
-          [
-            row.id,
-            row.type,
-            row.amount_paise,
-            mapBackupCategoryId(row.category_id, categoryIdMap)!,
-            mapBackupAccountId(row.account_id, accountIdMap)!,
-            row.payment_method ?? null,
-            row.frequency,
-            row.next_due_date,
-            row.notes ?? null,
-            row.is_active ?? 1,
-            row.last_notified_date ?? null,
-            row.created_at,
-            row.updated_at,
-          ],
+        [
+          row.id,
+          row.type,
+          row.amount_paise,
+          mapBackupCategoryId(row.category_id, categoryIdMap)!,
+          mapBackupAccountId(row.account_id, accountIdMap)!,
+          row.payment_method ?? null,
+          row.frequency,
+          row.next_due_date,
+          row.notes ?? null,
+          row.is_active ?? 1,
+          row.last_notified_date ?? null,
+          row.created_at,
+          row.updated_at,
+        ],
+      );
+    }
+
+    for (const table of INVESTMENT_TABLES) {
+      const columns = INVESTMENT_COLUMNS[table];
+      const valuesPlaceholders = columns.map(() => '?').join(', ');
+      const conflictSql =
+        table === 'investment_modules'
+          ? `ON CONFLICT(module) DO UPDATE SET created_at = excluded.created_at`
+          : `ON CONFLICT(id) DO UPDATE SET ${columns
+              .filter((column) => column !== 'id')
+              .map((column) => `${column} = excluded.${column}`)
+              .join(', ')}`;
+
+      for (const row of backup.data[table] ?? []) {
+        await transactionDb.run(
+          `INSERT INTO ${table} (${columns.join(', ')}) VALUES (${valuesPlaceholders}) ${conflictSql}`,
+          columns.map((column) => {
+            if (column === 'is_paused') return (row[column] ?? 0) as number;
+            if (column === 'notifications_enabled' || column === 'reminder_enabled') {
+              return (row[column] ?? 1) as number;
+            }
+            return (row[column] ?? null) as string | number | null;
+          }),
         );
       }
+    }
 
-      for (const table of INVESTMENT_TABLES) {
-        const columns = INVESTMENT_COLUMNS[table];
-        const valuesPlaceholders = columns.map(() => '?').join(', ');
-        const conflictSql =
-          table === 'investment_modules'
-            ? `ON CONFLICT(module) DO UPDATE SET created_at = excluded.created_at`
-            : `ON CONFLICT(id) DO UPDATE SET ${columns
-                .filter((column) => column !== 'id')
-                .map((column) => `${column} = excluded.${column}`)
-                .join(', ')}`;
-
-        for (const row of backup.data[table] ?? []) {
-          await transactionDb.run(
-            `INSERT INTO ${table} (${columns.join(', ')}) VALUES (${valuesPlaceholders}) ${conflictSql}`,
-            columns.map((column) => {
-              if (column === 'is_paused') return (row[column] ?? 0) as number;
-              if (column === 'notifications_enabled' || column === 'reminder_enabled') {
-                return (row[column] ?? 1) as number;
-              }
-              return (row[column] ?? null) as string | number | null;
-            }),
-          );
-        }
-      }
-
-      const localAccountRows = await transactionDb.all<{
-        id: string;
-        type: string;
-        is_archived: number;
-      }>('SELECT id, type, is_archived FROM accounts');
-      const validActiveNonCardAccountIds = new Set(
-        localAccountRows
-          .filter((a) => a.is_archived === 0 && a.type !== 'credit_card')
-          .map((a) => a.id),
-      );
-      const validActiveCreditCardIds = new Set(
-        localAccountRows
-          .filter((a) => a.is_archived === 0 && a.type === 'credit_card')
-          .map((a) => a.id),
-      );
-      const restoredKeys = new Set<string>();
-      for (const row of backup.data.app_settings) {
-        const key = row.key;
-        if (isExcludedSmsDeviceSetting(key) || isGoogleIntegrationRuntimeSetting(key)) continue;
-        // Import legacy prefixed deduplication keys directly into normalized tables
-        // without ever writing them back into app_settings.
-        if (key.startsWith('pending_tx_sources:')) {
-          const pendingId = key.slice('pending_tx_sources:'.length).trim();
-          if (pendingId && row.value) {
-            const importTimestamp = nowIso();
-            for (const part of row.value.split(',')) {
-              const source = part.trim();
-              if (source === 'sms' || source === 'email') {
-                await transactionDb.run(
-                  `INSERT INTO pending_transaction_sources (pending_transaction_id, source, created_at)
+    const localAccountRows = await transactionDb.all<{
+      id: string;
+      type: string;
+      is_archived: number;
+    }>('SELECT id, type, is_archived FROM accounts');
+    const validActiveNonCardAccountIds = new Set(
+      localAccountRows
+        .filter((a) => a.is_archived === 0 && a.type !== 'credit_card')
+        .map((a) => a.id),
+    );
+    const validActiveCreditCardIds = new Set(
+      localAccountRows
+        .filter((a) => a.is_archived === 0 && a.type === 'credit_card')
+        .map((a) => a.id),
+    );
+    const restoredKeys = new Set<string>();
+    for (const row of backup.data.app_settings) {
+      const key = row.key;
+      if (isExcludedSmsDeviceSetting(key) || isGoogleIntegrationRuntimeSetting(key)) continue;
+      // Import legacy prefixed deduplication keys directly into normalized tables
+      // without ever writing them back into app_settings.
+      if (key.startsWith('pending_tx_sources:')) {
+        const pendingId = key.slice('pending_tx_sources:'.length).trim();
+        if (pendingId && row.value) {
+          const importTimestamp = nowIso();
+          for (const part of row.value.split(',')) {
+            const source = part.trim();
+            if (source === 'sms' || source === 'email') {
+              await transactionDb.run(
+                `INSERT INTO pending_transaction_sources (pending_transaction_id, source, created_at)
                    VALUES (?, ?, ?)
                    ON CONFLICT(pending_transaction_id, source) DO NOTHING`,
-                  [pendingId, source, importTimestamp],
-                );
-              }
+                [pendingId, source, importTimestamp],
+              );
             }
           }
-          continue;
         }
-        if (key.startsWith('pending_tx_fingerprint:')) {
-          const fp = key.slice('pending_tx_fingerprint:'.length).trim();
-          if (fp && row.value) {
-            await transactionDb.run(
-              `INSERT INTO pending_transaction_fingerprints (fingerprint, pending_transaction_id, created_at)
+        continue;
+      }
+      if (key.startsWith('pending_tx_fingerprint:')) {
+        const fp = key.slice('pending_tx_fingerprint:'.length).trim();
+        if (fp && row.value) {
+          await transactionDb.run(
+            `INSERT INTO pending_transaction_fingerprints (fingerprint, pending_transaction_id, created_at)
                VALUES (?, ?, ?)
                ON CONFLICT(fingerprint) DO NOTHING`,
-              [fp, row.value, nowIso()],
-            );
-          }
-          continue;
+            [fp, row.value, nowIso()],
+          );
         }
-        if (key.startsWith('ledger_tx_fingerprint:')) {
-          const fp = key.slice('ledger_tx_fingerprint:'.length).trim();
-          if (fp && row.value) {
-            await transactionDb.run(
-              `INSERT INTO transaction_fingerprints (fingerprint, kind, transaction_id, created_at)
+        continue;
+      }
+      if (key.startsWith('ledger_tx_fingerprint:')) {
+        const fp = key.slice('ledger_tx_fingerprint:'.length).trim();
+        if (fp && row.value) {
+          await transactionDb.run(
+            `INSERT INTO transaction_fingerprints (fingerprint, kind, transaction_id, created_at)
                VALUES (?, 'ledger_alias', ?, ?)
                ON CONFLICT(fingerprint, kind) DO NOTHING`,
-              [fp, row.value, nowIso()],
-            );
-          }
-          continue;
-        }
-        if (restoredKeys.has(key)) continue;
-        restoredKeys.add(key);
-
-        const settingValue =
-          ACCOUNT_REFERENCE_SETTING_KEYS.has(key) && row.value
-            ? (accountIdMap.get(row.value) ?? row.value)
-            : row.value;
-
-        if (isFinancialBudgetSettingKey(key)) {
-          await transactionDb.run(
-            `INSERT INTO app_settings (key, value) VALUES (?, ?)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-            [key, settingValue],
+            [fp, row.value, nowIso()],
           );
-          continue;
         }
+        continue;
+      }
+      if (restoredKeys.has(key)) continue;
+      restoredKeys.add(key);
 
-        if (
-          key === 'bank_account_onboarding_completed' ||
-          key === 'credit_card_onboarding_completed'
-        ) {
-          if (settingValue !== '0' && settingValue !== '1') continue;
-          if (settingValue === '1') {
-            await transactionDb.run(
-              `INSERT INTO app_settings (key, value) VALUES (?, '1')
+      const settingValue =
+        ACCOUNT_REFERENCE_SETTING_KEYS.has(key) && row.value
+          ? (accountIdMap.get(row.value) ?? row.value)
+          : row.value;
+
+      if (isFinancialBudgetSettingKey(key)) {
+        await transactionDb.run(
+          `INSERT INTO app_settings (key, value) VALUES (?, ?)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+          [key, settingValue],
+        );
+        continue;
+      }
+
+      if (
+        key === 'bank_account_onboarding_completed' ||
+        key === 'credit_card_onboarding_completed'
+      ) {
+        if (settingValue !== '0' && settingValue !== '1') continue;
+        if (settingValue === '1') {
+          await transactionDb.run(
+            `INSERT INTO app_settings (key, value) VALUES (?, '1')
                ON CONFLICT(key) DO UPDATE SET value = '1'`,
-              [key],
-            );
-          } else {
-            await transactionDb.run(
-              'INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, ?)',
-              [key, '0'],
-            );
-          }
-          continue;
-        }
-
-        if (PRESERVED_DEVICE_LOCAL_SETTING_KEYS.has(key)) {
-          const existingLocalSetting = await transactionDb.get<{ value: string }>(
-            'SELECT value FROM app_settings WHERE key = ?',
             [key],
           );
-          const shouldBackfillDefaultAccount =
-            (key === 'default_account_id' || key === 'default_credit_card_id') &&
-            existingLocalSetting?.value === '' &&
-            settingValue !== '';
-          if (
-            (!existingLocalSetting || shouldBackfillDefaultAccount) &&
-            isValidBackfillDeviceSettingValue(
-              key,
-              settingValue,
-              validActiveNonCardAccountIds,
-              validActiveCreditCardIds,
-            )
-          ) {
-            await transactionDb.run(
-              `INSERT INTO app_settings (key, value) VALUES (?, ?)
-               ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-              [key, settingValue],
-            );
-          }
-          continue;
+        } else {
+          await transactionDb.run('INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, ?)', [
+            key,
+            '0',
+          ]);
         }
-
-        // Preserve any existing local settings for unrecognized device keys; backfill if absent.
-        await transactionDb.run('INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, ?)', [
-          key,
-          settingValue,
-        ]);
+        continue;
       }
 
-      // Restore normalized deduplication tables idempotently.
-      for (const row of backup.data.transaction_fingerprints ?? []) {
-        if (!row.fingerprint || !row.transaction_id || row.kind !== 'ledger_alias') continue;
-        await transactionDb.run(
-          `INSERT INTO transaction_fingerprints (fingerprint, kind, transaction_id, created_at)
+      if (PRESERVED_DEVICE_LOCAL_SETTING_KEYS.has(key)) {
+        const existingLocalSetting = await transactionDb.get<{ value: string }>(
+          'SELECT value FROM app_settings WHERE key = ?',
+          [key],
+        );
+        const shouldBackfillDefaultAccount =
+          (key === 'default_account_id' || key === 'default_credit_card_id') &&
+          existingLocalSetting?.value === '' &&
+          settingValue !== '';
+        if (
+          (!existingLocalSetting || shouldBackfillDefaultAccount) &&
+          isValidBackfillDeviceSettingValue(
+            key,
+            settingValue,
+            validActiveNonCardAccountIds,
+            validActiveCreditCardIds,
+          )
+        ) {
+          await transactionDb.run(
+            `INSERT INTO app_settings (key, value) VALUES (?, ?)
+               ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+            [key, settingValue],
+          );
+        }
+        continue;
+      }
+
+      // Preserve any existing local settings for unrecognized device keys; backfill if absent.
+      await transactionDb.run('INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, ?)', [
+        key,
+        settingValue,
+      ]);
+    }
+
+    // Restore normalized deduplication tables idempotently.
+    for (const row of backup.data.transaction_fingerprints ?? []) {
+      if (!row.fingerprint || !row.transaction_id || row.kind !== 'ledger_alias') continue;
+      await transactionDb.run(
+        `INSERT INTO transaction_fingerprints (fingerprint, kind, transaction_id, created_at)
            VALUES (?, 'ledger_alias', ?, ?)
            ON CONFLICT(fingerprint, kind) DO NOTHING`,
-          [row.fingerprint, row.transaction_id, row.created_at || nowIso()],
-        );
-      }
-      for (const row of backup.data.pending_transaction_fingerprints ?? []) {
-        if (!row.fingerprint || !row.pending_transaction_id) continue;
-        await transactionDb.run(
-          `INSERT INTO pending_transaction_fingerprints (fingerprint, pending_transaction_id, created_at)
+        [row.fingerprint, row.transaction_id, row.created_at || nowIso()],
+      );
+    }
+    for (const row of backup.data.pending_transaction_fingerprints ?? []) {
+      if (!row.fingerprint || !row.pending_transaction_id) continue;
+      await transactionDb.run(
+        `INSERT INTO pending_transaction_fingerprints (fingerprint, pending_transaction_id, created_at)
            VALUES (?, ?, ?)
            ON CONFLICT(fingerprint) DO NOTHING`,
-          [row.fingerprint, row.pending_transaction_id, row.created_at || nowIso()],
-        );
+        [row.fingerprint, row.pending_transaction_id, row.created_at || nowIso()],
+      );
+    }
+    for (const row of backup.data.pending_transaction_sources ?? []) {
+      if (!row.pending_transaction_id || (row.source !== 'sms' && row.source !== 'email')) {
+        continue;
       }
-      for (const row of backup.data.pending_transaction_sources ?? []) {
-        if (!row.pending_transaction_id || (row.source !== 'sms' && row.source !== 'email')) {
-          continue;
-        }
-        await transactionDb.run(
-          `INSERT INTO pending_transaction_sources (pending_transaction_id, source, created_at)
+      await transactionDb.run(
+        `INSERT INTO pending_transaction_sources (pending_transaction_id, source, created_at)
            VALUES (?, ?, ?)
            ON CONFLICT(pending_transaction_id, source) DO NOTHING`,
-          [row.pending_transaction_id, row.source, row.created_at || nowIso()],
-        );
-      }
+        [row.pending_transaction_id, row.source, row.created_at || nowIso()],
+      );
+    }
 
-      // Reconcile pending source/fingerprint and ledger alias metadata so restores never leave orphans,
-      // while preserving metadata linked to active pending items and dismissed tombstones.
-      await transactionDb.run(
-        `DELETE FROM pending_transaction_sources
+    // Reconcile pending source/fingerprint and ledger alias metadata so restores never leave orphans,
+    // while preserving metadata linked to active pending items and dismissed tombstones.
+    await transactionDb.run(
+      `DELETE FROM pending_transaction_sources
          WHERE NOT EXISTS (
            SELECT 1 FROM pending_transactions
            WHERE id = pending_transaction_sources.pending_transaction_id
              AND status IN ('pending', 'dismissed')
          )`,
-      );
-      await transactionDb.run(
-        `DELETE FROM pending_transaction_fingerprints
+    );
+    await transactionDb.run(
+      `DELETE FROM pending_transaction_fingerprints
          WHERE NOT EXISTS (
            SELECT 1 FROM pending_transactions
            WHERE id = pending_transaction_fingerprints.pending_transaction_id
              AND status IN ('pending', 'dismissed')
          )`,
-      );
-      await transactionDb.run(
-        `DELETE FROM transaction_fingerprints
+    );
+    await transactionDb.run(
+      `DELETE FROM transaction_fingerprints
          WHERE kind = 'ledger_alias'
            AND NOT EXISTS (
              SELECT 1 FROM transactions
              WHERE id = transaction_fingerprints.transaction_id
            )`,
+    );
+
+    if (preparedVault.shouldRestoreVault) {
+      const localCats = await transactionDb.all<VaultCategoryRow>('SELECT * FROM vault_categories');
+      const localCatById = new Map(localCats.map((cat) => [cat.id, cat]));
+      const localCatByLowerName = new Map(
+        localCats.map((cat) => [cat.name.trim().toLowerCase(), cat]),
       );
+      const categoryIdMap = new Map<string, string>();
 
-      if (preparedVault.shouldRestoreVault) {
-        const localCats = await transactionDb.all<VaultCategoryRow>(
-          'SELECT * FROM vault_categories',
-        );
-        const localCatById = new Map(localCats.map((cat) => [cat.id, cat]));
-        const localCatByLowerName = new Map(
-          localCats.map((cat) => [cat.name.trim().toLowerCase(), cat]),
-        );
-        const categoryIdMap = new Map<string, string>();
+      for (const row of preparedVault.categories) {
+        const lowerName = row.name.trim().toLowerCase();
+        const existingById = localCatById.get(row.id);
+        const existingByName = localCatByLowerName.get(lowerName);
 
-        for (const row of preparedVault.categories) {
-          const lowerName = row.name.trim().toLowerCase();
-          const existingById = localCatById.get(row.id);
-          const existingByName = localCatByLowerName.get(lowerName);
-
-          if (existingById) {
-            if (existingByName && existingByName.id !== row.id) {
-              // Rename conflict: map incoming items referencing row.id to the category holding that name locally,
-              // leaving existingById intact so local references and UNIQUE(name) remain valid.
-              categoryIdMap.set(row.id, existingByName.id);
-            } else {
-              const oldLower = existingById.name.trim().toLowerCase();
-              await transactionDb.run(
-                `UPDATE vault_categories SET name = ?, created_at = ?, updated_at = ? WHERE id = ?`,
-                [row.name, row.created_at, row.updated_at, row.id],
-              );
-              if (oldLower !== lowerName) {
-                localCatByLowerName.delete(oldLower);
-              }
-              const updatedCat = { ...row };
-              localCatById.set(row.id, updatedCat);
-              localCatByLowerName.set(lowerName, updatedCat);
-              categoryIdMap.set(row.id, row.id);
-            }
-          } else if (existingByName) {
+        if (existingById) {
+          if (existingByName && existingByName.id !== row.id) {
+            // Rename conflict: map incoming items referencing row.id to the category holding that name locally,
+            // leaving existingById intact so local references and UNIQUE(name) remain valid.
             categoryIdMap.set(row.id, existingByName.id);
           } else {
+            const oldLower = existingById.name.trim().toLowerCase();
             await transactionDb.run(
-              `INSERT INTO vault_categories (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)`,
-              [row.id, row.name, row.created_at, row.updated_at],
+              `UPDATE vault_categories SET name = ?, created_at = ?, updated_at = ? WHERE id = ?`,
+              [row.name, row.created_at, row.updated_at, row.id],
             );
-            const insertedCat = { ...row };
-            localCatById.set(row.id, insertedCat);
-            localCatByLowerName.set(lowerName, insertedCat);
+            if (oldLower !== lowerName) {
+              localCatByLowerName.delete(oldLower);
+            }
+            const updatedCat = { ...row };
+            localCatById.set(row.id, updatedCat);
+            localCatByLowerName.set(lowerName, updatedCat);
             categoryIdMap.set(row.id, row.id);
           }
-        }
-
-        const fieldsByItemId = new Map<string, VaultItemDataRow[]>();
-        for (const fieldRow of preparedVault.dataRows) {
-          const list = fieldsByItemId.get(fieldRow.item_id) ?? [];
-          list.push(fieldRow);
-          fieldsByItemId.set(fieldRow.item_id, list);
-        }
-
-        for (const row of preparedVault.items) {
-          const remappedCategoryId = row.category_id
-            ? (categoryIdMap.get(row.category_id) ?? row.category_id)
-            : null;
+        } else if (existingByName) {
+          categoryIdMap.set(row.id, existingByName.id);
+        } else {
           await transactionDb.run(
-            `INSERT INTO vault_items (
+            `INSERT INTO vault_categories (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)`,
+            [row.id, row.name, row.created_at, row.updated_at],
+          );
+          const insertedCat = { ...row };
+          localCatById.set(row.id, insertedCat);
+          localCatByLowerName.set(lowerName, insertedCat);
+          categoryIdMap.set(row.id, row.id);
+        }
+      }
+
+      const fieldsByItemId = new Map<string, VaultItemDataRow[]>();
+      for (const fieldRow of preparedVault.dataRows) {
+        const list = fieldsByItemId.get(fieldRow.item_id) ?? [];
+        list.push(fieldRow);
+        fieldsByItemId.set(fieldRow.item_id, list);
+      }
+
+      for (const row of preparedVault.items) {
+        const remappedCategoryId = row.category_id
+          ? (categoryIdMap.get(row.category_id) ?? row.category_id)
+          : null;
+        await transactionDb.run(
+          `INSERT INTO vault_items (
               id, type, title, category_id, is_archived, is_deleted, deleted_at, created_at, updated_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
@@ -2735,75 +2731,75 @@ export async function restoreBackup(
               deleted_at = excluded.deleted_at,
               created_at = excluded.created_at,
               updated_at = excluded.updated_at`,
-            [
-              row.id,
-              row.type,
-              row.title,
-              remappedCategoryId,
-              row.is_archived,
-              row.is_deleted,
-              row.deleted_at,
-              row.created_at,
-              row.updated_at,
-            ],
-          );
+          [
+            row.id,
+            row.type,
+            row.title,
+            remappedCategoryId,
+            row.is_archived,
+            row.is_deleted,
+            row.deleted_at,
+            row.created_at,
+            row.updated_at,
+          ],
+        );
 
-          const incomingFields = fieldsByItemId.get(row.id) ?? [];
-          for (const fieldRow of incomingFields) {
-            await transactionDb.run(
-              `INSERT INTO vault_item_data (
+        const incomingFields = fieldsByItemId.get(row.id) ?? [];
+        for (const fieldRow of incomingFields) {
+          await transactionDb.run(
+            `INSERT INTO vault_item_data (
                 id, item_id, field_key, value, created_at, updated_at
               ) VALUES (?, ?, ?, ?, ?, ?)
               ON CONFLICT(item_id, field_key) DO UPDATE SET
                 value = excluded.value,
                 created_at = excluded.created_at,
                 updated_at = excluded.updated_at`,
-              [
-                fieldRow.id,
-                fieldRow.item_id,
-                fieldRow.field_key,
-                fieldRow.value,
-                fieldRow.created_at,
-                fieldRow.updated_at,
-              ],
-            );
-          }
-
-          if (incomingFields.length === 0) {
-            await transactionDb.run('DELETE FROM vault_item_data WHERE item_id = ?', [row.id]);
-          } else {
-            const placeholders = incomingFields.map(() => '?').join(', ');
-            await transactionDb.run(
-              `DELETE FROM vault_item_data WHERE item_id = ? AND field_key NOT IN (${placeholders})`,
-              [row.id, ...incomingFields.map((f) => f.field_key)],
-            );
-          }
+            [
+              fieldRow.id,
+              fieldRow.item_id,
+              fieldRow.field_key,
+              fieldRow.value,
+              fieldRow.created_at,
+              fieldRow.updated_at,
+            ],
+          );
         }
 
-        for (const row of preparedVault.settings) {
+        if (incomingFields.length === 0) {
+          await transactionDb.run('DELETE FROM vault_item_data WHERE item_id = ?', [row.id]);
+        } else {
+          const placeholders = incomingFields.map(() => '?').join(', ');
           await transactionDb.run(
-            `INSERT INTO vault_settings (key, value, created_at, updated_at) VALUES (?, ?, ?, ?)
+            `DELETE FROM vault_item_data WHERE item_id = ? AND field_key NOT IN (${placeholders})`,
+            [row.id, ...incomingFields.map((f) => f.field_key)],
+          );
+        }
+      }
+
+      for (const row of preparedVault.settings) {
+        await transactionDb.run(
+          `INSERT INTO vault_settings (key, value, created_at, updated_at) VALUES (?, ?, ?, ?)
              ON CONFLICT(key) DO UPDATE SET
                value = excluded.value,
                created_at = excluded.created_at,
                updated_at = excluded.updated_at`,
-            [row.key, row.value, row.created_at, row.updated_at],
-          );
-        }
-
-        const vCatCount = await transactionDb.get<{ count: number }>(
-          'SELECT COUNT(*) as count FROM vault_categories',
+          [row.key, row.value, row.created_at, row.updated_at],
         );
-        if (!vCatCount || vCatCount.count === 0) {
-          await seedVaultCategoriesIfEmpty(transactionDb);
-        }
       }
 
-      const fkViolations = await transactionDb.all<{ table: string }>('PRAGMA foreign_key_check');
-      if (fkViolations.length > 0) {
-        throw new ValidationError('Backup restore failed foreign-key integrity verification');
+      const vCatCount = await transactionDb.get<{ count: number }>(
+        'SELECT COUNT(*) as count FROM vault_categories',
+      );
+      if (!vCatCount || vCatCount.count === 0) {
+        await seedVaultCategoriesIfEmpty(transactionDb);
       }
-    });
+    }
+
+    const fkViolations = await transactionDb.all<{ table: string }>('PRAGMA foreign_key_check');
+    if (fkViolations.length > 0) {
+      throw new ValidationError('Backup restore failed foreign-key integrity verification');
+    }
+  });
 
   const cleanupErrors: unknown[] = [];
   invalidateInvestmentPendingSync(db);

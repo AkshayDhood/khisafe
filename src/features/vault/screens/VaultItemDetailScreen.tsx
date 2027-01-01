@@ -397,7 +397,11 @@ export default function VaultItemDetailScreen({
                     !showPassword && { letterSpacing: 2.5 },
                   ]}
                 >
-                  {showPassword ? revealedPassword ?? '—' : loadingPassword ? 'Decrypting…' : '••••••••••••'}
+                  {showPassword
+                    ? (revealedPassword ?? '—')
+                    : loadingPassword
+                      ? 'Decrypting…'
+                      : '••••••••••••'}
                 </Text>
                 <Pressable
                   accessibilityRole="button"

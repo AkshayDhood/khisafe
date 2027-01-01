@@ -22,11 +22,7 @@ import {
   getVaultSetting,
   setVaultSetting,
 } from '../src/core/vault/repositories/vaultSettingsRepository';
-import {
-  createBackup,
-  parseAndValidateBackup,
-  restoreBackup,
-} from '../src/services/backup/backup';
+import { createBackup, parseAndValidateBackup, restoreBackup } from '../src/services/backup/backup';
 
 describe('Vault backup & restore (simplified schema + password-only encryption)', () => {
   let db: DbClient;
@@ -51,7 +47,12 @@ describe('Vault backup & restore (simplified schema + password-only encryption)'
     const pw = await saveVaultItemWithFields(
       db,
       { type: 'PASSWORD', title: 'AWS Console', categoryId: cat.id },
-      { username: 'admin', password: 'aws-secret-password!', url: 'https://aws.amazon.com', notes: 'MFA' },
+      {
+        username: 'admin',
+        password: 'aws-secret-password!',
+        url: 'https://aws.amazon.com',
+        notes: 'MFA',
+      },
     );
     const note = await saveVaultItemWithFields(
       db,

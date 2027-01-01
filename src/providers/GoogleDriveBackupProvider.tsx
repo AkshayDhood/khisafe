@@ -118,7 +118,11 @@ export function GoogleDriveBackupProvider({
       ) {
         const reconciled: DriveBackupMetadata = {
           ...stored,
-          status: stored.automaticBackupEnabled ? 'scheduled' : stored.lastSuccessfulAt ? 'completed' : 'idle',
+          status: stored.automaticBackupEnabled
+            ? 'scheduled'
+            : stored.lastSuccessfulAt
+              ? 'completed'
+              : 'idle',
         };
         await saveDriveBackupMetadata(reconciled);
         if (isMountedRef.current) setMetadata(reconciled);
@@ -164,7 +168,11 @@ export function GoogleDriveBackupProvider({
             retryNextAt: null,
             cyclePeriod: null,
             attemptCount: 0,
-            status: hasDriveScope ? (previous.lastSuccessfulAt ? 'completed' : 'idle') : 'account_unavailable',
+            status: hasDriveScope
+              ? previous.lastSuccessfulAt
+                ? 'completed'
+                : 'idle'
+              : 'account_unavailable',
             lastErrorCategory: hasDriveScope ? null : 'authentication',
           }
         : {
@@ -233,9 +241,7 @@ export function GoogleDriveBackupProvider({
         // State will refresh on next foreground cycle.
       }
       if (isMountedRef.current) {
-        setUiError(
-          'Google account authorization is unavailable. Auto Backup has been disabled.',
-        );
+        setUiError('Google account authorization is unavailable. Auto Backup has been disabled.');
       }
     });
 

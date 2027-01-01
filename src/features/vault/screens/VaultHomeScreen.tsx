@@ -638,11 +638,7 @@ export default function VaultHomeScreen({
                       dateDisplay = item.birthDate;
                     }
                     detail = `${detail} · ${dateDisplay} · ${reminderText}`;
-                  } else if (
-                    item.type === 'REMINDER' &&
-                    item.reminderDate &&
-                    item.reminderTime
-                  ) {
+                  } else if (item.type === 'REMINDER' && item.reminderDate && item.reminderTime) {
                     const status = reminderStatus(
                       item.reminderDate,
                       item.reminderTime,

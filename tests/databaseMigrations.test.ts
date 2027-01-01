@@ -318,14 +318,7 @@ const EXPECTED_COLUMNS: Record<string, string[]> = {
     'created_at',
     'updated_at',
   ],
-  vault_item_data: [
-    'id',
-    'item_id',
-    'field_key',
-    'value',
-    'created_at',
-    'updated_at',
-  ],
+  vault_item_data: ['id', 'item_id', 'field_key', 'value', 'created_at', 'updated_at'],
   vault_settings: ['key', 'value', 'created_at', 'updated_at'],
   app_operational_state: ['key', 'value', 'updated_at'],
   gmail_message_retry_state: [

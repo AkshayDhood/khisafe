@@ -25,10 +25,7 @@ export function mockEncryptPassword(plaintext: string): Promise<string> {
   const key = Buffer.from(TEST_KEY_HEX, 'hex');
   const iv = crypto.randomBytes(PASSWORD_IV_BYTES);
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-  const ciphertext = Buffer.concat([
-    cipher.update(Buffer.from(plaintext, 'utf8')),
-    cipher.final(),
-  ]);
+  const ciphertext = Buffer.concat([cipher.update(Buffer.from(plaintext, 'utf8')), cipher.final()]);
   const tag = cipher.getAuthTag();
   return Promise.resolve(
     [

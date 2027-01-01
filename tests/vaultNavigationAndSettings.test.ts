@@ -2451,19 +2451,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
       },
     ];
 
-    await syncNotifications(
-      db,
-      [],
-      [],
-      [],
-      new Map(),
-      true,
-      '09:00',
-      rdReminders,
-      [],
-      null,
-      true,
-    );
+    await syncNotifications(db, [], [], [], new Map(), true, '09:00', rdReminders, [], null, true);
 
     const scheduledWhileUnavailable = birthdayNotificationsFor('b-preservation');
     expect(scheduledWhileUnavailable.length).toBe(scheduledBeforeLock.length);
@@ -2471,19 +2459,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
       mockScheduledNotifications.some((n) => n.content.data?.reminderType === 'rd_instalment'),
     ).toBe(true);
 
-    await syncNotifications(
-      db,
-      [],
-      [],
-      [],
-      new Map(),
-      true,
-      '09:00',
-      rdReminders,
-      [],
-      [],
-      true,
-    );
+    await syncNotifications(db, [], [], [], new Map(), true, '09:00', rdReminders, [], [], true);
 
     expect(birthdayNotificationsFor('b-preservation')).toHaveLength(0);
   });

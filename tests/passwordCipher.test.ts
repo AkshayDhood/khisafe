@@ -26,17 +26,54 @@ function createInMemoryVaultDb(): {
     withTransaction: async <T>(fn: (tx: DbClient) => Promise<T>) => fn(db),
     run: async (sql: string, params: unknown[] = []) => {
       if (sql.includes('INSERT INTO vault_items')) {
-        const [id, type, title, category_id, is_archived, is_deleted, deleted_at, created_at, updated_at] = params;
-        items.set(String(id), { id, type, title, category_id, is_archived, is_deleted, deleted_at, created_at, updated_at });
+        const [
+          id,
+          type,
+          title,
+          category_id,
+          is_archived,
+          is_deleted,
+          deleted_at,
+          created_at,
+          updated_at,
+        ] = params;
+        items.set(String(id), {
+          id,
+          type,
+          title,
+          category_id,
+          is_archived,
+          is_deleted,
+          deleted_at,
+          created_at,
+          updated_at,
+        });
       } else if (sql.includes('UPDATE vault_items')) {
-        const [type, title, category_id, is_archived, is_deleted, deleted_at, updated_at, id] = params;
+        const [type, title, category_id, is_archived, is_deleted, deleted_at, updated_at, id] =
+          params;
         const existing = items.get(String(id));
         if (existing) {
-          items.set(String(id), { ...existing, type, title, category_id, is_archived, is_deleted, deleted_at, updated_at });
+          items.set(String(id), {
+            ...existing,
+            type,
+            title,
+            category_id,
+            is_archived,
+            is_deleted,
+            deleted_at,
+            updated_at,
+          });
         }
       } else if (sql.includes('INSERT INTO vault_item_data')) {
         const [id, item_id, field_key, value, created_at, updated_at] = params;
-        data.set(`${item_id}:${field_key}`, { id, item_id, field_key, value, created_at, updated_at });
+        data.set(`${item_id}:${field_key}`, {
+          id,
+          item_id,
+          field_key,
+          value,
+          created_at,
+          updated_at,
+        });
       } else if (sql.includes('DELETE FROM vault_item_data WHERE item_id = ?')) {
         const itemId = String(params[0]);
         for (const k of [...data.keys()]) {

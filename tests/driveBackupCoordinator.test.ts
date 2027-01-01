@@ -158,7 +158,10 @@ describe('Google Drive automatic & manual backup coordinator', () => {
 
     try {
       await expect(executeDriveBackup(createDatabase(), config, 'automatic')).rejects.toMatchObject(
-        { category: 'network', disposition: 'wait_network' } satisfies Partial<DriveBackupOperationError>,
+        {
+          category: 'network',
+          disposition: 'wait_network',
+        } satisfies Partial<DriveBackupOperationError>,
       );
       const state = await getDriveBackupMetadata();
       expect(state.attemptCount).toBe(0);

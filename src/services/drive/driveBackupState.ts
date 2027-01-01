@@ -1,12 +1,7 @@
 import * as SecureStore from 'expo-secure-store';
 
 export type DriveBackupStatus =
-  | 'idle'
-  | 'scheduled'
-  | 'running'
-  | 'completed'
-  | 'failed'
-  | 'account_unavailable';
+  'idle' | 'scheduled' | 'running' | 'completed' | 'failed' | 'account_unavailable';
 
 export type DriveBackupErrorCategory =
   | 'authentication'

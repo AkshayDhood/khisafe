@@ -25,11 +25,7 @@ import { buildRecurringDepositReminders } from '../features/investments/services
 import { buildMutualFundReminders } from '../features/investments/services/mutualFunds';
 import { buildLoanEmiReminders } from '../core/database/repositories/loanEmi';
 import { toLocalDateString } from '../shared/utils/dates';
-import {
-  getVaultItemWithFields,
-  listVaultItems,
-  validateVaultReminderFields,
-} from '../core/vault';
+import { getVaultItemWithFields, listVaultItems, validateVaultReminderFields } from '../core/vault';
 import type {
   BirthdayReminderInput,
   VaultReminderInput,

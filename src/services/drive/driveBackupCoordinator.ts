@@ -37,12 +37,7 @@ export type DriveBackupSource = 'manual' | 'automatic';
 export type DriveBackupProgress = (progress: number) => void;
 
 export type DriveBackupFailureDisposition =
-  | 'retry_1m'
-  | 'retry_2m'
-  | 'wait_network'
-  | 'auth_disabled'
-  | 'exhausted'
-  | 'failed';
+  'retry_1m' | 'retry_2m' | 'wait_network' | 'auth_disabled' | 'exhausted' | 'failed';
 
 export class DriveBackupBusyError extends Error {
   constructor() {

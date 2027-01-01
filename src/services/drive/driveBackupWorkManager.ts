@@ -1,27 +1,13 @@
 import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
 
 export type DriveBackupWorkStateName =
-  | 'ENQUEUED'
-  | 'RUNNING'
-  | 'SUCCEEDED'
-  | 'FAILED'
-  | 'BLOCKED'
-  | 'CANCELLED';
+  'ENQUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'BLOCKED' | 'CANCELLED';
 
 export type DriveBackupWorkOutcome =
-  | 'success'
-  | 'retry_1m'
-  | 'retry_2m'
-  | 'wait_network'
-  | 'busy'
-  | 'failed'
-  | 'cancelled';
+  'success' | 'retry_1m' | 'retry_2m' | 'wait_network' | 'busy' | 'failed' | 'cancelled';
 
 export type DriveBackupNotificationState =
-  | 'running'
-  | 'completed'
-  | 'failed'
-  | 'account_disconnected';
+  'running' | 'completed' | 'failed' | 'account_disconnected';
 
 export type DriveBackupWorkScheduleResult = {
   workRequestId: string;

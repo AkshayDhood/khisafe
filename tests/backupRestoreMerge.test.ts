@@ -1,4 +1,13 @@
-import { afterAll, beforeAll, afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import {
+  afterAll,
+  beforeAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  jest,
+} from '@jest/globals';
 import { Platform } from 'react-native';
 import { createSqlJsClient } from '../src/core/database/transactions/sqljs';
 import type { DbClient } from '../src/core/database/connection/adapter';
@@ -552,71 +561,71 @@ describe('C3 Safe Backup Merge Restore', () => {
     const prevOs = Platform.OS;
     Platform.OS = 'web';
     try {
-    const acc = (await listAccounts(db))[0]!;
-    await setThemeMode(db, 'dark');
-    await setHideAmounts(db, true);
-    await setNotificationsEnabled(db, true);
-    await setNotificationTime(db, '08:15');
-    await setSetting(db, 'default_expense_account_id', acc.id);
-    await setCustomSmsRulesEnabled(db, true);
-    await setSmsDetectionEnabled(db, true);
-    await setSmsAutoAddTransactionsEnabled(db, true);
-    await db.run(
-      `INSERT INTO app_operational_state (key, value, updated_at)
+      const acc = (await listAccounts(db))[0]!;
+      await setThemeMode(db, 'dark');
+      await setHideAmounts(db, true);
+      await setNotificationsEnabled(db, true);
+      await setNotificationTime(db, '08:15');
+      await setSetting(db, 'default_expense_account_id', acc.id);
+      await setCustomSmsRulesEnabled(db, true);
+      await setSmsDetectionEnabled(db, true);
+      await setSmsAutoAddTransactionsEnabled(db, true);
+      await db.run(
+        `INSERT INTO app_operational_state (key, value, updated_at)
        VALUES ('sms_last_received_at', '2026-11-26T10:00:00Z', '2026-11-26T10:00:00Z'),
               ('sms_last_processing_status', 'parsed', '2026-11-26T10:00:00Z'),
               ('sms_last_failure_reason', 'none', '2026-11-26T10:00:00Z')`,
-    );
-    await db.run(
-      `INSERT INTO transaction_fingerprints (fingerprint, kind, transaction_id, created_at)
+      );
+      await db.run(
+        `INSERT INTO transaction_fingerprints (fingerprint, kind, transaction_id, created_at)
        VALUES ('fp1', 'sms_auto_added', '1', '2026-11-26T10:00:00Z')`,
-    );
-    await saveMonthlyBudget(db, {
-      yearMonth: '2026-10',
-      overallAmountPaise: 40_000,
-      categoryBudgets: [],
-    });
-    await saveMonthlyBudget(db, {
-      yearMonth: '2026-11',
-      overallAmountPaise: 50_000,
-      categoryBudgets: [],
-    });
+      );
+      await saveMonthlyBudget(db, {
+        yearMonth: '2026-10',
+        overallAmountPaise: 40_000,
+        categoryBudgets: [],
+      });
+      await saveMonthlyBudget(db, {
+        yearMonth: '2026-11',
+        overallAmountPaise: 50_000,
+        categoryBudgets: [],
+      });
 
-    const exported = await createBackup(db);
-    const exportedKeys = exported.data.app_settings.map((s) => s.key);
-    expect(exportedKeys).not.toContain('sms_detection_enabled');
-    expect(exportedKeys).toContain('sms_auto_add_transactions_enabled');
-    expect(exportedKeys).not.toContain('sms_last_received_at');
-    expect(exportedKeys).not.toContain('sms_last_processing_status');
-    expect(exportedKeys).not.toContain('sms_last_failure_reason');
-    expect(exportedKeys).not.toContain('sms_auto_added_fingerprint:fp1');
+      const exported = await createBackup(db);
+      const exportedKeys = exported.data.app_settings.map((s) => s.key);
+      expect(exportedKeys).not.toContain('sms_detection_enabled');
+      expect(exportedKeys).toContain('sms_auto_add_transactions_enabled');
+      expect(exportedKeys).not.toContain('sms_last_received_at');
+      expect(exportedKeys).not.toContain('sms_last_processing_status');
+      expect(exportedKeys).not.toContain('sms_last_failure_reason');
+      expect(exportedKeys).not.toContain('sms_auto_added_fingerprint:fp1');
 
-    // Prepare backup that attempts to overwrite device-local settings & update 2026-11 overall budget
-    const incoming = clonePayload(exported);
-    incoming.data.app_settings = [
-      { key: 'theme_mode', value: 'light' },
-      { key: 'hide_amounts', value: '0' },
-      { key: 'notifications_enabled', value: '0' },
-      { key: 'notification_time', value: '22:00' },
-      { key: 'default_expense_account_id', value: '' },
-      { key: 'custom_sms_rules_enabled', value: '0' },
-      { key: 'sms_detection_enabled', value: '0' },
-      { key: 'sms_last_processing_status', value: 'overwritten' },
-      { key: 'overall_monthly_budget_2026-11', value: '75000' },
-      { key: 'overall_monthly_budget_2026-12', value: '80000' },
-    ];
+      // Prepare backup that attempts to overwrite device-local settings & update 2026-11 overall budget
+      const incoming = clonePayload(exported);
+      incoming.data.app_settings = [
+        { key: 'theme_mode', value: 'light' },
+        { key: 'hide_amounts', value: '0' },
+        { key: 'notifications_enabled', value: '0' },
+        { key: 'notification_time', value: '22:00' },
+        { key: 'default_expense_account_id', value: '' },
+        { key: 'custom_sms_rules_enabled', value: '0' },
+        { key: 'sms_detection_enabled', value: '0' },
+        { key: 'sms_last_processing_status', value: 'overwritten' },
+        { key: 'overall_monthly_budget_2026-11', value: '75000' },
+        { key: 'overall_monthly_budget_2026-12', value: '80000' },
+      ];
 
-    await restoreBackup(db, parseAndValidateBackup(JSON.stringify(incoming)));
+      await restoreBackup(db, parseAndValidateBackup(JSON.stringify(incoming)));
 
-    const settingsAfter = await getAppSettings(db);
-    expect(settingsAfter.themeMode).toBe('dark');
-    expect(settingsAfter.hideAmounts).toBe(true);
-    expect(settingsAfter.notificationsEnabled).toBe(true);
-    expect(settingsAfter.notificationTime).toBe('08:15');
-    expect(settingsAfter.defaultAccountId).toBe(acc.id);
-    expect(settingsAfter.smsDetectionEnabled).toBe(true);
-    expect(settingsAfter.smsAutoAddTransactionsEnabled).toBe(true);
-    expect(settingsAfter.smsLastProcessingStatus).toBe('parsed');
+      const settingsAfter = await getAppSettings(db);
+      expect(settingsAfter.themeMode).toBe('dark');
+      expect(settingsAfter.hideAmounts).toBe(true);
+      expect(settingsAfter.notificationsEnabled).toBe(true);
+      expect(settingsAfter.notificationTime).toBe('08:15');
+      expect(settingsAfter.defaultAccountId).toBe(acc.id);
+      expect(settingsAfter.smsDetectionEnabled).toBe(true);
+      expect(settingsAfter.smsAutoAddTransactionsEnabled).toBe(true);
+      expect(settingsAfter.smsLastProcessingStatus).toBe('parsed');
     } finally {
       Platform.OS = prevOs;
     }

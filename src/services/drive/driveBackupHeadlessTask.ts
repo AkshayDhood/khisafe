@@ -27,7 +27,9 @@ async function persistNextMonthSchedule(
 ): Promise<void> {
   if (!metadata.account || !metadata.automaticBackupEnabled) return;
   const now = new Date();
-  const existingNextMs = metadata.nextScheduledAt ? Date.parse(metadata.nextScheduledAt) : Number.NaN;
+  const existingNextMs = metadata.nextScheduledAt
+    ? Date.parse(metadata.nextScheduledAt)
+    : Number.NaN;
   const nextMs =
     Number.isFinite(existingNextMs) && existingNextMs > now.getTime() + 60_000
       ? existingNextMs
