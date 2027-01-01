@@ -22,19 +22,25 @@ export default function GoogleAccountSettingsCard({
   const googleAuth = useGoogleAuth();
   const connectedAccount = googleAuth?.account ?? null;
   const connected = Boolean(connectedAccount);
+  const loading = Boolean(driveBackup?.loading) || Boolean(gmail?.loading);
+  const connecting = Boolean(googleAuth?.connecting);
+  const isInitializingFeatures = connected && connecting;
   const authNeedsReconnect = googleAuth?.authStatus === 'reconnect_required';
   const driveNeedsReconnect =
+    !isInitializingFeatures &&
     Boolean(driveBackup) &&
     (!driveBackup?.state.account || driveBackup?.state.status === 'account_unavailable');
   const gmailNeedsReconnect =
-    Boolean(gmail) && (!gmail?.state.account || gmail?.state.status === 'reconnect_required');
+    !isInitializingFeatures &&
+    Boolean(gmail) &&
+    (!gmail?.state.account || gmail?.state.status === 'reconnect_required');
   const needsReconnect =
     connected && (authNeedsReconnect || driveNeedsReconnect || gmailNeedsReconnect);
-  const loading = Boolean(driveBackup?.loading) || Boolean(gmail?.loading);
-  const connecting = Boolean(googleAuth?.connecting);
   const configured = Boolean(googleAuth?.configured);
   const configurationError = googleAuth?.configurationError ?? null;
-  const errorMessage = googleAuth?.uiError ?? driveBackup?.uiError ?? gmail?.uiError ?? null;
+  const authErrorMessage = googleAuth?.uiError ?? null;
+  const gmailErrorMessage = gmail?.uiError ?? null;
+  const driveErrorMessage = driveBackup?.uiError ?? null;
 
   return (
     <Card styles={styles}>
@@ -54,46 +60,61 @@ export default function GoogleAccountSettingsCard({
             styles={styles}
             colors={colors}
           />
+          {authErrorMessage ? <Text style={styles.errorText}>{authErrorMessage}</Text> : null}
         </>
       ) : (
         <View style={{ gap: 8 }}>
           <Text style={styles.bodyText}>{connectedAccount?.email}</Text>
           <Text style={needsReconnect ? styles.errorText : styles.smallMuted}>
-            Status: {needsReconnect ? 'Reconnect required' : 'Connected'}
+            Status:{' '}
+            {authNeedsReconnect
+              ? 'Reconnect required'
+              : isInitializingFeatures
+                ? 'Setting up connected services…'
+                : needsReconnect
+                  ? 'Reconnect required'
+                  : 'Connected'}
           </Text>
+          {authErrorMessage ? <Text style={styles.errorText}>{authErrorMessage}</Text> : null}
           <Text style={styles.smallMuted}>Services using this connection:</Text>
           <Text style={styles.smallMuted}>
             • Gmail transaction detection:{' '}
             {!gmail
               ? 'Unavailable'
-              : !gmail.detectionEnabled
-                ? 'Off (disabled)'
-                : !gmail.state.account
-                  ? 'Reconnect required'
-                  : gmail.state.status === 'reconnect_required'
-                    ? 'Permission required'
-                    : gmail.state.status === 'queued'
-                      ? 'Queued…'
-                      : gmail.syncing || gmail.state.status === 'running'
-                        ? 'Sync running…'
-                        : gmail.state.status === 'cancelled'
-                          ? 'Cancelled'
-                          : gmail.state.status === 'failed'
-                            ? gmail.state.lastResult?.status === 'partial'
-                              ? 'Last sync partially completed'
-                              : 'Last sync unsuccessful'
-                            : 'Active (read-only)'}
+              : isInitializingFeatures && !gmail.state.account
+                ? 'Setting up…'
+                : !gmail.detectionEnabled
+                  ? 'Off (disabled)'
+                  : !gmail.state.account
+                    ? 'Reconnect required'
+                    : gmail.state.status === 'reconnect_required'
+                      ? 'Permission required'
+                      : gmail.state.status === 'queued'
+                        ? 'Queued…'
+                        : gmail.syncing || gmail.state.status === 'running'
+                          ? 'Sync running…'
+                          : gmail.state.status === 'cancelled'
+                            ? 'Cancelled'
+                            : gmail.state.status === 'failed'
+                              ? gmail.state.lastResult?.status === 'partial'
+                                ? 'Last sync partially completed'
+                                : 'Last sync unsuccessful'
+                              : 'Active (read-only)'}
           </Text>
+          {gmailErrorMessage ? <Text style={styles.errorText}>{gmailErrorMessage}</Text> : null}
           <Text style={styles.smallMuted}>
             • Google Drive backup & restore:{' '}
             {!driveBackup
               ? 'Unavailable'
-              : driveNeedsReconnect
-                ? 'Permission needed'
-                : driveBackup.busy
-                  ? 'Busy…'
-                  : 'Active'}
+              : isInitializingFeatures && !driveBackup.state.account
+                ? 'Setting up…'
+                : driveNeedsReconnect
+                  ? 'Permission needed'
+                  : driveBackup.busy
+                    ? 'Busy…'
+                    : 'Active'}
           </Text>
+          {driveErrorMessage ? <Text style={styles.errorText}>{driveErrorMessage}</Text> : null}
           {needsReconnect ? (
             <Button
               label={connecting ? 'Connecting Google…' : 'Reconnect Google'}
@@ -138,7 +159,6 @@ export default function GoogleAccountSettingsCard({
           />
         </View>
       )}
-      {errorMessage ? <Text style={styles.errorText}>{errorMessage}</Text> : null}
     </Card>
   );
 }

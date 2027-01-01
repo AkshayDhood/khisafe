@@ -308,7 +308,7 @@ function assertAllowedEndpoint(urlValue: string, method: string, service: Google
 
   if (listPath) {
     const query = url.searchParams.get('q') ?? '';
-    const hasRequiredSearchShape = /^after:\d+ \{in:inbox in:trash\}$/i.test(query);
+    const hasRequiredSearchShape = /^after:\d+ -in:spam -in:drafts -in:sent$/i.test(query);
     const includeSpamTrash = url.searchParams.get('includeSpamTrash') === 'true';
     const maxResults = Number(url.searchParams.get('maxResults'));
     if (
@@ -320,7 +320,7 @@ function assertAllowedEndpoint(urlValue: string, method: string, service: Google
     ) {
       throw new GoogleApiError(
         'api',
-        'Gmail message searches must be date-bounded and restricted to Inbox and Trash.',
+        'Gmail message searches must be date-bounded and exclude Spam, Drafts, and Sent mail.',
       );
     }
     return;

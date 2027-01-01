@@ -54,6 +54,7 @@ export default function GoogleDriveBackupSettingsCard({
   const [availableBackups, setAvailableBackups] = useState<DriveBackupFile[]>([]);
   const [showAvailableBackups, setShowAvailableBackups] = useState(false);
   const restoreInFlightRef = useRef(false);
+  const backupInFlightRef = useRef(false);
   const pendingRestoreLockRef = useRef<BackupLockHandle | null>(null);
   const isMountedRef = useRef(true);
 
@@ -76,7 +77,9 @@ export default function GoogleDriveBackupSettingsCard({
 
   const isDriveRestoreDownloading = busy && operationType === 'restore';
   const isDriveRestoreActive = isDriveRestoreDownloading || restoringBackup;
-  const isDriveBackupActive = busy && operationType !== 'restore';
+  const isDriveBackupActive =
+    (busy && operationType !== 'restore') ||
+    (!isDriveRestoreActive && state.status === 'running');
   const isAnyOperationActive = isDriveBackupActive || isDriveRestoreActive;
   const activeStage: DriveRestoreStage | null = restoringBackup
     ? 'restoring'
@@ -102,7 +105,8 @@ export default function GoogleDriveBackupSettingsCard({
       )}
 
       <Button
-        label={isDriveBackupActive ? 'Drive backup in progress…' : 'Back up to Google Drive now'}
+        label={isDriveBackupActive ? 'Backing up…' : 'Back up to Google Drive now'}
+        loading={isDriveBackupActive}
         onPress={() => void runManualBackup()}
         disabled={!connected || !configured || isDriveBackupActive || connecting || backup.loading}
         styles={styles}
@@ -281,11 +285,15 @@ export default function GoogleDriveBackupSettingsCard({
   );
 
   async function runManualBackup(): Promise<void> {
+    if (isDriveBackupActive || backupInFlightRef.current) return;
+    backupInFlightRef.current = true;
     try {
       await backup.runManualBackup();
       showAlert('Backup complete', 'Your Google Drive backup was verified.');
     } catch (cause) {
       showBackupError(cause);
+    } finally {
+      backupInFlightRef.current = false;
     }
   }
 

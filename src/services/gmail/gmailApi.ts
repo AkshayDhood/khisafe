@@ -4,7 +4,7 @@ const GMAIL_API = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const GMAIL_LIST_PAGE_SIZE = 500;
 
 export function buildGmailSupportedSendersQuery(afterEpochSeconds: number): string {
-  return `after:${afterEpochSeconds} {in:inbox in:trash}`;
+  return `after:${afterEpochSeconds} -in:spam -in:drafts -in:sent`;
 }
 
 export type GmailMessagePart = {

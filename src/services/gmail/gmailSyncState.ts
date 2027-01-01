@@ -24,16 +24,32 @@ export const DEFAULT_GMAIL_SYNC_INTERVAL_HOURS = 6;
 export const GMAIL_SYNC_INTERVAL_HOURS_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
 export type GmailSyncIntervalHours = (typeof GMAIL_SYNC_INTERVAL_HOURS_OPTIONS)[number];
 
+export type GmailSyncWindowKind = 'rolling_7_days' | 'initial_7_days' | 'incremental';
+
 export type GmailSyncSummary = {
   workRequestId: string | null;
   mode: 'manual' | 'automatic';
   status: 'completed' | 'partial' | 'failed';
+  windowKind?: GmailSyncWindowKind;
+  windowStartAt?: string | null;
+  windowEndAt?: string | null;
   discoveredMessages: number;
   checkedMessages: number;
+  fullMessagesFetched?: number;
+  normalPages?: number;
+  normalQueryMatches?: number;
+  normalUniqueIds?: number;
+  retryIdsSelected?: number;
+  retryFetchSuccesses?: number;
+  retryFetchFailures?: number;
+  outsideSevenDayWindow?: number;
   nonBankSendersSkipped: number;
+  inlineImagesIgnored?: number;
   filterRejectedMessages: number;
   attachmentsSkipped: number;
   parserSkippedMessages: number;
+  permanentlyDeletedSkipped?: number;
+  parsedMessages?: number;
   parsedTransactions: number;
   insertedTransactions: number;
   duplicateTransactions: number;
@@ -207,9 +223,9 @@ export async function setGmailSyncIntervalHours(hours: number): Promise<GmailSyn
 export async function getEmailDetectionEnabled(): Promise<boolean> {
   try {
     const raw = await SecureStore.getItemAsync(EMAIL_DETECTION_PREF_KEY);
-    return raw === null ? true : raw === '1';
+    return raw === '1';
   } catch {
-    return true;
+    return false;
   }
 }
 
@@ -383,6 +399,18 @@ function nonNegativeInt(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.floor(value) : 0;
 }
 
+function normalizeWindowKind(value: unknown): GmailSyncWindowKind | undefined {
+  if (value === 'rolling_7_days' || value === 'initial_7_days' || value === 'incremental') {
+    return value;
+  }
+  return undefined;
+}
+
+function normalizeNullableIso(value: unknown): string | null {
+  if (typeof value !== 'string' || !Number.isFinite(Date.parse(value))) return null;
+  return value;
+}
+
 function normalizeSyncSummary(value: unknown): GmailSyncSummary | null {
   if (!value || typeof value !== 'object') return null;
   const record = value as Partial<GmailSyncSummary>;
@@ -394,16 +422,31 @@ function normalizeSyncSummary(value: unknown): GmailSyncSummary | null {
   ) {
     return null;
   }
+  const windowKind = normalizeWindowKind(record.windowKind);
   return {
     workRequestId: nonEmptyString(record.workRequestId),
     mode: record.mode,
     status: record.status,
+    ...(windowKind ? { windowKind } : {}),
+    windowStartAt: normalizeNullableIso(record.windowStartAt),
+    windowEndAt: normalizeNullableIso(record.windowEndAt),
     discoveredMessages: nonNegativeInt(record.discoveredMessages),
     checkedMessages: nonNegativeInt(record.checkedMessages),
+    fullMessagesFetched: nonNegativeInt(record.fullMessagesFetched),
+    normalPages: nonNegativeInt(record.normalPages),
+    normalQueryMatches: nonNegativeInt(record.normalQueryMatches),
+    normalUniqueIds: nonNegativeInt(record.normalUniqueIds),
+    retryIdsSelected: nonNegativeInt(record.retryIdsSelected),
+    retryFetchSuccesses: nonNegativeInt(record.retryFetchSuccesses),
+    retryFetchFailures: nonNegativeInt(record.retryFetchFailures),
+    outsideSevenDayWindow: nonNegativeInt(record.outsideSevenDayWindow),
     nonBankSendersSkipped: nonNegativeInt(record.nonBankSendersSkipped),
+    inlineImagesIgnored: nonNegativeInt(record.inlineImagesIgnored),
     filterRejectedMessages: nonNegativeInt(record.filterRejectedMessages),
     attachmentsSkipped: nonNegativeInt(record.attachmentsSkipped),
     parserSkippedMessages: nonNegativeInt(record.parserSkippedMessages),
+    permanentlyDeletedSkipped: nonNegativeInt(record.permanentlyDeletedSkipped),
+    parsedMessages: nonNegativeInt(record.parsedMessages),
     parsedTransactions: nonNegativeInt(record.parsedTransactions),
     insertedTransactions: nonNegativeInt(record.insertedTransactions),
     duplicateTransactions: nonNegativeInt(record.duplicateTransactions),
@@ -415,6 +458,25 @@ function normalizeSyncSummary(value: unknown): GmailSyncSummary | null {
     partial: Boolean(record.partial),
     completedAt: record.completedAt,
   };
+}
+
+export function formatGmailSearchWindowLabel(summary: {
+  windowKind?: GmailSyncWindowKind;
+  windowStartAt?: string | null;
+  windowEndAt?: string | null;
+  mode?: 'manual' | 'automatic';
+}): string {
+  if (summary.windowKind === 'rolling_7_days') {
+    return 'last 7 days';
+  }
+  if (summary.windowKind === 'initial_7_days') {
+    return 'initial 7-day window';
+  }
+  if (summary.windowKind === 'incremental') {
+    const startText = formatSyncTimestamp(summary.windowStartAt);
+    return startText ? `incremental window since ${startText}` : 'incremental window';
+  }
+  return summary.mode === 'manual' ? 'last 7 days' : 'last sync window';
 }
 
 export type GmailSyncDisplayStatus =
@@ -432,10 +494,20 @@ export type GmailSyncStatusView = {
   statusLabel: GmailSyncDisplayStatus;
   lastAttemptAt: string | null;
   lastSuccessfulAt: string | null;
+  windowLabel: string | null;
+  discoveredMessages: number;
+  checkedMessages: number;
+  nonBankSendersSkipped: number;
+  filterRejectedMessages: number;
+  parserSkippedMessages: number;
+  parsedMessages: number;
+  parsedTransactions: number;
   insertedTransactions: number;
   duplicateTransactions: number;
   failedMessages: number;
   retryPendingMessages: number;
+  retryFetchSuccesses: number;
+  retryFetchFailures: number;
   deferredMessages: number;
   expiredMessages: number;
   attentionMessages: number;
@@ -464,10 +536,20 @@ export function getGmailSyncStatusSummary(
     statusLabel: 'Reconnect required',
     lastAttemptAt: null,
     lastSuccessfulAt: null,
+    windowLabel: null,
+    discoveredMessages: 0,
+    checkedMessages: 0,
+    nonBankSendersSkipped: 0,
+    filterRejectedMessages: 0,
+    parserSkippedMessages: 0,
+    parsedMessages: 0,
+    parsedTransactions: 0,
     insertedTransactions: 0,
     duplicateTransactions: 0,
     failedMessages: 0,
     retryPendingMessages: 0,
+    retryFetchSuccesses: 0,
+    retryFetchFailures: 0,
     deferredMessages: 0,
     expiredMessages: 0,
     attentionMessages: 0,
@@ -499,10 +581,20 @@ export function getGmailSyncStatusSummary(
     statusLabel = 'Never synced';
   }
 
+  const windowLabel = lastResult ? formatGmailSearchWindowLabel(lastResult) : null;
+  const discoveredMessages = lastResult?.discoveredMessages ?? 0;
+  const checkedMessages = lastResult?.checkedMessages ?? 0;
+  const nonBankSendersSkipped = lastResult?.nonBankSendersSkipped ?? 0;
+  const filterRejectedMessages = lastResult?.filterRejectedMessages ?? 0;
+  const parserSkippedMessages = lastResult?.parserSkippedMessages ?? 0;
+  const parsedMessages = lastResult?.parsedMessages ?? 0;
+  const parsedTransactions = lastResult?.parsedTransactions ?? 0;
   const insertedTransactions = lastResult?.insertedTransactions ?? 0;
   const duplicateTransactions = lastResult?.duplicateTransactions ?? 0;
   const failedMessages = lastResult?.failedMessages ?? 0;
   const retryPendingMessages = lastResult?.retryPendingMessages ?? 0;
+  const retryFetchSuccesses = lastResult?.retryFetchSuccesses ?? 0;
+  const retryFetchFailures = lastResult?.retryFetchFailures ?? 0;
   const deferredMessages = lastResult?.deferredMessages ?? 0;
   const expiredMessages = lastResult?.expiredMessages ?? 0;
   const attentionMessages = lastResult?.attentionMessages ?? 0;
@@ -516,9 +608,11 @@ export function getGmailSyncStatusSummary(
   const parts: string[] = [statusLabel];
   const lastAttemptText = formatSyncTimestamp(state.lastAttemptAt);
   if (lastAttemptText) parts.push(`Last attempt: ${lastAttemptText}`);
+  if (windowLabel) parts.push(`Window: ${windowLabel}`);
   if (lastResult) {
     const countParts: string[] = [];
     if (insertedTransactions > 0) countParts.push(`${insertedTransactions} added`);
+    if (duplicateTransactions > 0) countParts.push(`${duplicateTransactions} duplicate`);
     if (failedMessages > 0) countParts.push(`${failedMessages} failed`);
     if (retryPendingMessages > 0) countParts.push(`${retryPendingMessages} retry pending`);
     if (deferredMessages > 0) countParts.push(`${deferredMessages} deferred`);
@@ -531,10 +625,20 @@ export function getGmailSyncStatusSummary(
     statusLabel,
     lastAttemptAt: state.lastAttemptAt,
     lastSuccessfulAt: state.lastSuccessfulAt,
+    windowLabel,
+    discoveredMessages,
+    checkedMessages,
+    nonBankSendersSkipped,
+    filterRejectedMessages,
+    parserSkippedMessages,
+    parsedMessages,
+    parsedTransactions,
     insertedTransactions,
     duplicateTransactions,
     failedMessages,
     retryPendingMessages,
+    retryFetchSuccesses,
+    retryFetchFailures,
     deferredMessages,
     expiredMessages,
     attentionMessages,

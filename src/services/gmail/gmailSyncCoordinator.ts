@@ -47,6 +47,7 @@ import {
   type GmailSyncErrorCategory,
   type GmailSyncState,
   type GmailSyncSummary,
+  type GmailSyncWindowKind,
 } from './gmailSyncState';
 import { getGmailSyncWorkStatus, type GmailWorkStatus } from './gmailWorkManager';
 import {
@@ -103,8 +104,12 @@ type GmailMessageRetryEntry = {
 };
 
 export type GmailSyncResult = {
+  windowKind?: GmailSyncWindowKind;
+  windowStartAt?: string | null;
+  windowEndAt?: string | null;
   discoveredMessages: number;
   checkedMessages: number;
+  fullMessagesFetched?: number;
   nonBankSendersSkipped: number;
   inlineImagesIgnored: number;
   attachmentsSkipped: number;
@@ -124,6 +129,7 @@ export type GmailSyncResult = {
   retryFetchFailures?: number;
   outsideSevenDayWindow?: number;
   partial: boolean;
+  parsedMessages?: number;
   parsedTransactions: number;
   insertedTransactions: number;
   duplicateTransactions: number;
@@ -571,7 +577,17 @@ export function isGmailSyncDue(state: GmailSyncState, now = Date.now()): boolean
       return false;
     }
   }
-  return !cycleAnchorIso;
+  // On a newly connected account without a prior cycle completion timestamp,
+  // require a valid nextScheduledAt that has elapsed so missing/corrupt state
+  // never triggers an immediate sync on login or app resume.
+  const nextScheduledIso = state.nextScheduledAt ?? null;
+  if (nextScheduledIso) {
+    const nextMs = Date.parse(nextScheduledIso);
+    if (Number.isFinite(nextMs)) {
+      return now >= nextMs;
+    }
+  }
+  return false;
 }
 
 function matchSharedCustomRule(
@@ -630,6 +646,42 @@ async function performGmailSync(
   if (!(await acquireGmailSyncLock(db, ownerId))) throw new GmailSyncBusyError();
   const startedAt = Date.now();
   const startedAtIso = new Date(startedAt).toISOString();
+  let searchWindow: { startTime: number; endTime: number; kind: GmailSyncWindowKind } = {
+    startTime: Math.max(0, startedAt - GMAIL_MAX_LOOKBACK_MS),
+    endTime: startedAt,
+    kind: mode === 'manual' ? 'rolling_7_days' : 'incremental',
+  };
+  const result = {
+    windowKind: searchWindow.kind,
+    windowStartAt: new Date(searchWindow.startTime).toISOString(),
+    windowEndAt: new Date(searchWindow.endTime).toISOString(),
+    discoveredMessages: 0,
+    checkedMessages: 0,
+    fullMessagesFetched: 0,
+    nonBankSendersSkipped: 0,
+    inlineImagesIgnored: 0,
+    attachmentsSkipped: 0,
+    filterRejectedMessages: 0,
+    parserSkippedMessages: 0,
+    failedMessages: 0,
+    retryPendingMessages: 0,
+    deferredMessages: 0,
+    expiredMessages: 0,
+    attentionMessages: 0,
+    permanentlyDeletedSkipped: 0,
+    normalPages: 0,
+    normalQueryMatches: 0,
+    normalUniqueIds: 0,
+    retryIdsSelected: 0,
+    retryFetchSuccesses: 0,
+    retryFetchFailures: 0,
+    outsideSevenDayWindow: 0,
+    partial: false,
+    parsedMessages: 0,
+    parsedTransactions: 0,
+    insertedTransactions: 0,
+    duplicateTransactions: 0,
+  };
   try {
     const state = await getGmailSyncState();
     if (!state.account || state.connectionId !== connectionId) {
@@ -640,6 +692,7 @@ async function performGmailSync(
       return {
         discoveredMessages: 0,
         checkedMessages: 0,
+        fullMessagesFetched: 0,
         nonBankSendersSkipped: 0,
         inlineImagesIgnored: 0,
         attachmentsSkipped: 0,
@@ -650,6 +703,7 @@ async function performGmailSync(
         attentionMessages: 0,
         permanentlyDeletedSkipped: 0,
         partial: false,
+        parsedMessages: 0,
         parsedTransactions: 0,
         insertedTransactions: 0,
         duplicateTransactions: 0,
@@ -657,7 +711,12 @@ async function performGmailSync(
       };
     }
     const cutoffMs = Math.max(0, startedAt - GMAIL_MAX_LOOKBACK_MS);
-    const startTime = getSyncStartTime(state, startedAt);
+    searchWindow = resolveSyncSearchWindow(state, mode, startedAt);
+    const windowStartIso = new Date(searchWindow.startTime).toISOString();
+    const windowEndIso = new Date(searchWindow.endTime).toISOString();
+    result.windowKind = searchWindow.kind;
+    result.windowStartAt = windowStartIso;
+    result.windowEndAt = windowEndIso;
     const syncIntervalMs =
       normalizeGmailSyncIntervalHours(await getGmailSyncIntervalHours()) * 60 * 60_000;
     await saveGmailSyncState({
@@ -670,34 +729,8 @@ async function performGmailSync(
       lastErrorCategory: null,
     });
 
-    const result = {
-      discoveredMessages: 0,
-      checkedMessages: 0,
-      nonBankSendersSkipped: 0,
-      inlineImagesIgnored: 0,
-      attachmentsSkipped: 0,
-      filterRejectedMessages: 0,
-      parserSkippedMessages: 0,
-      failedMessages: 0,
-      retryPendingMessages: 0,
-      deferredMessages: 0,
-      expiredMessages: 0,
-      attentionMessages: 0,
-      permanentlyDeletedSkipped: 0,
-      normalPages: 0,
-      normalQueryMatches: 0,
-      normalUniqueIds: 0,
-      retryIdsSelected: 0,
-      retryFetchSuccesses: 0,
-      retryFetchFailures: 0,
-      outsideSevenDayWindow: 0,
-      partial: false,
-      parsedTransactions: 0,
-      insertedTransactions: 0,
-      duplicateTransactions: 0,
-    };
     let firstTransientErrorCategory: GmailSyncErrorCategory | null = null;
-    const afterEpochSeconds = Math.max(0, Math.floor(startTime / 1000));
+    const afterEpochSeconds = Math.max(0, Math.floor(searchWindow.startTime / 1000));
     let pageToken: string | undefined;
     const api = new GmailApi(new GoogleApiClient(new GoogleTokenManager(config, 'gmail'), 'gmail'));
     const accounts = await listAccounts(db, false);
@@ -772,9 +805,6 @@ async function performGmailSync(
         }
         throw cause;
       }
-      if (origin === 'retry' && metadata) {
-        result.retryFetchSuccesses += 1;
-      }
       if (!metadata) {
         result.permanentlyDeletedSkipped += 1;
         retryState.delete(messageId);
@@ -784,7 +814,7 @@ async function performGmailSync(
       if (!isInScope(metadata, cutoffMs, startedAt)) {
         result.outsideSevenDayWindow += 1;
         if (existingRetryEntry) {
-          if (metadataInternalDateMs !== undefined && metadataInternalDateMs <= cutoffMs) {
+          if (metadataInternalDateMs !== undefined && metadataInternalDateMs < cutoffMs) {
             retryState.delete(messageId);
           } else {
             retryState.set(existingRetryEntry.messageId, {
@@ -803,11 +833,13 @@ async function performGmailSync(
       // Strictly validate actual sender email domain before fetching full message contents.
       const senderInstitution = identifyGmailInstitution(sender);
       if (!senderInstitution) {
+        if (origin === 'retry') result.retryFetchSuccesses += 1;
         result.nonBankSendersSkipped += 1;
         retryState.delete(messageId);
         return;
       }
       if (!isLikelyGmailTransactionEmail(sender, subject)) {
+        if (origin === 'retry') result.retryFetchSuccesses += 1;
         result.filterRejectedMessages += 1;
         if (isConfirmedNonTransactionGmailEmail(sender, subject)) {
           retryState.delete(messageId);
@@ -829,6 +861,7 @@ async function performGmailSync(
         fullMessage = await loadFullMessageOrSkip(api, messageId);
       } catch (cause) {
         if (isPerMessageRetryableError(cause)) {
+          if (origin === 'retry') result.retryFetchFailures += 1;
           result.failedMessages += 1;
           recordRetryableMessage(
             retryState,
@@ -851,8 +884,9 @@ async function performGmailSync(
       }
       const fullInternalDateMs = parseMessageInternalDate(fullMessage) ?? metadataInternalDateMs;
       if (!isInScope(fullMessage, cutoffMs, startedAt)) {
+        result.outsideSevenDayWindow += 1;
         if (existingRetryEntry) {
-          if (fullInternalDateMs !== undefined && fullInternalDateMs <= cutoffMs) {
+          if (fullInternalDateMs !== undefined && fullInternalDateMs < cutoffMs) {
             retryState.delete(messageId);
           } else {
             retryState.set(messageId, {
@@ -864,6 +898,8 @@ async function performGmailSync(
         }
         return;
       }
+      if (origin === 'retry') result.retryFetchSuccesses += 1;
+      result.fullMessagesFetched += 1;
       result.inlineImagesIgnored += countInlineImages(fullMessage);
       if (hasAttachmentOrNonTextPart(fullMessage)) {
         result.attachmentsSkipped += 1;
@@ -938,6 +974,8 @@ async function performGmailSync(
         );
         return;
       }
+
+      result.parsedMessages += 1;
 
       for (const transaction of transactions) {
         await ensureGmailSyncStillOwned(connectionId, ownerId);
@@ -1090,12 +1128,26 @@ async function performGmailSync(
       workRequestId: options?.workRequestId ?? currentState.workRequestId ?? null,
       mode,
       status: result.partial ? 'partial' : 'completed',
+      windowKind: result.windowKind,
+      windowStartAt: result.windowStartAt,
+      windowEndAt: result.windowEndAt,
       discoveredMessages: result.discoveredMessages,
       checkedMessages: result.checkedMessages,
+      fullMessagesFetched: result.fullMessagesFetched,
+      normalPages: result.normalPages,
+      normalQueryMatches: result.normalQueryMatches,
+      normalUniqueIds: result.normalUniqueIds,
+      retryIdsSelected: result.retryIdsSelected,
+      retryFetchSuccesses: result.retryFetchSuccesses,
+      retryFetchFailures: result.retryFetchFailures,
+      outsideSevenDayWindow: result.outsideSevenDayWindow,
       nonBankSendersSkipped: result.nonBankSendersSkipped,
+      inlineImagesIgnored: result.inlineImagesIgnored,
       filterRejectedMessages: result.filterRejectedMessages,
       attachmentsSkipped: result.attachmentsSkipped,
       parserSkippedMessages: result.parserSkippedMessages,
+      permanentlyDeletedSkipped: result.permanentlyDeletedSkipped,
+      parsedMessages: result.parsedMessages,
       parsedTransactions: result.parsedTransactions,
       insertedTransactions: result.insertedTransactions,
       duplicateTransactions: result.duplicateTransactions,
@@ -1162,18 +1214,34 @@ async function performGmailSync(
         workRequestId: options?.workRequestId ?? latest.workRequestId ?? null,
         mode,
         status: 'failed',
-        discoveredMessages: 0,
-        checkedMessages: 0,
-        nonBankSendersSkipped: 0,
-        filterRejectedMessages: 0,
-        attachmentsSkipped: 0,
-        parserSkippedMessages: 0,
-        parsedTransactions: 0,
-        insertedTransactions: 0,
-        duplicateTransactions: 0,
-        failedMessages: 0,
-        retryPendingMessages: 0,
-        attentionMessages: 0,
+        windowKind: result.windowKind,
+        windowStartAt: result.windowStartAt,
+        windowEndAt: result.windowEndAt,
+        discoveredMessages: result.discoveredMessages,
+        checkedMessages: result.checkedMessages,
+        fullMessagesFetched: result.fullMessagesFetched,
+        normalPages: result.normalPages,
+        normalQueryMatches: result.normalQueryMatches,
+        normalUniqueIds: result.normalUniqueIds,
+        retryIdsSelected: result.retryIdsSelected,
+        retryFetchSuccesses: result.retryFetchSuccesses,
+        retryFetchFailures: result.retryFetchFailures,
+        outsideSevenDayWindow: result.outsideSevenDayWindow,
+        nonBankSendersSkipped: result.nonBankSendersSkipped,
+        inlineImagesIgnored: result.inlineImagesIgnored,
+        filterRejectedMessages: result.filterRejectedMessages,
+        attachmentsSkipped: result.attachmentsSkipped,
+        parserSkippedMessages: result.parserSkippedMessages,
+        permanentlyDeletedSkipped: result.permanentlyDeletedSkipped,
+        parsedMessages: result.parsedMessages,
+        parsedTransactions: result.parsedTransactions,
+        insertedTransactions: result.insertedTransactions,
+        duplicateTransactions: result.duplicateTransactions,
+        failedMessages: result.failedMessages,
+        retryPendingMessages: result.retryPendingMessages,
+        deferredMessages: result.deferredMessages,
+        expiredMessages: result.expiredMessages,
+        attentionMessages: result.attentionMessages,
         partial: false,
         completedAt: failedAt,
       };
@@ -1263,19 +1331,43 @@ async function releaseGmailSyncLock(db: DbClient, owner: string): Promise<void> 
   }
 }
 
-function getSyncStartTime(state: GmailSyncState, now: number): number {
+export function resolveSyncSearchWindow(
+  state: GmailSyncState,
+  mode: GmailSyncMode,
+  now: number,
+): { startTime: number; endTime: number; kind: GmailSyncWindowKind } {
   const cutoffMs = Math.max(0, now - GMAIL_MAX_LOOKBACK_MS);
+  if (mode === 'manual') {
+    return {
+      startTime: cutoffMs,
+      endTime: now,
+      kind: 'rolling_7_days',
+    };
+  }
   const checkpoint = state.checkpointAt ?? state.lastSuccessfulAt;
   if (!checkpoint) {
-    // Explicit fresh-connection boundary: do not scan 7 days of historical inbox mail.
-    return now;
+    // First-time connection: perform an initial 7-day discovery instead of skipping history.
+    return {
+      startTime: cutoffMs,
+      endTime: now,
+      kind: 'initial_7_days',
+    };
   }
   const checkpointTime = Date.parse(checkpoint);
   if (!Number.isFinite(checkpointTime) || checkpointTime > now) {
     // Safely fall back to the strict 7-day cutoff on corrupt or future checkpoints.
-    return cutoffMs;
+    return {
+      startTime: cutoffMs,
+      endTime: now,
+      kind: 'initial_7_days',
+    };
   }
-  return Math.max(checkpointTime - GMAIL_CHECKPOINT_OVERLAP_MS, cutoffMs);
+  const startTime = Math.max(checkpointTime - GMAIL_CHECKPOINT_OVERLAP_MS, cutoffMs);
+  return {
+    startTime,
+    endTime: now,
+    kind: startTime <= cutoffMs ? 'rolling_7_days' : 'incremental',
+  };
 }
 
 function parseMessageInternalDate(message: GmailMessage): number | undefined {
@@ -1289,11 +1381,11 @@ function isRetryEntryExpired(entry: GmailMessageRetryEntry, cutoffMs: number): b
     Number.isFinite(entry.internalDateMs) &&
     entry.internalDateMs > 0
   ) {
-    return entry.internalDateMs <= cutoffMs;
+    return entry.internalDateMs < cutoffMs;
   }
   const firstSeenMs = Date.parse(entry.firstSeenAt);
   if (Number.isFinite(firstSeenMs)) {
-    return firstSeenMs <= cutoffMs;
+    return firstSeenMs < cutoffMs;
   }
   // Both internalDateMs and firstSeenAt are missing/malformed: delete deterministically
   // so retry attempts (lastAttemptAt) can never extend retention indefinitely.
@@ -1302,7 +1394,7 @@ function isRetryEntryExpired(entry: GmailMessageRetryEntry, cutoffMs: number): b
 
 /**
  * Deletes every Gmail retry-state record across ALL connections and ALL statuses
- * (pending_retry, deferred, attention, expired) whose age is at or beyond 7 days.
+ * (pending_retry, deferred, attention, expired) whose age is strictly older than 7 days.
  * Prefers internal_date_ms, falls back to first_seen_at, and deletes rows where
  * both timestamps are missing/malformed so last_attempt_at never extends retention.
  */
@@ -1323,7 +1415,7 @@ export async function pruneExpiredGmailRetryState(
            THEN (julianday(first_seen_at) - 2440587.5) * 86400000.0
          ELSE NULL
        END
-     ) <= ?
+     ) < ?
      OR COALESCE(
        CASE
          WHEN internal_date_ms IS NOT NULL AND internal_date_ms > 0 THEN internal_date_ms

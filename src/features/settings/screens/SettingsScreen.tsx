@@ -36,63 +36,120 @@ import { useGoogleAuth } from '../../../providers/GoogleAuthContext';
 import type { GoogleDriveBackupController } from '../../../providers/GoogleDriveBackupContext';
 import type { GoogleGmailController } from '../../../providers/GoogleGmailContext';
 import {
+  formatGmailSearchWindowLabel,
   GMAIL_SYNC_INTERVAL_HOURS_OPTIONS,
   getGmailSyncStatusSummary,
   type GmailSyncSummary,
+  type GmailSyncWindowKind,
 } from '../../../services/gmail/gmailSyncState';
 import type { BackupPayload } from '../../../services/backup/backup';
 import type { BackupLockHandle } from '../../../services/backup/backupOperationLock';
 
 function formatGmailSyncAlert(result: {
+  mode?: GmailSyncSummary['mode'];
+  windowKind?: GmailSyncWindowKind;
+  windowStartAt?: string | null;
+  windowEndAt?: string | null;
+  discoveredMessages?: number;
   checkedMessages: number;
+  fullMessagesFetched?: number;
   nonBankSendersSkipped: number;
   filterRejectedMessages: number;
   attachmentsSkipped: number;
   parserSkippedMessages: number;
+  permanentlyDeletedSkipped?: number;
+  outsideSevenDayWindow?: number;
+  parsedMessages?: number;
   parsedTransactions: number;
   insertedTransactions: number;
   duplicateTransactions: number;
   failedMessages: number;
   retryPendingMessages: number;
+  retryIdsSelected?: number;
+  retryFetchSuccesses?: number;
+  retryFetchFailures?: number;
   attentionMessages: number;
   partial: boolean;
   status?: GmailSyncSummary['status'];
 }): { title: string; summary: string } {
-  if (result.status === 'failed' && !result.partial) {
-    return {
-      title: 'Gmail sync failed',
-      summary: 'Could not complete Gmail synchronization. Please try again later.',
-    };
+  const windowLabel = formatGmailSearchWindowLabel(result);
+  const discoveredCount = result.discoveredMessages ?? result.checkedMessages;
+  const fullFetchedCount = result.fullMessagesFetched ?? 0;
+  const deletedSkippedCount = result.permanentlyDeletedSkipped ?? 0;
+  const outsideWindowCount = result.outsideSevenDayWindow ?? 0;
+  const parsedMessagesCount = result.parsedMessages ?? 0;
+  const retryIdsSelected = result.retryIdsSelected ?? 0;
+  const retryFetchSuccesses = result.retryFetchSuccesses ?? 0;
+  const retryFetchFailures = result.retryFetchFailures ?? 0;
+
+  const diagnosticLines: string[] = [
+    `Window: ${windowLabel}`,
+    `Discovered: ${discoveredCount} · Inspected: ${result.checkedMessages}`,
+  ];
+  if (fullFetchedCount > 0) diagnosticLines.push(`Full messages fetched: ${fullFetchedCount}`);
+  if (result.nonBankSendersSkipped > 0) {
+    diagnosticLines.push(`Non-bank senders skipped: ${result.nonBankSendersSkipped}`);
   }
-  const eligibleCount =
-    result.checkedMessages - result.nonBankSendersSkipped - result.filterRejectedMessages;
+  if (result.filterRejectedMessages > 0) {
+    diagnosticLines.push(`Eligibility filter rejected: ${result.filterRejectedMessages}`);
+  }
+  if (result.attachmentsSkipped > 0) {
+    diagnosticLines.push(`Attachments/MIME skipped: ${result.attachmentsSkipped}`);
+  }
+  if (result.parserSkippedMessages > 0) {
+    diagnosticLines.push(`Parser skipped: ${result.parserSkippedMessages}`);
+  }
+  if (parsedMessagesCount > 0 || result.parsedTransactions > 0) {
+    diagnosticLines.push(
+      `Parsed: ${result.parsedTransactions} transaction(s) from ${parsedMessagesCount} email(s)`,
+    );
+  }
+  diagnosticLines.push(
+    `Added: ${result.insertedTransactions} · Duplicates: ${result.duplicateTransactions}`,
+  );
+  if (result.failedMessages > 0) {
+    diagnosticLines.push(`Fetch failures: ${result.failedMessages}`);
+  }
+  if (deletedSkippedCount > 0) {
+    diagnosticLines.push(`Deleted skipped: ${deletedSkippedCount}`);
+  }
+  if (outsideWindowCount > 0) {
+    diagnosticLines.push(`Outside 7-day window: ${outsideWindowCount}`);
+  }
+  if (retryIdsSelected > 0) {
+    diagnosticLines.push(
+      `Retries: ${retryFetchSuccesses} succeeded, ${retryFetchFailures} failed`,
+    );
+  }
+  if (result.retryPendingMessages > 0) {
+    diagnosticLines.push(`Queued for retry: ${result.retryPendingMessages}`);
+  }
+  if (result.attentionMessages > 0) {
+    diagnosticLines.push(`Need attention: ${result.attentionMessages}`);
+  }
+
   let title = 'Gmail sync complete';
-  let summary: string;
-  if (result.partial) {
+  let headline: string;
+  if (result.status === 'failed' && !result.partial) {
+    title = 'Gmail sync failed';
+    headline = `Could not complete Gmail synchronization for the ${windowLabel}.`;
+  } else if (result.partial) {
     title = 'Gmail sync partially completed';
-    const pendingParts: string[] = [];
-    if (result.failedMessages > 0) {
-      pendingParts.push(`${result.failedMessages} email(s) could not be fetched`);
-    }
-    if (result.retryPendingMessages > 0) {
-      pendingParts.push(`${result.retryPendingMessages} bank email(s) are queued for retry`);
-    }
-    const attentionNote =
-      result.attentionMessages > 0
-        ? ` ${result.attentionMessages} bank email(s) need attention.`
-        : '';
-    summary = `Added ${result.insertedTransactions} pending item(s), skipped ${result.duplicateTransactions} duplicate(s). ${pendingParts.join('; ')} and will be retried on the next sync.${attentionNote}`;
+    headline = 'Some emails could not be processed and will be retried on the next sync.';
   } else if (result.attentionMessages > 0) {
     title = 'Gmail sync completed with attention needed';
-    summary = `Added ${result.insertedTransactions} pending item(s), skipped ${result.duplicateTransactions} duplicate(s). ${result.attentionMessages} bank email(s) could not be parsed after retries and need attention.`;
+    headline = `${result.attentionMessages} bank email(s) could not be parsed after retries.`;
   } else if (result.insertedTransactions > 0 || result.duplicateTransactions > 0) {
-    summary = `Parsed ${result.parsedTransactions} transaction(s): added ${result.insertedTransactions} pending item(s), skipped ${result.duplicateTransactions} duplicate(s).`;
-  } else if (eligibleCount <= 0) {
-    summary = `Checked ${result.checkedMessages} message(s). No new eligible bank transaction emails were found in the last 7 days.`;
+    headline = `Added ${result.insertedTransactions} pending transaction(s), skipped ${result.duplicateTransactions} duplicate(s).`;
+  } else if (discoveredCount <= 0 && result.checkedMessages <= 0) {
+    headline = `No emails were discovered in the ${windowLabel}.`;
+  } else if (result.checkedMessages - result.nonBankSendersSkipped - result.filterRejectedMessages <= 0) {
+    headline = `No eligible bank transaction emails were found in the ${windowLabel}.`;
   } else {
-    summary = `Found ${eligibleCount} bank email(s), but none were recognized as transactions (${result.attachmentsSkipped} attachment(s), ${result.parserSkippedMessages} unparsed).`;
+    headline = `Eligible bank emails were inspected in the ${windowLabel}, but no new transactions were created.`;
   }
-  return { title, summary };
+
+  return { title, summary: `${headline}\n\n${diagnosticLines.join('\n')}` };
 }
 
 type SettingsPage =
@@ -810,6 +867,19 @@ export default function SettingsScreen({
                   </Text>
                   {isPartialOrFailed && lastSuccessText ? (
                     <Text style={styles.smallMuted}>Last successful sync: {lastSuccessText}</Text>
+                  ) : null}
+                  {statusSummary.windowLabel ? (
+                    <Text style={styles.smallMuted}>
+                      Last search: {statusSummary.windowLabel} · {statusSummary.discoveredMessages}{' '}
+                      discovered · {statusSummary.insertedTransactions} added ·{' '}
+                      {statusSummary.duplicateTransactions} duplicate
+                      {statusSummary.parserSkippedMessages > 0
+                        ? ` · ${statusSummary.parserSkippedMessages} unparsed`
+                        : ''}
+                      {statusSummary.attentionMessages > 0
+                        ? ` · ${statusSummary.attentionMessages} need attention`
+                        : ''}
+                    </Text>
                   ) : null}
                 </>
               );
