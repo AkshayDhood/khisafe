@@ -509,6 +509,17 @@ export function identifyGmailSender(sender: string): GmailSenderIdentification |
   return null;
 }
 
+export function getGmailAllowedSenderDomains(): string[] {
+  const unique = new Set<string>();
+  for (const institution of GMAIL_INSTITUTION_REGISTRY) {
+    for (const entry of institution.domains) {
+      const normalized = entry.domain.trim().toLowerCase();
+      if (normalized) unique.add(normalized);
+    }
+  }
+  return [...unique].sort();
+}
+
 export function getInstitutionCardProductHints(institutionCode: string | null): readonly string[] {
   if (!institutionCode) return [];
   const normalized = institutionCode.trim().toUpperCase();

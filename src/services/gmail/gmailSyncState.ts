@@ -128,6 +128,49 @@ export function pickLatestSyncResult(
 const STATE_KEY = 'google_gmail_sync_state';
 const EMAIL_DETECTION_PREF_KEY = 'google_gmail_detection_enabled';
 const SYNC_INTERVAL_PREF_KEY = 'google_gmail_sync_interval_hours';
+const ACCOUNT_CHECKPOINT_KEY_PREFIX = 'google_gmail_checkpoint_v1_';
+
+export type GmailAccountCheckpoint = {
+  checkpointAt: string | null;
+  lastSuccessfulAt: string | null;
+  lastCycleCompletedAt: string | null;
+};
+
+function accountCheckpointKey(accountId: string): string {
+  // SecureStore keys permit alphanumeric, '.', '-', and '_'.
+  const sanitized = accountId.replace(/[^a-zA-Z0-9._-]/g, '_');
+  return `${ACCOUNT_CHECKPOINT_KEY_PREFIX}${sanitized}`;
+}
+
+export async function getAccountGmailCheckpoint(
+  accountId: string,
+): Promise<GmailAccountCheckpoint | null> {
+  if (!accountId.trim()) return null;
+  try {
+    const raw = await SecureStore.getItemAsync(accountCheckpointKey(accountId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<GmailAccountCheckpoint>;
+    return {
+      checkpointAt: nullableTimestamp(parsed.checkpointAt),
+      lastSuccessfulAt: nullableTimestamp(parsed.lastSuccessfulAt),
+      lastCycleCompletedAt: nullableTimestamp(parsed.lastCycleCompletedAt),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function saveAccountGmailCheckpoint(
+  accountId: string,
+  checkpoint: GmailAccountCheckpoint,
+): Promise<void> {
+  if (!accountId.trim()) return;
+  try {
+    await SecureStore.setItemAsync(accountCheckpointKey(accountId), JSON.stringify(checkpoint));
+  } catch {
+    // Ignore non-fatal mirror failures; primary state remains persisted.
+  }
+}
 
 export function isGmailSyncActiveStatus(status: GmailSyncStatus): boolean {
   return status === 'queued' || status === 'running';

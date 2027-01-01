@@ -2,7 +2,7 @@ import { describe, expect, it } from '@jest/globals';
 import { GoogleApiClient, GoogleApiError } from '../src/core/google/googleApiClient';
 import type { GoogleTokenManager } from '../src/core/google/googleTokenManager';
 import { googleGmailScopes } from '../src/core/google/googlePermissions';
-import { GmailApi } from '../src/services/gmail/gmailApi';
+import { buildGmailSupportedSendersQuery, GmailApi } from '../src/services/gmail/gmailApi';
 import {
   identifyGmailInstitution,
   isLikelyGmailTransactionEmail,
@@ -124,7 +124,7 @@ describe('Gmail transaction integration boundaries', () => {
     const [requestedUrl] = urls;
     if (!requestedUrl) throw new Error('GmailApi did not issue a list request.');
     const requestUrl = new URL(requestedUrl);
-    expect(requestUrl.searchParams.get('q')).toBe('after:1 {in:inbox in:trash}');
+    expect(requestUrl.searchParams.get('q')).toBe(buildGmailSupportedSendersQuery(1));
     expect(requestUrl.searchParams.get('includeSpamTrash')).toBe('true');
     expect(Number(requestUrl.searchParams.get('maxResults'))).toBeLessThanOrEqual(500);
   });

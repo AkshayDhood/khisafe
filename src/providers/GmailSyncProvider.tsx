@@ -12,10 +12,12 @@ import {
   clearGmailSyncState,
   DEFAULT_GMAIL_SYNC_INTERVAL_HOURS,
   DEFAULT_GMAIL_SYNC_STATE,
+  getAccountGmailCheckpoint,
   getEmailDetectionEnabled,
   getGmailSyncIntervalHours,
   getGmailSyncState,
   isGmailSyncActiveStatus,
+  saveAccountGmailCheckpoint,
   setEmailDetectionPreference,
   setGmailSyncIntervalHours as persistGmailSyncIntervalHours,
   updateGmailSyncState,
@@ -403,19 +405,36 @@ export function GmailSyncProvider({
       const hasGmailScope = grantedScopes.includes(GOOGLE_GMAIL_READONLY_SCOPE);
       const savedEmailDetection = await getEmailDetectionEnabled();
       const intervalHours = await getGmailSyncIntervalHours();
-      const updatedGmail = await updateGmailSyncState((current) => ({
-        ...(current.account?.id === account.id ? current : DEFAULT_GMAIL_SYNC_STATE),
-        account,
-        connectionId:
-          current.account?.id === account.id && current.connectionId
-            ? current.connectionId
-            : createId(),
-        activeSyncId: null,
-        status: hasGmailScope ? 'idle' : 'reconnect_required',
-        lastErrorCategory: hasGmailScope ? null : 'authentication',
-        detectionEnabled: savedEmailDetection,
-        syncIntervalHours: intervalHours,
-      }));
+      const storedAccountCheckpoint = await getAccountGmailCheckpoint(account.id);
+      const nowIso = new Date().toISOString();
+      const updatedGmail = await updateGmailSyncState((current) => {
+        const isSameAccount = current.account?.id === account.id;
+        const base = isSameAccount ? current : DEFAULT_GMAIL_SYNC_STATE;
+        const resolvedCheckpointAt =
+          base.checkpointAt ?? storedAccountCheckpoint?.checkpointAt ?? nowIso;
+        const resolvedLastSuccessfulAt =
+          base.lastSuccessfulAt ?? storedAccountCheckpoint?.lastSuccessfulAt ?? null;
+        const resolvedLastCycleCompletedAt =
+          base.lastCycleCompletedAt ?? storedAccountCheckpoint?.lastCycleCompletedAt ?? null;
+        return {
+          ...base,
+          account,
+          connectionId: isSameAccount && current.connectionId ? current.connectionId : createId(),
+          activeSyncId: null,
+          checkpointAt: resolvedCheckpointAt,
+          lastSuccessfulAt: resolvedLastSuccessfulAt,
+          lastCycleCompletedAt: resolvedLastCycleCompletedAt,
+          status: hasGmailScope ? 'idle' : 'reconnect_required',
+          lastErrorCategory: hasGmailScope ? null : 'authentication',
+          detectionEnabled: savedEmailDetection,
+          syncIntervalHours: intervalHours,
+        };
+      });
+      await saveAccountGmailCheckpoint(account.id, {
+        checkpointAt: updatedGmail.checkpointAt,
+        lastSuccessfulAt: updatedGmail.lastSuccessfulAt,
+        lastCycleCompletedAt: updatedGmail.lastCycleCompletedAt ?? null,
+      });
       if (isMountedRef.current) {
         setGmailState(updatedGmail);
         setGmailUiError(

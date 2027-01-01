@@ -5,10 +5,12 @@ import {
   DEFAULT_GMAIL_SYNC_STATE,
   GmailSyncStateError,
   clearGmailSyncState,
+  getAccountGmailCheckpoint,
   getEmailDetectionEnabled,
   getGmailSyncIntervalHours,
   getGmailSyncState,
   normalizeGmailSyncIntervalHours,
+  saveAccountGmailCheckpoint,
   saveGmailSyncState,
   setEmailDetectionPreference,
   setGmailSyncIntervalHours,
@@ -132,5 +134,20 @@ describe('Gmail sync state (gmailSyncState)', () => {
       JSON.stringify({ status: 'idle', nextScheduledAt: 'not-a-date' }),
     );
     await expect(getGmailSyncState()).rejects.toThrow(GmailSyncStateError);
+  });
+
+  it('preserves account-scoped checkpoint across clearGmailSyncState and isolates different accounts', async () => {
+    const checkpointA = {
+      checkpointAt: '2026-12-30T10:00:00.000Z',
+      lastSuccessfulAt: '2026-12-30T10:00:00.000Z',
+      lastCycleCompletedAt: '2026-12-30T10:05:00.000Z',
+    };
+    await saveAccountGmailCheckpoint('acct-A', checkpointA);
+    await clearGmailSyncState();
+
+    // Same account retains its checkpoint after disconnect state clear.
+    expect(await getAccountGmailCheckpoint('acct-A')).toEqual(checkpointA);
+    // Different account never inherits acct-A's checkpoint.
+    expect(await getAccountGmailCheckpoint('acct-B')).toBeNull();
   });
 });

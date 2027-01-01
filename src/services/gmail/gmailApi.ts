@@ -1,7 +1,13 @@
 import { GoogleApiClient, GoogleApiError } from '../../core/google/googleApiClient';
+import { getGmailAllowedSenderDomains } from './gmailBankRegistry';
 
 const GMAIL_API = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const GMAIL_LIST_PAGE_SIZE = 500;
+
+export function buildGmailSupportedSendersQuery(afterEpochSeconds: number): string {
+  const fromTerms = getGmailAllowedSenderDomains().map((domain) => `from:${domain}`);
+  return `after:${afterEpochSeconds} -in:spam {${fromTerms.join(' ')}}`;
+}
 
 export type GmailMessagePart = {
   mimeType?: string;
@@ -28,7 +34,7 @@ export class GmailApi {
 
   async listMessages(afterEpochSeconds: number, pageToken?: string): Promise<GmailMessageList> {
     const params = new URLSearchParams({
-      q: `after:${afterEpochSeconds} {in:inbox in:trash}`,
+      q: buildGmailSupportedSendersQuery(afterEpochSeconds),
       includeSpamTrash: 'true',
       maxResults: String(GMAIL_LIST_PAGE_SIZE),
       fields: 'messages(id),nextPageToken',

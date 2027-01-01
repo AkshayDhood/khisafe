@@ -40,6 +40,7 @@ import {
   getGmailSyncState,
   normalizeGmailSyncIntervalHours,
   pickLatestSyncResult,
+  saveAccountGmailCheckpoint,
   saveGmailSyncState,
   updateGmailSyncState,
   upsertPendingManualResult,
@@ -115,6 +116,13 @@ export type GmailSyncResult = {
   expiredMessages?: number;
   attentionMessages: number;
   permanentlyDeletedSkipped: number;
+  normalPages?: number;
+  normalQueryMatches?: number;
+  normalUniqueIds?: number;
+  retryIdsSelected?: number;
+  retryFetchSuccesses?: number;
+  retryFetchFailures?: number;
+  outsideSevenDayWindow?: number;
   partial: boolean;
   parsedTransactions: number;
   insertedTransactions: number;
@@ -676,6 +684,13 @@ async function performGmailSync(
       expiredMessages: 0,
       attentionMessages: 0,
       permanentlyDeletedSkipped: 0,
+      normalPages: 0,
+      normalQueryMatches: 0,
+      normalUniqueIds: 0,
+      retryIdsSelected: 0,
+      retryFetchSuccesses: 0,
+      retryFetchFailures: 0,
+      outsideSevenDayWindow: 0,
       partial: false,
       parsedTransactions: 0,
       insertedTransactions: 0,
@@ -712,13 +727,20 @@ async function performGmailSync(
     const retryState = await loadMessageRetryState(db, connectionId);
     const seenMessageIds = new Set<string>();
 
-    const processMessageId = async (messageId: string): Promise<void> => {
+    const processMessageId = async (
+      messageId: string,
+      origin: 'normal' | 'retry',
+    ): Promise<void> => {
       if (!messageId || seenMessageIds.has(messageId)) return;
       seenMessageIds.add(messageId);
       result.discoveredMessages += 1;
+      if (origin === 'normal') {
+        result.normalUniqueIds += 1;
+      }
 
       const existingRetryEntry = retryState.get(messageId);
       if (existingRetryEntry && isRetryEntryExpired(existingRetryEntry, cutoffMs)) {
+        result.outsideSevenDayWindow += 1;
         retryState.delete(messageId);
         return;
       }
@@ -734,6 +756,7 @@ async function performGmailSync(
         metadata = await loadMetadataOrSkip(api, messageId);
       } catch (cause) {
         if (isPerMessageRetryableError(cause)) {
+          if (origin === 'retry') result.retryFetchFailures += 1;
           result.failedMessages += 1;
           recordRetryableMessage(
             retryState,
@@ -749,6 +772,9 @@ async function performGmailSync(
         }
         throw cause;
       }
+      if (origin === 'retry' && metadata) {
+        result.retryFetchSuccesses += 1;
+      }
       if (!metadata) {
         result.permanentlyDeletedSkipped += 1;
         retryState.delete(messageId);
@@ -756,11 +782,12 @@ async function performGmailSync(
       }
       const metadataInternalDateMs = parseMessageInternalDate(metadata);
       if (!isInScope(metadata, cutoffMs, startedAt)) {
+        result.outsideSevenDayWindow += 1;
         if (existingRetryEntry) {
           if (metadataInternalDateMs !== undefined && metadataInternalDateMs <= cutoffMs) {
             retryState.delete(messageId);
           } else {
-            retryState.set(messageId, {
+            retryState.set(existingRetryEntry.messageId, {
               ...existingRetryEntry,
               status: existingRetryEntry.reason === 'transient_api' ? 'expired' : 'attention',
               nextEligibleAt: undefined,
@@ -1005,15 +1032,19 @@ async function performGmailSync(
           entry.status === 'pending_retry' || (mode === 'manual' && entry.status === 'attention'),
       )
       .map((entry) => entry.messageId);
+    result.retryIdsSelected = directRetryIds.length;
     for (const messageId of directRetryIds) {
-      await processMessageId(messageId);
+      await processMessageId(messageId, 'retry');
     }
 
     do {
       const page = await api.listMessages(afterEpochSeconds, pageToken);
-      for (const reference of page.messages ?? []) {
+      result.normalPages += 1;
+      const refs = page.messages ?? [];
+      result.normalQueryMatches += refs.length;
+      for (const reference of refs) {
         if (!reference.id) continue;
-        await processMessageId(reference.id);
+        await processMessageId(reference.id, 'normal');
       }
       pageToken = page.nextPageToken;
     } while (pageToken);
@@ -1076,10 +1107,12 @@ async function performGmailSync(
       partial: result.partial,
       completedAt,
     };
+    let committedAccountId: string | null = null;
     await updateGmailSyncState((latest) => {
       if (latest.connectionId !== connectionId || latest.activeSyncId !== ownerId) {
         return latest;
       }
+      committedAccountId = latest.account?.id ?? null;
       const nextPendingManual =
         mode === 'manual' && summary.workRequestId
           ? upsertPendingManualResult(latest.pendingManualResults, summary)
@@ -1103,6 +1136,13 @@ async function performGmailSync(
         pendingManualResults: nextPendingManual,
       };
     });
+    if (committedAccountId) {
+      await saveAccountGmailCheckpoint(committedAccountId, {
+        checkpointAt: nextCheckpointAt,
+        lastSuccessfulAt: nextLastSuccessfulAt,
+        lastCycleCompletedAt: completedAt,
+      });
+    }
     return { ...result, completedAt };
   } catch (cause) {
     const errorCategory = classifySyncError(cause);
@@ -1226,10 +1266,13 @@ async function releaseGmailSyncLock(db: DbClient, owner: string): Promise<void> 
 function getSyncStartTime(state: GmailSyncState, now: number): number {
   const cutoffMs = Math.max(0, now - GMAIL_MAX_LOOKBACK_MS);
   const checkpoint = state.checkpointAt ?? state.lastSuccessfulAt;
-  if (!checkpoint) return cutoffMs;
+  if (!checkpoint) {
+    // Explicit fresh-connection boundary: do not scan 7 days of historical inbox mail.
+    return now;
+  }
   const checkpointTime = Date.parse(checkpoint);
   if (!Number.isFinite(checkpointTime) || checkpointTime > now) {
-    // Safely fall back to the strict 7-day cutoff on missing, corrupt, or future checkpoints.
+    // Safely fall back to the strict 7-day cutoff on corrupt or future checkpoints.
     return cutoffMs;
   }
   return Math.max(checkpointTime - GMAIL_CHECKPOINT_OVERLAP_MS, cutoffMs);
@@ -1473,7 +1516,7 @@ async function loadFullMessageOrSkip(
 
 function isInScope(message: GmailMessage, startTime: number, endTime: number): boolean {
   const labels = message.labelIds ?? [];
-  if (labels.includes('SPAM') || (!labels.includes('INBOX') && !labels.includes('TRASH'))) {
+  if (labels.includes('SPAM')) {
     return false;
   }
   const internalDate = Number(message.internalDate);

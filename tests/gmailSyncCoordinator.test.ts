@@ -5,6 +5,7 @@ import { migrate } from '../src/core/database/initialization/migrate';
 import { seedIfEmpty } from '../src/core/database/initialization/seed';
 import { listPendingTransactions } from '../src/core/database/repositories/smsReview';
 import { GoogleApiClient, GoogleApiError } from '../src/core/google/googleApiClient';
+import { buildGmailSupportedSendersQuery } from '../src/services/gmail/gmailApi';
 import type { GoogleOAuthConfig } from '../src/core/google/googleOAuthConfig';
 import {
   GMAIL_CHECKPOINT_OVERLAP_MS,
@@ -225,7 +226,9 @@ describe('Gmail sync coordinator reliability', () => {
     expect(result.partial).toBe(false);
     expect(await listPendingTransactions(db)).toHaveLength(4);
     expect(harness.listedQueries[0]).toBe(
-      `after:${Math.floor((now - 3 * dayMs - GMAIL_CHECKPOINT_OVERLAP_MS) / 1000)} {in:inbox in:trash}`,
+      buildGmailSupportedSendersQuery(
+        Math.floor((now - 3 * dayMs - GMAIL_CHECKPOINT_OVERLAP_MS) / 1000),
+      ),
     );
   });
 
@@ -252,7 +255,9 @@ describe('Gmail sync coordinator reliability', () => {
     expect(result.insertedTransactions).toBe(2);
     expect(result.partial).toBe(false);
     expect(harness.listedQueries[0]).toBe(
-      `after:${Math.floor((now - 3 * dayMs - GMAIL_CHECKPOINT_OVERLAP_MS) / 1000)} {in:inbox in:trash}`,
+      buildGmailSupportedSendersQuery(
+        Math.floor((now - 3 * dayMs - GMAIL_CHECKPOINT_OVERLAP_MS) / 1000),
+      ),
     );
 
     const updated = await getGmailSyncState();
@@ -260,8 +265,7 @@ describe('Gmail sync coordinator reliability', () => {
     expect(updated.lastSuccessfulAt).not.toBe(new Date(now - 3 * dayMs).toISOString());
   });
 
-  it('uses the full 7-day initial lookback when no checkpoint exists', async () => {
-    expect(GMAIL_INITIAL_LOOKBACK_MS).toBe(GMAIL_MAX_LOOKBACK_MS);
+  it('anchors a fresh connection with no checkpoint to now (no 7-day inbox scan)', async () => {
     await saveGmailSyncState({
       ...DEFAULT_GMAIL_SYNC_STATE,
       account: { id: 'acct-1', email: 'user@example.com' },
@@ -273,9 +277,7 @@ describe('Gmail sync coordinator reliability', () => {
     const harness = createFakeGmailHarness([[]], new Map());
     await synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic');
     expect(harness.listedQueries).toHaveLength(1);
-    expect(harness.listedQueries[0]).toBe(
-      `after:${Math.floor((now - GMAIL_MAX_LOOKBACK_MS) / 1000)} {in:inbox in:trash}`,
-    );
+    expect(harness.listedQueries[0]).toBe(buildGmailSupportedSendersQuery(Math.floor(now / 1000)));
   });
 
   it('processes multiple messages across multiple Gmail pages', async () => {
@@ -449,7 +451,9 @@ describe('Gmail sync coordinator reliability', () => {
     // Single sync issues exactly 1 incremental query (no 30-day recovery query).
     expect(harness.listedQueries).toHaveLength(1);
     expect(harness.listedQueries[0]).toBe(
-      `after:${Math.floor((now - 3 * dayMs - GMAIL_CHECKPOINT_OVERLAP_MS) / 1000)} {in:inbox in:trash}`,
+      buildGmailSupportedSendersQuery(
+        Math.floor((now - 3 * dayMs - GMAIL_CHECKPOINT_OVERLAP_MS) / 1000),
+      ),
     );
   });
 
@@ -809,7 +813,7 @@ describe('Gmail sync coordinator reliability', () => {
     const nearHarness = createFakeGmailHarness([[]], new Map());
     await synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic');
     expect(nearHarness.listedQueries).toEqual([
-      `after:${Math.floor((now - GMAIL_MAX_LOOKBACK_MS) / 1000)} {in:inbox in:trash}`,
+      buildGmailSupportedSendersQuery(Math.floor((now - GMAIL_MAX_LOOKBACK_MS) / 1000)),
     ]);
 
     // 45 days of inactivity: strictly clamped to 7 days.
@@ -825,7 +829,7 @@ describe('Gmail sync coordinator reliability', () => {
     const longHarness = createFakeGmailHarness([[]], new Map());
     await synchronizeGmailTransactions(db, TEST_CONFIG, 'manual');
     expect(longHarness.listedQueries).toEqual([
-      `after:${Math.floor((now - GMAIL_MAX_LOOKBACK_MS) / 1000)} {in:inbox in:trash}`,
+      buildGmailSupportedSendersQuery(Math.floor((now - GMAIL_MAX_LOOKBACK_MS) / 1000)),
     ]);
   });
 
@@ -843,7 +847,7 @@ describe('Gmail sync coordinator reliability', () => {
     const result = await synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic');
     expect(result.partial).toBe(false);
     expect(harness.listedQueries).toEqual([
-      `after:${Math.floor((now - GMAIL_MAX_LOOKBACK_MS) / 1000)} {in:inbox in:trash}`,
+      buildGmailSupportedSendersQuery(Math.floor((now - GMAIL_MAX_LOOKBACK_MS) / 1000)),
     ]);
   });
 
@@ -1061,7 +1065,9 @@ describe('Gmail sync coordinator reliability', () => {
 
       const result = await synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic');
       expect(harness.listedQueries[0]).toBe(
-        `after:${Math.floor((hdfcNow - 6 * hourMs - GMAIL_CHECKPOINT_OVERLAP_MS) / 1000)} {in:inbox in:trash}`,
+        buildGmailSupportedSendersQuery(
+          Math.floor((hdfcNow - 6 * hourMs - GMAIL_CHECKPOINT_OVERLAP_MS) / 1000),
+        ),
       );
       expect(result.discoveredMessages).toBe(1);
       expect(result.parsedTransactions).toBe(1);
