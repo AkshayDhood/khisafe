@@ -2725,7 +2725,12 @@ export default function KhisafeMainContent({
             options: categoryOptions,
           },
           { key: 'username', label: 'Username / Email', placeholder: 'user@example.com' },
-          { key: 'password', label: 'Password', placeholder: 'Password' },
+          {
+            key: 'password',
+            label: 'Password',
+            placeholder: 'Password',
+            secureTextEntry: true,
+          },
           { key: 'url', label: 'Website / App URL (optional)', placeholder: 'https://' },
           {
             key: 'notes',
@@ -3022,6 +3027,7 @@ export default function KhisafeMainContent({
               key: 'password',
               label: 'New Password (optional)',
               placeholder: 'Leave blank to keep current password',
+              secureTextEntry: true,
             },
             { key: 'url', label: 'Website / App URL (optional)' },
             { key: 'notes', label: 'Notes (optional)', multiline: true },

@@ -551,9 +551,12 @@ export default function FormSheet({
                             : undefined)
                         }
                         multiline={field.multiline}
+                        secureTextEntry={field.secureTextEntry}
                         accessibilityLabel={field.label}
                         autoCapitalize={
-                          field.key.includes('Date') || field.key.includes('date')
+                          field.secureTextEntry ||
+                          field.key.includes('Date') ||
+                          field.key.includes('date')
                             ? 'none'
                             : 'sentences'
                         }

@@ -71,6 +71,7 @@ export type FormField = {
   keyboardType?: 'default' | 'numeric' | 'decimal-pad';
   options?: Choice[];
   multiline?: boolean;
+  secureTextEntry?: boolean;
   isToggle?: boolean;
   isTime?: boolean;
   numericRange?: { min: number; max: number; unitLabel?: string };

@@ -328,9 +328,7 @@ export default function SettingsScreen({
             onPress={() =>
               showAppAlert(
                 'Restore local data?',
-                isVault
-                  ? 'Choose a backup file. Normal restore merges backup records into your existing ledger and Vault: matching records are updated, backup-only records are added, and existing local-only records are preserved. Records absent from the backup are not deleted. (Clean replacement is only used if you explicitly choose destructive Vault recovery.)'
-                  : 'Choose a backup file. Normal restore merges backup records into your existing ledger and Vault: matching records are updated, backup-only records are added, and existing local-only records are preserved. Records absent from the backup are not deleted.',
+                'Choose a backup file. Normal restore merges backup records into your existing ledger and Vault: matching records are updated, backup-only records are added, and existing local-only records are preserved. Records absent from the backup are not deleted.',
                 [
                   { text: 'Cancel', style: 'cancel' },
                   { text: 'Choose file', onPress: () => void importBackup() },

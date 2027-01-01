@@ -780,7 +780,7 @@ export default function VaultHomeScreen({
                 </View>
                 <View style={featureStyles.depositName}>
                   <Text style={styles.rowTitle}>Secure Note</Text>
-                  <Text style={styles.smallMuted}>Encrypted text and secrets</Text>
+                  <Text style={styles.smallMuted}>Private notes stored in your database</Text>
                 </View>
               </View>
             </Pressable>
