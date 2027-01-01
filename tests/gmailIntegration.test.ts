@@ -120,13 +120,20 @@ describe('Gmail transaction integration boundaries', () => {
     } as unknown as GoogleApiClient);
 
     await gmailApi.listMessages(1);
+    await gmailApi.listMessages(1, 'next-page-token');
 
-    const [requestedUrl] = urls;
-    if (!requestedUrl) throw new Error('GmailApi did not issue a list request.');
-    const requestUrl = new URL(requestedUrl);
-    expect(requestUrl.searchParams.get('q')).toBe(buildGmailSupportedSendersQuery(1));
-    expect(requestUrl.searchParams.get('includeSpamTrash')).toBe('true');
-    expect(Number(requestUrl.searchParams.get('maxResults'))).toBeLessThanOrEqual(500);
+    expect(urls).toHaveLength(2);
+    const [firstUrl, secondUrl] = urls.map((url) => new URL(url));
+    expect(buildGmailSupportedSendersQuery(1)).toBe('after:1 {in:inbox in:trash}');
+    expect(firstUrl.searchParams.get('q')).toBe('after:1 {in:inbox in:trash}');
+    expect(firstUrl.searchParams.get('includeSpamTrash')).toBe('true');
+    expect(firstUrl.searchParams.get('maxResults')).toBe('500');
+    expect(firstUrl.searchParams.get('pageToken')).toBeNull();
+
+    expect(secondUrl.searchParams.get('q')).toBe('after:1 {in:inbox in:trash}');
+    expect(secondUrl.searchParams.get('includeSpamTrash')).toBe('true');
+    expect(secondUrl.searchParams.get('maxResults')).toBe('500');
+    expect(secondUrl.searchParams.get('pageToken')).toBe('next-page-token');
   });
 
   it('rejects unbounded Gmail searches and non-read-only requests', async () => {
