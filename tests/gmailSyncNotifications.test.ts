@@ -50,7 +50,7 @@ describe('gmailSyncNotifications', () => {
     expect(scheduleSpy.mock.calls[0][0].content.title).toBe('Gmail sync running');
     expect(scheduleSpy.mock.calls[1][0].content.title).toBe('Gmail sync running (retry 2/3)');
     expect(scheduleSpy.mock.calls[2][0].content.title).toBe('Gmail sync running (retry 3/3)');
-    expect(scheduleSpy.mock.calls[3][0].content.title).toBe('Gmail sync successful');
+    expect(scheduleSpy.mock.calls[3][0].content.title).toBe('Gmail sync completed');
     expect(scheduleSpy.mock.calls[3][0].content.body).toContain('5 checked');
     expect(scheduleSpy.mock.calls[3][0].content.body).toContain('2 detected');
     expect(scheduleSpy.mock.calls[4][0].content.title).toBe('Gmail sync partially successful');
