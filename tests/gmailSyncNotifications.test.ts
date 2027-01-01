@@ -51,12 +51,72 @@ describe('gmailSyncNotifications', () => {
     expect(scheduleSpy.mock.calls[1][0].content.title).toBe('Gmail sync running (retry 2/3)');
     expect(scheduleSpy.mock.calls[2][0].content.title).toBe('Gmail sync running (retry 3/3)');
     expect(scheduleSpy.mock.calls[3][0].content.title).toBe('Gmail sync completed');
-    expect(scheduleSpy.mock.calls[3][0].content.body).toContain('5 checked');
-    expect(scheduleSpy.mock.calls[3][0].content.body).toContain('2 detected');
-    expect(scheduleSpy.mock.calls[4][0].content.title).toBe('Gmail sync partially successful');
-    expect(scheduleSpy.mock.calls[4][0].content.body).toContain('1 failed to parse');
-    expect(scheduleSpy.mock.calls[5][0].content.title).toBe('Gmail sync failed');
-    expect(scheduleSpy.mock.calls[5][0].content.body).toContain('Network unavailable');
+    expect(scheduleSpy.mock.calls[3][0].content.body).toBe('2 new transactions');
+    expect(scheduleSpy.mock.calls[4][0].content.title).toBe('Gmail sync completed');
+    expect(scheduleSpy.mock.calls[4][0].content.body).toBe('1 new transaction');
+    expect(scheduleSpy.mock.calls[5][0].content.title).toBe('Gmail sync could not complete');
+    expect(scheduleSpy.mock.calls[5][0].content.body).toBe(
+      'Check Transaction Settings for details.',
+    );
+  });
+
+  it('formats 0, 1, and multiple inserted transactions without exposing diagnostics', async () => {
+    const db = makeDb(true);
+    const scheduleSpy = jest.spyOn(Notifications, 'scheduleNotificationAsync');
+
+    await notifyGmailSyncCompleted(db, 'cycle-0', 0, {
+      checkedMessages: 5,
+      duplicateCount: 3,
+      failedParseCount: 2,
+      partial: true,
+    });
+    await notifyGmailSyncCompleted(db, 'cycle-1', 1, {
+      checkedMessages: 4,
+      duplicateCount: 1,
+      failedParseCount: 1,
+      partial: false,
+    });
+    await notifyGmailSyncCompleted(db, 'cycle-3', 3);
+    await notifyGmailSyncFailure(db, 'cycle-partial', {
+      partial: true,
+      insertedCount: 2,
+      failedMessages: 4,
+      reason: 'Some emails could not be processed',
+    });
+
+    expect(scheduleSpy.mock.calls[0][0].content.title).toBe('Gmail sync completed');
+    expect(scheduleSpy.mock.calls[0][0].content.body).toBe('0 new transactions');
+    expect(scheduleSpy.mock.calls[1][0].content.title).toBe('Gmail sync completed');
+    expect(scheduleSpy.mock.calls[1][0].content.body).toBe('1 new transaction');
+    expect(scheduleSpy.mock.calls[2][0].content.title).toBe('Gmail sync completed');
+    expect(scheduleSpy.mock.calls[2][0].content.body).toBe('3 new transactions');
+    expect(scheduleSpy.mock.calls[3][0].content.title).toBe('Gmail sync completed');
+    expect(scheduleSpy.mock.calls[3][0].content.body).toBe('2 new transactions');
+
+    for (const call of scheduleSpy.mock.calls) {
+      expect(String(call[0].content.title)).not.toMatch(/partial/i);
+      expect(String(call[0].content.body)).not.toMatch(
+        /checked|detected|duplicate|failed|parse|partial|retry|could not/i,
+      );
+    }
+  });
+
+  it('uses generic failure text without exposing error details or false counts', async () => {
+    const db = makeDb(true);
+    const scheduleSpy = jest.spyOn(Notifications, 'scheduleNotificationAsync');
+
+    await notifyGmailSyncFailure(db, 'cycle-failed', {
+      insertedCount: 4,
+      reason: 'Network unavailable',
+      networkRetriesExhausted: true,
+    });
+
+    expect(scheduleSpy).toHaveBeenCalledTimes(1);
+    expect(scheduleSpy.mock.calls[0][0].identifier).toBe(GMAIL_SYNC_NOTIFICATION_ID);
+    expect(scheduleSpy.mock.calls[0][0].content.title).toBe('Gmail sync could not complete');
+    expect(scheduleSpy.mock.calls[0][0].content.body).toBe(
+      'Check Transaction Settings for details.',
+    );
   });
 
   it('does not post notifications when notifications_enabled is off', async () => {
