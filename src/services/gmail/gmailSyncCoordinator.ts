@@ -1197,7 +1197,9 @@ async function performGmailSync(
     const failedAtMs = Date.now();
     const failedAt = new Date(failedAtMs).toISOString();
     const syncIntervalMsForFailure =
-      normalizeGmailSyncIntervalHours(await getGmailSyncIntervalHours().catch(() => 6)) *
+      normalizeGmailSyncIntervalHours(
+        await getGmailSyncIntervalHours().catch(() => DEFAULT_GMAIL_SYNC_INTERVAL_HOURS),
+      ) *
       60 *
       60_000;
     const isFinal = options?.isFinalAttempt !== false;

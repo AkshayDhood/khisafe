@@ -75,11 +75,16 @@ export async function notifyGmailSyncStarted(
   }
 }
 
+function formatNewTransactionsMessage(insertedCount: number): string {
+  const count = Number.isFinite(insertedCount) && insertedCount > 0 ? Math.floor(insertedCount) : 0;
+  return count === 1 ? '1 new transaction' : `${count} new transactions`;
+}
+
 export async function notifyGmailSyncCompleted(
   db: DbClient,
   _attemptKey: string,
   insertedCount: number,
-  options?: {
+  _options?: {
     checkedMessages?: number;
     duplicateCount?: number;
     attentionCount?: number;
@@ -90,26 +95,9 @@ export async function notifyGmailSyncCompleted(
   try {
     if (!(await canPostGmailNotification(db))) return;
     await ensureGmailNotificationChannel();
-    const isPartial = Boolean(options?.partial);
-    const checkedMessages = options?.checkedMessages ?? 0;
-    const failedParseCount = options?.failedParseCount ?? options?.attentionCount ?? 0;
-    const parts: string[] = [];
-
-    if (checkedMessages > 0) {
-      parts.push(`${checkedMessages} checked`);
-    }
-    if (insertedCount > 0) {
-      parts.push(`${insertedCount} detected`);
-    } else {
-      parts.push('0 new transactions');
-    }
-    if (failedParseCount > 0) {
-      parts.push(`${failedParseCount} failed to parse`);
-    }
-
     await replaceGmailNotification({
-      title: isPartial ? 'Gmail sync partially successful' : 'Gmail sync successful',
-      body: parts.join(' · '),
+      title: 'Gmail sync completed',
+      body: formatNewTransactionsMessage(insertedCount),
       sticky: false,
       autoDismiss: false,
     });
@@ -134,40 +122,19 @@ export async function notifyGmailSyncFailure(
     if (!(await canPostGmailNotification(db))) return;
     await ensureGmailNotificationChannel();
 
-    const isPartial = Boolean(options?.partial);
-    const parts: string[] = [];
-
-    if (isPartial) {
-      if (typeof options?.checkedMessages === 'number' && options.checkedMessages > 0) {
-        parts.push(`${options.checkedMessages} checked`);
-      }
-      if (typeof options?.insertedCount === 'number' && options.insertedCount > 0) {
-        parts.push(`${options.insertedCount} detected`);
-      }
-      if (typeof options?.failedMessages === 'number' && options.failedMessages > 0) {
-        parts.push(`${options.failedMessages} failed to parse`);
-      }
-      if (parts.length === 0) {
-        parts.push('Some bank emails could not be processed.');
-      }
+    if (options?.partial) {
       await replaceGmailNotification({
-        title: 'Gmail sync partially successful',
-        body: parts.join(' · '),
+        title: 'Gmail sync completed',
+        body: formatNewTransactionsMessage(options.insertedCount ?? 0),
         sticky: false,
         autoDismiss: false,
       });
       return;
     }
 
-    const trimmedReason = options?.reason?.trim();
-    const reasonText = trimmedReason
-      ? `Reason: ${/[.!?]$/.test(trimmedReason) ? trimmedReason : `${trimmedReason}.`}`
-      : options?.networkRetriesExhausted
-        ? 'Reason: network unavailable after 3 attempts.'
-        : 'Reason: sync failed after 3 attempts.';
     await replaceGmailNotification({
-      title: 'Gmail sync failed',
-      body: `${reasonText} Will try again on the next scheduled cycle.`,
+      title: 'Gmail sync could not complete',
+      body: 'Check Transaction Settings for details.',
       sticky: false,
       autoDismiss: false,
     });
