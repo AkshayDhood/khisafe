@@ -10,7 +10,6 @@ import type { GoogleOAuthConfig } from '../src/core/google/googleOAuthConfig';
 import {
   GMAIL_CHECKPOINT_OVERLAP_MS,
   GMAIL_CYCLE_RETRY_DELAYS_MS,
-  GMAIL_INITIAL_LOOKBACK_MS,
   GMAIL_MAX_CYCLE_ATTEMPTS,
   GMAIL_MAX_LOOKBACK_MS,
   GMAIL_MESSAGE_MAX_RETRY_ATTEMPTS,
@@ -307,7 +306,6 @@ describe('Gmail sync coordinator reliability', () => {
   });
 
   it('holds checkpoint on unparseable bank email and moves to attention after bounded retries without blocking future sync', async () => {
-    const initialCheckpoint = new Date(now - 3 * dayMs).toISOString();
     const unparseable: FakeMessage = {
       id: 'unparseable-1',
       internalDate: now - 2 * dayMs,

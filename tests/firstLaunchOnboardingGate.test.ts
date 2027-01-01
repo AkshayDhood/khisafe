@@ -12,17 +12,11 @@ import type { useBiometricLock } from '../src/core/security/hooks/useBiometricLo
 import type { useAppNavigation } from '../src/navigation/useAppNavigation';
 import { LIGHT } from '../src/shared/theme/makeStyles';
 import VaultHomeScreen from '../src/features/vault/screens/VaultHomeScreen';
-import VaultItemDetailScreen from '../src/features/vault/screens/VaultItemDetailScreen';
-import SettingsScreen from '../src/features/settings/screens/SettingsScreen';
-import FormSheet from '../src/app/components/FormSheet/FormSheet';
 import * as vault from '../src/core/vault';
 import * as expoClient from '../src/core/database/connection/expoClient';
 import { notifyDataChanged } from '../src/core/database/initialization/notify';
 import type { FinanceDataStore } from '../src/providers/FinanceDataContext';
 import type { DbClient } from '../src/core/database/connection/adapter';
-import { createSqlJsClient } from '../src/core/database/transactions/sqljs';
-import { migrate } from '../src/core/database/initialization/migrate';
-import { seedIfEmpty } from '../src/core/database/initialization/seed';
 import type { VaultItem } from '../src/core/vault';
 import {
   AppLockedScreen,

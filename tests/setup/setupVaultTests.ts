@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
-import { NativeModules, Platform } from 'react-native';
+import { NativeModules } from 'react-native';
 
 declare const Buffer: {
   from(data: string | Uint8Array, encoding?: string): any;

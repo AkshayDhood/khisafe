@@ -63,7 +63,7 @@ import ReportsScreen from '../src/features/reports/screens/ReportsScreen';
 import { DARK, LIGHT, makeStyles } from '../src/shared/theme/makeStyles';
 import type { KhisafeSnapshot } from '../src/shared/types/appTypes';
 import { createHookHarness } from './setup/hookTestRunner';
-import { NativeModules, Platform } from 'react-native';
+import { NativeModules } from 'react-native';
 
 // Mocks for React Native and Expo modules
 const mockRouter = {

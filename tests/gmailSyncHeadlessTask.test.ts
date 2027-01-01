@@ -6,6 +6,7 @@ import {
   setEmailDetectionPreference,
 } from '../src/services/gmail/gmailSyncState';
 import { clearMockSecureStore } from './mocks/expoSecureStore';
+import '../src/services/gmail/gmailSyncHeadlessTask';
 
 let registeredTask: ((data?: Record<string, unknown>) => Promise<void>) | null = null;
 
@@ -44,8 +45,6 @@ jest.mock('../src/services/gmail/gmailSyncCoordinator', () => ({
 jest.mock('../src/services/gmail/gmailWorkManager', () => ({
   reportGmailTaskResult: (...args: unknown[]) => mockReportTaskResult(...args),
 }));
-
-import '../src/services/gmail/gmailSyncHeadlessTask';
 
 describe('gmailSyncHeadlessTask outcome reporting', () => {
   beforeEach(async () => {

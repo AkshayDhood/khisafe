@@ -61,9 +61,7 @@ import {
   listVaultCategories,
   listVaultItems,
   saveVaultItemWithFields,
-  setVaultSetting,
 } from '../src/core/vault';
-import { decryptPassword } from '../src/core/vault/services/passwordCipher';
 import { listVaultItemDataForItem } from '../src/core/vault/repositories/vaultItemDataRepository';
 import {
   BACKUP_VERSION,
@@ -495,10 +493,6 @@ describe('C3 Safe Backup Merge Restore', () => {
       { type: 'NOTE', title: 'Local Only Vault Secret', categoryId: null },
       { content: 'local-only-ciphertext' },
     );
-
-    const beforeFieldRow = (await listVaultItemDataForItem(db, sharedItem.id)).find(
-      (r) => r.fieldKey === 'password',
-    )!;
 
     // Build backup containing matched RD, MF, and sharedItem (removing 'url', updating 'password') BEFORE adding extra local children
     const backup = clonePayload(await createBackup(db));
