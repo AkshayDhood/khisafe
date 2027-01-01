@@ -84,6 +84,14 @@ jest.mock('../src/shared/theme/ThemeProvider', () => ({
     updateTheme: jest.fn(),
   }),
 }));
+jest.mock('../src/shared/components/AppDialog', () => ({
+  useAppDialog: () => ({
+    showDialog: jest.fn(),
+    showAlert: jest.fn(),
+  }),
+  showAppAlert: jest.fn(),
+  AppDialogProvider: ({ children }: { children: unknown }) => children,
+}));
 jest.mock('../src/providers/FinanceDataContext', () => ({
   useFinanceDataStore: () => mockFinanceStore,
 }));

@@ -40,16 +40,16 @@ describe('Gmail sync state (gmailSyncState)', () => {
     expect(await getGmailSyncIntervalHours()).toBe(3);
     expect(await setGmailSyncIntervalHours(99)).toBe(DEFAULT_GMAIL_SYNC_INTERVAL_HOURS);
 
-    expect(await getEmailDetectionEnabled()).toBe(true);
-    await setEmailDetectionPreference(false);
     expect(await getEmailDetectionEnabled()).toBe(false);
     await setEmailDetectionPreference(true);
     expect(await getEmailDetectionEnabled()).toBe(true);
+    await setEmailDetectionPreference(false);
+    expect(await getEmailDetectionEnabled()).toBe(false);
 
     jest.spyOn(SecureStore, 'getItemAsync').mockRejectedValueOnce(new Error('Keystore error'));
     expect(await getGmailSyncIntervalHours()).toBe(DEFAULT_GMAIL_SYNC_INTERVAL_HOURS);
     jest.spyOn(SecureStore, 'getItemAsync').mockRejectedValueOnce(new Error('Keystore error'));
-    expect(await getEmailDetectionEnabled()).toBe(true);
+    expect(await getEmailDetectionEnabled()).toBe(false);
   });
 
   it('returns default state when unset, persists and clears valid state', async () => {

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { beforeAll, beforeEach, describe, expect, it, jest } from '@jest/globals';
 
 const mockDb = { id: 'mock-db' };
 const mockGetDatabase = jest.fn(async () => mockDb);
@@ -30,8 +30,12 @@ jest.doMock('../src/core/database/repositories', () => ({
   setRecurringDepositPaused: (...args: unknown[]) => mockSetRecurringDepositPaused(...(args as [])),
 }));
 
-const { investmentMutations } =
-  require('../src/features/investments/services/investmentMutations') as typeof import('../src/features/investments/services/investmentMutations');
+let investmentMutations: typeof import('../src/features/investments/services/investmentMutations').investmentMutations;
+
+beforeAll(async () => {
+  ({ investmentMutations } =
+    await import('../src/features/investments/services/investmentMutations'));
+});
 
 describe('investmentMutations service wrapper', () => {
   beforeEach(() => {

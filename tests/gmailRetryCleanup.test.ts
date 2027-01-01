@@ -69,7 +69,7 @@ describe('pruneExpiredGmailRetryState', () => {
       internalDateMs: SEVEN_DAYS_AGO + 60_000,
     });
 
-    // Exactly 7 days old -> must be deleted
+    // Exactly 7 days old -> inclusive 7-day boundary, must be retained
     await insertRetryRow(db, {
       connectionId: 'conn-1',
       messageId: 'exact-7d-pending',
@@ -108,12 +108,16 @@ describe('pruneExpiredGmailRetryState', () => {
     });
 
     const deleted = await pruneExpiredGmailRetryState(db, NOW);
-    expect(deleted).toBe(4);
+    expect(deleted).toBe(3);
 
     const remaining = await db.all<{ message_id: string }>(
       'SELECT message_id FROM gmail_message_retry_state ORDER BY message_id',
     );
-    expect(remaining.map((r) => r.message_id)).toEqual(['young-attention', 'young-pending']);
+    expect(remaining.map((r) => r.message_id)).toEqual([
+      'exact-7d-pending',
+      'young-attention',
+      'young-pending',
+    ]);
 
     // Repeated cleanup is safe and idempotent
     expect(await pruneExpiredGmailRetryState(db, NOW)).toBe(0);

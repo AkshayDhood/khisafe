@@ -12,6 +12,7 @@ import Button from '../../../shared/components/Button/Button';
 import Card from '../../../shared/components/Card/Card';
 import ChoiceRow from '../../../app/components/ChoiceRow/ChoiceRow';
 import SectionHeading from '../../../shared/components/SectionHeading/SectionHeading';
+import StickyScreenHeader from '../../../shared/components/StickyScreenHeader/StickyScreenHeader';
 import SettingRow from '../../../app/components/SettingRow/SettingRow';
 import {
   AccountsSettingsCard,
@@ -117,9 +118,7 @@ function formatGmailSyncAlert(result: {
     diagnosticLines.push(`Outside 7-day window: ${outsideWindowCount}`);
   }
   if (retryIdsSelected > 0) {
-    diagnosticLines.push(
-      `Retries: ${retryFetchSuccesses} succeeded, ${retryFetchFailures} failed`,
-    );
+    diagnosticLines.push(`Retries: ${retryFetchSuccesses} succeeded, ${retryFetchFailures} failed`);
   }
   if (result.retryPendingMessages > 0) {
     diagnosticLines.push(`Queued for retry: ${result.retryPendingMessages}`);
@@ -143,7 +142,10 @@ function formatGmailSyncAlert(result: {
     headline = `Added ${result.insertedTransactions} pending transaction(s), skipped ${result.duplicateTransactions} duplicate(s).`;
   } else if (discoveredCount <= 0 && result.checkedMessages <= 0) {
     headline = `No emails were discovered in the ${windowLabel}.`;
-  } else if (result.checkedMessages - result.nonBankSendersSkipped - result.filterRejectedMessages <= 0) {
+  } else if (
+    result.checkedMessages - result.nonBankSendersSkipped - result.filterRejectedMessages <=
+    0
+  ) {
     headline = `No eligible bank transaction emails were found in the ${windowLabel}.`;
   } else {
     headline = `Eligible bank emails were inspected in the ${windowLabel}, but no new transactions were created.`;
@@ -287,29 +289,53 @@ export default function SettingsScreen({
   const driveConnected = Boolean(driveBackup?.state.account);
   const vaultCategoriesCount = vaultCategories?.length ?? 0;
 
-  function renderSubpageHeader(title: string) {
+  const pageTitles: Record<SettingsPage, string> = {
+    general: 'General',
+    accounts: 'Accounts & Categories',
+    google_account: 'Google Account',
+    transactions: 'Transactions',
+    notifications: 'Reminders & Notifications',
+    budgets: 'Budgets & Recurring',
+    backup: 'Backup & Restore',
+    vault_categories: 'Vault Categories',
+  };
+
+  function renderStickyHeader() {
+    if (activePage === null) {
+      return (
+        <StickyScreenHeader>
+          <View style={styles.header}>
+            <View>
+              <Text style={styles.eyebrow}>PREFERENCES</Text>
+              <Text style={styles.pageTitle}>Settings</Text>
+            </View>
+          </View>
+        </StickyScreenHeader>
+      );
+    }
     return (
-      <View
-        style={{
-          flexDirection: 'row',
-          alignItems: 'center',
-          gap: 12,
-          marginBottom: 2,
-        }}
-      >
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Back to Settings"
-          onPress={() => setActivePage(null)}
-          style={({ pressed }) => [styles.headerIcon, pressed && { opacity: 0.75 }]}
+      <StickyScreenHeader>
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 12,
+          }}
         >
-          <MaterialCommunityIcons name="arrow-left" size={22} color={colors.text} />
-        </Pressable>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.eyebrow}>SETTINGS</Text>
-          <Text style={styles.pageTitle}>{title}</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Back to Settings"
+            onPress={() => setActivePage(null)}
+            style={({ pressed }) => [styles.headerIcon, pressed && { opacity: 0.75 }]}
+          >
+            <MaterialCommunityIcons name="arrow-left" size={22} color={colors.text} />
+          </Pressable>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.eyebrow}>SETTINGS</Text>
+            <Text style={styles.pageTitle}>{pageTitles[activePage]}</Text>
+          </View>
         </View>
-      </View>
+      </StickyScreenHeader>
     );
   }
 
@@ -341,24 +367,18 @@ export default function SettingsScreen({
 
   function renderGoogleAccountPage() {
     return (
-      <>
-        {renderSubpageHeader('Google Account')}
-
-        <GoogleAccountSettingsCard
-          driveBackup={driveBackup}
-          gmail={gmail}
-          styles={styles}
-          colors={colors}
-        />
-      </>
+      <GoogleAccountSettingsCard
+        driveBackup={driveBackup}
+        gmail={gmail}
+        styles={styles}
+        colors={colors}
+      />
     );
   }
 
   function renderBackupPage(isVault: boolean) {
     return (
       <>
-        {renderSubpageHeader('Backup & Restore')}
-
         {driveBackup ? (
           <GoogleDriveBackupSettingsCard
             backup={driveBackup}
@@ -448,43 +468,140 @@ export default function SettingsScreen({
   // Vault Settings
   if (module === 'vault') {
     return (
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        {activePage === null ? (
-          <>
-            <View style={styles.header}>
-              <View>
-                <Text style={styles.eyebrow}>PREFERENCES</Text>
-                <Text style={styles.pageTitle}>Settings</Text>
-              </View>
-            </View>
+      <View style={styles.screen}>
+        {renderStickyHeader()}
+        <ScrollView
+          contentContainerStyle={[styles.content, { paddingTop: 4 }]}
+          showsVerticalScrollIndicator={false}
+        >
+          {activePage === null ? (
+            <>
+              <SettingsCategoryCard
+                icon="folder-key-outline"
+                title="Vault Categories"
+                description={`${vaultCategoriesCount} ${vaultCategoriesCount === 1 ? 'category' : 'categories'} · Organize saved Vault items`}
+                onPress={() => setActivePage('vault_categories')}
+                styles={styles}
+                colors={colors}
+              />
 
-            <SettingsCategoryCard
-              icon="folder-key-outline"
-              title="Vault Categories"
-              description={`${vaultCategoriesCount} ${vaultCategoriesCount === 1 ? 'category' : 'categories'} · Organize saved Vault items`}
-              onPress={() => setActivePage('vault_categories')}
+              <SettingsCategoryCard
+                icon="tune-variant"
+                title="General"
+                description={`Theme: ${themeLabel}`}
+                onPress={() => setActivePage('general')}
+                styles={styles}
+                colors={colors}
+              />
+
+              <SettingsCategoryCard
+                icon="bell-outline"
+                title="Reminders & Notifications"
+                description={
+                  snapshot.notificationsEnabled
+                    ? `On · Daily reminder at ${snapshot.notificationTime}`
+                    : 'Off · Tap to configure reminders'
+                }
+                onPress={() => setActivePage('notifications')}
+                styles={styles}
+                colors={colors}
+              />
+
+              {driveBackup ? (
+                <SettingsCategoryCard
+                  icon="google"
+                  title="Google Account"
+                  description={
+                    driveBackup.state.account?.email
+                      ? `${driveBackup.state.account.email} · Manage your connected Google account.`
+                      : 'Manage your connected Google account.'
+                  }
+                  onPress={() => setActivePage('google_account')}
+                  styles={styles}
+                  colors={colors}
+                />
+              ) : null}
+
+              <SettingsCategoryCard
+                icon="cloud-sync-outline"
+                title="Backup & Restore"
+                description={
+                  driveConnected
+                    ? `Google Drive & local backups`
+                    : 'Google Drive, local backup, restore & clear data'
+                }
+                onPress={() => setActivePage('backup')}
+                styles={styles}
+                colors={colors}
+              />
+            </>
+          ) : activePage === 'google_account' ? (
+            renderGoogleAccountPage()
+          ) : activePage === 'vault_categories' ? (
+            <VaultCategoriesSettingsCard
+              vaultCategories={vaultCategories ?? []}
               styles={styles}
               colors={colors}
+              addVaultCategory={addVaultCategory ?? (() => {})}
+              editVaultCategory={editVaultCategory ?? (() => {})}
+              deleteVaultCategory={deleteVaultCategory ?? (() => {})}
             />
+          ) : activePage === 'general' ? (
+            <Card styles={styles}>
+              <SectionHeading title="Theme" styles={styles} />
+              <ChoiceRow
+                choices={['system', 'light', 'dark'].map((value) => ({
+                  label: value[0].toUpperCase() + value.slice(1),
+                  value,
+                }))}
+                selected={themeMode}
+                onSelect={(value) => onThemeChange(value as ThemeMode)}
+                styles={styles}
+              />
+            </Card>
+          ) : activePage === 'notifications' ? (
+            renderNotificationsCard('Reminders are scheduled at the selected time')
+          ) : (
+            renderBackupPage(true)
+          )}
+        </ScrollView>
+      </View>
+    );
+  }
 
+  // Finance Settings
+  const transactionSummaryParts: string[] = [];
+  if (smsActive) transactionSummaryParts.push('SMS on');
+  if (gmailConnected && gmail?.detectionEnabled) transactionSummaryParts.push('Email on');
+  if (pendingCount > 0) transactionSummaryParts.push(`${pendingCount} pending`);
+  const transactionDescription =
+    transactionSummaryParts.length > 0
+      ? `${transactionSummaryParts.join(' · ')} · Rules & sync`
+      : 'SMS, email detection, rules & pending queue';
+
+  return (
+    <View style={styles.screen}>
+      {renderStickyHeader()}
+      <ScrollView
+        contentContainerStyle={[styles.content, { paddingTop: 4 }]}
+        showsVerticalScrollIndicator={false}
+      >
+        {activePage === null ? (
+          <>
             <SettingsCategoryCard
               icon="tune-variant"
               title="General"
-              description={`Theme: ${themeLabel}`}
+              description={`Theme: ${themeLabel} · ${snapshot.hideAmounts ? 'Amounts hidden' : 'Amounts visible'}`}
               onPress={() => setActivePage('general')}
               styles={styles}
               colors={colors}
             />
 
             <SettingsCategoryCard
-              icon="bell-outline"
-              title="Reminders & Notifications"
-              description={
-                snapshot.notificationsEnabled
-                  ? `On · Daily reminder at ${snapshot.notificationTime}`
-                  : 'Off · Tap to configure reminders'
-              }
-              onPress={() => setActivePage('notifications')}
+              icon="bank-outline"
+              title="Accounts & Categories"
+              description={`${activeAccountsCount} active ${activeAccountsCount === 1 ? 'account' : 'accounts'} · ${activeCategoriesCount} ${activeCategoriesCount === 1 ? 'category' : 'categories'}`}
+              onPress={() => setActivePage('accounts')}
               styles={styles}
               colors={colors}
             />
@@ -505,12 +622,43 @@ export default function SettingsScreen({
             ) : null}
 
             <SettingsCategoryCard
+              icon="swap-horizontal-circle-outline"
+              title="Transactions"
+              description={transactionDescription}
+              onPress={() => setActivePage('transactions')}
+              styles={styles}
+              colors={colors}
+            />
+
+            <SettingsCategoryCard
+              icon="bell-outline"
+              title="Reminders & Notifications"
+              description={
+                snapshot.notificationsEnabled
+                  ? `On · Daily reminder at ${snapshot.notificationTime}`
+                  : 'Off · Loan, recurring & deposit reminders'
+              }
+              onPress={() => setActivePage('notifications')}
+              styles={styles}
+              colors={colors}
+            />
+
+            <SettingsCategoryCard
+              icon="calendar-clock-outline"
+              title="Budgets & Recurring"
+              description="Monthly budget limits & recurring reminders"
+              onPress={() => setActivePage('budgets')}
+              styles={styles}
+              colors={colors}
+            />
+
+            <SettingsCategoryCard
               icon="cloud-sync-outline"
               title="Backup & Restore"
               description={
                 driveConnected
-                  ? `Google Drive & local backups`
-                  : 'Google Drive, local backup, restore & clear data'
+                  ? 'Google Drive, local backup & CSV export'
+                  : 'Google Drive, local backup, CSV export & data'
               }
               onPress={() => setActivePage('backup')}
               styles={styles}
@@ -519,149 +667,7 @@ export default function SettingsScreen({
           </>
         ) : activePage === 'google_account' ? (
           renderGoogleAccountPage()
-        ) : activePage === 'vault_categories' ? (
-          <>
-            {renderSubpageHeader('Vault Categories')}
-            <VaultCategoriesSettingsCard
-              vaultCategories={vaultCategories ?? []}
-              styles={styles}
-              colors={colors}
-              addVaultCategory={addVaultCategory ?? (() => {})}
-              editVaultCategory={editVaultCategory ?? (() => {})}
-              deleteVaultCategory={deleteVaultCategory ?? (() => {})}
-            />
-          </>
         ) : activePage === 'general' ? (
-          <>
-            {renderSubpageHeader('General')}
-            <Card styles={styles}>
-              <SectionHeading title="Theme" styles={styles} />
-              <ChoiceRow
-                choices={['system', 'light', 'dark'].map((value) => ({
-                  label: value[0].toUpperCase() + value.slice(1),
-                  value,
-                }))}
-                selected={themeMode}
-                onSelect={(value) => onThemeChange(value as ThemeMode)}
-                styles={styles}
-              />
-            </Card>
-          </>
-        ) : activePage === 'notifications' ? (
-          <>
-            {renderSubpageHeader('Reminders & Notifications')}
-            {renderNotificationsCard('Reminders are scheduled at the selected time')}
-          </>
-        ) : (
-          renderBackupPage(true)
-        )}
-      </ScrollView>
-    );
-  }
-
-  // Finance Settings
-  const transactionSummaryParts: string[] = [];
-  if (smsActive) transactionSummaryParts.push('SMS on');
-  if (gmailConnected && gmail?.detectionEnabled) transactionSummaryParts.push('Email on');
-  if (pendingCount > 0) transactionSummaryParts.push(`${pendingCount} pending`);
-  const transactionDescription =
-    transactionSummaryParts.length > 0
-      ? `${transactionSummaryParts.join(' · ')} · Rules & sync`
-      : 'SMS, email detection, rules & pending queue';
-
-  return (
-    <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-      {activePage === null ? (
-        <>
-          <View style={styles.header}>
-            <View>
-              <Text style={styles.eyebrow}>PREFERENCES</Text>
-              <Text style={styles.pageTitle}>Settings</Text>
-            </View>
-          </View>
-
-          <SettingsCategoryCard
-            icon="tune-variant"
-            title="General"
-            description={`Theme: ${themeLabel} · ${snapshot.hideAmounts ? 'Amounts hidden' : 'Amounts visible'}`}
-            onPress={() => setActivePage('general')}
-            styles={styles}
-            colors={colors}
-          />
-
-          <SettingsCategoryCard
-            icon="bank-outline"
-            title="Accounts & Categories"
-            description={`${activeAccountsCount} active ${activeAccountsCount === 1 ? 'account' : 'accounts'} · ${activeCategoriesCount} ${activeCategoriesCount === 1 ? 'category' : 'categories'}`}
-            onPress={() => setActivePage('accounts')}
-            styles={styles}
-            colors={colors}
-          />
-
-          {driveBackup ? (
-            <SettingsCategoryCard
-              icon="google"
-              title="Google Account"
-              description={
-                driveBackup.state.account?.email
-                  ? `${driveBackup.state.account.email} · Manage your connected Google account.`
-                  : 'Manage your connected Google account.'
-              }
-              onPress={() => setActivePage('google_account')}
-              styles={styles}
-              colors={colors}
-            />
-          ) : null}
-
-          <SettingsCategoryCard
-            icon="swap-horizontal-circle-outline"
-            title="Transactions"
-            description={transactionDescription}
-            onPress={() => setActivePage('transactions')}
-            styles={styles}
-            colors={colors}
-          />
-
-          <SettingsCategoryCard
-            icon="bell-outline"
-            title="Reminders & Notifications"
-            description={
-              snapshot.notificationsEnabled
-                ? `On · Daily reminder at ${snapshot.notificationTime}`
-                : 'Off · Loan, recurring & deposit reminders'
-            }
-            onPress={() => setActivePage('notifications')}
-            styles={styles}
-            colors={colors}
-          />
-
-          <SettingsCategoryCard
-            icon="calendar-clock-outline"
-            title="Budgets & Recurring"
-            description="Monthly budget limits & recurring reminders"
-            onPress={() => setActivePage('budgets')}
-            styles={styles}
-            colors={colors}
-          />
-
-          <SettingsCategoryCard
-            icon="cloud-sync-outline"
-            title="Backup & Restore"
-            description={
-              driveConnected
-                ? 'Google Drive, local backup & CSV export'
-                : 'Google Drive, local backup, CSV export & data'
-            }
-            onPress={() => setActivePage('backup')}
-            styles={styles}
-            colors={colors}
-          />
-        </>
-      ) : activePage === 'google_account' ? (
-        renderGoogleAccountPage()
-      ) : activePage === 'general' ? (
-        <>
-          {renderSubpageHeader('General')}
           <Card styles={styles}>
             <SectionHeading title="Privacy & Appearance" styles={styles} />
             <SettingRow
@@ -686,347 +692,345 @@ export default function SettingsScreen({
               styles={styles}
             />
           </Card>
-        </>
-      ) : activePage === 'accounts' ? (
-        <>
-          {renderSubpageHeader('Accounts & Categories')}
-          <AccountsSettingsCard
-            snapshot={snapshot}
-            styles={styles}
-            colors={colors}
-            accountBalances={accountBalances}
-            dbAction={dbAction}
-            addAccount={addAccount}
-            editAccount={editAccount}
-            onOpenTransactions={onOpenTransactions}
-            openDatabase={openDatabase}
-          />
-
-          <CategoriesSettingsCard
-            snapshot={snapshot}
-            styles={styles}
-            colors={colors}
-            dbAction={dbAction}
-            addCategory={addCategory}
-            editCategory={editCategory}
-          />
-        </>
-      ) : activePage === 'transactions' ? (
-        <>
-          {renderSubpageHeader('Transactions')}
-          <Card styles={styles}>
-            <SectionHeading title="Detection & Automation" styles={styles} />
-            <SettingRow
-              label="Detect SMS Transactions"
-              detail={
-                smsPermissionGranted
-                  ? 'Automatically detect supported bank and financial SMS messages locally'
-                  : snapshot.smsDetectionEnabled
-                    ? 'Permission is missing or revoked; SMS detection is paused'
-                    : 'Enable to request Android SMS permission'
-              }
-              styles={styles}
-            >
-              <Switch
-                value={snapshot.smsDetectionEnabled && smsPermissionGranted}
-                onValueChange={toggleSmsDetection}
-                trackColor={{ true: colors.accent }}
-              />
-            </SettingRow>
-            <SettingRow
-              label="Detect Email Transactions"
-              detail={
-                gmailConnected
-                  ? 'Automatically detect supported financial transaction emails from Gmail (read-only)'
-                  : 'Connect Google with Gmail read-only permission to enable email detection'
-              }
-              styles={styles}
-            >
-              <Switch
-                value={Boolean(gmailConnected && gmail?.detectionEnabled)}
-                disabled={!gmail || !gmailConnected}
-                onValueChange={(enabled) => {
-                  if (!gmail) return;
-                  void gmail
-                    .setDetectionEnabled(enabled)
-                    .catch((cause: unknown) =>
-                      showAppAlert(
-                        'Email setting update failed',
-                        cause instanceof Error
-                          ? cause.message
-                          : 'Could not update email transaction detection.',
-                      ),
-                    );
-                }}
-                trackColor={{ true: colors.accent }}
-              />
-            </SettingRow>
-            <SettingRow
-              label="Auto Add Transactions"
-              detail={
-                smsActive
-                  ? 'Automatically add eligible detected SMS transactions to your ledger'
-                  : 'Enable Detect SMS Transactions to use Auto Add (email transactions always require review)'
-              }
-              styles={styles}
-            >
-              <Switch
-                value={snapshot.smsAutoAddTransactionsEnabled}
-                disabled={!smsActive}
-                onValueChange={(enabled) =>
-                  void dbAction((db) => setSmsAutoAddTransactionsEnabled(db, enabled))
-                }
-                trackColor={{ true: colors.accent }}
-              />
-            </SettingRow>
-            {gmailConnected && gmail?.detectionEnabled ? (
-              <View style={{ gap: 6 }}>
-                <Text style={styles.bodyText}>
-                  Automatic Gmail Sync ({gmail.syncIntervalHours}{' '}
-                  {gmail.syncIntervalHours === 1 ? 'hour' : 'hours'})
-                </Text>
-                <Text style={styles.smallMuted}>
-                  Choose how frequently Khisafe automatically checks Gmail for new bank transaction
-                  emails.
-                </Text>
-                <ChoiceRow
-                  choices={GMAIL_SYNC_INTERVAL_HOURS_OPTIONS.map((hours) => ({
-                    value: String(hours),
-                    label: `${hours} hr`,
-                  }))}
-                  selected={String(gmail.syncIntervalHours)}
-                  disabled={Boolean(googleAuth?.connecting)}
-                  onSelect={(value) => {
-                    const hours = Number(value);
-                    void gmail
-                      .setSyncIntervalHours(hours)
-                      .catch((cause: unknown) =>
-                        showAppAlert(
-                          'Gmail interval update failed',
-                          cause instanceof Error
-                            ? cause.message
-                            : 'Could not update the automatic Gmail sync interval.',
-                        ),
-                      );
-                  }}
-                  styles={styles}
-                />
-              </View>
-            ) : null}
-            <Text style={styles.smallMuted}>
-              • SMS: Detected locally on your device when bank messages arrive; no internet
-              required.
-            </Text>
-            {gmailConnected && gmail?.detectionEnabled ? (
-              <Text style={styles.smallMuted}>
-                • Email: Gmail syncs automatically every {gmail.syncIntervalHours}{' '}
-                {gmail.syncIntervalHours === 1 ? 'hour' : 'hours'} when online and catches up for a
-                maximum of 7 days after being offline.
-              </Text>
-            ) : null}
-            <Text style={styles.smallMuted}>
-              • Auto Add: Automatically adds eligible SMS transactions to your ledger; email
-              transactions always appear in Pending Transactions for review.
-            </Text>
-            <Text style={styles.smallMuted}>
-              SMS status: {smsPermissionGranted ? 'Permission granted' : 'Permission missing'} ·{' '}
-              {smsStatusMessage(snapshot.smsLastProcessingStatus)}
-            </Text>
-            {snapshot.smsLastFailureReason ? (
-              <Text style={styles.errorText}>
-                {smsFailureMessage(snapshot.smsLastFailureReason)}
-              </Text>
-            ) : null}
-            {(() => {
-              if (!gmail) {
-                return <Text style={styles.smallMuted}>Gmail status: Unavailable</Text>;
-              }
-              if (!gmail.state.account) {
-                return <Text style={styles.smallMuted}>Gmail status: Disconnected</Text>;
-              }
-              const statusSummary = getGmailSyncStatusSummary(gmail);
-              const isPartialOrFailed =
-                statusSummary.statusLabel === 'Partially completed' ||
-                statusSummary.statusLabel === 'Failed' ||
-                statusSummary.statusLabel === 'Cancelled';
-              const lastSuccessText = statusSummary.lastSuccessfulAt
-                ? new Date(statusSummary.lastSuccessfulAt).toLocaleString()
-                : null;
-              const lastAttemptText = statusSummary.lastAttemptAt
-                ? new Date(statusSummary.lastAttemptAt).toLocaleString()
-                : null;
-              return (
-                <>
-                  <Text style={styles.smallMuted}>
-                    Gmail status: {statusSummary.statusLabel}
-                    {!isPartialOrFailed && lastSuccessText
-                      ? ` · Last synced ${lastSuccessText}`
-                      : isPartialOrFailed && lastAttemptText
-                        ? ` · Last attempt ${lastAttemptText}`
-                        : ''}
-                  </Text>
-                  {isPartialOrFailed && lastSuccessText ? (
-                    <Text style={styles.smallMuted}>Last successful sync: {lastSuccessText}</Text>
-                  ) : null}
-                  {statusSummary.windowLabel ? (
-                    <Text style={styles.smallMuted}>
-                      Last search: {statusSummary.windowLabel} · {statusSummary.discoveredMessages}{' '}
-                      discovered · {statusSummary.insertedTransactions} added ·{' '}
-                      {statusSummary.duplicateTransactions} duplicate
-                      {statusSummary.parserSkippedMessages > 0
-                        ? ` · ${statusSummary.parserSkippedMessages} unparsed`
-                        : ''}
-                      {statusSummary.attentionMessages > 0
-                        ? ` · ${statusSummary.attentionMessages} need attention`
-                        : ''}
-                    </Text>
-                  ) : null}
-                </>
-              );
-            })()}
-          </Card>
-
-          <Card styles={styles}>
-            <SectionHeading title="Review & Rules" styles={styles} />
-            <Button
-              label={`Pending Transactions (${pendingCount})`}
-              onPress={onOpenPendingTransactions}
+        ) : activePage === 'accounts' ? (
+          <>
+            <AccountsSettingsCard
+              snapshot={snapshot}
               styles={styles}
               colors={colors}
+              accountBalances={accountBalances}
+              dbAction={dbAction}
+              addAccount={addAccount}
+              editAccount={editAccount}
+              onOpenTransactions={onOpenTransactions}
+              openDatabase={openDatabase}
             />
-            {(() => {
-              const isGmailRunning = Boolean(
-                gmail?.syncing ||
-                gmail?.state.status === 'queued' ||
-                gmail?.state.status === 'running',
-              );
-              return (
-                <Button
-                  label={isGmailRunning ? 'Sync running…' : 'Sync Gmail Now'}
-                  secondary
-                  loading={isGmailRunning}
-                  disabled={
-                    !gmail ||
-                    isGmailRunning ||
-                    googleAuth?.connecting ||
-                    !gmail.state.account ||
-                    gmail.state.status === 'reconnect_required' ||
-                    !gmail.detectionEnabled
-                  }
-                  onPress={() => {
-                    if (!gmail) return;
-                    if (!gmail.state.account) {
-                      showAppAlert('Google not connected', 'Connect Google Account to sync Gmail.');
-                      return;
-                    }
-                    if (gmail.state.status === 'reconnect_required') {
-                      showAppAlert(
-                        'Gmail permission required',
-                        'Reconnect Google Account with Gmail read-only access to sync.',
-                      );
-                      return;
-                    }
-                    if (!gmail.detectionEnabled) {
-                      showAppAlert(
-                        'Email detection is off',
-                        'Turn on Detect Email Transactions to sync Gmail.',
-                      );
-                      return;
-                    }
-                    void gmail
-                      .syncNow('manual')
-                      .then((result) => {
-                        if ('queued' in result) {
-                          showAppAlert(
-                            result.state.status === 'running'
-                              ? 'Gmail sync already in progress'
-                              : 'Gmail sync scheduled',
-                            result.state.status === 'running'
-                              ? 'A Gmail sync is already running. The summary will appear when it completes.'
-                              : 'Gmail sync is running in the background. You will see the summary when it finishes.',
-                          );
-                          return;
-                        }
-                        const { title, summary } = formatGmailSyncAlert(result);
-                        showAppAlert(title, summary);
-                      })
-                      .catch((cause: unknown) => {
-                        showAppAlert(
-                          'Gmail sync failed',
-                          cause instanceof Error ? cause.message : 'Could not sync Gmail.',
-                        );
-                      });
-                  }}
-                  styles={styles}
-                  colors={colors}
-                />
-              );
-            })()}
-            {!gmail?.state.account ? (
-              <Text style={styles.smallMuted}>
-                Connect Google Account in Settings → Google Account to enable Gmail sync.
-              </Text>
-            ) : gmail.state.status === 'reconnect_required' ? (
-              <Text style={styles.smallMuted}>
-                Reconnect Google Account with Gmail read-only permission in Settings → Google
-                Account to sync.
-              </Text>
-            ) : !gmail.detectionEnabled ? (
-              <Text style={styles.smallMuted}>
-                Turn on Detect Email Transactions to sync Gmail.
-              </Text>
-            ) : null}
-            <Button
-              label="Custom Rules"
-              secondary
-              onPress={onOpenCustomSmsRules}
-              styles={styles}
-              colors={colors}
-            />
-          </Card>
-        </>
-      ) : activePage === 'notifications' ? (
-        <>
-          {renderSubpageHeader('Reminders & Notifications')}
-          {renderNotificationsCard(
-            'Loan, recurring and deposit reminders are scheduled at the selected time',
-          )}
-        </>
-      ) : activePage === 'budgets' ? (
-        <>
-          {renderSubpageHeader('Budgets & Recurring')}
-          <Card styles={styles}>
-            <SectionHeading title="Monthly Budget" styles={styles} />
-            <Button
-              label="Set Monthly Budget"
-              onPress={addBudget}
-              styles={styles}
-              colors={colors}
-            />
-          </Card>
 
-          <Card styles={styles}>
-            <SectionHeading
-              title="Recurring Reminders"
-              actionLabel={addRecurring ? 'Add' : undefined}
-              onAction={addRecurring}
-              styles={styles}
-            />
-            <RecurringRemindersList
-              items={snapshot.recurring}
-              categories={snapshot.categories}
-              hideAmounts={snapshot.hideAmounts}
-              currentDate={currentDate}
+            <CategoriesSettingsCard
+              snapshot={snapshot}
               styles={styles}
               colors={colors}
               dbAction={dbAction}
-              onConfirmRecurring={confirmRecurring}
+              addCategory={addCategory}
+              editCategory={editCategory}
             />
-          </Card>
-        </>
-      ) : (
-        renderBackupPage(false)
-      )}
-    </ScrollView>
+          </>
+        ) : activePage === 'transactions' ? (
+          <>
+            <Card styles={styles}>
+              <SectionHeading title="Detection & Automation" styles={styles} />
+              <SettingRow
+                label="Detect SMS Transactions"
+                detail={
+                  smsPermissionGranted
+                    ? 'Automatically detect supported bank and financial SMS messages locally'
+                    : snapshot.smsDetectionEnabled
+                      ? 'Permission is missing or revoked; SMS detection is paused'
+                      : 'Enable to request Android SMS permission'
+                }
+                styles={styles}
+              >
+                <Switch
+                  value={snapshot.smsDetectionEnabled && smsPermissionGranted}
+                  onValueChange={toggleSmsDetection}
+                  trackColor={{ true: colors.accent }}
+                />
+              </SettingRow>
+              <SettingRow
+                label="Detect Email Transactions"
+                detail={
+                  gmailConnected
+                    ? 'Automatically detect supported financial transaction emails from Gmail (read-only)'
+                    : 'Connect Google with Gmail read-only permission to enable email detection'
+                }
+                styles={styles}
+              >
+                <Switch
+                  value={Boolean(gmailConnected && gmail?.detectionEnabled)}
+                  disabled={!gmail || !gmailConnected}
+                  onValueChange={(enabled) => {
+                    if (!gmail) return;
+                    void gmail
+                      .setDetectionEnabled(enabled)
+                      .catch((cause: unknown) =>
+                        showAppAlert(
+                          'Email setting update failed',
+                          cause instanceof Error
+                            ? cause.message
+                            : 'Could not update email transaction detection.',
+                        ),
+                      );
+                  }}
+                  trackColor={{ true: colors.accent }}
+                />
+              </SettingRow>
+              <SettingRow
+                label="Auto Add Transactions"
+                detail={
+                  smsActive
+                    ? 'Automatically add eligible detected SMS transactions to your ledger'
+                    : 'Enable Detect SMS Transactions to use Auto Add (email transactions always require review)'
+                }
+                styles={styles}
+              >
+                <Switch
+                  value={snapshot.smsAutoAddTransactionsEnabled}
+                  disabled={!smsActive}
+                  onValueChange={(enabled) =>
+                    void dbAction((db) => setSmsAutoAddTransactionsEnabled(db, enabled))
+                  }
+                  trackColor={{ true: colors.accent }}
+                />
+              </SettingRow>
+              {gmailConnected && gmail?.detectionEnabled ? (
+                <View style={{ gap: 6 }}>
+                  <Text style={styles.bodyText}>
+                    Automatic Gmail Sync ({gmail.syncIntervalHours}{' '}
+                    {gmail.syncIntervalHours === 1 ? 'hour' : 'hours'})
+                  </Text>
+                  <Text style={styles.smallMuted}>
+                    Choose how frequently Khisafe automatically checks Gmail for new bank
+                    transaction emails.
+                  </Text>
+                  <ChoiceRow
+                    choices={GMAIL_SYNC_INTERVAL_HOURS_OPTIONS.map((hours) => ({
+                      value: String(hours),
+                      label: `${hours} hr`,
+                    }))}
+                    selected={String(gmail.syncIntervalHours)}
+                    disabled={Boolean(googleAuth?.connecting)}
+                    onSelect={(value) => {
+                      const hours = Number(value);
+                      void gmail
+                        .setSyncIntervalHours(hours)
+                        .catch((cause: unknown) =>
+                          showAppAlert(
+                            'Gmail interval update failed',
+                            cause instanceof Error
+                              ? cause.message
+                              : 'Could not update the automatic Gmail sync interval.',
+                          ),
+                        );
+                    }}
+                    styles={styles}
+                  />
+                </View>
+              ) : null}
+              <Text style={styles.smallMuted}>
+                • SMS: Detected locally on your device when bank messages arrive; no internet
+                required.
+              </Text>
+              {gmailConnected && gmail?.detectionEnabled ? (
+                <Text style={styles.smallMuted}>
+                  • Email: Gmail syncs automatically every {gmail.syncIntervalHours}{' '}
+                  {gmail.syncIntervalHours === 1 ? 'hour' : 'hours'} when online and catches up for
+                  a maximum of 7 days after being offline.
+                </Text>
+              ) : null}
+              <Text style={styles.smallMuted}>
+                • Auto Add: Automatically adds eligible SMS transactions to your ledger; email
+                transactions always appear in Pending Transactions for review.
+              </Text>
+              <Text style={styles.smallMuted}>
+                SMS status: {smsPermissionGranted ? 'Permission granted' : 'Permission missing'} ·{' '}
+                {smsStatusMessage(snapshot.smsLastProcessingStatus)}
+              </Text>
+              {snapshot.smsLastFailureReason ? (
+                <Text style={styles.errorText}>
+                  {smsFailureMessage(snapshot.smsLastFailureReason)}
+                </Text>
+              ) : null}
+              {(() => {
+                if (!gmail) {
+                  return <Text style={styles.smallMuted}>Gmail status: Unavailable</Text>;
+                }
+                if (!gmail.state.account) {
+                  return <Text style={styles.smallMuted}>Gmail status: Disconnected</Text>;
+                }
+                const statusSummary = getGmailSyncStatusSummary(gmail);
+                const isPartialOrFailed =
+                  statusSummary.statusLabel === 'Partially completed' ||
+                  statusSummary.statusLabel === 'Failed' ||
+                  statusSummary.statusLabel === 'Cancelled';
+                const lastSuccessText = statusSummary.lastSuccessfulAt
+                  ? new Date(statusSummary.lastSuccessfulAt).toLocaleString()
+                  : null;
+                const lastAttemptText = statusSummary.lastAttemptAt
+                  ? new Date(statusSummary.lastAttemptAt).toLocaleString()
+                  : null;
+                return (
+                  <>
+                    <Text style={styles.smallMuted}>
+                      Gmail status: {statusSummary.statusLabel}
+                      {!isPartialOrFailed && lastSuccessText
+                        ? ` · Last synced ${lastSuccessText}`
+                        : isPartialOrFailed && lastAttemptText
+                          ? ` · Last attempt ${lastAttemptText}`
+                          : ''}
+                    </Text>
+                    {isPartialOrFailed && lastSuccessText ? (
+                      <Text style={styles.smallMuted}>Last successful sync: {lastSuccessText}</Text>
+                    ) : null}
+                    {statusSummary.windowLabel ? (
+                      <Text style={styles.smallMuted}>
+                        Last search: {statusSummary.windowLabel} ·{' '}
+                        {statusSummary.discoveredMessages} discovered ·{' '}
+                        {statusSummary.insertedTransactions} added ·{' '}
+                        {statusSummary.duplicateTransactions} duplicate
+                        {statusSummary.parserSkippedMessages > 0
+                          ? ` · ${statusSummary.parserSkippedMessages} unparsed`
+                          : ''}
+                        {statusSummary.attentionMessages > 0
+                          ? ` · ${statusSummary.attentionMessages} need attention`
+                          : ''}
+                      </Text>
+                    ) : null}
+                  </>
+                );
+              })()}
+            </Card>
+
+            <Card styles={styles}>
+              <SectionHeading title="Review & Rules" styles={styles} />
+              <Button
+                label={`Pending Transactions (${pendingCount})`}
+                onPress={onOpenPendingTransactions}
+                styles={styles}
+                colors={colors}
+              />
+              {(() => {
+                const isGmailRunning = Boolean(
+                  gmail?.syncing ||
+                  gmail?.state.status === 'queued' ||
+                  gmail?.state.status === 'running',
+                );
+                return (
+                  <Button
+                    label={isGmailRunning ? 'Sync running…' : 'Sync Gmail Now'}
+                    secondary
+                    loading={isGmailRunning}
+                    disabled={
+                      !gmail ||
+                      isGmailRunning ||
+                      googleAuth?.connecting ||
+                      !gmail.state.account ||
+                      gmail.state.status === 'reconnect_required' ||
+                      !gmail.detectionEnabled
+                    }
+                    onPress={() => {
+                      if (!gmail) return;
+                      if (!gmail.state.account) {
+                        showAppAlert(
+                          'Google not connected',
+                          'Connect Google Account to sync Gmail.',
+                        );
+                        return;
+                      }
+                      if (gmail.state.status === 'reconnect_required') {
+                        showAppAlert(
+                          'Gmail permission required',
+                          'Reconnect Google Account with Gmail read-only access to sync.',
+                        );
+                        return;
+                      }
+                      if (!gmail.detectionEnabled) {
+                        showAppAlert(
+                          'Email detection is off',
+                          'Turn on Detect Email Transactions to sync Gmail.',
+                        );
+                        return;
+                      }
+                      void gmail
+                        .syncNow('manual')
+                        .then((result) => {
+                          if ('queued' in result) {
+                            showAppAlert(
+                              result.state.status === 'running'
+                                ? 'Gmail sync already in progress'
+                                : 'Gmail sync scheduled',
+                              result.state.status === 'running'
+                                ? 'A Gmail sync is already running. The summary will appear when it completes.'
+                                : 'Gmail sync is running in the background. You will see the summary when it finishes.',
+                            );
+                            return;
+                          }
+                          const { title, summary } = formatGmailSyncAlert(result);
+                          showAppAlert(title, summary);
+                        })
+                        .catch((cause: unknown) => {
+                          showAppAlert(
+                            'Gmail sync failed',
+                            cause instanceof Error ? cause.message : 'Could not sync Gmail.',
+                          );
+                        });
+                    }}
+                    styles={styles}
+                    colors={colors}
+                  />
+                );
+              })()}
+              {!gmail?.state.account ? (
+                <Text style={styles.smallMuted}>
+                  Connect Google Account in Settings → Google Account to enable Gmail sync.
+                </Text>
+              ) : gmail.state.status === 'reconnect_required' ? (
+                <Text style={styles.smallMuted}>
+                  Reconnect Google Account with Gmail read-only permission in Settings → Google
+                  Account to sync.
+                </Text>
+              ) : !gmail.detectionEnabled ? (
+                <Text style={styles.smallMuted}>
+                  Turn on Detect Email Transactions to sync Gmail.
+                </Text>
+              ) : null}
+              <Button
+                label="Custom Rules"
+                secondary
+                onPress={onOpenCustomSmsRules}
+                styles={styles}
+                colors={colors}
+              />
+            </Card>
+          </>
+        ) : activePage === 'notifications' ? (
+          renderNotificationsCard(
+            'Loan, recurring and deposit reminders are scheduled at the selected time',
+          )
+        ) : activePage === 'budgets' ? (
+          <>
+            <Card styles={styles}>
+              <SectionHeading title="Monthly Budget" styles={styles} />
+              <Button
+                label="Set Monthly Budget"
+                onPress={addBudget}
+                styles={styles}
+                colors={colors}
+              />
+            </Card>
+
+            <Card styles={styles}>
+              <SectionHeading
+                title="Recurring Reminders"
+                actionLabel={addRecurring ? 'Add' : undefined}
+                onAction={addRecurring}
+                styles={styles}
+              />
+              <RecurringRemindersList
+                items={snapshot.recurring}
+                categories={snapshot.categories}
+                hideAmounts={snapshot.hideAmounts}
+                currentDate={currentDate}
+                styles={styles}
+                colors={colors}
+                dbAction={dbAction}
+                onConfirmRecurring={confirmRecurring}
+              />
+            </Card>
+          </>
+        ) : (
+          renderBackupPage(false)
+        )}
+      </ScrollView>
+    </View>
   );
 }

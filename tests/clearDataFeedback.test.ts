@@ -31,13 +31,15 @@ describe('Clear All Finance & Vault loading, success, and error feedback', () =>
     'async function startTransactionForm',
   );
   const modalBlock = extractBlock(
-    'const modalMessage = clearingFinanceData',
+    'const modalMessage = localBackupModalVisible',
     '<ActivityIndicator size="large" color={colors.accent} />',
   );
 
   it('guards both clear-all flows against duplicate and concurrent submissions', () => {
     for (const block of [financeBlock, vaultBlock]) {
-      expect(block.match(/clearingFinanceDataRef\.current \|\| clearingVaultDataRef\.current/g)).toHaveLength(2);
+      expect(
+        block.match(/clearingFinanceDataRef\.current \|\| clearingVaultDataRef\.current/g),
+      ).toHaveLength(2);
     }
     expect(financeBlock).toContain('clearingFinanceDataRef.current = true;');
     expect(financeBlock).toContain('setClearingFinanceData(true);');
@@ -46,8 +48,8 @@ describe('Clear All Finance & Vault loading, success, and error feedback', () =>
   });
 
   it('shows loading immediately in the non-dismissible Restore Modal with exact messages', () => {
-    expect(modalBlock).toContain("clearingFinanceData\n          ? 'Clearing finance data...'");
-    expect(modalBlock).toContain("clearingVaultData\n            ? 'Clearing Vault data...'");
+    expect(modalBlock).toContain("'Clearing finance data...'");
+    expect(modalBlock).toContain("'Clearing Vault data...'");
     expect(modalBlock).toContain('presentationStyle="overFullScreen"');
     expect(modalBlock).toContain('onRequestClose={() => {}}');
     expect(modalBlock).toContain('accessibilityState={{ busy: true }}');
@@ -55,7 +57,9 @@ describe('Clear All Finance & Vault loading, success, and error feedback', () =>
 
   it('awaits DB clear and cleanup before setting cleared=true, resets loading in finally, and shows themed AppDialog success/error', () => {
     // Finance flow
-    const financeClearPos = financeBlock.indexOf('await clearAllFinanceData(await openDatabase());');
+    const financeClearPos = financeBlock.indexOf(
+      'await clearAllFinanceData(await openDatabase());',
+    );
     const financeRefreshPos = financeBlock.indexOf('await refresh();');
     const financeClearedPos = financeBlock.indexOf('cleared = true;');
     const financeFinallyPos = financeBlock.indexOf('} finally {');

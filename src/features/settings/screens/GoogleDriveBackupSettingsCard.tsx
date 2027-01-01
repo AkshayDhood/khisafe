@@ -78,8 +78,7 @@ export default function GoogleDriveBackupSettingsCard({
   const isDriveRestoreDownloading = busy && operationType === 'restore';
   const isDriveRestoreActive = isDriveRestoreDownloading || restoringBackup;
   const isDriveBackupActive =
-    (busy && operationType !== 'restore') ||
-    (!isDriveRestoreActive && state.status === 'running');
+    (busy && operationType !== 'restore') || (!isDriveRestoreActive && state.status === 'running');
   const isAnyOperationActive = isDriveBackupActive || isDriveRestoreActive;
   const activeStage: DriveRestoreStage | null = restoringBackup
     ? 'restoring'

@@ -35,6 +35,7 @@ import FixedDepositScreen from './FixedDepositScreen';
 import MutualFundsScreen from './MutualFundsScreen';
 import RecurringDepositScreen from './RecurringDepositScreen';
 import HeaderActions from '../../../shared/components/HeaderActions/HeaderActions';
+import StickyScreenHeader from '../../../shared/components/StickyScreenHeader/StickyScreenHeader';
 
 type FdProps = Omit<ComponentProps<typeof FixedDepositScreen>, 'onBack' | 'initialSelectedId'>;
 type RdProps = Omit<
@@ -265,8 +266,8 @@ export default function InvestmentsScreen(props: Props) {
   };
 
   return (
-    <>
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+    <View style={styles.screen}>
+      <StickyScreenHeader>
         <View style={styles.header}>
           <View>
             <Text style={styles.eyebrow}>WEALTH & GROWTH</Text>
@@ -281,7 +282,11 @@ export default function InvestmentsScreen(props: Props) {
             />
           ) : null}
         </View>
-
+      </StickyScreenHeader>
+      <ScrollView
+        contentContainerStyle={[styles.content, { paddingTop: 4 }]}
+        showsVerticalScrollIndicator={false}
+      >
         <View style={featureStyles.summaryCard}>
           <View style={featureStyles.summaryTopRow}>
             <Text style={featureStyles.summaryLabel}>Portfolio value</Text>
@@ -489,6 +494,6 @@ export default function InvestmentsScreen(props: Props) {
           </Pressable>
         </Pressable>
       </Modal>
-    </>
+    </View>
   );
 }

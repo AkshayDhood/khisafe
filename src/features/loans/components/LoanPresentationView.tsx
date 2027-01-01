@@ -3,6 +3,7 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Card from '../../../shared/components/Card/Card';
 import HeaderActions from '../../../shared/components/HeaderActions/HeaderActions';
+import StickyScreenHeader from '../../../shared/components/StickyScreenHeader/StickyScreenHeader';
 import type { Palette, makeStyles } from '../../../shared/theme/makeStyles';
 import type { Loan, LoanDirection, LoanEmiSchedule } from '../../../shared/types/domain';
 import { formatPaise } from '../../../shared/utils/format';
@@ -472,7 +473,7 @@ export function LoanPresentationView({
 
   return (
     <View style={styles.flex}>
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <StickyScreenHeader>
         {/* A. Header (matches Home & Reports) */}
         <View style={styles.header}>
           <View>
@@ -497,7 +498,11 @@ export function LoanPresentationView({
             />
           </View>
         </View>
-
+      </StickyScreenHeader>
+      <ScrollView
+        contentContainerStyle={[styles.content, { paddingTop: 4 }]}
+        showsVerticalScrollIndicator={false}
+      >
         {/* B. Overall Loan Summary */}
         <LoanSummaryCard summary={summary} hideAmounts={hideAmounts} colors={colors} />
 

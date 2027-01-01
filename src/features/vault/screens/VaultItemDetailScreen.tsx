@@ -11,6 +11,7 @@ import type { VaultItemWithDetails } from './VaultHomeScreen';
 import { formatDisplayDate, formatLocalTime12, parseDateInput } from '../../../shared/utils/dates';
 import { useLocalBackHandler } from '../../../navigation/AppBackHandler';
 import Button from '../../../shared/components/Button/Button';
+import StickyScreenHeader from '../../../shared/components/StickyScreenHeader/StickyScreenHeader';
 import { reminderStatus } from '../services/reminders';
 
 type Props = {
@@ -245,189 +246,99 @@ export default function VaultItemDetailScreen({
   const birthdayInfo = item.type === 'BIRTHDAY' ? calculateBirthdayDetails(item.birthDate) : null;
 
   return (
-    <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-      {/* Header matching Investment Details reference pattern */}
-      <View style={[styles.header, { gap: 10 }]}>
-        <Pressable
-          style={styles.headerIcon}
-          accessibilityRole="button"
-          accessibilityLabel="Back to Vault"
-          onPress={onBack}
-        >
-          <MaterialCommunityIcons name="arrow-left" size={22} color={colors.text} />
-        </Pressable>
-        <Text
-          numberOfLines={1}
-          style={[styles.pageTitle, { fontSize: 20, flex: 1, textAlign: 'center' }]}
-        >
-          {meta.headerTitle}
-        </Text>
-        <View style={featureStyles.headerActions}>
+    <View style={styles.screen}>
+      <StickyScreenHeader>
+        {/* Header matching Investment Details reference pattern */}
+        <View style={[styles.header, { gap: 10 }]}>
           <Pressable
             style={styles.headerIcon}
             accessibilityRole="button"
-            accessibilityLabel={`Edit ${item.title}`}
-            onPress={onEdit}
+            accessibilityLabel="Back to Vault"
+            onPress={onBack}
           >
-            <MaterialCommunityIcons name="pencil-outline" size={21} color={colors.accent} />
+            <MaterialCommunityIcons name="arrow-left" size={22} color={colors.text} />
           </Pressable>
-          <Pressable
-            style={styles.headerIcon}
-            accessibilityRole="button"
-            accessibilityLabel={`Delete ${item.title}`}
-            onPress={handleDelete}
+          <Text
+            numberOfLines={1}
+            style={[styles.pageTitle, { fontSize: 20, flex: 1, textAlign: 'center' }]}
           >
-            <MaterialCommunityIcons name="delete-outline" size={21} color={colors.danger} />
-          </Pressable>
-        </View>
-      </View>
-
-      <Card styles={styles}>
-        {/* Top Summary / Identification Row */}
-        <View style={featureStyles.detailBankRow}>
-          <View style={featureStyles.bankIcon}>
-            <MaterialCommunityIcons name={meta.icon} size={24} color={colors.accent} />
-          </View>
-          <View style={featureStyles.flex}>
-            <Text style={styles.sectionTitle} numberOfLines={2}>
-              {item.title}
-            </Text>
-            <Text style={styles.smallMuted}>{categoryName || 'Uncategorized'}</Text>
-          </View>
-          <View style={[featureStyles.statusTag, { backgroundColor: colors.accentSoft }]}>
-            <Text style={[featureStyles.statusText, { color: colors.accent }]}>
-              {meta.badgeLabel}
-            </Text>
-          </View>
-        </View>
-
-        {/* Note Type Content */}
-        {item.type === 'NOTE' && (
-          <View style={{ marginTop: 18 }}>
-            <Text style={[styles.eyebrow, { marginBottom: 8 }]}>NOTE CONTENT</Text>
-            <View
-              style={{
-                backgroundColor: colors.surfaceAlt,
-                borderColor: colors.border,
-                borderWidth: 1,
-                borderRadius: 14,
-                padding: 14,
-                minHeight: 80,
-              }}
+            {meta.headerTitle}
+          </Text>
+          <View style={featureStyles.headerActions}>
+            <Pressable
+              style={styles.headerIcon}
+              accessibilityRole="button"
+              accessibilityLabel={`Edit ${item.title}`}
+              onPress={onEdit}
             >
-              <Text
-                selectable
-                style={{
-                  color: colors.text,
-                  fontSize: 14,
-                  lineHeight: 22,
-                }}
-              >
-                {item.content || 'No content provided'}
+              <MaterialCommunityIcons name="pencil-outline" size={21} color={colors.accent} />
+            </Pressable>
+            <Pressable
+              style={styles.headerIcon}
+              accessibilityRole="button"
+              accessibilityLabel={`Delete ${item.title}`}
+              onPress={handleDelete}
+            >
+              <MaterialCommunityIcons name="delete-outline" size={21} color={colors.danger} />
+            </Pressable>
+          </View>
+        </View>
+      </StickyScreenHeader>
+      <ScrollView
+        contentContainerStyle={[styles.content, { paddingTop: 4 }]}
+        showsVerticalScrollIndicator={false}
+      >
+        <Card styles={styles}>
+          {/* Top Summary / Identification Row */}
+          <View style={featureStyles.detailBankRow}>
+            <View style={featureStyles.bankIcon}>
+              <MaterialCommunityIcons name={meta.icon} size={24} color={colors.accent} />
+            </View>
+            <View style={featureStyles.flex}>
+              <Text style={styles.sectionTitle} numberOfLines={2}>
+                {item.title}
+              </Text>
+              <Text style={styles.smallMuted}>{categoryName || 'Uncategorized'}</Text>
+            </View>
+            <View style={[featureStyles.statusTag, { backgroundColor: colors.accentSoft }]}>
+              <Text style={[featureStyles.statusText, { color: colors.accent }]}>
+                {meta.badgeLabel}
               </Text>
             </View>
           </View>
-        )}
 
-        {/* Password Type Content */}
-        {item.type === 'PASSWORD' && (
-          <View style={{ marginTop: 14 }}>
-            {/* Username / Email Row */}
-            <View
-              style={[
-                featureStyles.detailValueItem,
-                featureStyles.detailFullWidth,
-                { paddingTop: 12 },
-              ]}
-            >
-              <Text style={featureStyles.depositMetricLabel}>USERNAME / EMAIL</Text>
-              <Text
-                selectable
-                style={[
-                  featureStyles.depositValue,
-                  { fontSize: 16, marginTop: 2 },
-                  !item.username && { color: colors.muted, fontStyle: 'italic' },
-                ]}
-              >
-                {item.username || 'Not provided'}
-              </Text>
-            </View>
-
-            {/* Password Row with Show/Hide toggle */}
-            <View
-              style={[
-                featureStyles.detailValueItem,
-                featureStyles.detailFullWidth,
-                { paddingTop: 12 },
-              ]}
-            >
-              <View style={styles.rowBetween}>
-                <Text style={featureStyles.depositMetricLabel}>PASSWORD</Text>
-                {showPassword ? (
-                  <Text style={{ fontSize: 10, fontWeight: '700', color: colors.warning }}>
-                    Auto-hides in 30s
-                  </Text>
-                ) : null}
-              </View>
+          {/* Note Type Content */}
+          {item.type === 'NOTE' && (
+            <View style={{ marginTop: 18 }}>
+              <Text style={[styles.eyebrow, { marginBottom: 8 }]}>NOTE CONTENT</Text>
               <View
                 style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  marginTop: 6,
-                  paddingHorizontal: 12,
-                  paddingVertical: 10,
-                  borderRadius: 12,
                   backgroundColor: colors.surfaceAlt,
-                  borderWidth: 1,
                   borderColor: colors.border,
+                  borderWidth: 1,
+                  borderRadius: 14,
+                  padding: 14,
+                  minHeight: 80,
                 }}
               >
                 <Text
-                  selectable={showPassword}
-                  style={[
-                    {
-                      color: colors.text,
-                      fontSize: 15,
-                      fontWeight: '700',
-                      flex: 1,
-                      marginRight: 8,
-                      fontFamily: 'monospace',
-                    },
-                    !showPassword && { letterSpacing: 2.5 },
-                  ]}
-                >
-                  {showPassword
-                    ? (revealedPassword ?? '—')
-                    : loadingPassword
-                      ? 'Decrypting…'
-                      : '••••••••••••'}
-                </Text>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
+                  selectable
                   style={{
-                    width: 36,
-                    height: 36,
-                    borderRadius: 10,
-                    backgroundColor: colors.accentSoft,
-                    alignItems: 'center',
-                    justifyContent: 'center',
+                    color: colors.text,
+                    fontSize: 14,
+                    lineHeight: 22,
                   }}
-                  onPress={togglePasswordVisibility}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                 >
-                  <MaterialCommunityIcons
-                    name={showPassword ? 'eye-off-outline' : 'eye-outline'}
-                    size={20}
-                    color={colors.accent}
-                  />
-                </Pressable>
+                  {item.content || 'No content provided'}
+                </Text>
               </View>
             </View>
+          )}
 
-            {/* Optional Website / App URL */}
-            {Boolean(item.url?.trim()) && (
+          {/* Password Type Content */}
+          {item.type === 'PASSWORD' && (
+            <View style={{ marginTop: 14 }}>
+              {/* Username / Email Row */}
               <View
                 style={[
                   featureStyles.detailValueItem,
@@ -435,190 +346,286 @@ export default function VaultItemDetailScreen({
                   { paddingTop: 12 },
                 ]}
               >
-                <Text style={featureStyles.depositMetricLabel}>WEBSITE / APP URL</Text>
+                <Text style={featureStyles.depositMetricLabel}>USERNAME / EMAIL</Text>
                 <Text
                   selectable
                   style={[
                     featureStyles.depositValue,
-                    { fontSize: 15, color: colors.accent, marginTop: 2 },
+                    { fontSize: 16, marginTop: 2 },
+                    !item.username && { color: colors.muted, fontStyle: 'italic' },
                   ]}
                 >
-                  {item.url}
+                  {item.username || 'Not provided'}
                 </Text>
               </View>
-            )}
 
-            {/* Optional Notes */}
-            {Boolean(item.notes?.trim()) && (
-              <View style={{ marginTop: 14 }}>
-                <Text style={[styles.eyebrow, { marginBottom: 6 }]}>NOTES</Text>
+              {/* Password Row with Show/Hide toggle */}
+              <View
+                style={[
+                  featureStyles.detailValueItem,
+                  featureStyles.detailFullWidth,
+                  { paddingTop: 12 },
+                ]}
+              >
+                <View style={styles.rowBetween}>
+                  <Text style={featureStyles.depositMetricLabel}>PASSWORD</Text>
+                  {showPassword ? (
+                    <Text style={{ fontSize: 10, fontWeight: '700', color: colors.warning }}>
+                      Auto-hides in 30s
+                    </Text>
+                  ) : null}
+                </View>
                 <View
                   style={{
-                    backgroundColor: colors.surfaceAlt,
-                    borderColor: colors.border,
-                    borderWidth: 1,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    marginTop: 6,
+                    paddingHorizontal: 12,
+                    paddingVertical: 10,
                     borderRadius: 12,
-                    padding: 12,
+                    backgroundColor: colors.surfaceAlt,
+                    borderWidth: 1,
+                    borderColor: colors.border,
                   }}
                 >
                   <Text
-                    selectable
+                    selectable={showPassword}
+                    style={[
+                      {
+                        color: colors.text,
+                        fontSize: 15,
+                        fontWeight: '700',
+                        flex: 1,
+                        marginRight: 8,
+                        fontFamily: 'monospace',
+                      },
+                      !showPassword && { letterSpacing: 2.5 },
+                    ]}
+                  >
+                    {showPassword
+                      ? (revealedPassword ?? '—')
+                      : loadingPassword
+                        ? 'Decrypting…'
+                        : '••••••••••••'}
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
                     style={{
-                      color: colors.text,
-                      fontSize: 13,
-                      lineHeight: 20,
+                      width: 36,
+                      height: 36,
+                      borderRadius: 10,
+                      backgroundColor: colors.accentSoft,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                    onPress={togglePasswordVisibility}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  >
+                    <MaterialCommunityIcons
+                      name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+                      size={20}
+                      color={colors.accent}
+                    />
+                  </Pressable>
+                </View>
+              </View>
+
+              {/* Optional Website / App URL */}
+              {Boolean(item.url?.trim()) && (
+                <View
+                  style={[
+                    featureStyles.detailValueItem,
+                    featureStyles.detailFullWidth,
+                    { paddingTop: 12 },
+                  ]}
+                >
+                  <Text style={featureStyles.depositMetricLabel}>WEBSITE / APP URL</Text>
+                  <Text
+                    selectable
+                    style={[
+                      featureStyles.depositValue,
+                      { fontSize: 15, color: colors.accent, marginTop: 2 },
+                    ]}
+                  >
+                    {item.url}
+                  </Text>
+                </View>
+              )}
+
+              {/* Optional Notes */}
+              {Boolean(item.notes?.trim()) && (
+                <View style={{ marginTop: 14 }}>
+                  <Text style={[styles.eyebrow, { marginBottom: 6 }]}>NOTES</Text>
+                  <View
+                    style={{
+                      backgroundColor: colors.surfaceAlt,
+                      borderColor: colors.border,
+                      borderWidth: 1,
+                      borderRadius: 12,
+                      padding: 12,
                     }}
                   >
-                    {item.notes}
+                    <Text
+                      selectable
+                      style={{
+                        color: colors.text,
+                        fontSize: 13,
+                        lineHeight: 20,
+                      }}
+                    >
+                      {item.notes}
+                    </Text>
+                  </View>
+                </View>
+              )}
+            </View>
+          )}
+
+          {/* Birthday Type Content */}
+          {item.type === 'BIRTHDAY' && (
+            <View style={{ marginTop: 14 }}>
+              <View style={featureStyles.detailsGrid}>
+                <View style={featureStyles.detailValueItem}>
+                  <Text style={featureStyles.depositMetricLabel}>DATE OF BIRTH</Text>
+                  <Text style={[featureStyles.depositValue, { fontSize: 16, marginTop: 2 }]}>
+                    {formatBirthdayDisplay(item.birthDate)}
+                  </Text>
+                </View>
+
+                <View style={featureStyles.detailValueItem}>
+                  <Text style={featureStyles.depositMetricLabel}>CURRENT AGE</Text>
+                  <Text style={[featureStyles.depositValue, { fontSize: 16, marginTop: 2 }]}>
+                    {birthdayInfo ? `${birthdayInfo.age} years old` : '—'}
+                  </Text>
+                </View>
+
+                <View style={[featureStyles.detailValueItem, featureStyles.detailFullWidth]}>
+                  <Text style={featureStyles.depositMetricLabel}>REMINDER STATUS</Text>
+                  {(() => {
+                    const reminderStatus = getBirthdayReminderStatus({
+                      globalNotificationsEnabled: notificationsEnabled,
+                      itemReminderEnabled: item.reminderEnabled,
+                      itemBirthdayDayEnabled: item.birthdayDayEnabled,
+                      reminderDaysBefore: item.reminderDaysBefore,
+                      notificationTime,
+                    });
+                    return (
+                      <View
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 8,
+                          marginTop: 4,
+                        }}
+                      >
+                        <MaterialCommunityIcons
+                          name={reminderStatus.enabled ? 'bell-check-outline' : 'bell-off-outline'}
+                          size={20}
+                          color={reminderStatus.enabled ? colors.accent : colors.muted}
+                        />
+                        <Text
+                          style={{
+                            color: reminderStatus.enabled ? colors.text : colors.muted,
+                            fontSize: 14,
+                            fontWeight: '700',
+                          }}
+                        >
+                          {reminderStatus.label}
+                        </Text>
+                      </View>
+                    );
+                  })()}
+                </View>
+              </View>
+            </View>
+          )}
+
+          {item.type === 'REMINDER' && item.reminderDate && item.reminderTime ? (
+            <View style={{ marginTop: 14, gap: 12 }}>
+              <View style={featureStyles.detailsGrid}>
+                <View style={featureStyles.detailValueItem}>
+                  <Text style={featureStyles.depositMetricLabel}>SCHEDULED DATE</Text>
+                  <Text style={[featureStyles.depositValue, { fontSize: 16, marginTop: 2 }]}>
+                    {formatDisplayDate(item.reminderDate)}
+                  </Text>
+                </View>
+                <View style={featureStyles.detailValueItem}>
+                  <Text style={featureStyles.depositMetricLabel}>TIME</Text>
+                  <Text style={[featureStyles.depositValue, { fontSize: 16, marginTop: 2 }]}>
+                    {formatLocalTime12(`${item.reminderTime}:00`)}
+                  </Text>
+                </View>
+                <View style={featureStyles.detailValueItem}>
+                  <Text style={featureStyles.depositMetricLabel}>STATUS</Text>
+                  <Text style={[featureStyles.depositValue, { fontSize: 16, marginTop: 2 }]}>
+                    {(() => {
+                      const status = reminderStatus(
+                        item.reminderDate,
+                        item.reminderTime,
+                        item.completedAt ?? null,
+                      );
+                      return status.charAt(0).toUpperCase() + status.slice(1);
+                    })()}
+                  </Text>
+                </View>
+                <View style={featureStyles.detailValueItem}>
+                  <Text style={featureStyles.depositMetricLabel}>ADVANCE</Text>
+                  <Text style={[featureStyles.depositValue, { fontSize: 16, marginTop: 2 }]}>
+                    {item.advanceNotificationEnabled
+                      ? `${item.advanceDays ?? 1} day${(item.advanceDays ?? 1) === 1 ? '' : 's'} before`
+                      : 'Off'}
                   </Text>
                 </View>
               </View>
-            )}
-          </View>
-        )}
-
-        {/* Birthday Type Content */}
-        {item.type === 'BIRTHDAY' && (
-          <View style={{ marginTop: 14 }}>
-            <View style={featureStyles.detailsGrid}>
-              <View style={featureStyles.detailValueItem}>
-                <Text style={featureStyles.depositMetricLabel}>DATE OF BIRTH</Text>
-                <Text style={[featureStyles.depositValue, { fontSize: 16, marginTop: 2 }]}>
-                  {formatBirthdayDisplay(item.birthDate)}
-                </Text>
-              </View>
-
-              <View style={featureStyles.detailValueItem}>
-                <Text style={featureStyles.depositMetricLabel}>CURRENT AGE</Text>
-                <Text style={[featureStyles.depositValue, { fontSize: 16, marginTop: 2 }]}>
-                  {birthdayInfo ? `${birthdayInfo.age} years old` : '—'}
-                </Text>
-              </View>
-
-              <View style={[featureStyles.detailValueItem, featureStyles.detailFullWidth]}>
-                <Text style={featureStyles.depositMetricLabel}>REMINDER STATUS</Text>
-                {(() => {
-                  const reminderStatus = getBirthdayReminderStatus({
-                    globalNotificationsEnabled: notificationsEnabled,
-                    itemReminderEnabled: item.reminderEnabled,
-                    itemBirthdayDayEnabled: item.birthdayDayEnabled,
-                    reminderDaysBefore: item.reminderDaysBefore,
-                    notificationTime,
-                  });
-                  return (
-                    <View
-                      style={{
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        gap: 8,
-                        marginTop: 4,
-                      }}
-                    >
-                      <MaterialCommunityIcons
-                        name={reminderStatus.enabled ? 'bell-check-outline' : 'bell-off-outline'}
-                        size={20}
-                        color={reminderStatus.enabled ? colors.accent : colors.muted}
-                      />
-                      <Text
-                        style={{
-                          color: reminderStatus.enabled ? colors.text : colors.muted,
-                          fontSize: 14,
-                          fontWeight: '700',
-                        }}
-                      >
-                        {reminderStatus.label}
-                      </Text>
-                    </View>
-                  );
-                })()}
-              </View>
-            </View>
-          </View>
-        )}
-
-        {item.type === 'REMINDER' && item.reminderDate && item.reminderTime ? (
-          <View style={{ marginTop: 14, gap: 12 }}>
-            <View style={featureStyles.detailsGrid}>
-              <View style={featureStyles.detailValueItem}>
-                <Text style={featureStyles.depositMetricLabel}>SCHEDULED DATE</Text>
-                <Text style={[featureStyles.depositValue, { fontSize: 16, marginTop: 2 }]}>
-                  {formatDisplayDate(item.reminderDate)}
-                </Text>
-              </View>
-              <View style={featureStyles.detailValueItem}>
-                <Text style={featureStyles.depositMetricLabel}>TIME</Text>
-                <Text style={[featureStyles.depositValue, { fontSize: 16, marginTop: 2 }]}>
-                  {formatLocalTime12(`${item.reminderTime}:00`)}
-                </Text>
-              </View>
-              <View style={featureStyles.detailValueItem}>
-                <Text style={featureStyles.depositMetricLabel}>STATUS</Text>
-                <Text style={[featureStyles.depositValue, { fontSize: 16, marginTop: 2 }]}>
-                  {(() => {
-                    const status = reminderStatus(
-                      item.reminderDate,
-                      item.reminderTime,
-                      item.completedAt ?? null,
-                    );
-                    return status.charAt(0).toUpperCase() + status.slice(1);
-                  })()}
-                </Text>
-              </View>
-              <View style={featureStyles.detailValueItem}>
-                <Text style={featureStyles.depositMetricLabel}>ADVANCE</Text>
-                <Text style={[featureStyles.depositValue, { fontSize: 16, marginTop: 2 }]}>
-                  {item.advanceNotificationEnabled
-                    ? `${item.advanceDays ?? 1} day${(item.advanceDays ?? 1) === 1 ? '' : 's'} before`
-                    : 'Off'}
-                </Text>
-              </View>
-            </View>
-            {item.notes ? <Text style={styles.smallMuted}>{item.notes}</Text> : null}
-            <View style={{ gap: 8 }}>
-              {item.completedAt ? null : (
+              {item.notes ? <Text style={styles.smallMuted}>{item.notes}</Text> : null}
+              <View style={{ gap: 8 }}>
+                {item.completedAt ? null : (
+                  <Button
+                    label="Mark completed"
+                    onPress={() => onCompleteReminder?.()}
+                    styles={styles}
+                    colors={colors}
+                  />
+                )}
                 <Button
-                  label="Mark completed"
-                  onPress={() => onCompleteReminder?.()}
+                  label="Reschedule"
+                  secondary
+                  onPress={() => onRescheduleReminder?.()}
                   styles={styles}
                   colors={colors}
                 />
-              )}
-              <Button
-                label="Reschedule"
-                secondary
-                onPress={() => onRescheduleReminder?.()}
-                styles={styles}
-                colors={colors}
-              />
+              </View>
+            </View>
+          ) : null}
+
+          {/* Metadata Footer Grid */}
+          <View style={[featureStyles.detailsGrid, { marginTop: 18 }]}>
+            <View style={featureStyles.detailValueItem}>
+              <Text style={featureStyles.depositMetricLabel}>CATEGORY</Text>
+              <Text style={[styles.smallMuted, { marginTop: 2 }]}>
+                {categoryName || 'Uncategorized'}
+              </Text>
+            </View>
+
+            <View style={featureStyles.detailValueItem}>
+              <Text style={featureStyles.depositMetricLabel}>LAST UPDATED</Text>
+              <Text style={[styles.smallMuted, { marginTop: 2 }]}>
+                {item.updatedAt
+                  ? (() => {
+                      try {
+                        return formatDisplayDate(parseDateInput(item.updatedAt.slice(0, 10)));
+                      } catch {
+                        return item.updatedAt.slice(0, 10);
+                      }
+                    })()
+                  : '—'}
+              </Text>
             </View>
           </View>
-        ) : null}
-
-        {/* Metadata Footer Grid */}
-        <View style={[featureStyles.detailsGrid, { marginTop: 18 }]}>
-          <View style={featureStyles.detailValueItem}>
-            <Text style={featureStyles.depositMetricLabel}>CATEGORY</Text>
-            <Text style={[styles.smallMuted, { marginTop: 2 }]}>
-              {categoryName || 'Uncategorized'}
-            </Text>
-          </View>
-
-          <View style={featureStyles.detailValueItem}>
-            <Text style={featureStyles.depositMetricLabel}>LAST UPDATED</Text>
-            <Text style={[styles.smallMuted, { marginTop: 2 }]}>
-              {item.updatedAt
-                ? (() => {
-                    try {
-                      return formatDisplayDate(parseDateInput(item.updatedAt.slice(0, 10)));
-                    } catch {
-                      return item.updatedAt.slice(0, 10);
-                    }
-                  })()
-                : '—'}
-            </Text>
-          </View>
-        </View>
-      </Card>
-    </ScrollView>
+        </Card>
+      </ScrollView>
+    </View>
   );
 }

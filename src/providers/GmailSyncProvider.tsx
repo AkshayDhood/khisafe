@@ -495,7 +495,12 @@ export function GmailSyncProvider({
             nextScheduledAt = new Date(Date.now() + intervalHours * 60 * 60_000).toISOString();
           }
         }
-      } else if (hasGmailScope && savedEmailDetection && !nextScheduledAt && !updatedGmail.lastCycleCompletedAt) {
+      } else if (
+        hasGmailScope &&
+        savedEmailDetection &&
+        !nextScheduledAt &&
+        !updatedGmail.lastCycleCompletedAt
+      ) {
         nextScheduledAt = new Date(Date.now() + intervalHours * 60 * 60_000).toISOString();
       }
       const finalGmail =

@@ -26,6 +26,7 @@ import InvestmentStatusTag from '../components/InvestmentStatusTag';
 import { makeInvestmentStyles } from '../utils/investmentStyles';
 import { useLocalBackHandler } from '../../../navigation/AppBackHandler';
 import HeaderActions from '../../../shared/components/HeaderActions/HeaderActions';
+import StickyScreenHeader from '../../../shared/components/StickyScreenHeader/StickyScreenHeader';
 
 type Props = {
   deposits: FixedDeposit[];
@@ -196,8 +197,8 @@ export default function FixedDepositScreen({
   }
 
   return (
-    <>
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+    <View style={styles.screen}>
+      <StickyScreenHeader>
         <View style={styles.header}>
           <Pressable
             style={styles.headerIcon}
@@ -217,7 +218,11 @@ export default function FixedDepositScreen({
             />
           ) : null}
         </View>
-
+      </StickyScreenHeader>
+      <ScrollView
+        contentContainerStyle={[styles.content, { paddingTop: 4 }]}
+        showsVerticalScrollIndicator={false}
+      >
         <View style={featureStyles.summaryCard}>
           <View style={featureStyles.summaryTopRow}>
             <Text style={featureStyles.summaryLabel}>Total investment value</Text>
@@ -341,7 +346,7 @@ export default function FixedDepositScreen({
           }}
         />
       ) : null}
-    </>
+    </View>
   );
 }
 

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { beforeAll, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { createHookHarness } from './setup/hookTestRunner';
 import type { PendingTransaction } from '../src/shared/types/domain';
 
@@ -36,8 +36,12 @@ jest.doMock('../src/core/database/initialization/notify', () => ({
   },
 }));
 
-const { usePendingTransactions } =
-  require('../src/features/pending-transactions/hooks/usePendingTransactions') as typeof import('../src/features/pending-transactions/hooks/usePendingTransactions');
+let usePendingTransactions: typeof import('../src/features/pending-transactions/hooks/usePendingTransactions').usePendingTransactions;
+
+beforeAll(async () => {
+  ({ usePendingTransactions } =
+    await import('../src/features/pending-transactions/hooks/usePendingTransactions'));
+});
 
 function makePending(id: string): PendingTransaction {
   return {

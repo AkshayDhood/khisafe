@@ -29,6 +29,7 @@ import {
 import { makeInvestmentStyles } from '../utils/investmentStyles';
 import { useLocalBackHandler } from '../../../navigation/AppBackHandler';
 import HeaderActions from '../../../shared/components/HeaderActions/HeaderActions';
+import StickyScreenHeader from '../../../shared/components/StickyScreenHeader/StickyScreenHeader';
 
 type Props = {
   deposits: RecurringDeposit[];
@@ -271,8 +272,8 @@ export default function RecurringDepositScreen(props: Props) {
   const done = deposits.filter((rd) => !open.includes(rd));
 
   return (
-    <>
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+    <View style={styles.screen}>
+      <StickyScreenHeader>
         <View style={styles.header}>
           <Pressable
             style={styles.headerIcon}
@@ -292,6 +293,11 @@ export default function RecurringDepositScreen(props: Props) {
             />
           ) : null}
         </View>
+      </StickyScreenHeader>
+      <ScrollView
+        contentContainerStyle={[styles.content, { paddingTop: 4 }]}
+        showsVerticalScrollIndicator={false}
+      >
         <View style={featureStyles.summaryCard}>
           <View style={featureStyles.summaryTopRow}>
             <Text style={featureStyles.summaryLabel}>Portfolio value</Text>
@@ -375,6 +381,6 @@ export default function RecurringDepositScreen(props: Props) {
         ) : null}
       </ScrollView>
       {form}
-    </>
+    </View>
   );
 }

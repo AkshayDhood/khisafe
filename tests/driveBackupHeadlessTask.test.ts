@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { beforeAll, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import {
   DriveBackupBusyError,
   DriveBackupOperationError,
@@ -68,7 +68,9 @@ jest.doMock('../src/services/drive/driveBackupWorkManager', () => ({
   scheduleDriveBackgroundBackup: (triggerAtEpochMs: number) => mockScheduleBackup(triggerAtEpochMs),
 }));
 
-require('../src/services/drive/driveBackupHeadlessTask');
+beforeAll(async () => {
+  await import('../src/services/drive/driveBackupHeadlessTask');
+});
 
 function makeMetadata(overrides: Partial<DriveBackupMetadata> = {}): DriveBackupMetadata {
   return {

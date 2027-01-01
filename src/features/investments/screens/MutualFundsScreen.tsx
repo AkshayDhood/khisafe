@@ -31,6 +31,7 @@ import {
 } from '../services/mutualFunds';
 import { makeInvestmentStyles } from '../utils/investmentStyles';
 import HeaderActions from '../../../shared/components/HeaderActions/HeaderActions';
+import StickyScreenHeader from '../../../shared/components/StickyScreenHeader/StickyScreenHeader';
 
 type Props = {
   funds: MutualFund[];
@@ -327,8 +328,8 @@ export default function MutualFundsScreen(props: Props) {
   const returnSign = summary.absoluteReturnsPaise > 0 ? '+' : '';
 
   return (
-    <>
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+    <View style={styles.screen}>
+      <StickyScreenHeader>
         <View style={styles.header}>
           <Pressable
             style={styles.headerIcon}
@@ -348,7 +349,11 @@ export default function MutualFundsScreen(props: Props) {
             />
           ) : null}
         </View>
-
+      </StickyScreenHeader>
+      <ScrollView
+        contentContainerStyle={[styles.content, { paddingTop: 4 }]}
+        showsVerticalScrollIndicator={false}
+      >
         <View style={featureStyles.summaryCard}>
           <View style={featureStyles.summaryTopRow}>
             <Text style={featureStyles.summaryLabel}>Total portfolio value</Text>
@@ -508,6 +513,6 @@ export default function MutualFundsScreen(props: Props) {
           onSave={props.onUpdateValuation}
         />
       ) : null}
-    </>
+    </View>
   );
 }

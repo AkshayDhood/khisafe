@@ -566,15 +566,11 @@ export function isGmailSyncDue(state: GmailSyncState, now = Date.now()): boolean
     }
   }
   // If a prior cycle failed/cancelled before a cycle completion timestamp was recorded,
-  // avoid retrying on app open until the next interval elapses.
+  // avoid retrying on app open until the next interval elapses, then allow retry.
   if ((state.status === 'failed' || state.status === 'cancelled') && state.lastAttemptAt) {
     const lastAttemptAt = Date.parse(state.lastAttemptAt);
-    if (
-      Number.isFinite(lastAttemptAt) &&
-      lastAttemptAt <= now &&
-      now - lastAttemptAt < intervalMs
-    ) {
-      return false;
+    if (Number.isFinite(lastAttemptAt) && lastAttemptAt <= now) {
+      return now - lastAttemptAt >= intervalMs;
     }
   }
   // On a newly connected account without a prior cycle completion timestamp,

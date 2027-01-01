@@ -7,6 +7,7 @@ import Card from '../../../shared/components/Card/Card';
 import Chip from '../../../shared/components/Chip/Chip';
 import EmptyState from '../../../shared/components/EmptyState/EmptyState';
 import SectionHeading from '../../../shared/components/SectionHeading/SectionHeading';
+import StickyScreenHeader from '../../../shared/components/StickyScreenHeader/StickyScreenHeader';
 import type { VaultCategory, VaultItemType } from '../../../core/vault/types';
 import { isDefaultVaultCategory } from '../../../core/vault';
 import type { Palette, makeStyles } from '../../../shared/theme/makeStyles';
@@ -232,8 +233,8 @@ export default function VaultHomeScreen({
   }
 
   return (
-    <>
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+    <View style={styles.screen}>
+      <StickyScreenHeader>
         <VaultHomeHeader
           styles={styles}
           colors={colors}
@@ -241,7 +242,11 @@ export default function VaultHomeScreen({
           onOpenFinance={onOpenFinance}
           onOpenSettings={onOpenSettings}
         />
-
+      </StickyScreenHeader>
+      <ScrollView
+        contentContainerStyle={[styles.content, { paddingTop: 4 }]}
+        showsVerticalScrollIndicator={false}
+      >
         {showSearch && (
           <View style={{ marginBottom: 4, position: 'relative', justifyContent: 'center' }}>
             <TextInput
@@ -860,6 +865,6 @@ export default function VaultHomeScreen({
           </Pressable>
         </Pressable>
       </Modal>
-    </>
+    </View>
   );
 }

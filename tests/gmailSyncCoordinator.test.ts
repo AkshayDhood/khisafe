@@ -231,7 +231,7 @@ describe('Gmail sync coordinator reliability', () => {
     );
   });
 
-  it('uses the same checkpoint, catch-up window, and checkpoint advancement for manual sync', async () => {
+  it('uses the rolling 7-day window for manual sync while advancing checkpoint safely', async () => {
     const messages: FakeMessage[] = [
       {
         id: 'manual-old',
@@ -254,9 +254,7 @@ describe('Gmail sync coordinator reliability', () => {
     expect(result.insertedTransactions).toBe(2);
     expect(result.partial).toBe(false);
     expect(harness.listedQueries[0]).toBe(
-      buildGmailSupportedSendersQuery(
-        Math.floor((now - 3 * dayMs - GMAIL_CHECKPOINT_OVERLAP_MS) / 1000),
-      ),
+      buildGmailSupportedSendersQuery(Math.floor((now - GMAIL_MAX_LOOKBACK_MS) / 1000)),
     );
 
     const updated = await getGmailSyncState();
@@ -264,7 +262,7 @@ describe('Gmail sync coordinator reliability', () => {
     expect(updated.lastSuccessfulAt).not.toBe(new Date(now - 3 * dayMs).toISOString());
   });
 
-  it('anchors a fresh connection with no checkpoint to now (no 7-day inbox scan)', async () => {
+  it('uses the initial 7-day window for a fresh connection with no checkpoint', async () => {
     await saveGmailSyncState({
       ...DEFAULT_GMAIL_SYNC_STATE,
       account: { id: 'acct-1', email: 'user@example.com' },
@@ -276,7 +274,9 @@ describe('Gmail sync coordinator reliability', () => {
     const harness = createFakeGmailHarness([[]], new Map());
     await synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic');
     expect(harness.listedQueries).toHaveLength(1);
-    expect(harness.listedQueries[0]).toBe(buildGmailSupportedSendersQuery(Math.floor(now / 1000)));
+    expect(harness.listedQueries[0]).toBe(
+      buildGmailSupportedSendersQuery(Math.floor((now - GMAIL_MAX_LOOKBACK_MS) / 1000)),
+    );
   });
 
   it('processes multiple messages across multiple Gmail pages', async () => {
@@ -556,7 +556,6 @@ describe('Gmail sync coordinator reliability', () => {
     ];
     const autoHarness = createFakeGmailHarness([messages], new Map(messages.map((m) => [m.id, m])));
     const autoResult = await synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic');
-    const autoQuery = autoHarness.listedQueries[0];
     const autoIds = [...autoHarness.requestedMessageIds];
 
     // Fresh DB and checkpoint for manual run with identical starting state.
@@ -577,7 +576,14 @@ describe('Gmail sync coordinator reliability', () => {
     );
     const manualResult = await synchronizeGmailTransactions(manualDb, TEST_CONFIG, 'manual');
 
-    expect(manualHarness.listedQueries[0]).toBe(autoQuery);
+    expect(autoHarness.listedQueries[0]).toBe(
+      buildGmailSupportedSendersQuery(
+        Math.floor((now - 3 * dayMs - GMAIL_CHECKPOINT_OVERLAP_MS) / 1000),
+      ),
+    );
+    expect(manualHarness.listedQueries[0]).toBe(
+      buildGmailSupportedSendersQuery(Math.floor((now - GMAIL_MAX_LOOKBACK_MS) / 1000)),
+    );
     expect(manualHarness.requestedMessageIds).toEqual(autoIds);
     expect(manualResult.insertedTransactions).toBe(autoResult.insertedTransactions);
     expect(manualResult.discoveredMessages).toBe(autoResult.discoveredMessages);

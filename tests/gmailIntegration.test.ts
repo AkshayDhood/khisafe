@@ -110,7 +110,7 @@ describe('Gmail transaction integration boundaries', () => {
     expect(transactions[1].referenceId).toBeNull();
   });
 
-  it('builds a date-bounded query restricted to Inbox and Trash', async () => {
+  it('builds a date-bounded query including Inbox, Archived, and Trash while excluding Spam, Drafts, and Sent', async () => {
     const urls: string[] = [];
     const gmailApi = new GmailApi({
       requestJson: async (url: string) => {
@@ -124,13 +124,13 @@ describe('Gmail transaction integration boundaries', () => {
 
     expect(urls).toHaveLength(2);
     const [firstUrl, secondUrl] = urls.map((url) => new URL(url));
-    expect(buildGmailSupportedSendersQuery(1)).toBe('after:1 {in:inbox in:trash}');
-    expect(firstUrl.searchParams.get('q')).toBe('after:1 {in:inbox in:trash}');
+    expect(buildGmailSupportedSendersQuery(1)).toBe('after:1 -in:spam -in:drafts -in:sent');
+    expect(firstUrl.searchParams.get('q')).toBe('after:1 -in:spam -in:drafts -in:sent');
     expect(firstUrl.searchParams.get('includeSpamTrash')).toBe('true');
     expect(firstUrl.searchParams.get('maxResults')).toBe('500');
     expect(firstUrl.searchParams.get('pageToken')).toBeNull();
 
-    expect(secondUrl.searchParams.get('q')).toBe('after:1 {in:inbox in:trash}');
+    expect(secondUrl.searchParams.get('q')).toBe('after:1 -in:spam -in:drafts -in:sent');
     expect(secondUrl.searchParams.get('includeSpamTrash')).toBe('true');
     expect(secondUrl.searchParams.get('maxResults')).toBe('500');
     expect(secondUrl.searchParams.get('pageToken')).toBe('next-page-token');
@@ -149,13 +149,13 @@ describe('Gmail transaction integration boundaries', () => {
     ).rejects.toBeInstanceOf(GoogleApiError);
     await expect(
       client.requestJson(
-        'https://gmail.googleapis.com/gmail/v1/users/me/messages?q=after%3A1+%7Bin%3Ainbox+in%3Atrash%7D&maxResults=10&includeSpamTrash=true',
+        'https://gmail.googleapis.com/gmail/v1/users/me/messages?q=after%3A1+-in%3Aspam+-in%3Adrafts+-in%3Asent&maxResults=10&includeSpamTrash=true',
         { method: 'POST' },
       ),
     ).rejects.toMatchObject({ category: 'api' });
     await expect(
       client.requestJson(
-        'https://gmail.googleapis.com/gmail/v1/users/me/messages?q=after%3A1+%7Bin%3Ainbox+in%3Atrash%7D+OR+in%3Aspam&maxResults=10&includeSpamTrash=true',
+        'https://gmail.googleapis.com/gmail/v1/users/me/messages?q=after%3A1+-in%3Aspam+-in%3Adrafts+-in%3Asent+OR+in%3Aspam&maxResults=10&includeSpamTrash=true',
       ),
     ).rejects.toMatchObject({ category: 'api' });
   });

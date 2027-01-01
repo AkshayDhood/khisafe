@@ -14,6 +14,7 @@ import { pendingTransactionCount } from '../../pending-transactions/utils/pendin
 import { formatDisplayDate } from '../../../shared/utils/dates';
 import { formatAccountSubtitle, groupActiveAccountsForHome } from '../services/accountOverview';
 import HeaderActions from '../../../shared/components/HeaderActions/HeaderActions';
+import StickyScreenHeader from '../../../shared/components/StickyScreenHeader/StickyScreenHeader';
 import Card from '../../../shared/components/Card/Card';
 import ProgressBar from '../../../shared/components/Charts/ProgressBar';
 import EmptyState from '../../../shared/components/EmptyState/EmptyState';
@@ -111,8 +112,13 @@ export function HomeLoading({
       accessibilityLabel="Loading your expense data"
       accessibilityState={{ busy: true }}
     >
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <StickyScreenHeader>
         <HomeHeader styles={styles} colors={colors} />
+      </StickyScreenHeader>
+      <ScrollView
+        contentContainerStyle={[styles.content, { paddingTop: 4 }]}
+        showsVerticalScrollIndicator={false}
+      >
         <View style={styles.balanceCard}>
           <Text style={styles.balanceLabel}>Available balance</Text>
           <View style={[balancePlaceholder, { width: 150, height: 38, marginTop: 6 }]} />
@@ -231,7 +237,7 @@ export default function HomeScreen({
   );
   return (
     <View style={styles.flex}>
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <StickyScreenHeader>
         <HomeHeader
           styles={styles}
           colors={colors}
@@ -239,7 +245,11 @@ export default function HomeScreen({
           onOpenVault={onOpenVault}
           onOpenSettings={onOpenSettings}
         />
-
+      </StickyScreenHeader>
+      <ScrollView
+        contentContainerStyle={[styles.content, { paddingTop: 4 }]}
+        showsVerticalScrollIndicator={false}
+      >
         <View style={styles.balanceCard}>
           <View style={styles.rowBetween}>
             <Text style={styles.balanceLabel}>Total available balance</Text>

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { beforeAll, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { GoogleReauthorizationRequiredError } from '../src/core/google/googleTokenManager';
 import {
   DEFAULT_GMAIL_SYNC_STATE,
@@ -45,7 +45,9 @@ jest.doMock('../src/services/gmail/gmailWorkManager', () => ({
   reportGmailTaskResult: (...args: unknown[]) => mockReportTaskResult(...args),
 }));
 
-require('../src/services/gmail/gmailSyncHeadlessTask');
+beforeAll(async () => {
+  await import('../src/services/gmail/gmailSyncHeadlessTask');
+});
 
 describe('gmailSyncHeadlessTask outcome reporting', () => {
   beforeEach(async () => {
