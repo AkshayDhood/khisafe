@@ -62,15 +62,14 @@ export async function createRecurring(
     id: createId(),
     ...input,
     isActive: true,
-    lastNotifiedDate: null,
     createdAt: timestamp,
     updatedAt: timestamp,
   };
   await db.run(
     `INSERT INTO recurring_transactions (
       id, type, amount_paise, category_id, account_id, payment_method, frequency,
-      next_due_date, notes, is_active, last_notified_date, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NULL, ?, ?)`,
+      next_due_date, notes, is_active, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
     [
       item.id,
       item.type,

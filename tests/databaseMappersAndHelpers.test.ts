@@ -121,7 +121,6 @@ describe('database row mappers', () => {
         next_due_date: '2027-01-01',
         notes: null,
         is_active: 1,
-        last_notified_date: null,
         created_at: TS,
         updated_at: TS,
       }),

@@ -172,7 +172,6 @@ const EXPECTED_COLUMNS: Record<string, string[]> = {
     'next_due_date',
     'notes',
     'is_active',
-    'last_notified_date',
     'created_at',
     'updated_at',
   ],

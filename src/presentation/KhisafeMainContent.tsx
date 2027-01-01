@@ -145,7 +145,10 @@ import {
   acquireBackupOperationLock,
   type BackupLockHandle,
 } from '../services/backup/backupOperationLock';
-import { requestNotificationPermission } from '../core/notifications/notifications';
+import {
+  clearNotificationRetryState,
+  requestNotificationPermission,
+} from '../core/notifications/notifications';
 import { requireNotFutureTransactionDate, ValidationError } from '../shared/utils/validation';
 import {
   transactionFormOptionsFromFields,
@@ -680,7 +683,10 @@ export default function KhisafeMainContent({
         );
         return;
       }
-      await dbAction((db) => setNotificationsEnabled(db, true));
+      await dbAction(async (db) => {
+        await clearNotificationRetryState(db);
+        await setNotificationsEnabled(db, true);
+      });
     } catch (cause) {
       Alert.alert(
         'Notifications unavailable',

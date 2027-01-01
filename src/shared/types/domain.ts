@@ -418,7 +418,6 @@ export type RecurringTransaction = {
   nextDueDate: string;
   notes: string | null;
   isActive: boolean;
-  lastNotifiedDate: string | null;
   createdAt: string;
   updatedAt: string;
 };

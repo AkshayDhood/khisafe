@@ -1126,7 +1126,6 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
       nextDueDate: '2099-12-20',
       notes: null,
       isActive: true,
-      lastNotifiedDate: null,
       createdAt: '',
       updatedAt: '',
     };

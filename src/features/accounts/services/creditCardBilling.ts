@@ -199,6 +199,7 @@ export function buildCreditCardBillReminders(input: {
   time: string;
   globalEnabled: boolean;
   cycleCount?: number;
+  includeSameDayCatchUp?: boolean;
 }): CreditCardBillReminder[] {
   if (!input.globalEnabled) return [];
   const parsedTime = parseTimeString(input.time);
@@ -234,7 +235,10 @@ export function buildCreditCardBillReminders(input: {
 
       if (account.advanceReminderEnabled) {
         const advanceDate = addDays(cycle.paymentDueDate, -daysBefore);
-        if (isTriggerInFuture(advanceDate, parsedTime, input.today, input.now)) {
+        if (
+          isTriggerInFuture(advanceDate, parsedTime, input.today, input.now) ||
+          (input.includeSameDayCatchUp && advanceDate === input.today)
+        ) {
           cycleReminders.push({
             accountId: account.id,
             accountName: account.name,
@@ -248,7 +252,10 @@ export function buildCreditCardBillReminders(input: {
       }
 
       if (account.dueDateReminderEnabled) {
-        if (isTriggerInFuture(cycle.paymentDueDate, parsedTime, input.today, input.now)) {
+        if (
+          isTriggerInFuture(cycle.paymentDueDate, parsedTime, input.today, input.now) ||
+          (input.includeSameDayCatchUp && cycle.paymentDueDate === input.today)
+        ) {
           cycleReminders.push({
             accountId: account.id,
             accountName: account.name,

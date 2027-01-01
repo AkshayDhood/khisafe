@@ -245,7 +245,6 @@ export type RecurringRow = {
   next_due_date: string;
   notes: string | null;
   is_active: number;
-  last_notified_date: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -497,7 +496,6 @@ export function mapRecurring(row: RecurringRow): RecurringTransaction {
     nextDueDate: row.next_due_date,
     notes: row.notes,
     isActive: Boolean(row.is_active),
-    lastNotifiedDate: row.last_notified_date,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

@@ -212,12 +212,13 @@ describe('notification lock lifecycle', () => {
         freshLoading.resolve();
         return fresh.promise;
       });
-    const generated = [deferred<void>(), deferred<void>()];
-    const generate = loanEmi.generateDueLoanEmiEntries;
+    const originalSync = notificationService.syncNotifications;
+    const finished = [deferred<void>(), deferred<void>()];
     let runs = 0;
-    jest.spyOn(loanEmi, 'generateDueLoanEmiEntries').mockImplementation(async (...args) => {
-      const result = await generate(...args);
-      generated[runs++].resolve();
+    jest.spyOn(notificationService, 'syncNotifications').mockImplementation((...args) => {
+      const result = originalSync(...args);
+      const completion = finished[runs++];
+      void result.then(() => completion?.resolve());
       return result;
     });
     const onError = jest.fn();
@@ -229,11 +230,11 @@ describe('notification lock lifecycle', () => {
       await loading.promise;
       harness.rerender(false);
       old.resolve({ item, fields: fields('old title') });
-      await generated[0].promise;
+      await finished[0].promise;
       harness.rerender(true);
       await freshLoading.promise;
       fresh.resolve({ item, fields: fields('new title') });
-      await generated[1].promise;
+      await finished[1].promise;
       expect(
         scheduled.filter((request) => request.content.data?.reminderType === 'loan_due'),
       ).toHaveLength(1);

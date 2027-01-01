@@ -45,7 +45,6 @@ import {
   buildReminderWindowSchedules,
   buildLoanDueSchedules,
   parseReminderTime,
-  shouldScheduleReminder,
 } from '../src/core/notifications/notificationReminders';
 import {
   getHomeRecurringReminderPreview,
@@ -400,9 +399,6 @@ describe('requested app improvements', () => {
     expect(plans[0].triggerDate.getMinutes()).toBe(30);
     expect(parseReminderTime('23:59')).toEqual({ hour: 23, minute: 59 });
     expect(parseReminderTime('24:00')).toBeNull();
-    expect(shouldScheduleReminder('09:30', '09:30', '09:30')).toBe(false);
-    expect(shouldScheduleReminder('09:30', null, '09:30')).toBe(false);
-    expect(shouldScheduleReminder('09:30', null, null)).toBe(true);
     expect(
       buildLoanDueSchedules({ loans, repayments: [], time: '9:30', today, now: new Date() }),
     ).toEqual([]);
@@ -422,7 +418,6 @@ describe('requested app improvements', () => {
       nextDueDate: today,
       notes: null,
       isActive: true,
-      lastNotifiedDate: null,
       createdAt: '',
       updatedAt: '',
     }));
@@ -467,7 +462,6 @@ describe('requested app improvements', () => {
       nextDueDate: '2026-05-01',
       notes: null,
       isActive: true,
-      lastNotifiedDate: null,
       createdAt: '',
       updatedAt: '',
     }));
@@ -593,8 +587,8 @@ describe('requested app improvements', () => {
     await db.run(
       `INSERT INTO recurring_transactions (
         id, type, amount_paise, category_id, account_id, payment_method, frequency,
-        next_due_date, notes, is_active, last_notified_date, created_at, updated_at
-      ) VALUES (?, 'expense', 100, ?, ?, 'cash', 'monthly', ?, NULL, 1, NULL, ?, ?)`,
+        next_due_date, notes, is_active, created_at, updated_at
+      ) VALUES (?, 'expense', 100, ?, ?, 'cash', 'monthly', ?, NULL, 1, ?, ?)`,
       ['recurring-clear', expense.id, account.id, today, today, today],
     );
 

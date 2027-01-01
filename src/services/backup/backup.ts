@@ -2411,8 +2411,8 @@ export async function restoreBackup(
       await transactionDb.run(
         `INSERT INTO recurring_transactions (
             id, type, amount_paise, category_id, account_id, payment_method, frequency,
-            next_due_date, notes, is_active, last_notified_date, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            next_due_date, notes, is_active, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(id) DO UPDATE SET
             type = excluded.type,
             amount_paise = excluded.amount_paise,
@@ -2423,7 +2423,6 @@ export async function restoreBackup(
             next_due_date = excluded.next_due_date,
             notes = excluded.notes,
             is_active = excluded.is_active,
-            last_notified_date = excluded.last_notified_date,
             created_at = excluded.created_at,
             updated_at = excluded.updated_at`,
         [
@@ -2437,7 +2436,6 @@ export async function restoreBackup(
           row.next_due_date,
           row.notes ?? null,
           row.is_active ?? 1,
-          row.last_notified_date ?? null,
           row.created_at,
           row.updated_at,
         ],
@@ -2828,7 +2826,6 @@ export async function restoreBackup(
   }
   try {
     await notifyDataChanged();
-    await notifyDataChanged('vault');
   } catch (cleanupErr) {
     cleanupErrors.push(cleanupErr);
   }

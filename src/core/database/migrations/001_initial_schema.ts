@@ -113,7 +113,6 @@ CREATE TABLE IF NOT EXISTS recurring_transactions (
   next_due_date TEXT NOT NULL,
   notes TEXT,
   is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
-  last_notified_date TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );

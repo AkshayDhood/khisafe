@@ -28,7 +28,191 @@ const CHANNEL_ID = 'loan-due-reminders';
 const CREDIT_CARD_CHANNEL_ID = 'credit-card-reminders';
 const BIRTHDAY_CHANNEL_ID = 'birthday-reminders';
 const VAULT_REMINDER_CHANNEL_ID = 'vault-reminders';
+const CATCH_UP_KEY_PREFIX = 'notif_catchup:';
+const RETRY_KEY_PREFIX = 'notif_retry:';
+const PERMISSION_STATUS_KEY = 'notif_permission_status';
+const MAX_RETRY_ATTEMPTS = 3;
+const RETRY_BACKOFF_MS: readonly number[] = [30_000, 120_000];
+const CATCH_UP_DELAY_MS = 5_000;
 let syncQueue: Promise<void> = Promise.resolve();
+
+type RetryRecord = {
+  attempts: number;
+  signature: string;
+  lastAttemptAt: string;
+  nextRetryAt: string | null;
+  lastError: string;
+};
+
+function catchUpKey(today: string, planKey: string): string {
+  return `${CATCH_UP_KEY_PREFIX}${today}:${planKey}`;
+}
+
+function retryKey(operationKey: string): string {
+  return `${RETRY_KEY_PREFIX}${operationKey}`;
+}
+
+async function getRetryRecords(db: DbClient): Promise<Map<string, RetryRecord>> {
+  const rows = await db.all<{ key: string; value: string }>(
+    'SELECT key, value FROM app_operational_state WHERE key LIKE ?',
+    [`${RETRY_KEY_PREFIX}%`],
+  );
+  const map = new Map<string, RetryRecord>();
+  for (const row of rows) {
+    try {
+      const parsed = JSON.parse(row.value) as Partial<RetryRecord>;
+      if (
+        typeof parsed.attempts === 'number' &&
+        Number.isInteger(parsed.attempts) &&
+        parsed.attempts >= 0 &&
+        typeof parsed.signature === 'string'
+      ) {
+        map.set(row.key, {
+          attempts: parsed.attempts,
+          signature: parsed.signature,
+          lastAttemptAt: typeof parsed.lastAttemptAt === 'string' ? parsed.lastAttemptAt : '',
+          nextRetryAt: typeof parsed.nextRetryAt === 'string' ? parsed.nextRetryAt : null,
+          lastError: typeof parsed.lastError === 'string' ? parsed.lastError : '',
+        });
+      }
+    } catch {
+      // Malformed retry record is treated as absent and will be overwritten on next failure/success.
+    }
+  }
+  return map;
+}
+
+export async function clearNotificationRetryState(db: DbClient): Promise<void> {
+  await db.run('DELETE FROM app_operational_state WHERE key LIKE ?', [`${RETRY_KEY_PREFIX}%`]);
+}
+
+export async function getNextScheduledRetryDelayMs(
+  db: DbClient,
+  nowMs: number = Date.now(),
+): Promise<number | null> {
+  const records = await getRetryRecords(db);
+  let earliestMs: number | null = null;
+  for (const record of records.values()) {
+    if (record.attempts >= MAX_RETRY_ATTEMPTS || !record.nextRetryAt) continue;
+    const retryAtMs = Date.parse(record.nextRetryAt);
+    if (!Number.isFinite(retryAtMs)) continue;
+    if (earliestMs === null || retryAtMs < earliestMs) {
+      earliestMs = retryAtMs;
+    }
+  }
+  if (earliestMs === null) return null;
+  return Math.max(0, earliestMs - nowMs);
+}
+
+function canAttemptOperation(
+  retryRecords: Map<string, RetryRecord>,
+  operationKey: string,
+  signature: string,
+  nowMs: number = Date.now(),
+): boolean {
+  const record = retryRecords.get(retryKey(operationKey));
+  if (!record || record.signature !== signature) return true;
+  if (record.attempts >= MAX_RETRY_ATTEMPTS) return false;
+  if (record.nextRetryAt) {
+    const retryAtMs = Date.parse(record.nextRetryAt);
+    if (Number.isFinite(retryAtMs) && nowMs < retryAtMs) {
+      return false;
+    }
+  }
+  return true;
+}
+
+async function recordOperationFailure(
+  db: DbClient,
+  retryRecords: Map<string, RetryRecord>,
+  operationKey: string,
+  signature: string,
+  cause: unknown,
+): Promise<number> {
+  const key = retryKey(operationKey);
+  const existing = retryRecords.get(key);
+  const previousAttempts = existing && existing.signature === signature ? existing.attempts : 0;
+  const attempts = Math.min(MAX_RETRY_ATTEMPTS, previousAttempts + 1);
+  const nowMs = Date.now();
+  const backoffDelayMs =
+    attempts < MAX_RETRY_ATTEMPTS
+      ? (RETRY_BACKOFF_MS[attempts - 1] ?? RETRY_BACKOFF_MS[RETRY_BACKOFF_MS.length - 1]!)
+      : null;
+  const lastError = cause instanceof Error ? cause.message : String(cause);
+  const record: RetryRecord = {
+    attempts,
+    signature,
+    lastAttemptAt: new Date(nowMs).toISOString(),
+    nextRetryAt: backoffDelayMs !== null ? new Date(nowMs + backoffDelayMs).toISOString() : null,
+    lastError,
+  };
+  retryRecords.set(key, record);
+  await db.run(
+    `INSERT INTO app_operational_state (key, value, updated_at) VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+    [key, JSON.stringify(record), record.lastAttemptAt],
+  );
+  if (attempts >= MAX_RETRY_ATTEMPTS) {
+    console.warn(
+      `[Notifications] Final failure after ${MAX_RETRY_ATTEMPTS} attempts for ${operationKey}: ${lastError}`,
+    );
+  }
+  return attempts;
+}
+
+async function clearOperationFailure(
+  db: DbClient,
+  retryRecords: Map<string, RetryRecord>,
+  operationKey: string,
+): Promise<void> {
+  const key = retryKey(operationKey);
+  if (!retryRecords.has(key)) return;
+  retryRecords.delete(key);
+  await db.run('DELETE FROM app_operational_state WHERE key = ?', [key]);
+}
+
+async function getStoredPermissionStatus(db: DbClient): Promise<'granted' | 'denied' | null> {
+  const row = await db.get<{ value: string }>(
+    'SELECT value FROM app_operational_state WHERE key = ?',
+    [PERMISSION_STATUS_KEY],
+  );
+  if (row?.value === 'granted' || row?.value === 'denied') return row.value;
+  return null;
+}
+
+async function setStoredPermissionStatus(
+  db: DbClient,
+  status: 'granted' | 'denied',
+): Promise<void> {
+  await db.run(
+    `INSERT INTO app_operational_state (key, value, updated_at) VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+    [PERMISSION_STATUS_KEY, status, new Date().toISOString()],
+  );
+}
+
+async function getDeliveredCatchUpKeys(db: DbClient, today: string): Promise<Set<string>> {
+  const prefix = `${CATCH_UP_KEY_PREFIX}${today}:%`;
+  const rows = await db.all<{ key: string }>(
+    'SELECT key FROM app_operational_state WHERE key LIKE ?',
+    [prefix],
+  );
+  return new Set(rows.map((row) => row.key));
+}
+
+async function markCatchUpScheduled(db: DbClient, today: string, planKey: string): Promise<void> {
+  const key = catchUpKey(today, planKey);
+  const todayPrefix = `${CATCH_UP_KEY_PREFIX}${today}:%`;
+  await db.run('DELETE FROM app_operational_state WHERE key LIKE ? AND key NOT LIKE ?', [
+    `${CATCH_UP_KEY_PREFIX}%`,
+    todayPrefix,
+  ]);
+  await db.run(
+    `INSERT INTO app_operational_state (key, value, updated_at) VALUES (?, '1', ?)
+     ON CONFLICT(key) DO UPDATE SET value = '1', updated_at = excluded.updated_at`,
+    [key, new Date().toISOString()],
+  );
+}
 
 function recordNotificationFailure(
   failures: string[],
@@ -173,9 +357,13 @@ function financeNotificationContent(
       ? {
           title: plan.loanEmiKinds[0] === 'advance' ? 'Upcoming EMI reminder' : 'EMI due reminder',
           body:
-            plan.loanEmiKinds[0] === 'advance'
-              ? `${plan.loanEmiNames[0] ?? 'Loan'} EMI is due in ${plan.loanEmiReminderDays[0] ?? 1} day${plan.loanEmiReminderDays[0] === 1 ? '' : 's'}.`
-              : `${plan.loanEmiNames[0] ?? 'Loan'} EMI is due today.`,
+            plan.loanEmiIds.length > 1
+              ? plan.loanEmiKinds[0] === 'advance'
+                ? `${plan.loanEmiIds.length} upcoming loan EMIs have reminders today.`
+                : `${plan.loanEmiIds.length} loan EMIs are due today.`
+              : plan.loanEmiKinds[0] === 'advance'
+                ? `${plan.loanEmiNames[0] ?? 'Loan'} EMI is due in ${plan.loanEmiReminderDays[0] ?? 1} day${plan.loanEmiReminderDays[0] === 1 ? '' : 's'}.`
+                : `${plan.loanEmiNames[0] ?? 'Loan'} EMI is due today.`,
         }
       : plan.type === 'rd_instalment'
         ? {
@@ -381,6 +569,10 @@ function vaultReminderPlanSignature(
 }
 
 async function reconcileVaultReminderNotifications(
+  db: DbClient,
+  today: string,
+  deliveredCatchUpKeys: Set<string>,
+  retryRecords: Map<string, RetryRecord>,
   existing: Notifications.NotificationRequest[],
   input: VaultReminderSyncInput,
   canSchedule: boolean,
@@ -391,9 +583,12 @@ async function reconcileVaultReminderNotifications(
   const reconciliation = normalizeVaultReminderReconciliation(input);
   if (reconciliation.status === 'unavailable') return;
 
+  const now = new Date();
   const plans = buildVaultReminderSchedules({
     reminders: reconciliation.reminders,
-    now: new Date(),
+    now,
+    today,
+    includeSameDayCatchUp: true,
   });
   const desired = new Map(plans.map((plan) => [plan.key, plan]));
   const unreadableIds = new Set(
@@ -451,6 +646,12 @@ async function reconcileVaultReminderNotifications(
   for (const plan of plans) {
     if (!isVaultContentCurrent()) return;
     if (retained.has(plan.key)) continue;
+    const isCatchUp = Boolean(plan.isCatchUp);
+    if (isCatchUp && deliveredCatchUpKeys.has(catchUpKey(today, plan.key))) continue;
+    const signature = vaultReminderPlanSignature(plan);
+    const opKey = `vault:${plan.key}`;
+    if (!canAttemptOperation(retryRecords, opKey, signature)) continue;
+    const triggerDate = isCatchUp ? new Date(Date.now() + CATCH_UP_DELAY_MS) : plan.triggerDate;
     try {
       await Notifications.scheduleNotificationAsync({
         content: {
@@ -460,13 +661,19 @@ async function reconcileVaultReminderNotifications(
             reminderType: 'vault_reminder',
             reminderId: plan.reminderId,
             planKey: plan.key,
-            planSignature: vaultReminderPlanSignature(plan),
+            planSignature: signature,
           },
           ...(Platform.OS === 'android' ? { channelId: VAULT_REMINDER_CHANNEL_ID } : {}),
         },
-        trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: plan.triggerDate },
+        trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: triggerDate },
       });
+      await clearOperationFailure(db, retryRecords, opKey);
+      if (isCatchUp) {
+        await markCatchUpScheduled(db, today, plan.key);
+        deliveredCatchUpKeys.add(catchUpKey(today, plan.key));
+      }
     } catch (cause) {
+      await recordOperationFailure(db, retryRecords, opKey, signature, cause);
       recordNotificationFailure(failures, 'vault_schedule', plan.key, cause);
     }
   }
@@ -488,6 +695,7 @@ export function syncNotifications(
   vaultReminders: VaultReminderSyncInput = null,
   isVaultContentCurrent: () => boolean = () => true,
   creditCardBillReminders: CreditCardBillReminder[] = [],
+  failedFinanceTypes: ReadonlySet<ReminderWindowSchedule['type']> = new Set(),
 ): Promise<void> {
   const operation = syncQueue.then(() =>
     syncNotificationsNow(
@@ -506,6 +714,7 @@ export function syncNotifications(
       vaultReminders,
       isVaultContentCurrent,
       creditCardBillReminders,
+      failedFinanceTypes,
     ),
   );
   syncQueue = operation.catch(() => undefined);
@@ -528,9 +737,30 @@ async function syncNotificationsNow(
   vaultReminders: VaultReminderSyncInput = null,
   isVaultContentCurrent: () => boolean = () => true,
   creditCardBillReminders: CreditCardBillReminder[] = [],
+  failedFinanceTypes: ReadonlySet<ReminderWindowSchedule['type']> = new Set(),
 ): Promise<void> {
   const failures: string[] = [];
-  let scheduled = await Notifications.getAllScheduledNotificationsAsync();
+  let retryRecords = new Map<string, RetryRecord>();
+  let retryStateAvailable = true;
+  try {
+    retryRecords = await getRetryRecords(db);
+  } catch (cause) {
+    retryStateAvailable = false;
+    console.warn(
+      `[Notifications] Failed to load retry state; preserving existing schedules and skipping retryable operations: ${
+        cause instanceof Error ? cause.message : String(cause)
+      }`,
+    );
+    recordNotificationFailure(failures, 'retry_state_read', 'notifications', cause);
+  }
+  let scheduled: Notifications.NotificationRequest[] = [];
+  let expoListFailed = false;
+  try {
+    scheduled = await Notifications.getAllScheduledNotificationsAsync();
+  } catch (cause) {
+    expoListFailed = true;
+    recordNotificationFailure(failures, 'scheduled_list', 'notifications', cause);
+  }
   if (enabled) {
     let permissionGranted = false;
     let permissionCheckFailed = false;
@@ -546,6 +776,13 @@ async function syncNotificationsNow(
       );
     }
     if (!permissionGranted) {
+      let previousStatus: 'granted' | 'denied' | null = null;
+      try {
+        previousStatus = await getStoredPermissionStatus(db);
+        await setStoredPermissionStatus(db, 'denied');
+      } catch (cause) {
+        recordNotificationFailure(failures, 'permission_state_write', 'denied', cause);
+      }
       for (const notification of scheduled) {
         if (notification.content.data?.reminderType !== 'vault_reminder') continue;
         await cancelScheduledNotification(
@@ -554,12 +791,20 @@ async function syncNotificationsNow(
           failures,
         );
       }
-      if (failures.length > 0) {
-        throw new Error(
-          `Allow notifications in device settings to receive reminders. ${failures.length} reconciliation step(s) also failed.`,
-        );
+      if (previousStatus !== 'denied') {
+        if (failures.length > 0) {
+          throw new Error(
+            `Allow notifications in device settings to receive reminders. ${failures.length} reconciliation step(s) also failed.`,
+          );
+        }
+        throw new Error('Allow notifications in device settings to receive reminders');
       }
-      throw new Error('Allow notifications in device settings to receive reminders');
+      return;
+    }
+    try {
+      await setStoredPermissionStatus(db, 'granted');
+    } catch (cause) {
+      recordNotificationFailure(failures, 'permission_state_write', 'granted', cause);
     }
   }
 
@@ -582,6 +827,11 @@ async function syncNotificationsNow(
     (n) => n.content.data?.reminderType === 'birthday' || n.identifier.startsWith('birthday:'),
   );
   if (!enabled) {
+    if (!retryStateAvailable) {
+      throwNotificationFailures(failures);
+      return;
+    }
+
     const nativeBirthday = getNativeBirthdayModule();
     if (nativeBirthday) {
       try {
@@ -597,24 +847,54 @@ async function syncNotificationsNow(
     return;
   }
 
+  if (!retryStateAvailable) {
+    throwNotificationFailures(failures);
+    return;
+  }
+
   const nativeBirthday = getNativeBirthdayModule();
   if (
     nativeBirthday &&
     canSyncVault() &&
     (birthdayReminders !== null || !birthdayNotificationsEnabled)
   ) {
-    try {
-      await nativeBirthday.syncBirthdaySchedules(
-        birthdayNotificationsEnabled && birthdayReminders !== null
-          ? nativeBirthdayRecords(birthdayReminders, time)
-          : [],
-      );
-    } catch (cause) {
-      recordNotificationFailure(failures, 'birthday_schedule_sync', 'all', cause);
+    const records =
+      birthdayNotificationsEnabled && birthdayReminders !== null
+        ? nativeBirthdayRecords(birthdayReminders, time)
+        : [];
+    const nativeBirthdaySignature = JSON.stringify({ time, records });
+    const nativeBirthdayOpKey = 'native_birthday_sync';
+    if (canAttemptOperation(retryRecords, nativeBirthdayOpKey, nativeBirthdaySignature)) {
+      try {
+        await nativeBirthday.syncBirthdaySchedules(records);
+        await clearOperationFailure(db, retryRecords, nativeBirthdayOpKey);
+      } catch (cause) {
+        await recordOperationFailure(
+          db,
+          retryRecords,
+          nativeBirthdayOpKey,
+          nativeBirthdaySignature,
+          cause,
+        );
+        recordNotificationFailure(failures, 'birthday_schedule_sync', 'all', cause);
+      }
     }
   }
 
+  if (expoListFailed) {
+    throwNotificationFailures(failures);
+    return;
+  }
+
   await ensureAndroidNotificationChannels(failures);
+  const today = toLocalDateString();
+  const now = new Date();
+  let deliveredCatchUpKeys = new Set<string>();
+  try {
+    deliveredCatchUpKeys = await getDeliveredCatchUpKeys(db, today);
+  } catch (cause) {
+    recordNotificationFailure(failures, 'catchup_state_read', today, cause);
+  }
   const plans = buildReminderWindowSchedules({
     loans,
     repayments,
@@ -625,14 +905,18 @@ async function syncNotificationsNow(
     emiReminders,
     creditCardBillReminders,
     time,
-    today: toLocalDateString(),
-    now: new Date(),
-  });
+    today,
+    now,
+    includeSameDayCatchUp: true,
+  }).filter((plan) => !failedFinanceTypes.has(plan.type));
   const planned = new Map(plans.map((plan) => [notificationKey(plan.type, plan.key), plan]));
   const scheduledByPlan = new Map<string, Notifications.NotificationRequest>();
   for (const notification of existingFinance) {
     const data = notification.content.data;
     const type = typeof data?.reminderType === 'string' ? data.reminderType : null;
+    if (type && failedFinanceTypes.has(type as ReminderWindowSchedule['type'])) {
+      continue;
+    }
     const date = typeof data?.reminderWindowKey === 'string' ? data.reminderWindowKey : null;
     const key = type && date ? notificationKey(type, date) : null;
     const plan = key ? planned.get(key) : undefined;
@@ -669,8 +953,13 @@ async function syncNotificationsNow(
   for (const plan of plans) {
     const key = notificationKey(plan.type, plan.key);
     if (scheduledByPlan.has(key)) continue;
+    const isCatchUp = Boolean(plan.isCatchUp);
+    if (isCatchUp && deliveredCatchUpKeys.has(catchUpKey(today, key))) continue;
     const content = financeNotificationContent(plan, loans, recurring);
     const signature = financePlanSignature(plan, loans, recurring, time);
+    const opKey = `finance:${key}`;
+    if (!canAttemptOperation(retryRecords, opKey, signature)) continue;
+    const triggerDate = isCatchUp ? new Date(Date.now() + CATCH_UP_DELAY_MS) : plan.triggerDate;
 
     try {
       await Notifications.scheduleNotificationAsync({
@@ -708,10 +997,16 @@ async function syncNotificationsNow(
         },
         trigger: {
           type: Notifications.SchedulableTriggerInputTypes.DATE,
-          date: plan.triggerDate,
+          date: triggerDate,
         },
       });
+      await clearOperationFailure(db, retryRecords, opKey);
+      if (isCatchUp) {
+        await markCatchUpScheduled(db, today, key);
+        deliveredCatchUpKeys.add(catchUpKey(today, key));
+      }
     } catch (cause) {
+      await recordOperationFailure(db, retryRecords, opKey, signature, cause);
       recordNotificationFailure(failures, 'finance_schedule', key, cause);
     }
   }
@@ -740,10 +1035,11 @@ async function syncNotificationsNow(
     const birthdayPlans = buildBirthdayReminderSchedules({
       birthdays: birthdayReminders,
       time,
-      today: toLocalDateString(),
-      now: new Date(),
+      today,
+      now,
       globalEnabled: enabled,
       birthdayNotificationsEnabled,
+      includeSameDayCatchUp: true,
     });
 
     const plannedBirthdays = new Map(birthdayPlans.map((plan) => [plan.key, plan]));
@@ -795,6 +1091,11 @@ async function syncNotificationsNow(
     for (const plan of birthdayPlans) {
       if (!canSyncVault()) break;
       if (scheduledBirthdayByKey.has(plan.key)) continue;
+      const isCatchUp = Boolean(plan.isCatchUp);
+      if (isCatchUp && deliveredCatchUpKeys.has(catchUpKey(today, `birthday:${plan.key}`))) {
+        continue;
+      }
+      const triggerDate = isCatchUp ? new Date(Date.now() + CATCH_UP_DELAY_MS) : plan.triggerDate;
       const signature = JSON.stringify({
         planKey: plan.key,
         kind: plan.kind,
@@ -805,6 +1106,8 @@ async function syncNotificationsNow(
         time,
         triggerAt: plan.triggerDate.toISOString(),
       });
+      const opKey = `birthday:${plan.key}`;
+      if (!canAttemptOperation(retryRecords, opKey, signature)) continue;
       try {
         await Notifications.scheduleNotificationAsync({
           content: {
@@ -828,15 +1131,31 @@ async function syncNotificationsNow(
           },
           trigger: {
             type: Notifications.SchedulableTriggerInputTypes.DATE,
-            date: plan.triggerDate,
+            date: triggerDate,
           },
         });
+        await clearOperationFailure(db, retryRecords, opKey);
+        if (isCatchUp) {
+          await markCatchUpScheduled(db, today, `birthday:${plan.key}`);
+          deliveredCatchUpKeys.add(catchUpKey(today, `birthday:${plan.key}`));
+        }
       } catch (cause) {
+        await recordOperationFailure(db, retryRecords, opKey, signature, cause);
         recordNotificationFailure(failures, 'birthday_schedule', plan.key, cause);
       }
     }
   }
 
-  await reconcileVaultReminderNotifications(existing, vaultReminders, true, canSyncVault, failures);
+  await reconcileVaultReminderNotifications(
+    db,
+    today,
+    deliveredCatchUpKeys,
+    retryRecords,
+    existing,
+    vaultReminders,
+    true,
+    canSyncVault,
+    failures,
+  );
   throwNotificationFailures(failures);
 }

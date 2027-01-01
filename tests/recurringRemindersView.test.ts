@@ -119,7 +119,6 @@ describe('RecurringRemindersView', () => {
       nextDueDate: '2026-12-30',
       notes: 'Groceries',
       isActive: true,
-      lastNotifiedDate: null,
       createdAt: '2026-12-30T12:00:00.000Z',
       updatedAt: '2026-12-30T12:00:00.000Z',
     };
@@ -159,7 +158,6 @@ describe('RecurringRemindersView', () => {
       nextDueDate: '2026-12-30',
       notes: null,
       isActive: true,
-      lastNotifiedDate: null,
       createdAt: '2026-12-30T12:00:00.000Z',
       updatedAt: '2026-12-30T12:00:00.000Z',
     };

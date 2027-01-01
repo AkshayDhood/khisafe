@@ -16,6 +16,7 @@ type LoanDueSchedule = {
   loanId: string;
   dueDate: string;
   triggerDate: Date;
+  isCatchUp?: boolean;
 };
 
 type RecurringTransactionSchedule = {
@@ -24,6 +25,7 @@ type RecurringTransactionSchedule = {
   date: string;
   triggerDate: Date;
   categoryName: string;
+  isCatchUp?: boolean;
 };
 
 type RDInstallmentSchedule = {
@@ -32,6 +34,7 @@ type RDInstallmentSchedule = {
   date: string;
   triggerDate: Date;
   bankName: string;
+  isCatchUp?: boolean;
 };
 
 type MFSipSchedule = {
@@ -40,6 +43,7 @@ type MFSipSchedule = {
   date: string;
   triggerDate: Date;
   fundName: string;
+  isCatchUp?: boolean;
 };
 
 type LoanEmiSchedule = {
@@ -52,6 +56,7 @@ type LoanEmiSchedule = {
   personName: string;
   kind: 'on_day' | 'advance';
   reminderDays: number;
+  isCatchUp?: boolean;
 };
 
 export type BirthdayReminderInput = {
@@ -93,6 +98,7 @@ export type VaultReminderSchedule = {
   kind: 'main' | 'advance';
   daysUntilDue: number;
   triggerDate: Date;
+  isCatchUp?: boolean;
 };
 
 type BirthdayReminderSchedule = {
@@ -104,6 +110,7 @@ type BirthdayReminderSchedule = {
   daysBefore: number;
   kind: 'birthday_day' | 'advance';
   triggerDate: Date;
+  isCatchUp?: boolean;
 };
 
 function isLeapYear(year: number): boolean {
@@ -132,15 +139,24 @@ export function formatVaultReminderMessage(
 export function buildVaultReminderSchedules(input: {
   reminders: VaultReminderInput[];
   now: Date;
+  today?: string;
+  includeSameDayCatchUp?: boolean;
 }): VaultReminderSchedule[] {
   const plans: VaultReminderSchedule[] = [];
+  const today =
+    input.today ??
+    `${input.now.getFullYear()}-${String(input.now.getMonth() + 1).padStart(2, '0')}-${String(input.now.getDate()).padStart(2, '0')}`;
   for (const reminder of input.reminders) {
     if (!reminder.notificationEnabled || reminder.completedAt) continue;
     const mainDate = parseLocalDate(reminder.reminderDate);
     const parsedTime = parseReminderTime(reminder.reminderTime);
     if (!parsedTime) continue;
     mainDate.setHours(parsedTime.hour, parsedTime.minute, 0, 0);
-    if (mainDate.getTime() > input.now.getTime()) {
+    const mainIsFuture = mainDate.getTime() > input.now.getTime();
+    const mainIsCatchUp = Boolean(
+      input.includeSameDayCatchUp && !mainIsFuture && reminder.reminderDate === today,
+    );
+    if (mainIsFuture || mainIsCatchUp) {
       plans.push({
         key: `vault_reminder:${reminder.reminderId}:main`,
         reminderId: reminder.reminderId,
@@ -151,6 +167,7 @@ export function buildVaultReminderSchedules(input: {
         kind: 'main',
         daysUntilDue: 0,
         triggerDate: mainDate,
+        isCatchUp: mainIsCatchUp || undefined,
       });
       if (reminder.advanceNotificationEnabled) {
         const advanceDate = addDays(
@@ -159,7 +176,11 @@ export function buildVaultReminderSchedules(input: {
         );
         const advanceTrigger = parseLocalDate(advanceDate);
         advanceTrigger.setHours(parsedTime.hour, parsedTime.minute, 0, 0);
-        if (advanceTrigger.getTime() > input.now.getTime()) {
+        const advanceIsFuture = advanceTrigger.getTime() > input.now.getTime();
+        const advanceIsCatchUp = Boolean(
+          input.includeSameDayCatchUp && !advanceIsFuture && advanceDate === today,
+        );
+        if (advanceIsFuture || advanceIsCatchUp) {
           plans.push({
             key: `vault_reminder:${reminder.reminderId}:advance`,
             reminderId: reminder.reminderId,
@@ -170,6 +191,7 @@ export function buildVaultReminderSchedules(input: {
             kind: 'advance',
             daysUntilDue: calendarDaysBetween(advanceDate, reminder.reminderDate),
             triggerDate: advanceTrigger,
+            isCatchUp: advanceIsCatchUp || undefined,
           });
         }
       }
@@ -190,6 +212,7 @@ export function buildBirthdayReminderSchedules(input: {
   now: Date;
   globalEnabled: boolean;
   birthdayNotificationsEnabled: boolean;
+  includeSameDayCatchUp?: boolean;
 }): BirthdayReminderSchedule[] {
   if (!input.globalEnabled || !input.birthdayNotificationsEnabled) {
     return [];
@@ -230,8 +253,9 @@ export function buildBirthdayReminderSchedules(input: {
         const triggerDate = parseLocalDate(notificationDate);
         triggerDate.setHours(parsedTime.hour, parsedTime.minute, 0, 0);
         if (notificationDate < input.today) return false;
-        if (notificationDate === input.today && triggerDate.getTime() <= input.now.getTime())
-          return false;
+        const isPastTimeToday =
+          notificationDate === input.today && triggerDate.getTime() <= input.now.getTime();
+        if (isPastTimeToday && !input.includeSameDayCatchUp) return false;
         schedules.push({
           key: `${item.birthdayId}:${kind}:${notificationDate}`,
           birthdayId: item.birthdayId,
@@ -241,6 +265,7 @@ export function buildBirthdayReminderSchedules(input: {
           daysBefore: kind === 'birthday_day' ? 0 : daysBefore,
           kind,
           triggerDate,
+          isCatchUp: isPastTimeToday || undefined,
         });
         return true;
       };
@@ -272,6 +297,7 @@ export type ReminderWindowSchedule = {
     | 'credit_card_bill_advance'
     | 'credit_card_bill_due';
   triggerDate: Date;
+  isCatchUp?: boolean;
   loanIds: string[];
   recurringIds: string[];
   recurringCategoryNames: string[];
@@ -295,20 +321,13 @@ export function parseReminderTime(value: string): { hour: number; minute: number
   return match ? { hour: Number(match[1]), minute: Number(match[2]) } : null;
 }
 
-export function shouldScheduleReminder(
-  time: string,
-  scheduledTime: string | null,
-  notifiedTime: string | null,
-): boolean {
-  return scheduledTime !== time && notifiedTime !== time;
-}
-
 export function buildLoanDueSchedules(input: {
   loans: Loan[];
   repayments: LoanRepayment[];
   time: string;
   today: string;
   now: Date;
+  includeSameDayCatchUp?: boolean;
 }): LoanDueSchedule[] {
   const parsedTime = parseReminderTime(input.time);
   if (!parsedTime) return [];
@@ -326,7 +345,8 @@ export function buildLoanDueSchedules(input: {
 
     due.setHours(parsedTime.hour, parsedTime.minute, 0, 0);
 
-    if (loan.dueDate === input.today && due.getTime() <= input.now.getTime()) return [];
+    const isPastTimeToday = loan.dueDate === input.today && due.getTime() <= input.now.getTime();
+    if (isPastTimeToday && !input.includeSameDayCatchUp) return [];
 
     return [
       {
@@ -334,6 +354,7 @@ export function buildLoanDueSchedules(input: {
         loanId: loan.id,
         dueDate: loan.dueDate,
         triggerDate: due,
+        isCatchUp: isPastTimeToday || undefined,
       },
     ];
   });
@@ -345,6 +366,7 @@ function buildRecurringTransactionSchedules(input: {
   time: string;
   today: string;
   now: Date;
+  includeSameDayCatchUp?: boolean;
 }): RecurringTransactionSchedule[] {
   const parsedTime = parseReminderTime(input.time);
   if (!parsedTime) return [];
@@ -357,7 +379,8 @@ function buildRecurringTransactionSchedules(input: {
 
     triggerDate.setHours(parsedTime.hour, parsedTime.minute, 0, 0);
 
-    if (date === input.today && triggerDate.getTime() <= input.now.getTime()) return [];
+    const isPastTimeToday = date === input.today && triggerDate.getTime() <= input.now.getTime();
+    if (isPastTimeToday && !input.includeSameDayCatchUp) return [];
 
     return [
       {
@@ -366,6 +389,7 @@ function buildRecurringTransactionSchedules(input: {
         date,
         triggerDate,
         categoryName: input.categoryNames.get(item.categoryId) ?? 'Transaction',
+        isCatchUp: isPastTimeToday || undefined,
       },
     ];
   });
@@ -376,6 +400,7 @@ function buildRDInstallmentSchedules(input: {
   time: string;
   today: string;
   now: Date;
+  includeSameDayCatchUp?: boolean;
 }): RDInstallmentSchedule[] {
   const parsedTime = parseReminderTime(input.time);
   if (!parsedTime) return [];
@@ -386,7 +411,9 @@ function buildRDInstallmentSchedules(input: {
     const triggerDate = parseLocalDate(reminder.date);
     triggerDate.setHours(parsedTime.hour, parsedTime.minute, 0, 0);
 
-    if (reminder.date === input.today && triggerDate.getTime() <= input.now.getTime()) return [];
+    const isPastTimeToday =
+      reminder.date === input.today && triggerDate.getTime() <= input.now.getTime();
+    if (isPastTimeToday && !input.includeSameDayCatchUp) return [];
 
     return [
       {
@@ -395,6 +422,7 @@ function buildRDInstallmentSchedules(input: {
         date: reminder.date,
         triggerDate,
         bankName: reminder.bankName,
+        isCatchUp: isPastTimeToday || undefined,
       },
     ];
   });
@@ -405,6 +433,7 @@ function buildMFSipSchedules(input: {
   time: string;
   today: string;
   now: Date;
+  includeSameDayCatchUp?: boolean;
 }): MFSipSchedule[] {
   const parsedTime = parseReminderTime(input.time);
   if (!parsedTime) return [];
@@ -415,7 +444,9 @@ function buildMFSipSchedules(input: {
     const triggerDate = parseLocalDate(reminder.date);
     triggerDate.setHours(parsedTime.hour, parsedTime.minute, 0, 0);
 
-    if (reminder.date === input.today && triggerDate.getTime() <= input.now.getTime()) return [];
+    const isPastTimeToday =
+      reminder.date === input.today && triggerDate.getTime() <= input.now.getTime();
+    if (isPastTimeToday && !input.includeSameDayCatchUp) return [];
 
     return [
       {
@@ -424,6 +455,7 @@ function buildMFSipSchedules(input: {
         date: reminder.date,
         triggerDate,
         fundName: reminder.fundName,
+        isCatchUp: isPastTimeToday || undefined,
       },
     ];
   });
@@ -434,6 +466,7 @@ function buildLoanEmiSchedules(input: {
   time: string;
   today: string;
   now: Date;
+  includeSameDayCatchUp?: boolean;
 }): LoanEmiSchedule[] {
   const parsedTime = parseReminderTime(input.time);
   if (!parsedTime) return [];
@@ -441,8 +474,9 @@ function buildLoanEmiSchedules(input: {
     if (reminder.notificationDate < input.today) return [];
     const triggerDate = parseLocalDate(reminder.notificationDate);
     triggerDate.setHours(parsedTime.hour, parsedTime.minute, 0, 0);
-    if (reminder.notificationDate === input.today && triggerDate.getTime() <= input.now.getTime())
-      return [];
+    const isPastTimeToday =
+      reminder.notificationDate === input.today && triggerDate.getTime() <= input.now.getTime();
+    if (isPastTimeToday && !input.includeSameDayCatchUp) return [];
     return [
       {
         key: `${reminder.scheduleId}:${reminder.kind}:${reminder.notificationDate}`,
@@ -454,6 +488,7 @@ function buildLoanEmiSchedules(input: {
         personName: reminder.personName,
         kind: reminder.kind,
         reminderDays: reminder.reminderDays,
+        isCatchUp: isPastTimeToday || undefined,
       },
     ];
   });
@@ -468,6 +503,7 @@ type CreditCardBillSchedule = {
   notificationDate: string;
   reminderDays: number;
   triggerDate: Date;
+  isCatchUp?: boolean;
 };
 
 function buildCreditCardBillSchedules(input: {
@@ -475,6 +511,7 @@ function buildCreditCardBillSchedules(input: {
   time: string;
   today: string;
   now: Date;
+  includeSameDayCatchUp?: boolean;
 }): CreditCardBillSchedule[] {
   const parsedTime = parseReminderTime(input.time);
   if (!parsedTime) return [];
@@ -483,8 +520,9 @@ function buildCreditCardBillSchedules(input: {
     if (reminder.notificationDate < input.today) return [];
     const triggerDate = parseLocalDate(reminder.notificationDate);
     triggerDate.setHours(parsedTime.hour, parsedTime.minute, 0, 0);
-    if (reminder.notificationDate === input.today && triggerDate.getTime() <= input.now.getTime())
-      return [];
+    const isPastTimeToday =
+      reminder.notificationDate === input.today && triggerDate.getTime() <= input.now.getTime();
+    if (isPastTimeToday && !input.includeSameDayCatchUp) return [];
     return [
       {
         key: `${reminder.accountId}:${reminder.kind}:${reminder.dueDate}`,
@@ -495,6 +533,7 @@ function buildCreditCardBillSchedules(input: {
         notificationDate: reminder.notificationDate,
         reminderDays: reminder.reminderDays,
         triggerDate,
+        isCatchUp: isPastTimeToday || undefined,
       },
     ];
   });
@@ -512,6 +551,7 @@ export function buildReminderWindowSchedules(input: {
   time: string;
   today: string;
   now: Date;
+  includeSameDayCatchUp?: boolean;
 }): ReminderWindowSchedule[] {
   const parsedTime = parseReminderTime(input.time);
   if (!parsedTime) return [];
@@ -519,7 +559,18 @@ export function buildReminderWindowSchedules(input: {
   const windows = new Map<string, ReminderWindowSchedule>();
 
   for (const plan of buildLoanDueSchedules(input)) {
-    addToWindow(windows, plan.dueDate, plan.triggerDate, 'loan_due', plan.loanId);
+    addToWindow(
+      windows,
+      plan.dueDate,
+      plan.triggerDate,
+      'loan_due',
+      plan.loanId,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      plan.isCatchUp,
+    );
   }
 
   for (const reminder of buildLoanEmiSchedules(input)) {
@@ -533,6 +584,7 @@ export function buildReminderWindowSchedules(input: {
       reminder.kind,
       reminder.dueDate,
       reminder.reminderDays,
+      reminder.isCatchUp,
     );
   }
 
@@ -544,6 +596,10 @@ export function buildReminderWindowSchedules(input: {
       'recurring_reminder',
       item.recurringId,
       item.categoryName,
+      undefined,
+      undefined,
+      undefined,
+      item.isCatchUp,
     );
   }
 
@@ -555,6 +611,10 @@ export function buildReminderWindowSchedules(input: {
       'rd_instalment',
       reminder.rdId,
       reminder.bankName,
+      undefined,
+      undefined,
+      undefined,
+      reminder.isCatchUp,
     );
   }
 
@@ -566,6 +626,10 @@ export function buildReminderWindowSchedules(input: {
       'mf_sip',
       reminder.mfId,
       reminder.fundName,
+      undefined,
+      undefined,
+      undefined,
+      reminder.isCatchUp,
     );
   }
 
@@ -574,12 +638,14 @@ export function buildReminderWindowSchedules(input: {
     time: input.time,
     today: input.today,
     now: input.now,
+    includeSameDayCatchUp: input.includeSameDayCatchUp,
   })) {
     const windowKey = `${reminder.type}:${reminder.key}`;
     windows.set(windowKey, {
       key: reminder.key,
       type: reminder.type,
       triggerDate: reminder.triggerDate,
+      isCatchUp: reminder.isCatchUp,
       loanIds: [],
       recurringIds: [],
       recurringCategoryNames: [],
@@ -614,6 +680,7 @@ function addToWindow(
   emiKind?: 'on_day' | 'advance',
   emiDueDate?: string,
   emiReminderDays?: number,
+  isCatchUp?: boolean,
 ) {
   const reminderKey = kind === 'loan_emi' ? `${emiKind ?? 'on_day'}:${date}` : date;
   const windowKey = `${kind}:${reminderKey}`;
@@ -622,6 +689,7 @@ function addToWindow(
     key: reminderKey,
     type: kind,
     triggerDate,
+    isCatchUp: isCatchUp || undefined,
     loanIds: [],
     recurringIds: [],
     recurringCategoryNames: [],
@@ -639,6 +707,9 @@ function addToWindow(
     creditCardDueDates: [],
     creditCardReminderDays: [],
   };
+  if (isCatchUp) {
+    window.isCatchUp = true;
+  }
 
   if (kind === 'loan_due') {
     window.loanIds.push(id);

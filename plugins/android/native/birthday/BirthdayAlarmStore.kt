@@ -23,6 +23,7 @@ data class BirthdayAlarmRecord(
         val advanceDays: Int,
         val hour: Int,
         val minute: Int,
+        val lastFiredDate: String? = null,
 )
 
 object BirthdayAlarmStore {
@@ -38,7 +39,29 @@ object BirthdayAlarmStore {
     context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
             .edit()
             .putString(CIPHERTEXT_KEY, encrypted)
-            .apply()
+            .commit()
+  }
+
+  fun markFired(context: Context, recordId: String, firedDate: String) {
+    val current =
+            try {
+              read(context)
+            } catch (_: Exception) {
+              return
+            }
+    var updated = false
+    val next =
+            current.map { record ->
+              if (record.id == recordId && record.lastFiredDate != firedDate) {
+                updated = true
+                record.copy(lastFiredDate = firedDate)
+              } else {
+                record
+              }
+            }
+    if (updated) {
+      replace(context, next)
+    }
   }
 
   fun read(context: Context): List<BirthdayAlarmRecord> {
@@ -65,6 +88,9 @@ object BirthdayAlarmStore {
             put("advanceDays", record.advanceDays)
             put("hour", record.hour)
             put("minute", record.minute)
+            if (record.lastFiredDate != null) {
+              put("lastFiredDate", record.lastFiredDate)
+            }
           }
 
   private fun fromJson(value: JSONObject): BirthdayAlarmRecord =
@@ -78,6 +104,10 @@ object BirthdayAlarmStore {
                   advanceDays = value.getInt("advanceDays"),
                   hour = value.getInt("hour"),
                   minute = value.getInt("minute"),
+                  lastFiredDate =
+                          if (value.has("lastFiredDate") && !value.isNull("lastFiredDate"))
+                                  value.optString("lastFiredDate").ifBlank { null }
+                          else null,
           )
 
   private fun key(): SecretKey {
