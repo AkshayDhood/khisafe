@@ -1,4 +1,5 @@
-import { describe, expect, it } from '@jest/globals';
+import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
+import { Platform } from 'react-native';
 import { createSqlJsClient } from '../src/core/database/transactions/sqljs';
 import { migrate } from '../src/core/database/initialization/migrate';
 import {
@@ -30,12 +31,14 @@ import {
 } from '../src/core/vault/repositories/vaultSettingsRepository';
 import {
   deleteVaultItemCompletely,
-  getVaultItemWithDecryptedFields,
+  getEncryptedVaultPassword,
+  getVaultItemWithFields,
   saveVaultItemWithFields,
 } from '../src/core/vault/services/vaultService';
-import { clearDecryptedVaultCache } from '../src/core/vault/services/vaultCacheService';
-import { unlockVault, lockVault } from '../src/core/vault/services/vaultKeyService';
-import { encryptVaultField } from '../src/core/vault/crypto/vaultCipher';
+import {
+  decryptPassword,
+  isEncryptedPasswordEnvelope,
+} from '../src/core/vault/services/passwordCipher';
 import {
   createAccount,
   createCategory,
@@ -43,7 +46,17 @@ import {
   listAccounts,
 } from '../src/core/database/repositories';
 
-describe('Vault repositories & services isolation', () => {
+describe('Vault repositories & services (password-only encryption)', () => {
+  const originalOs = Platform.OS;
+
+  beforeAll(() => {
+    Platform.OS = 'android';
+  });
+
+  afterAll(() => {
+    Platform.OS = originalOs;
+  });
+
   it('performs full CRUD operations on vault_categories', async () => {
     const db = await createSqlJsClient();
     await migrate(db);
@@ -83,98 +96,78 @@ describe('Vault repositories & services isolation', () => {
     expect(item.isArchived).toBe(false);
     expect(item.isDeleted).toBe(false);
 
-    // Update
     const updated = await updateVaultItem(db, item.id, { title: 'X (formerly Twitter)' });
     expect(updated.title).toBe('X (formerly Twitter)');
 
-    // Archive
     await setVaultItemArchived(db, item.id, true);
-    const archivedItem = await getVaultItemById(db, item.id);
-    expect(archivedItem?.isArchived).toBe(true);
-
-    // By default listVaultItems excludes archived
+    expect((await getVaultItemById(db, item.id))?.isArchived).toBe(true);
     expect(await listVaultItems(db)).toHaveLength(0);
-    // With includeArchived = true
     expect(await listVaultItems(db, { includeArchived: true })).toHaveLength(1);
 
-    // Soft delete
     await setVaultItemDeleted(db, item.id, true);
     const deletedItem = await getVaultItemById(db, item.id);
     expect(deletedItem?.isDeleted).toBe(true);
     expect(deletedItem?.deletedAt).toBeDefined();
-
     expect(await listVaultItems(db, { includeArchived: true, includeDeleted: false })).toHaveLength(
       0,
     );
   });
 
-  it('upserts and manages encrypted field data in vault_item_data', async () => {
+  it('upserts and manages field values in vault_item_data', async () => {
     const db = await createSqlJsClient();
     await migrate(db);
-    await unlockVault(db);
 
     const item = await insertVaultItem(db, {
       type: 'NOTE',
-      title: 'Secret Recovery Phrase',
+      title: 'Personal Note',
     });
 
-    const encrypted = await encryptVaultField(item.id, 'content', 'word1 word2 word3 word4');
     const savedData = await upsertVaultItemData(db, {
       itemId: item.id,
       fieldKey: 'content',
-      encrypted,
+      value: 'hello world',
     });
 
     expect(savedData.fieldKey).toBe('content');
-    expect(savedData.ciphertext).toBe(encrypted.ciphertext);
+    expect(savedData.value).toBe('hello world');
 
     const fetched = await getVaultItemData(db, item.id, 'content');
-    expect(fetched?.ciphertext).toBe(encrypted.ciphertext);
+    expect(fetched?.value).toBe('hello world');
 
-    const allData = await listVaultItemDataForItem(db, item.id);
-    expect(allData).toHaveLength(1);
+    expect(await listVaultItemDataForItem(db, item.id)).toHaveLength(1);
 
     await deleteVaultItemData(db, item.id, 'content');
     expect(await getVaultItemData(db, item.id, 'content')).toBeNull();
   });
 
-  it('saves and reads Vault items with automatic field encryption via VaultService', async () => {
+  it('encrypts only PASSWORD/password and keeps other fields as ordinary values', async () => {
     const db = await createSqlJsClient();
     await migrate(db);
-    await unlockVault(db);
 
     const item = await saveVaultItemWithFields(
       db,
-      {
-        type: 'PASSWORD',
-        title: 'Work Email',
-      },
-      {
-        username: 'employee@company.com',
-        password: 'UltraSecurePassword99$',
-      },
+      { type: 'PASSWORD', title: 'Work Email' },
+      { username: 'employee@company.com', password: 'UltraSecurePassword99$' },
     );
 
-    expect(item.id).toBeDefined();
-
-    // Sensitive field values must never be stored as plaintext in SQLite
-    const rawRows = await db.all<{ field_key: string; ciphertext: string }>(
-      'SELECT field_key, ciphertext FROM vault_item_data WHERE item_id = ?',
+    const rawRows = await db.all<{ field_key: string; value: string }>(
+      'SELECT field_key, value FROM vault_item_data WHERE item_id = ?',
       [item.id],
     );
-    expect(rawRows).toHaveLength(2);
-    for (const row of rawRows) {
-      expect(row.ciphertext).not.toContain('employee@company.com');
-      expect(row.ciphertext).not.toContain('UltraSecurePassword99$');
-    }
+    const byKey = new Map(rawRows.map((r) => [r.field_key, r.value]));
+    expect(byKey.get('username')).toBe('employee@company.com');
+    expect(isEncryptedPasswordEnvelope(byKey.get('password')!)).toBe(true);
+    expect(byKey.get('password')).not.toContain('UltraSecurePassword99$');
 
-    // Decrypted retrieval through VaultService
-    const result = await getVaultItemWithDecryptedFields(db, item.id);
-    expect(result).not.toBeNull();
+    // General read omits password completely
+    const result = await getVaultItemWithFields(db, item.id);
     expect(result?.fields.username).toBe('employee@company.com');
-    expect(result?.fields.password).toBe('UltraSecurePassword99$');
+    expect(result?.fields.password).toBeUndefined();
 
-    // Complete deletion deletes item and all encrypted fields
+    // Explicit encrypted fetch + decrypt
+    const encrypted = await getEncryptedVaultPassword(db, item.id);
+    expect(await decryptPassword(encrypted!)).toBe('UltraSecurePassword99$');
+
     await deleteVaultItemCompletely(db, item.id);
     expect(await getVaultItemById(db, item.id)).toBeNull();
     expect(await listVaultItemDataForItem(db, item.id)).toHaveLength(0);
@@ -190,8 +183,7 @@ describe('Vault repositories & services isolation', () => {
     expect(await getVaultSetting(db, 'biometric_timeout_seconds')).toBe('60');
     expect(await getVaultSetting(db, 'clipboard_clear_seconds')).toBe('30');
 
-    const all = await getAllVaultSettings(db);
-    expect(all).toEqual({
+    expect(await getAllVaultSettings(db)).toEqual({
       biometric_timeout_seconds: '60',
       clipboard_clear_seconds: '30',
     });
@@ -200,25 +192,21 @@ describe('Vault repositories & services isolation', () => {
     expect(await getVaultSetting(db, 'clipboard_clear_seconds')).toBeNull();
   });
 
-  it('guarantees complete isolation between Finance repositories and Vault repositories', async () => {
+  it('keeps Finance repositories and Vault repositories isolated', async () => {
     const db = await createSqlJsClient();
     await migrate(db);
-    await unlockVault(db);
 
-    // Create finance entities
     const account = await createAccount(db, {
       name: 'Salary Account',
       type: 'bank',
       openingBalancePaise: 10000000,
     });
-
     const category = await createCategory(db, {
       name: 'Salary',
       kind: 'income',
       icon: 'salary',
       color: '#4caf50',
     });
-
     await createTransaction(db, {
       type: 'income',
       amountPaise: 5000000,
@@ -229,39 +217,18 @@ describe('Vault repositories & services isolation', () => {
       merchant: 'Employer Inc',
     });
 
-    // Create Vault entities
-    const vaultItem = await saveVaultItemWithFields(
+    await saveVaultItemWithFields(
       db,
-      {
-        type: 'NOTE',
-        title: 'Private Tax Records',
-      },
-      {
-        body: 'Tax declaration confirmation number XYZ-98765',
-      },
+      { type: 'NOTE', title: 'Private Tax Records' },
+      { body: 'Tax declaration confirmation number XYZ-98765' },
     );
-    expect(vaultItem.id).toBeDefined();
 
-    // Verify finance data cannot see or alter Vault data
-    const accounts = await listAccounts(db);
-    expect(accounts.map((a) => a.id)).toContain(account.id);
-
-    // Verify finance tables contain zero vault references
+    expect((await listAccounts(db)).map((a) => a.id)).toContain(account.id);
     const transRows = await db.all<{ note: string | null }>('SELECT note FROM transactions');
     expect(transRows.every((r) => r.note !== 'Tax declaration confirmation number XYZ-98765')).toBe(
       true,
     );
-
-    // Verify Vault tables contain zero financial transaction records
     const vaultRows = await db.all<{ title: string }>('SELECT title FROM vault_items');
     expect(vaultRows.map((v) => v.title)).toEqual(['Private Tax Records']);
-
-    // Locking vault does not affect finance queries
-    await lockVault();
-    clearDecryptedVaultCache();
-
-    const accountsAfterVaultLock = await listAccounts(db);
-    expect(accountsAfterVaultLock).toHaveLength(1);
-    expect(accountsAfterVaultLock[0]?.name).toBe('Salary Account');
   });
 });

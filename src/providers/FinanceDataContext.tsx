@@ -11,7 +11,7 @@ import {
 import { onDataChanged, type DataChangeEvent } from '../core/database/initialization/notify';
 import { invalidateInvestmentPendingSync } from '../core/database/repositories/investments';
 import type { PendingTransaction } from '../shared/types/domain';
-import type { VaultCategory, VaultRecoveryInfo } from '../core/vault/types';
+import type { VaultCategory } from '../core/vault/types';
 import type { VaultItemWithDetails } from '../features/vault/screens/VaultHomeScreen';
 import type { RecentTransactionsCache } from '../features/transactions/utils/transactionCache';
 import { endOfMonth, startOfMonth, toLocalDateString } from '../shared/utils/dates';
@@ -19,9 +19,6 @@ import { endOfMonth, startOfMonth, toLocalDateString } from '../shared/utils/dat
 type VaultCacheData = {
   categories: VaultCategory[];
   items: VaultItemWithDetails[];
-  unlocked: boolean;
-  recoveryInfo?: VaultRecoveryInfo | null;
-  decryptionFailureCount?: number;
 };
 
 type PendingTransactionsCacheData = {

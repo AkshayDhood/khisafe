@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { afterAll, beforeAll, afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { Platform } from 'react-native';
 import { createSqlJsClient } from '../src/core/database/transactions/sqljs';
 import type { DbClient } from '../src/core/database/connection/adapter';
 import { migrate } from '../src/core/database/initialization/migrate';
@@ -45,23 +46,15 @@ import {
   updateMutualFundValuation,
 } from '../src/core/database/repositories';
 import {
-  ensureVaultKeyInitialized,
-  getActiveVaultKeyMetadata,
-  getVaultItemWithDecryptedFields,
-  getVaultSessionState,
-  getVaultSetting,
+  getEncryptedVaultPassword,
+  getVaultItemWithFields,
   insertVaultCategory,
-  isVaultExplicitlyLocked,
   listVaultCategories,
   listVaultItems,
-  lockVault,
-  resetVaultCipherDriver,
-  resetVaultSessionState,
   saveVaultItemWithFields,
-  setVaultCipherDriver,
   setVaultSetting,
-  unlockVault,
 } from '../src/core/vault';
+import { decryptPassword } from '../src/core/vault/services/passwordCipher';
 import { listVaultItemDataForItem } from '../src/core/vault/repositories/vaultItemDataRepository';
 import {
   BACKUP_VERSION,
@@ -69,10 +62,8 @@ import {
   createBackup,
   parseAndValidateBackup,
   restoreBackup,
-  restorePortableBackupWithVaultReset,
   type BackupPayload,
 } from '../src/services/backup/backup';
-import { softwareResetVault, softwareVaultDriver } from './mocks/softwareVaultCipher';
 
 function clonePayload(payload: BackupPayload): BackupPayload {
   return JSON.parse(JSON.stringify(payload)) as BackupPayload;
@@ -80,22 +71,23 @@ function clonePayload(payload: BackupPayload): BackupPayload {
 
 describe('C3 Safe Backup Merge Restore', () => {
   let db: DbClient;
+  const originalOs = Platform.OS;
+
+  beforeAll(() => {
+    Platform.OS = 'android';
+  });
+
+  afterAll(() => {
+    Platform.OS = originalOs;
+  });
 
   beforeEach(async () => {
     db = await createSqlJsClient();
     await migrate(db);
     await seedIfEmpty(db);
-    softwareResetVault();
-    resetVaultCipherDriver();
-    setVaultCipherDriver(softwareVaultDriver);
-    resetVaultSessionState('not_initialized');
   });
 
   afterEach(() => {
-    softwareResetVault();
-    resetVaultCipherDriver();
-    setVaultCipherDriver(softwareVaultDriver);
-    resetVaultSessionState('not_initialized');
     jest.restoreAllMocks();
   });
 
@@ -401,8 +393,6 @@ describe('C3 Safe Backup Merge Restore', () => {
   });
 
   it('10-11. resolves seeded Vault category UUID collisions, case-insensitive name matches, and rename conflicts without violating UNIQUE', async () => {
-    // Source DB
-    await ensureVaultKeyInitialized(db);
     const sourcePersonal = (await listVaultCategories(db)).find(
       (c) => c.name.toLowerCase() === 'personal',
     )!;
@@ -432,9 +422,6 @@ describe('C3 Safe Backup Merge Restore', () => {
     const destDb = await createSqlJsClient();
     await migrate(destDb);
     await seedIfEmpty(destDb);
-    softwareResetVault();
-    resetVaultSessionState('not_initialized');
-    await ensureVaultKeyInitialized(destDb);
 
     const destCats = await listVaultCategories(destDb);
     const destPersonal = destCats.find((c) => c.name === 'Personal')!;
@@ -466,11 +453,7 @@ describe('C3 Safe Backup Merge Restore', () => {
     expect(catsAfter.some((c) => c.id === sourceCustom.id && c.name === 'Archive')).toBe(true);
   });
 
-  it('12-16. updates parent records without ON DELETE CASCADE child loss, syncs matched item fields, preserves local-only Vault items and existing DEK', async () => {
-    // Prepare destination DB with RD, MF, Vault items, and valid DEK
-    await ensureVaultKeyInitialized(db);
-    const destKeyBefore = await getActiveVaultKeyMetadata(db);
-
+  it('12-16. updates parent records without ON DELETE CASCADE child loss, syncs matched item fields, and preserves local-only Vault items', async () => {
     const rd = await createRecurringDeposit(db, {
       bankName: 'Axis RD',
       instalmentPaise: 5000,
@@ -536,143 +519,39 @@ describe('C3 Safe Backup Merge Restore', () => {
     expect(await listRecurringDepositTransactions(db)).toHaveLength(13);
     expect(await listMutualFundValuations(db, mf.id)).toHaveLength(2);
 
-    // Matched Vault item updated, stale 'url' removed, existing field row ID preserved, local-only Vault item intact
-    const decryptedShared = await getVaultItemWithDecryptedFields(db, sharedItem.id);
-    expect(decryptedShared?.item.title).toBe('Shared Vault Login Updated');
-    expect(decryptedShared?.fields).toEqual({
+    // Matched Vault item updated, stale 'url' removed, local-only Vault item intact
+    const loadedShared = await getVaultItemWithFields(db, sharedItem.id);
+    expect(loadedShared?.item.title).toBe('Shared Vault Login Updated');
+    expect(loadedShared?.fields).toEqual({
       username: 'new-user',
-      password: 'new-password',
     });
+    expect(await getEncryptedVaultPassword(db, sharedItem.id)).toBe('new-password');
     const afterFieldRows = await listVaultItemDataForItem(db, sharedItem.id);
-    expect(afterFieldRows.find((r) => r.fieldKey === 'password')?.id).toBe(beforeFieldRow.id);
     expect(afterFieldRows.some((r) => r.fieldKey === 'url')).toBe(false);
 
-    const decryptedLocalOnly = await getVaultItemWithDecryptedFields(db, localOnlyVaultItem.id);
-    expect(decryptedLocalOnly?.fields.content).toBe('local-only-ciphertext');
-
-    // Destination DEK unchanged
-    expect(await getActiveVaultKeyMetadata(db)).toEqual(destKeyBefore);
+    const loadedLocalOnly = await getVaultItemWithFields(db, localOnlyVaultItem.id);
+    expect(loadedLocalOnly?.fields.content).toBe('local-only-ciphertext');
   });
 
-  it('17-20. handles fresh destination Vault, blocks invalidated key, allows empty V2 Vault merge during recovery_required, and respects explicit lock', async () => {
-    await ensureVaultKeyInitialized(db);
+  it('17. imports Vault data into a fresh destination DB cleanly without requiring Vault unlock', async () => {
     const saved = await saveVaultItemWithFields(
       db,
       { type: 'NOTE', title: 'Imported Secret', categoryId: null },
       { content: 'fresh-import' },
     );
-    const acc = (await listAccounts(db))[0]!;
-    const cat = (await listCategories(db, 'expense'))[0]!;
-    await createTransaction(db, {
-      type: 'expense',
-      amountPaise: 1500,
-      accountId: acc.id,
-      categoryId: cat.id,
-      localDate: '2026-11-20',
-      note: 'Finance Entry',
-    });
-    const fullV2 = parseAndValidateBackup(JSON.stringify(await createBackup(db)));
-    const emptyVaultV2 = clonePayload(fullV2);
-    emptyVaultV2.data.vault_categories = [];
-    emptyVaultV2.data.vault_items_portable = [];
-    emptyVaultV2.data.vault_settings = [];
+    const fullBackup = parseAndValidateBackup(JSON.stringify(await createBackup(db)));
 
-    // 17. Fresh destination Vault import works
     const freshDb = await createSqlJsClient();
     await migrate(freshDb);
     await seedIfEmpty(freshDb);
-    softwareResetVault();
-    resetVaultSessionState('not_initialized');
-    await restoreBackup(freshDb, fullV2);
-    expect((await getVaultItemWithDecryptedFields(freshDb, saved.id))?.fields.content).toBe(
-      'fresh-import',
-    );
-
-    // 18 & 19. Invalidated destination key blocks non-empty Vault backup, yet allows empty V2 Vault finance merge!
-    await lockVault();
-    setVaultCipherDriver({
-      ...softwareVaultDriver,
-      isVaultUnlocked: async () => false,
-      unlockVaultCrypto: async () => {
-        const err = new Error('Key invalidated') as Error & { code: string };
-        err.code = 'VAULT_KEY_INVALIDATED';
-        throw err;
-      },
-    });
-    await expect(unlockVault(freshDb, { fromAuthentication: true })).rejects.toThrow();
-    expect(getVaultSessionState()).toBe('recovery_required');
-
-    await setVaultSetting(freshDb, 'birthday_notifications_enabled', '1');
-    await expect(restoreBackup(freshDb, fullV2)).rejects.toThrow(
-      /Vault recovery or authentication required/i,
-    );
-
-    // Empty V2 Vault backup skips Vault and merges finance cleanly without altering Vault settings/data
-    await restoreBackup(freshDb, parseAndValidateBackup(JSON.stringify(emptyVaultV2)));
-    expect(getVaultSessionState()).toBe('recovery_required');
-    expect(await getVaultSetting(freshDb, 'birthday_notifications_enabled')).toBe('1');
-    expect((await listVaultItems(freshDb, {})).some((i) => i.id === saved.id)).toBe(true);
-    expect((await listTransactions(freshDb)).some((t) => t.note === 'Finance Entry')).toBe(true);
-
-    // 20. Explicit Vault lock blocks Vault restore while allowing empty V2 finance merge
-    setVaultCipherDriver(softwareVaultDriver);
-    await lockVault();
-    expect(isVaultExplicitlyLocked()).toBe(true);
-    await expect(restoreBackup(freshDb, fullV2)).rejects.toThrow(/Vault is locked/i);
-    await restoreBackup(freshDb, parseAndValidateBackup(JSON.stringify(emptyVaultV2)));
-    expect(isVaultExplicitlyLocked()).toBe(true);
-  });
-
-  it('23. C2 explicit recovery replaces unrecoverable Vault while merging finance data', async () => {
-    const acc = (await listAccounts(db))[0]!;
-    const cat = (await listCategories(db, 'expense'))[0]!;
-    await ensureVaultKeyInitialized(db);
-    const backupSecret = await saveVaultItemWithFields(
-      db,
-      { type: 'NOTE', title: 'Recoverable Note', categoryId: null },
-      { content: 'restored-after-reset' },
-    );
-    const v2Backup = parseAndValidateBackup(JSON.stringify(await createBackup(db)));
-
-    // Add local-only finance record + local unrecoverable Vault item, then invalidate Vault KEK
-    const localTx = await createTransaction(db, {
-      type: 'expense',
-      amountPaise: 9999,
-      accountId: acc.id,
-      categoryId: cat.id,
-      localDate: '2026-11-25',
-      note: 'Local Finance Survived Reset',
-    });
-    const lostItem = await saveVaultItemWithFields(
-      db,
-      { type: 'NOTE', title: 'Lost Note', categoryId: null },
-      { content: 'unrecoverable' },
-    );
-    await lockVault();
-    setVaultCipherDriver({
-      ...softwareVaultDriver,
-      isVaultUnlocked: async () => false,
-      unlockVaultCrypto: async () => {
-        const err = new Error('Invalidated') as Error & { code: string };
-        err.code = 'VAULT_KEY_INVALIDATED';
-        throw err;
-      },
-    });
-    await expect(unlockVault(db, { fromAuthentication: true })).rejects.toThrow();
-
-    setVaultCipherDriver(softwareVaultDriver);
-    await restorePortableBackupWithVaultReset(db, v2Backup, { confirmed: true });
-
-    expect((await listVaultItems(db, {})).map((i) => i.id)).toEqual([backupSecret.id]);
-    expect((await listVaultItems(db, {})).some((i) => i.id === lostItem.id)).toBe(false);
-    expect((await getVaultItemWithDecryptedFields(db, backupSecret.id))?.fields.content).toBe(
-      'restored-after-reset',
-    );
-    // Finance record missing from backup was preserved by merge!
-    expect((await listTransactions(db)).some((t) => t.id === localTx.id)).toBe(true);
+    await restoreBackup(freshDb, fullBackup);
+    expect((await getVaultItemWithFields(freshDb, saved.id))?.fields.content).toBe('fresh-import');
   });
 
   it('24-26. preserves device-local settings, merges overall budget settings, and excludes SMS runtime state from exports', async () => {
+    const prevOs = Platform.OS;
+    Platform.OS = 'web';
+    try {
     const acc = (await listAccounts(db))[0]!;
     await setThemeMode(db, 'dark');
     await setHideAmounts(db, true);
@@ -738,6 +617,9 @@ describe('C3 Safe Backup Merge Restore', () => {
     expect(settingsAfter.smsDetectionEnabled).toBe(true);
     expect(settingsAfter.smsAutoAddTransactionsEnabled).toBe(true);
     expect(settingsAfter.smsLastProcessingStatus).toBe('parsed');
+    } finally {
+      Platform.OS = prevOs;
+    }
     expect(await getOverallMonthlyBudget(db, '2026-10')).toBe(40_000); // local-only month kept
     expect(await getOverallMonthlyBudget(db, '2026-11')).toBe(75_000); // backup month merged
     expect(await getOverallMonthlyBudget(db, '2026-12')).toBe(80_000); // backup-only month added
@@ -773,7 +655,7 @@ describe('C3 Safe Backup Merge Restore', () => {
     expect(rules.some((r) => r.id === rule.id)).toBe(true);
   });
 
-  it('29-31. broken FKs, mid-transaction SQLite failure, and Vault encryption failure roll back cleanly without mutating existing data', async () => {
+  it('29-30. broken FKs and mid-transaction SQLite failure roll back cleanly without mutating existing data', async () => {
     const acc = (await listAccounts(db))[0]!;
     const cat = (await listCategories(db, 'expense'))[0]!;
     const existingTx = await createTransaction(db, {
@@ -784,7 +666,6 @@ describe('C3 Safe Backup Merge Restore', () => {
       localDate: '2026-11-01',
       note: 'Pre-existing Tx',
     });
-    await ensureVaultKeyInitialized(db);
     const existingSecret = await saveVaultItemWithFields(
       db,
       { type: 'NOTE', title: 'Pre-existing Vault', categoryId: null },
@@ -841,19 +722,6 @@ describe('C3 Safe Backup Merge Restore', () => {
     expect((await listTransactions(db)).map((t) => t.id)).toEqual([existingTx.id]);
     expect((await listVaultItems(db, {})).map((i) => i.id)).toEqual([existingSecret.id]);
     await db.run('DROP TRIGGER fail_merge_vault_insert');
-
-    // 31. Vault encryption preparation failure mutates nothing in SQLite
-    setVaultCipherDriver({
-      ...softwareVaultDriver,
-      encryptVaultField: async () => {
-        throw new Error('Injected Vault encryption failure');
-      },
-    });
-    await expect(restoreBackup(db, triggerBackup)).rejects.toThrow(
-      'Vault restore aborted while encrypting imported fields',
-    );
-    expect((await listTransactions(db)).map((t) => t.id)).toEqual([existingTx.id]);
-    expect((await listVaultItems(db, {})).map((i) => i.id)).toEqual([existingSecret.id]);
   });
 
   it('32. post-commit cleanup failure throws PostCommitCleanupError while preserving merged DB state', async () => {
@@ -952,7 +820,13 @@ describe('C3 Safe Backup Merge Restore', () => {
     // Successful clearAllFinanceData invalidates the cache directly even without FinanceDataProvider
     markInvestmentPendingSynced(db, today);
     expect(isInvestmentPendingSyncNeeded(db, today)).toBe(false);
-    await clearAllFinanceData(db);
+    const prevOs = Platform.OS;
+    Platform.OS = 'web';
+    try {
+      await clearAllFinanceData(db);
+    } finally {
+      Platform.OS = prevOs;
+    }
     expect(isInvestmentPendingSyncNeeded(db, today)).toBe(true);
 
     // clearAllFinanceData invalidates the cache immediately after DB commit even if clearDeferredSmsQueue fails

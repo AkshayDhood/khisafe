@@ -5,7 +5,6 @@ import { clearDeferredSmsQueue } from '../connection/databaseReadiness';
 import { refreshWidgetAfterCommit } from './transactions';
 import { invalidateInvestmentPendingSync } from './investments';
 import { seedVaultCategoriesIfEmpty } from '../../vault/repositories/vaultCategoriesRepository';
-import { clearDecryptedVaultCache } from '../../vault/services/vaultCacheService';
 
 const FINANCE_SCOPES: readonly DataChangeScope[] = [
   'transactions',
@@ -36,8 +35,7 @@ const FINANCE_SETTING_KEYS = [
  * then re-seeds default finance accounts/categories.
  *
  * Deliberately preserves:
- * - All Vault tables (vault_items, vault_item_data, vault_categories, vault_settings, vault_key_metadata)
- * - Vault encryption keys and in-memory Vault state
+ * - All Vault tables (vault_items, vault_item_data, vault_categories, vault_settings)
  * - App/device-level settings (theme_mode, hide_amounts, notifications_enabled, notification_time,
  *   sms_detection_enabled, sms_auto_add_transactions_enabled, and any non-finance keys)
  */
@@ -95,17 +93,14 @@ export async function clearAllFinanceData(db: DbClient): Promise<void> {
 }
 
 /**
- * Atomically deletes ALL Vault user data (encrypted fields, items, reminders, categories,
- * and Vault settings), clears in-memory decrypted Vault cache, and re-seeds the clean
- * initial default Vault categories.
+ * Atomically deletes ALL Vault user data (fields, items, reminders, categories,
+ * and Vault settings) and re-seeds the clean initial default Vault categories.
  *
  * Deliberately preserves:
  * - All finance tables and balances
  * - All app_settings entries
- * - vault_key_metadata and the Keystore KEK alias (Vault encryption architecture untouched)
  */
 export async function clearAllVaultData(db: DbClient): Promise<void> {
-  clearDecryptedVaultCache();
   await db.withExclusiveTransaction(async (transactionDb) => {
     // Delete dependent child tables first to satisfy foreign-key constraints.
     await transactionDb.run('DELETE FROM vault_item_data');
@@ -113,9 +108,8 @@ export async function clearAllVaultData(db: DbClient): Promise<void> {
     await transactionDb.run('DELETE FROM vault_categories');
     await transactionDb.run('DELETE FROM vault_settings');
 
-    // Return Vault categories to their clean initial state without affecting encryption keys.
+    // Return Vault categories to their clean initial state.
     await seedVaultCategoriesIfEmpty(transactionDb);
   });
-  clearDecryptedVaultCache();
   await notifyDataChanged('vault');
 }

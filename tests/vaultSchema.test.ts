@@ -7,7 +7,6 @@ describe('Vault database schema & constraints', () => {
     const db = await createSqlJsClient();
     await migrate(db);
 
-    // Valid item types: NOTE, PASSWORD, BIRTHDAY
     await db.run(
       `INSERT INTO vault_items (id, type, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
       ['v1', 'NOTE', 'Secret Note', '2026-01-01', '2026-01-01'],
@@ -30,7 +29,6 @@ describe('Vault database schema & constraints', () => {
       { id: 'v3', type: 'BIRTHDAY' },
     ]);
 
-    // Invalid item type should violate CHECK constraint
     await expect(
       db.run(
         `INSERT INTO vault_items (id, type, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
@@ -49,26 +47,14 @@ describe('Vault database schema & constraints', () => {
     );
 
     await db.run(
-      `INSERT INTO vault_item_data (id, item_id, field_key, ciphertext, iv, auth_tag, key_version, algorithm, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        'data-1',
-        'item-1',
-        'password',
-        'enc_data',
-        'iv_1',
-        'tag_1',
-        1,
-        'AES-256-GCM',
-        '2026-01-01',
-        '2026-01-01',
-      ],
+      `INSERT INTO vault_item_data (id, item_id, field_key, value, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      ['data-1', 'item-1', 'password', 'v1:iv:tag:ct', '2026-01-01', '2026-01-01'],
     );
 
     const dataBefore = await db.get('SELECT * FROM vault_item_data WHERE item_id = ?', ['item-1']);
     expect(dataBefore).toBeDefined();
 
-    // Deleting vault_item cascades and deletes associated vault_item_data
     await db.run('DELETE FROM vault_items WHERE id = ?', ['item-1']);
     const dataAfter = await db.get('SELECT * FROM vault_item_data WHERE item_id = ?', ['item-1']);
     expect(dataAfter).toBeUndefined();
@@ -106,45 +92,28 @@ describe('Vault database schema & constraints', () => {
     );
 
     await db.run(
-      `INSERT INTO vault_item_data (id, item_id, field_key, ciphertext, iv, auth_tag, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      ['d1', 'item-1', 'password', 'enc_1', 'iv_1', 'tag_1', '2026-01-01', '2026-01-01'],
+      `INSERT INTO vault_item_data (id, item_id, field_key, value, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      ['d1', 'item-1', 'password', 'v1:iv:tag:ct1', '2026-01-01', '2026-01-01'],
     );
 
-    // Duplicate field_key for same item must fail
     await expect(
       db.run(
-        `INSERT INTO vault_item_data (id, item_id, field_key, ciphertext, iv, auth_tag, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        ['d2', 'item-1', 'password', 'enc_2', 'iv_2', 'tag_2', '2026-01-01', '2026-01-01'],
+        `INSERT INTO vault_item_data (id, item_id, field_key, value, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        ['d2', 'item-1', 'password', 'v1:iv:tag:ct2', '2026-01-01', '2026-01-01'],
       ),
     ).rejects.toThrow();
   });
 
-  it('enforces key status CHECK constraint in vault_key_metadata', async () => {
+  it('does not create obsolete vault_key_metadata table', async () => {
     const db = await createSqlJsClient();
     await migrate(db);
 
-    await db.run(
-      `INSERT INTO vault_key_metadata (version, wrapped_dek, wrapping_iv, wrapping_tag, created_at, status)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      [1, 'wrapped_1', 'iv_1', 'tag_1', '2026-01-01', 'active'],
+    const row = await db.get<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='vault_key_metadata'",
     );
-
-    await db.run(
-      `INSERT INTO vault_key_metadata (version, wrapped_dek, wrapping_iv, wrapping_tag, created_at, status)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      [2, 'wrapped_2', 'iv_2', 'tag_2', '2026-01-01', 'rotated'],
-    );
-
-    // Invalid status should fail
-    await expect(
-      db.run(
-        `INSERT INTO vault_key_metadata (version, wrapped_dek, wrapping_iv, wrapping_tag, created_at, status)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [3, 'wrapped_3', 'iv_3', 'tag_3', '2026-01-01', 'invalid_status'],
-      ),
-    ).rejects.toThrow();
+    expect(row).toBeUndefined();
   });
 
   it('keeps vault_settings isolated from finance app_settings', async () => {

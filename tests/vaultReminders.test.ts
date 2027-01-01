@@ -3,7 +3,7 @@ import { createSqlJsClient } from '../src/core/database/transactions/sqljs';
 import { migrate } from '../src/core/database/initialization/migrate';
 import {
   saveVaultItemWithFields,
-  getVaultItemWithDecryptedFields,
+  getVaultItemWithFields,
 } from '../src/core/vault/services/vaultService';
 import {
   reminderDateTime,
@@ -14,15 +14,11 @@ import {
   buildVaultReminderSchedules,
   type VaultReminderInput,
 } from '../src/core/notifications/notificationReminders';
-import { ensureVaultKeyInitialized } from '../src/core/vault/services/vaultKeyService';
-import { softwareResetVault } from './mocks/softwareVaultCipher';
 
 describe('Vault Reminders', () => {
-  it('stores Reminder fields through existing Vault encryption', async () => {
-    softwareResetVault();
+  it('stores Reminder fields as ordinary SQLCipher values', async () => {
     const db = await createSqlJsClient();
     await migrate(db);
-    await ensureVaultKeyInitialized(db);
     const reminder = await saveVaultItemWithFields(
       db,
       { type: 'REMINDER', title: 'Reminder' },
@@ -37,7 +33,7 @@ describe('Vault Reminders', () => {
         completed_at: '',
       },
     );
-    expect((await getVaultItemWithDecryptedFields(db, reminder.id))?.fields).toMatchObject({
+    expect((await getVaultItemWithFields(db, reminder.id))?.fields).toMatchObject({
       reminder_title: 'Renew insurance',
       notes: 'Policy 123',
       reminder_date: '2099-12-20',

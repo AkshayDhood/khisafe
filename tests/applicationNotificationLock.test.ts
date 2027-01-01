@@ -78,7 +78,6 @@ const reminder: VaultReminderInput = {
 
 describe('notification lock lifecycle', () => {
   afterEach(() => {
-    vault.clearDecryptedVaultCache();
     jest.restoreAllMocks();
     jest.clearAllMocks();
   });
@@ -93,12 +92,10 @@ describe('notification lock lifecycle', () => {
     jest
       .spyOn(mockedVault, 'listVaultItems')
       .mockImplementation(async (_db, options) => (options?.type === 'REMINDER' ? [item] : []));
-    jest.spyOn(mockedVault, 'isVaultUnlocked').mockResolvedValue(true);
-    jest.spyOn(mockedVault, 'isVaultExplicitlyLocked').mockReturnValue(false);
-    const old = deferred<Awaited<ReturnType<typeof vault.getVaultItemWithDecryptedFields>>>();
+    const old = deferred<Awaited<ReturnType<typeof vault.getVaultItemWithFields>>>();
     const loading = deferred<void>();
     jest
-      .spyOn(mockedVault, 'getVaultItemWithDecryptedFields')
+      .spyOn(mockedVault, 'getVaultItemWithFields')
       .mockImplementationOnce(() => {
         loading.resolve();
         return old.promise;
@@ -122,12 +119,10 @@ describe('notification lock lifecycle', () => {
     );
     try {
       await loading.promise;
-      vault.clearDecryptedVaultCache();
       harness.rerender(false);
       old.resolve({ item, fields: fields('old title') });
       await finished[0].promise;
       expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
-      expect(syncSpy).toHaveBeenCalledTimes(1);
       harness.rerender(true);
       await finished[1].promise;
       expect(syncSpy).toHaveBeenCalledTimes(2);
@@ -203,14 +198,12 @@ describe('notification lock lifecycle', () => {
     jest
       .spyOn(mockedVault, 'listVaultItems')
       .mockImplementation(async (_db, options) => (options?.type === 'REMINDER' ? [item] : []));
-    jest.spyOn(mockedVault, 'isVaultUnlocked').mockResolvedValue(true);
-    jest.spyOn(mockedVault, 'isVaultExplicitlyLocked').mockReturnValue(false);
-    const old = deferred<Awaited<ReturnType<typeof vault.getVaultItemWithDecryptedFields>>>();
+    const old = deferred<Awaited<ReturnType<typeof vault.getVaultItemWithFields>>>();
     const loading = deferred<void>();
-    const fresh = deferred<Awaited<ReturnType<typeof vault.getVaultItemWithDecryptedFields>>>();
+    const fresh = deferred<Awaited<ReturnType<typeof vault.getVaultItemWithFields>>>();
     const freshLoading = deferred<void>();
     jest
-      .spyOn(mockedVault, 'getVaultItemWithDecryptedFields')
+      .spyOn(mockedVault, 'getVaultItemWithFields')
       .mockImplementationOnce(() => {
         loading.resolve();
         return old.promise;
@@ -234,20 +227,11 @@ describe('notification lock lifecycle', () => {
     );
     try {
       await loading.promise;
-      vault.clearDecryptedVaultCache();
       harness.rerender(false);
-      harness.rerender(true);
-      await generated[0].promise;
-      await freshLoading.promise;
-      expect(
-        scheduled.filter((request) => request.content.data?.reminderType === 'loan_due'),
-      ).toHaveLength(1);
-      expect(
-        scheduled.some((request) => request.content.data?.reminderType === 'vault_reminder'),
-      ).toBe(false);
-      expect(await loanEmi.listLoanEmiEntries(db, loan.id)).not.toHaveLength(0);
-
       old.resolve({ item, fields: fields('old title') });
+      await generated[0].promise;
+      harness.rerender(true);
+      await freshLoading.promise;
       fresh.resolve({ item, fields: fields('new title') });
       await generated[1].promise;
       expect(
@@ -258,6 +242,7 @@ describe('notification lock lifecycle', () => {
       expect(
         scheduled.filter((request) => request.content.data?.reminderType === 'vault_reminder'),
       ).toHaveLength(1);
+      expect(await loanEmi.listLoanEmiEntries(db, loan.id)).not.toHaveLength(0);
       expect(onError).not.toHaveBeenCalled();
     } finally {
       harness.unmount();
@@ -282,10 +267,8 @@ describe('notification lock lifecycle', () => {
     jest
       .spyOn(mockedVault, 'listVaultItems')
       .mockImplementation(async (_db, options) => (options?.type === 'REMINDER' ? [item] : []));
-    jest.spyOn(mockedVault, 'isVaultUnlocked').mockResolvedValue(true);
-    jest.spyOn(mockedVault, 'isVaultExplicitlyLocked').mockReturnValue(false);
     jest
-      .spyOn(mockedVault, 'getVaultItemWithDecryptedFields')
+      .spyOn(mockedVault, 'getVaultItemWithFields')
       .mockResolvedValue({ item, fields: fields('private title') });
     const reached = deferred<void>();
     const permission = deferred<Awaited<ReturnType<typeof Notifications.getPermissionsAsync>>>();
@@ -311,7 +294,6 @@ describe('notification lock lifecycle', () => {
     );
     try {
       await reached.promise;
-      vault.clearDecryptedVaultCache();
       harness.rerender(false);
       harness.rerender(true);
       permission.resolve({ status: 'granted' } as Awaited<

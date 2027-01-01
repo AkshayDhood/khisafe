@@ -1,4 +1,4 @@
-import type { EncryptedPayload, VaultItemInput, VaultItemType } from '../types';
+import type { VaultItemInput, VaultItemType } from '../types';
 import { isLocalDateString } from '../../../shared/utils/dates';
 
 export class VaultValidationError extends Error {
@@ -119,19 +119,4 @@ export function validateVaultSettingKey(key: string): string {
     throw new VaultValidationError('Vault setting key cannot be empty');
   }
   return key.trim();
-}
-
-export function validateEncryptedPayload(payload: EncryptedPayload): void {
-  if (typeof payload.ciphertext !== 'string') {
-    throw new VaultValidationError('Ciphertext payload is required and must be a valid string');
-  }
-  if (!payload.iv || typeof payload.iv !== 'string') {
-    throw new VaultValidationError('Encryption IV is required and must be a valid string');
-  }
-  if (!payload.authTag || typeof payload.authTag !== 'string') {
-    throw new VaultValidationError('Authentication tag is required and must be a valid string');
-  }
-  if (typeof payload.keyVersion !== 'number' || payload.keyVersion < 1) {
-    throw new VaultValidationError('Key version must be a positive integer');
-  }
 }

@@ -1,15 +1,14 @@
 import { ActivityIndicator, Switch, Text, View } from 'react-native';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useGoogleAuth } from '../../../providers/GoogleAuthContext';
 import type {
   DriveRestoreStage,
   GoogleDriveBackupController,
 } from '../../../providers/GoogleDriveBackupContext';
 import type { DriveBackupFile } from '../../../services/drive/googleDriveService';
-import {
-  BackupRequiresVaultUnlockError,
-  type BackupPayload,
-} from '../../../services/backup/backup';
+import type { BackupPayload } from '../../../services/backup/backup';
+import type { BackupLockHandle } from '../../../services/backup/backupOperationLock';
+import { DRIVE_BACKUP_MAX_ATTEMPTS } from '../../../services/drive/driveBackupState';
 import { showAppAlert, useAppDialog } from '../../../shared/components/AppDialog';
 import Button from '../../../shared/components/Button/Button';
 import Card from '../../../shared/components/Card/Card';
@@ -36,15 +35,13 @@ export default function GoogleDriveBackupSettingsCard({
   backup,
   styles,
   colors,
-  onRequestVaultUnlock,
   onRestoreDriveBackup,
   restoringBackup = false,
 }: {
   backup: GoogleDriveBackupController;
   styles: ReturnType<typeof makeStyles>;
   colors: Palette;
-  onRequestVaultUnlock?: (resumePendingBackup?: boolean) => Promise<boolean>;
-  onRestoreDriveBackup?: (payload: BackupPayload) => Promise<void>;
+  onRestoreDriveBackup?: (payload: BackupPayload, lock?: BackupLockHandle) => Promise<void>;
   restoringBackup?: boolean;
 }) {
   const { showDialog, showAlert } = useAppDialog();
@@ -57,6 +54,25 @@ export default function GoogleDriveBackupSettingsCard({
   const [availableBackups, setAvailableBackups] = useState<DriveBackupFile[]>([]);
   const [showAvailableBackups, setShowAvailableBackups] = useState(false);
   const restoreInFlightRef = useRef(false);
+  const pendingRestoreLockRef = useRef<BackupLockHandle | null>(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      const lock = pendingRestoreLockRef.current;
+      pendingRestoreLockRef.current = null;
+      if (lock) void lock.release();
+    };
+  }, []);
+
+  function releasePendingRestoreLock(expectedLock: BackupLockHandle): void {
+    const current = pendingRestoreLockRef.current;
+    if (current !== expectedLock) return;
+    pendingRestoreLockRef.current = null;
+    void current.release();
+  }
 
   const isRestoreDownloading = busy && operationType === 'restore';
   const isRestoreActive = isRestoreDownloading || restoringBackup;
@@ -200,8 +216,8 @@ export default function GoogleDriveBackupSettingsCard({
       ) : null}
 
       <SettingRow
-        label="Automatic monthly backup"
-        detail="Runs around the 1st of each month on Wi-Fi or mobile data"
+        label="Automatic Backup"
+        detail="Runs on the 1st of every month at 8:30 AM (local time) when online"
         styles={styles}
       >
         <Switch
@@ -221,34 +237,39 @@ export default function GoogleDriveBackupSettingsCard({
         />
       </SettingRow>
 
-      <Text style={styles.bodyText}>{backupStatusHeading(backup, restoringBackup)}</Text>
-      <Text style={styles.smallMuted}>{statusDetail(backup, activeStage)}</Text>
-      {state.lastBackupSource ? (
-        <Text style={styles.smallMuted}>
-          Last backup type: {state.lastBackupSource === 'automatic' ? 'Automatic' : 'Manual'}
+      <View
+        style={{
+          gap: 4,
+          padding: 12,
+          marginBottom: 12,
+          borderRadius: 12,
+          backgroundColor: colors.surfaceAlt,
+          borderWidth: 1,
+          borderColor: colors.border,
+        }}
+      >
+        <Text style={[styles.bodyText, { fontWeight: '600' }]}>
+          {backupStatusHeading(backup, restoringBackup)}
         </Text>
-      ) : null}
-      {state.lastSuccessfulAt ? (
         <Text style={styles.smallMuted}>
-          Last successful backup: {formatDriveBackupDate(state.lastSuccessfulAt)}
+          Auto Backup: {state.automaticBackupEnabled ? 'Enabled' : 'Disabled'}
         </Text>
-      ) : null}
-      {state.lastAttemptAt &&
-      (state.status === 'failed' ||
-        state.status === 'pending' ||
-        state.lastAttemptAt !== state.lastSuccessfulAt) ? (
-        <Text style={styles.smallMuted}>
-          Last attempt: {formatDriveBackupDate(state.lastAttemptAt)}
-        </Text>
-      ) : null}
-      {state.nextScheduledAt && state.automaticBackupEnabled ? (
-        <Text style={styles.smallMuted}>
-          Next scheduled backup: {formatDriveBackupDate(state.nextScheduledAt)}
-        </Text>
-      ) : null}
-      {state.lastFileSize !== null ? (
-        <Text style={styles.smallMuted}>Backup size: {formatBytes(state.lastFileSize)}</Text>
-      ) : null}
+        <Text style={styles.smallMuted}>{statusDetail(backup, activeStage)}</Text>
+        {state.automaticBackupEnabled && state.nextScheduledAt ? (
+          <Text style={styles.smallMuted}>
+            Next scheduled: {formatDriveBackupDate(state.nextScheduledAt)}
+          </Text>
+        ) : null}
+        {state.lastAutoSuccessfulAt || state.lastSuccessfulAt ? (
+          <Text style={styles.smallMuted}>
+            Last successful backup:{' '}
+            {formatDriveBackupDate(state.lastAutoSuccessfulAt ?? state.lastSuccessfulAt)}
+          </Text>
+        ) : null}
+        {state.lastFileSize !== null ? (
+          <Text style={styles.smallMuted}>Backup size: {formatBytes(state.lastFileSize)}</Text>
+        ) : null}
+      </View>
       {state.lastErrorCategory ? (
         <Text style={styles.errorText}>{backupErrorMessage(state.lastErrorCategory)}</Text>
       ) : null}
@@ -267,26 +288,6 @@ export default function GoogleDriveBackupSettingsCard({
       await backup.runManualBackup();
       showAlert('Backup complete', 'Your Google Drive backup was verified.');
     } catch (cause) {
-      if (isVaultUnlockError(cause) && onRequestVaultUnlock) {
-        let unlocked: boolean;
-        try {
-          unlocked = await onRequestVaultUnlock(false);
-        } catch (unlockCause) {
-          showBackupError(unlockCause);
-          return;
-        }
-        if (!unlocked) {
-          showAlert('Vault unlock required', 'Unlock the Vault to create a full Drive backup.');
-          return;
-        }
-        try {
-          await backup.runManualBackup();
-          showAlert('Backup complete', 'Your Google Drive backup was verified.');
-        } catch (retryCause) {
-          showBackupError(retryCause);
-        }
-        return;
-      }
       showBackupError(cause);
     }
   }
@@ -314,8 +315,14 @@ export default function GoogleDriveBackupSettingsCard({
     if (isAnyOperationActive || restoreInFlightRef.current) return;
     try {
       const prepared = await backup.downloadBackup(file.id);
+      if (!isMountedRef.current) {
+        void prepared.lock.release();
+        return;
+      }
+      pendingRestoreLockRef.current = prepared.lock;
       confirmDriveRestore(prepared);
     } catch (cause) {
+      if (!isMountedRef.current) return;
       showAlert(
         'Drive backup could not be prepared',
         cause instanceof Error ? cause.message : 'The selected backup could not be verified.',
@@ -323,29 +330,28 @@ export default function GoogleDriveBackupSettingsCard({
     }
   }
 
-  async function restoreWithVaultUnlock(payload: BackupPayload): Promise<void> {
+  async function executeDriveRestore(
+    payload: BackupPayload,
+    lock?: BackupLockHandle,
+  ): Promise<void> {
     const restoreSelectedBackup = onRestoreDriveBackup;
     if (!restoreSelectedBackup) {
+      await lock?.release();
       throw new Error('Drive restore is not available in this settings screen.');
     }
-    try {
-      await restoreSelectedBackup(payload);
-    } catch (cause) {
-      if (!(cause instanceof BackupRequiresVaultUnlockError) || !onRequestVaultUnlock) {
-        throw cause;
-      }
-      const unlocked = await onRequestVaultUnlock(false);
-      if (!unlocked) throw cause;
-      await restoreSelectedBackup(payload);
-    }
+    await restoreSelectedBackup(payload, lock);
   }
 
   function confirmDriveRestore(selectedBackup: {
     backup: BackupPayload;
     file: DriveBackupFile;
+    lock: BackupLockHandle;
   }): void {
     const restoreSelectedBackup = onRestoreDriveBackup;
-    if (!restoreSelectedBackup || restoringBackup || restoreInFlightRef.current) return;
+    if (!restoreSelectedBackup || restoringBackup || restoreInFlightRef.current) {
+      releasePendingRestoreLock(selectedBackup.lock);
+      return;
+    }
 
     const accountsCount = selectedBackup.backup.data.accounts.length;
     const transactionsCount = selectedBackup.backup.data.transactions.length;
@@ -357,6 +363,9 @@ export default function GoogleDriveBackupSettingsCard({
       title: 'Replace local data?',
       message:
         'Replace & Restore will replace your current local accounts, transactions, budgets, loans, investments, SMS review data, settings, and Vault records with this backup. Device-local notification and SMS detection settings are retained.\n\nUnlike Local Backup (which merges records into existing data), Google Drive restore performs a full replacement. If the database import fails, the transaction rolls back and existing data stays usable. This cannot be undone.',
+      onDismiss: () => {
+        releasePendingRestoreLock(selectedBackup.lock);
+      },
       children: (
         <View
           style={{
@@ -381,16 +390,25 @@ export default function GoogleDriveBackupSettingsCard({
         </View>
       ),
       actions: [
-        { label: 'Cancel', variant: 'cancel' },
+        {
+          label: 'Cancel',
+          variant: 'cancel',
+          onPress: () => {
+            releasePendingRestoreLock(selectedBackup.lock);
+          },
+        },
         {
           label: 'Replace & Restore',
           variant: 'destructive',
           onPress: () => {
             if (restoreInFlightRef.current) return;
+            const lock = selectedBackup.lock;
+            if (pendingRestoreLockRef.current !== lock) return;
             restoreInFlightRef.current = true;
+            pendingRestoreLockRef.current = null;
             void (async () => {
               try {
-                await restoreWithVaultUnlock(selectedBackup.backup);
+                await executeDriveRestore(selectedBackup.backup, lock);
                 setShowAvailableBackups(false);
                 showAlert('Restore complete', 'Local data was replaced from the Drive backup.');
               } catch (cause) {
@@ -424,15 +442,6 @@ export default function GoogleDriveBackupSettingsCard({
   }
 }
 
-function isVaultUnlockError(cause: unknown): boolean {
-  return (
-    typeof cause === 'object' &&
-    cause !== null &&
-    'category' in cause &&
-    cause.category === 'vault_locked'
-  );
-}
-
 function showBackupError(cause: unknown): void {
   if (
     typeof cause === 'object' &&
@@ -456,29 +465,21 @@ function backupStatusHeading(
   if (restoringBackup || (backup.busy && backup.operationType === 'restore')) {
     return 'Restore in progress';
   }
-  if (backup.busy) {
-    return 'Backup in progress';
+  if (backup.busy || backup.state.status === 'running') {
+    return 'Running';
   }
-  if (backup.state.status === 'running') {
-    return 'Backup in progress';
+  switch (backup.state.status) {
+    case 'scheduled':
+      return 'Scheduled';
+    case 'completed':
+      return 'Completed';
+    case 'failed':
+      return 'Failed';
+    case 'account_unavailable':
+      return 'Account unavailable';
+    default:
+      return backup.state.automaticBackupEnabled ? 'Scheduled' : 'Off';
   }
-  if (backup.state.status === 'pending' && backup.state.retryCount > 0) {
-    return `Retry ${backup.state.retryCount} of 3`;
-  }
-  if (backup.state.status === 'success') {
-    return 'Last backup successful';
-  }
-  if (
-    backup.state.status === 'failed' ||
-    backup.state.status === 'vault_unlock_required' ||
-    backup.state.status === 'reconnect_required'
-  ) {
-    return 'Last backup failed';
-  }
-  if (!backup.state.lastSuccessfulAt && !backup.state.lastAttemptAt) {
-    return 'Never backed up';
-  }
-  return 'Backup status';
 }
 
 function statusDetail(
@@ -488,30 +489,29 @@ function statusDetail(
   if (activeStage) {
     return restoreStageLabel(activeStage);
   }
-  if (backup.busy) {
-    return 'Backup is running. You can continue using Khisafe.';
+  if (backup.busy || backup.state.status === 'running') {
+    return 'Backup is in progress. Manual Backup and Restore are temporarily disabled.';
   }
   switch (backup.state.status) {
-    case 'running':
-      return 'A backup is running in the background.';
-    case 'success':
-      return 'Last Drive upload was verified successfully.';
-    case 'pending':
-      return backup.state.retryCount > 0 && backup.state.retryNextAt
-        ? `Automatic backup retry ${backup.state.retryCount} of 3 is scheduled for ${formatDriveBackupDate(backup.state.retryNextAt)}.`
-        : 'Backup is pending and will retry when internet is available.';
-    case 'vault_unlock_required':
-      return backup.state.pendingPeriod
-        ? 'The monthly backup is pending. Unlock your Vault and open Khisafe to continue.'
-        : 'Unlock your Vault to create a full backup.';
-    case 'reconnect_required':
-      return 'Google authorization expired. Reconnect to resume backups.';
+    case 'scheduled':
+      return backup.state.attemptCount > 0 && backup.state.retryNextAt
+        ? `Attempt ${backup.state.attemptCount} failed. Retry scheduled for ${formatDriveBackupDate(backup.state.retryNextAt)}.`
+        : 'Scheduled for the 1st of the month at 8:30 AM (best-effort via Android WorkManager).';
+    case 'completed':
+      return 'Last Google Drive backup completed successfully.';
+    case 'account_unavailable':
+      return 'Google account authorization is unavailable. Reconnect and re-enable Auto Backup.';
     case 'failed':
-      return backup.state.retriesExhaustedPeriod
-        ? 'Automatic backup failed after 3 retry attempts. The next attempt will be during the next monthly cycle.'
-        : 'The last backup did not complete. Retry after reviewing the error below.';
+      if (backup.state.exhaustedPeriod) {
+        if (backup.state.attemptCount >= DRIVE_BACKUP_MAX_ATTEMPTS) {
+          return `Automatic backup failed after ${DRIVE_BACKUP_MAX_ATTEMPTS} attempts. Will try again next month.`;
+        }
+        const attemptWord = backup.state.attemptCount === 1 ? 'attempt' : 'attempts';
+        return `Automatic backup stopped after ${backup.state.attemptCount} ${attemptWord}. Will try again next month.`;
+      }
+      return 'The last backup did not complete. Retry after reviewing the error below.';
     default:
-      return 'Backups use the existing Khisafe backup format.';
+      return 'Backups use the shared Khisafe backup format.';
   }
 }
 
@@ -528,8 +528,6 @@ function backupErrorMessage(category: string): string {
     case 'server':
     case 'network':
       return 'A connection or temporary Google Drive issue prevented this backup. Check your connection and retry.';
-    case 'vault_locked':
-      return 'Unlock your Vault and reopen Khisafe to resume the pending full backup.';
     case 'scheduler':
       return 'Android background scheduling could not be enabled. Check the app build and try again.';
     case 'configuration':

@@ -6,7 +6,9 @@ import { createId } from '../../shared/utils/ids';
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
 export const DRIVE_BACKUP_FILENAME = 'khisafe-backup.json';
+export const DRIVE_AUTO_BACKUP_FILENAME = 'khisafe-auto-backup.json';
 const DRIVE_BACKUP_PREFIX = 'khisafe-backup';
+const DRIVE_AUTO_BACKUP_PREFIX = 'khisafe-auto-backup';
 const DRIVE_DOWNLOAD_TEMP_PATTERN = /^khisafe-backup\.json\.[A-Za-z0-9_-]+\.download$/;
 const BACKUP_MIME_TYPE = 'application/json';
 const SUPPORTED_BACKUP_MIME_TYPES = new Set([BACKUP_MIME_TYPE, 'text/json']);
@@ -134,13 +136,14 @@ export class GoogleDriveService {
     const folder = await this.findExistingFolder(folderIdHint);
     if (!folder) return { folderId: null, backups: [] };
     const files = await this.listFiles(
-      `'${escapeQueryValue(folder.id)}' in parents and name contains '${DRIVE_BACKUP_PREFIX}'`,
+      `'${escapeQueryValue(folder.id)}' in parents and (name contains '${DRIVE_BACKUP_PREFIX}' or name contains '${DRIVE_AUTO_BACKUP_PREFIX}')`,
       FILE_FIELDS,
     );
     const backups = files
       .filter(
         (file) =>
-          file.name.startsWith(DRIVE_BACKUP_PREFIX) &&
+          (file.name.startsWith(DRIVE_BACKUP_PREFIX) ||
+            file.name.startsWith(DRIVE_AUTO_BACKUP_PREFIX)) &&
           isSupportedBackupMimeType(file.mimeType) &&
           !file.trashed,
       )
@@ -317,6 +320,93 @@ export class GoogleDriveService {
     }
   }
 
+  /**
+   * Safe replacement upload for automatic monthly backups.
+   *
+   * Uploads as a NEW file inside the existing `khisafe` folder using the dedicated
+   * `khisafe-auto-backup.json` filename and verifies size + MD5 checksum BEFORE
+   * returning. Call [cleanupPreviousAutomaticBackups] only after promoting and
+   * persisting the returned `fileId`. Never deletes or modifies manual backups.
+   */
+  async uploadAutomaticBackup(
+    content: string,
+    folderIdHint: string | null,
+    onProgress?: DriveUploadProgress,
+    signal?: AbortSignal,
+  ): Promise<DriveBackupUpload> {
+    const contentSize = utf8ByteLength(content);
+    if (contentSize <= 0) throw new Error('The generated backup file is empty.');
+
+    const file = new File(Paths.cache, `${DRIVE_AUTO_BACKUP_FILENAME}.${createId()}.upload`);
+    try {
+      await file.write(content);
+      const fileSize = file.size ?? 0;
+      if (fileSize !== contentSize) {
+        throw new GoogleApiError('api', 'The generated backup file size could not be verified.');
+      }
+
+      const checksum = await digestStringAsync(CryptoDigestAlgorithm.MD5, content, {
+        encoding: CryptoEncoding.HEX,
+      });
+      const folder = await this.findOrCreateFolder(folderIdHint);
+      throwIfUploadAborted(signal);
+
+      let verifiedFile: DriveFile | null = null;
+      try {
+        verifiedFile = await this.uploadResumableFile(
+          file,
+          fileSize,
+          checksum,
+          folder.id,
+          null,
+          onProgress,
+          signal,
+          DRIVE_AUTO_BACKUP_FILENAME,
+        );
+      } catch (cause) {
+        if (signal?.aborted) throw cause;
+        const alreadyUploaded = await this.findUploadedFile(
+          folder.id,
+          fileSize,
+          checksum,
+          DRIVE_AUTO_BACKUP_FILENAME,
+        );
+        if (!alreadyUploaded) throw cause;
+        verifiedFile = alreadyUploaded;
+      }
+
+      throwIfUploadAborted(signal);
+      if (!verifiedFile.id) {
+        throw new GoogleApiError('api', 'Google Drive did not return a backup file ID.');
+      }
+
+      return { folderId: folder.id, fileId: verifiedFile.id, fileSize };
+    } finally {
+      if (file.exists) file.delete();
+    }
+  }
+
+  /**
+   * Deletes (trashes) all previous automatic backup files in `folderId` except
+   * `keepFileId`. Manual backups (`khisafe-backup.json`) are never touched.
+   */
+  async cleanupPreviousAutomaticBackups(
+    folderId: string,
+    keepFileId: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const autoFiles = await this.listFiles(
+      `'${escapeQueryValue(folderId)}' in parents and name = '${DRIVE_AUTO_BACKUP_FILENAME}'`,
+      FILE_FIELDS,
+    );
+    for (const candidate of autoFiles) {
+      throwIfUploadAborted(signal);
+      if (candidate.id !== keepFileId) {
+        await this.moveToTrash(candidate.id);
+      }
+    }
+  }
+
   private async downloadMediaToFile(
     url: string,
     destination: File,
@@ -442,10 +532,17 @@ export class GoogleDriveService {
     fileId: string | null,
     onProgress?: DriveUploadProgress,
     signal?: AbortSignal,
+    filename: string = DRIVE_BACKUP_FILENAME,
   ): Promise<DriveFile> {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       throwIfUploadAborted(signal);
-      const uploadUrl = await this.startResumableUpload(fileSize, folderId, fileId, signal);
+      const uploadUrl = await this.startResumableUpload(
+        fileSize,
+        folderId,
+        fileId,
+        signal,
+        filename,
+      );
       const token = await this.api.getUploadToken();
       throwIfUploadAborted(signal);
       const task = file.createUploadTask(uploadUrl, {
@@ -480,7 +577,7 @@ export class GoogleDriveService {
       if (result.status === 200 || result.status === 201) {
         throwIfUploadAborted(signal);
         const uploaded = await this.metadataFromUploadResponse(result.body, fileId);
-        return this.verifyFile(uploaded.id, folderId, fileSize, checksum);
+        return this.verifyFile(uploaded.id, folderId, fileSize, checksum, filename);
       }
       if (result.status === 401) {
         await this.api.refreshAccessToken();
@@ -503,14 +600,15 @@ export class GoogleDriveService {
     folderId: string,
     fileId: string | null,
     signal?: AbortSignal,
+    filename: string = DRIVE_BACKUP_FILENAME,
   ): Promise<string> {
     const params = new URLSearchParams({ uploadType: 'resumable', fields: FILE_FIELDS });
     const url = fileId
       ? `${DRIVE_UPLOAD_API}/files/${encodeURIComponent(fileId)}?${params.toString()}`
       : `${DRIVE_UPLOAD_API}/files?${params.toString()}`;
     const metadata = fileId
-      ? { name: DRIVE_BACKUP_FILENAME, mimeType: BACKUP_MIME_TYPE }
-      : { name: DRIVE_BACKUP_FILENAME, mimeType: BACKUP_MIME_TYPE, parents: [folderId] };
+      ? { name: filename, mimeType: BACKUP_MIME_TYPE }
+      : { name: filename, mimeType: BACKUP_MIME_TYPE, parents: [folderId] };
     const response = await this.api.authorizedFetch(url, {
       method: fileId ? 'PATCH' : 'POST',
       headers: {
@@ -567,10 +665,11 @@ export class GoogleDriveService {
     folderId: string,
     expectedSize: number,
     expectedChecksum: string,
+    expectedName: string = DRIVE_BACKUP_FILENAME,
   ): Promise<DriveFile> {
     const file = await this.getFile(fileId);
     if (
-      file.name !== DRIVE_BACKUP_FILENAME ||
+      file.name !== expectedName ||
       file.mimeType !== BACKUP_MIME_TYPE ||
       file.trashed ||
       !file.parents?.includes(folderId) ||
@@ -589,12 +688,16 @@ export class GoogleDriveService {
     folderId: string,
     fileSize: number,
     checksum: string,
+    filename: string = DRIVE_BACKUP_FILENAME,
   ): Promise<DriveFile | null> {
-    const files = await this.listBackupFiles(folderId);
+    const files = await this.listFiles(
+      `'${escapeQueryValue(folderId)}' in parents and name = '${filename}'`,
+      FILE_FIELDS,
+    );
     for (const file of files) {
       if (Number(file.size) !== fileSize) continue;
       if (file.md5Checksum && file.md5Checksum.toLowerCase() !== checksum.toLowerCase()) continue;
-      return this.verifyFile(file.id, folderId, fileSize, checksum);
+      return this.verifyFile(file.id, folderId, fileSize, checksum, filename);
     }
     return null;
   }

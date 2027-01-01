@@ -59,7 +59,6 @@ const SMS_TEST_FILES = [
 ];
 
 const SECURITY_SOURCE_FILES = [
-    "VaultKeyManager.kt",
     "KhisafeAuthModule.kt",
     "KhisafeAuthPackage.kt",
     "KhisafeFingerprintModule.kt",
@@ -72,6 +71,7 @@ const GMAIL_SOURCE_FILES = [
 ];
 
 const DRIVE_SOURCE_FILES = [
+    "DriveBackupNotifications.kt",
     "DriveBackupWorker.kt",
     "KhisafeDriveBackupModule.kt",
 ];

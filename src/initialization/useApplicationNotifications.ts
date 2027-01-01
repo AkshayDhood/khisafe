@@ -26,9 +26,7 @@ import { buildMutualFundReminders } from '../features/investments/services/mutua
 import { buildLoanEmiReminders } from '../core/database/repositories/loanEmi';
 import { toLocalDateString } from '../shared/utils/dates';
 import {
-  getVaultItemWithDecryptedFields,
-  isVaultExplicitlyLocked,
-  isVaultUnlocked,
+  getVaultItemWithFields,
   listVaultItems,
   validateVaultReminderFields,
 } from '../core/vault';
@@ -37,10 +35,6 @@ import type {
   VaultReminderInput,
   VaultReminderReconciliation,
 } from '../core/notifications/notificationReminders';
-import {
-  getVaultCacheGeneration,
-  subscribeToVaultCacheInvalidation,
-} from '../core/vault/services/vaultCacheService';
 
 export function useApplicationNotifications(
   active: boolean,
@@ -51,7 +45,6 @@ export function useApplicationNotifications(
   const activeRef = useRef(false);
   const lifecycleRef = useRef(0);
   const performSyncRef = useRef<(() => Promise<void>) | null>(null);
-  const invalidateVaultWorkRef = useRef<(() => void) | null>(null);
 
   useLayoutEffect(() => {
     activeRef.current = active;
@@ -59,7 +52,6 @@ export function useApplicationNotifications(
     return () => {
       activeRef.current = false;
       lifecycleRef.current += 1;
-      invalidateVaultWorkRef.current?.();
     };
   }, [active]);
 
@@ -75,25 +67,7 @@ export function useApplicationNotifications(
       }
       syncingRef.current = true;
       dirtyRef.current = false;
-      const cacheGeneration = getVaultCacheGeneration();
-      const isCurrentRun = () =>
-        activeRef.current &&
-        lifecycleRef.current === lifecycle &&
-        getVaultCacheGeneration() === cacheGeneration;
-      const isVaultContentCurrent = () => isCurrentRun() && !isVaultExplicitlyLocked();
-      let invalidateVaultWork!: () => void;
-      const vaultInvalidated = new Promise<void>((resolve) => {
-        invalidateVaultWork = resolve;
-      });
-      invalidateVaultWorkRef.current = invalidateVaultWork;
-      const unsubscribeInvalidation = subscribeToVaultCacheInvalidation(invalidateVaultWork);
-      const waitForVault = async <T>(work: Promise<T>): Promise<{ value: T } | null> => {
-        const result = await Promise.race([
-          work.then((value) => ({ value })),
-          vaultInvalidated.then(() => null),
-        ]);
-        return isVaultContentCurrent() ? result : null;
-      };
+      const isCurrentRun = () => activeRef.current && lifecycleRef.current === lifecycle;
       try {
         const db = await openDatabase();
         const settings = await getAppSettings(db);
@@ -101,22 +75,6 @@ export function useApplicationNotifications(
           await syncNotifications(db, [], [], [], new Map(), false, settings.notificationTime);
           return;
         }
-        const vaultItemsPromise = isVaultContentCurrent()
-          ? Promise.all([
-              listVaultItems(db, {
-                type: 'BIRTHDAY',
-                includeArchived: false,
-                includeDeleted: false,
-              }),
-              listVaultItems(db, {
-                type: 'REMINDER',
-                includeArchived: false,
-                includeDeleted: false,
-              }),
-            ]).catch(() => {
-              return null;
-            })
-          : Promise.resolve(null);
         const [
           accounts,
           categories,
@@ -130,6 +88,8 @@ export function useApplicationNotifications(
           mfPending,
           emiSchedules,
           emiEntries,
+          birthdayItems,
+          reminderItems,
         ] = await Promise.all([
           listAccounts(db, false),
           listCategories(db),
@@ -143,6 +103,16 @@ export function useApplicationNotifications(
           listNotificationMutualFundPendingEntries(db),
           listNotificationLoanEmiSchedules(db),
           listLoanEmiEntries(db),
+          listVaultItems(db, {
+            type: 'BIRTHDAY',
+            includeArchived: false,
+            includeDeleted: false,
+          }).catch(() => null),
+          listVaultItems(db, {
+            type: 'REMINDER',
+            includeArchived: false,
+            includeDeleted: false,
+          }).catch(() => null),
         ]);
 
         const categoryNames = new Map(categories.map((c) => [c.id, c.name]));
@@ -166,25 +136,13 @@ export function useApplicationNotifications(
 
         let birthdayReminders: BirthdayReminderInput[] | null = null;
         let vaultReminders: VaultReminderReconciliation = { status: 'unavailable' };
-        const vaultItems = isVaultContentCurrent()
-          ? (await waitForVault(vaultItemsPromise))?.value
-          : null;
-        const isExplicitlyLocked = isVaultExplicitlyLocked();
-        const vaultUnlocked =
-          vaultItems &&
-          isVaultContentCurrent() &&
-          !isExplicitlyLocked &&
-          (await waitForVault(isVaultUnlocked()))?.value;
-        if (vaultItems && vaultUnlocked && isVaultContentCurrent()) {
-          const [birthdayItems, reminderItems] = vaultItems;
+
+        if (birthdayItems && isCurrentRun()) {
           const reminders: BirthdayReminderInput[] = [];
-          const notificationReminders: VaultReminderInput[] = [];
-          const unreadableReminderIds: string[] = [];
           for (const item of birthdayItems) {
             try {
-              const result = await waitForVault(getVaultItemWithDecryptedFields(db, item.id));
-              if (!result) break;
-              const data = result.value;
+              const data = await getVaultItemWithFields(db, item.id);
+              if (!isCurrentRun()) break;
               if (data) {
                 const birthDate = data.fields.birth_date ?? '';
                 const parsedReminderDays = parseInt(data.fields.reminder_days_before ?? '1', 10);
@@ -206,16 +164,21 @@ export function useApplicationNotifications(
                 }
               }
             } catch {
-              if (!isVaultContentCurrent()) break;
               // Gracefully handle item read failure
             }
           }
+          if (isCurrentRun()) {
+            birthdayReminders = reminders;
+          }
+        }
+
+        if (reminderItems && isCurrentRun()) {
+          const notificationReminders: VaultReminderInput[] = [];
+          const unreadableReminderIds: string[] = [];
           for (const item of reminderItems) {
-            if (!isVaultContentCurrent()) break;
+            if (!isCurrentRun()) break;
             try {
-              const result = await waitForVault(getVaultItemWithDecryptedFields(db, item.id));
-              if (!result) break;
-              const data = result.value;
+              const data = await getVaultItemWithFields(db, item.id);
               const fields = data?.fields;
               if (!fields) throw new Error('Vault Reminder data was unavailable');
               validateVaultReminderFields(fields);
@@ -230,12 +193,10 @@ export function useApplicationNotifications(
                 completedAt: fields.completed_at || null,
               });
             } catch {
-              if (!isVaultContentCurrent()) break;
               unreadableReminderIds.push(item.id);
             }
           }
-          if (isVaultContentCurrent()) {
-            birthdayReminders = reminders;
+          if (isCurrentRun()) {
             vaultReminders =
               unreadableReminderIds.length > 0
                 ? {
@@ -272,17 +233,13 @@ export function useApplicationNotifications(
           settings.notificationsEnabled,
           emiReminders,
           vaultReminders,
-          isVaultContentCurrent,
+          isCurrentRun,
           creditCardBillReminders,
         );
         await generateDueLoanEmiEntries(db);
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : 'Could not schedule reminders');
       } finally {
-        unsubscribeInvalidation();
-        if (invalidateVaultWorkRef.current === invalidateVaultWork) {
-          invalidateVaultWorkRef.current = null;
-        }
         syncingRef.current = false;
         if (dirtyRef.current && activeRef.current) {
           dirtyRef.current = false;

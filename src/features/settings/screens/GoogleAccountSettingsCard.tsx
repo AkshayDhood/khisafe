@@ -25,7 +25,7 @@ export default function GoogleAccountSettingsCard({
   const authNeedsReconnect = googleAuth?.authStatus === 'reconnect_required';
   const driveNeedsReconnect =
     Boolean(driveBackup) &&
-    (!driveBackup?.state.account || driveBackup?.state.status === 'reconnect_required');
+    (!driveBackup?.state.account || driveBackup?.state.status === 'account_unavailable');
   const gmailNeedsReconnect =
     Boolean(gmail) && (!gmail?.state.account || gmail?.state.status === 'reconnect_required');
   const needsReconnect =

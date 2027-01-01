@@ -16,13 +16,6 @@ import type { VaultCategoryRow, VaultItemType, VaultSettingRow } from '../../cor
 export const BACKUP_FORMAT = 'khisafe-backup';
 export const BACKUP_VERSION = 1;
 
-export class BackupRequiresVaultUnlockError extends Error {
-  constructor(message = 'Vault is locked. Unlock your Vault before continuing.') {
-    super(message);
-    this.name = 'BackupRequiresVaultUnlockError';
-  }
-}
-
 export type PortableVaultItem = {
   id: string;
   type: VaultItemType;

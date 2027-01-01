@@ -1,7 +1,6 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { memo, useEffect, useState } from 'react';
 import { AppState, Pressable, Text, View } from 'react-native';
-import type { VaultRecoveryInfo } from '../../../core/vault/types';
 import type { Palette, makeStyles } from '../../../shared/theme/makeStyles';
 import { reminderDateTime } from '../services/reminders';
 
@@ -114,38 +113,3 @@ export const VaultHomeHeader = memo(function VaultHomeHeader({
     </View>
   );
 });
-
-export function recoveryCopy(info: VaultRecoveryInfo): { title: string; body: string } {
-  switch (info.kind) {
-    case 'key_invalidated':
-      return {
-        title: 'Vault key permanently invalidated',
-        body: 'Device biometrics or lock-screen credentials changed, invalidating the Vault key. Your encrypted Vault records were preserved and have not been deleted.',
-      };
-    case 'security_upgrade_required':
-      return {
-        title: 'Vault key security upgrade required',
-        body: 'Device screen lock was enabled after the Vault key was created without authentication. Your encrypted Vault records were preserved and require recovery or reset.',
-      };
-    case 'key_missing':
-    case 'metadata_missing':
-      return {
-        title: 'Vault encryption key missing',
-        body: 'Encrypted Vault data exists on this device, but its encryption key or key metadata is missing. Existing Vault records were preserved.',
-      };
-    case 'wrapped_key_corrupt':
-    case 'metadata_invalid':
-    case 'metadata_unsupported':
-      return {
-        title: 'Vault key could not be verified',
-        body: 'Stored Vault key metadata could not be authenticated or uses an unsupported format. Existing Vault records were preserved.',
-      };
-    default:
-      return {
-        title: 'Vault recovery required',
-        body:
-          info.message ||
-          'Vault could not be unlocked with the current device key. Existing encrypted records were preserved.',
-      };
-  }
-}

@@ -38,11 +38,7 @@ export type VaultItemData = {
   id: string;
   itemId: string;
   fieldKey: string;
-  ciphertext: string;
-  iv: string;
-  authTag: string;
-  keyVersion: number;
-  algorithm: string;
+  value: string;
   createdAt: string;
   updatedAt: string;
 };
@@ -51,11 +47,7 @@ export type VaultItemDataRow = {
   id: string;
   item_id: string;
   field_key: string;
-  ciphertext: string;
-  iv: string;
-  auth_tag: string;
-  key_version: number;
-  algorithm: string;
+  value: string;
   created_at: string;
   updated_at: string;
 };

@@ -27,18 +27,13 @@ import { sanitizeMerchantForPersistence } from '../../shared/utils/merchantSanit
 import { ValidationError } from '../../shared/utils/validation';
 import { refreshWidgetAfterCommit } from '../../core/database/repositories/transactions';
 import {
-  clearDecryptedVaultCache,
-  insertVaultKeyMetadata,
-  isVaultExplicitlyLocked,
-  isVaultResetInProgress,
-  lockVaultCrypto,
-  resetVaultExplicitly,
-  resetVaultSessionState,
   seedVaultCategoriesIfEmpty,
   type VaultCategoryRow,
   type VaultItemDataRow,
+  type VaultItemRow,
   type VaultSettingRow,
 } from '../../core/vault';
+import { createId } from '../../shared/utils/ids';
 import {
   BACKUP_FORMAT,
   BACKUP_VERSION,
@@ -47,9 +42,8 @@ import {
   type BackupTransactionRow,
   type CustomSmsRuleBackupRow,
   type PendingTransactionRow,
+  type PortableVaultItem,
 } from './backupTypes';
-import { exportPortableVaultItems } from './portableVaultExport';
-import { prepareVaultRestore } from './portableVaultRestore';
 import {
   PRESERVED_DEVICE_LOCAL_SETTING_KEYS,
   isExcludedSmsDeviceSetting,
@@ -89,7 +83,6 @@ import {
 export {
   BACKUP_FORMAT,
   BACKUP_VERSION,
-  BackupRequiresVaultUnlockError,
   type BackupPayload,
   type BackupRestoreOptions,
 } from './backupTypes';
@@ -221,7 +214,36 @@ export async function createBackup(db: DbClient): Promise<BackupPayload> {
   }
   const vaultCategories = await db.all<VaultCategoryRow>('SELECT * FROM vault_categories');
   const vaultSettings = await db.all<VaultSettingRow>('SELECT * FROM vault_settings');
-  const portableVaultItems = await exportPortableVaultItems(db);
+  const vaultItems = await db.all<VaultItemRow>(
+    'SELECT * FROM vault_items ORDER BY created_at ASC, id ASC',
+  );
+  const vaultDataRows = await db.all<VaultItemDataRow>(
+    'SELECT * FROM vault_item_data ORDER BY item_id ASC, field_key ASC',
+  );
+  const vaultItemIds = new Set(vaultItems.map((item) => item.id));
+  const fieldsByItem = new Map<string, Record<string, string>>();
+  for (const row of vaultDataRows) {
+    if (!vaultItemIds.has(row.item_id)) {
+      throw new Error(
+        `Vault data integrity error: field "${row.field_key}" references missing item "${row.item_id}".`,
+      );
+    }
+    const itemFields = fieldsByItem.get(row.item_id) ?? {};
+    itemFields[row.field_key] = row.value;
+    fieldsByItem.set(row.item_id, itemFields);
+  }
+  const portableVaultItems: PortableVaultItem[] = vaultItems.map((item) => ({
+    id: item.id,
+    type: item.type as PortableVaultItem['type'],
+    title: item.title,
+    category_id: item.category_id ?? null,
+    is_archived: item.is_archived ?? 0,
+    is_deleted: item.is_deleted ?? 0,
+    deleted_at: item.deleted_at ?? null,
+    created_at: item.created_at,
+    updated_at: item.updated_at,
+    fields: fieldsByItem.get(item.id) ?? {},
+  }));
 
   return {
     format: BACKUP_FORMAT,
@@ -350,16 +372,6 @@ function validateBackupPayload(backup: BackupPayload): BackupPayload {
     }
   }
 
-  const rawBackupData = backup.data as Record<string, unknown>;
-  if (
-    rawBackupData.vault_key_metadata !== undefined ||
-    rawBackupData.vault_item_data !== undefined ||
-    rawBackupData.vault_items !== undefined
-  ) {
-    throw new ValidationError(
-      'Portable backup must not contain device-bound Vault key metadata or raw ciphertext records',
-    );
-  }
   const vaultCategoryIds = validateVaultCategoriesPayload(backup.data.vault_categories);
   validateVaultSettingsPayload(backup.data.vault_settings);
   validatePortableVaultItemsPayload(backup.data.vault_items_portable, vaultCategoryIds);
@@ -1665,10 +1677,42 @@ export async function restoreBackup(
   if (replaceMode && options.confirmed !== true) {
     throw new ValidationError('Explicit confirmation is required before replacing local data.');
   }
-  const preparedVault = await prepareVaultRestore(db, backup, replaceMode);
+  const vaultItems = backup.data.vault_items_portable ?? [];
+  const shouldRestoreVault =
+    replaceMode ||
+    vaultItems.length > 0 ||
+    (backup.data.vault_categories?.length ?? 0) > 0 ||
+    (backup.data.vault_settings?.length ?? 0) > 0;
+  const preparedVault = {
+    shouldRestoreVault,
+    categories: backup.data.vault_categories ?? [],
+    items: vaultItems.map(
+      (item): VaultItemRow => ({
+        id: item.id,
+        type: item.type,
+        title: item.title.trim(),
+        category_id: item.category_id ?? null,
+        is_archived: item.is_archived ?? 0,
+        is_deleted: item.is_deleted ?? 0,
+        deleted_at: item.deleted_at ?? null,
+        created_at: item.created_at,
+        updated_at: item.updated_at,
+      }),
+    ),
+    dataRows: vaultItems.flatMap((item): VaultItemDataRow[] =>
+      Object.entries(item.fields).map(([fieldKey, value]) => ({
+        id: createId(),
+        item_id: item.id,
+        field_key: fieldKey,
+        value,
+        created_at: item.created_at,
+        updated_at: item.updated_at,
+      })),
+    ),
+    settings: backup.data.vault_settings ?? [],
+  };
 
-  try {
-    await db.withExclusiveTransaction(async (transactionDb) => {
+  await db.withExclusiveTransaction(async (transactionDb) => {
       if (replaceMode) {
         await clearApplicationDataForReplacement(transactionDb);
       }
@@ -2620,10 +2664,6 @@ export async function restoreBackup(
       );
 
       if (preparedVault.shouldRestoreVault) {
-        if (preparedVault.freshKeyMetadata) {
-          await insertVaultKeyMetadata(transactionDb, preparedVault.freshKeyMetadata);
-        }
-
         const localCats = await transactionDb.all<VaultCategoryRow>(
           'SELECT * FROM vault_categories',
         );
@@ -2672,7 +2712,7 @@ export async function restoreBackup(
         }
 
         const fieldsByItemId = new Map<string, VaultItemDataRow[]>();
-        for (const fieldRow of preparedVault.encryptedDataRows) {
+        for (const fieldRow of preparedVault.dataRows) {
           const list = fieldsByItemId.get(fieldRow.item_id) ?? [];
           list.push(fieldRow);
           fieldsByItemId.set(fieldRow.item_id, list);
@@ -2712,25 +2752,17 @@ export async function restoreBackup(
           for (const fieldRow of incomingFields) {
             await transactionDb.run(
               `INSERT INTO vault_item_data (
-                id, item_id, field_key, ciphertext, iv, auth_tag, key_version, algorithm, created_at, updated_at
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                id, item_id, field_key, value, created_at, updated_at
+              ) VALUES (?, ?, ?, ?, ?, ?)
               ON CONFLICT(item_id, field_key) DO UPDATE SET
-                ciphertext = excluded.ciphertext,
-                iv = excluded.iv,
-                auth_tag = excluded.auth_tag,
-                key_version = excluded.key_version,
-                algorithm = excluded.algorithm,
+                value = excluded.value,
                 created_at = excluded.created_at,
                 updated_at = excluded.updated_at`,
               [
                 fieldRow.id,
                 fieldRow.item_id,
                 fieldRow.field_key,
-                fieldRow.ciphertext,
-                fieldRow.iv,
-                fieldRow.auth_tag,
-                fieldRow.key_version,
-                fieldRow.algorithm,
+                fieldRow.value,
                 fieldRow.created_at,
                 fieldRow.updated_at,
               ],
@@ -2772,31 +2804,8 @@ export async function restoreBackup(
         throw new ValidationError('Backup restore failed foreign-key integrity verification');
       }
     });
-  } catch (cause) {
-    if (replaceMode || preparedVault.freshKeyMetadata) {
-      try {
-        await lockVaultCrypto();
-      } catch {
-        // Ignore cleanup error
-      }
-      resetVaultSessionState('auth_required');
-    }
-    throw cause;
-  }
 
   const cleanupErrors: unknown[] = [];
-  clearDecryptedVaultCache();
-  if (replaceMode) {
-    try {
-      await lockVaultCrypto();
-    } catch (cleanupErr) {
-      cleanupErrors.push(cleanupErr);
-    } finally {
-      resetVaultSessionState('auth_required');
-    }
-  } else if (preparedVault.freshKeyMetadata) {
-    resetVaultSessionState('unlocked');
-  }
   invalidateInvestmentPendingSync(db);
 
   if (replaceMode) {
@@ -2850,53 +2859,6 @@ export class PostCommitCleanupError extends Error {
   }
 }
 
-let inFlightRecoveryRestorePromise: Promise<void> | null = null;
-
-export function isRecoveryRestoreInProgress(): boolean {
-  return inFlightRecoveryRestorePromise !== null;
-}
-
 export function hasPortableVaultItems(backup: BackupPayload): boolean {
   return backup.version === BACKUP_VERSION && Array.isArray(backup.data.vault_items_portable);
-}
-
-/**
- * Explicitly resets an unrecoverable destination Vault and restores the validated portable
- * backup onto a fresh Keystore KEK/DEK. Full backup schema & field validation run before any
- * destructive reset; finance tables remain untouched until the final atomic SQLite commit.
- */
-export async function restorePortableBackupWithVaultReset(
-  db: DbClient,
-  backup: BackupPayload,
-  options: { confirmed: boolean },
-): Promise<void> {
-  if (!options?.confirmed) {
-    throw new ValidationError(
-      'Explicit confirmation is required before replacing an unrecoverable Vault.',
-    );
-  }
-  if (inFlightRecoveryRestorePromise || isVaultResetInProgress()) {
-    throw new ValidationError('Vault recovery restore is already in progress.');
-  }
-
-  // Validate complete backup structure, categories, settings, portable items, and fields
-  // before any destructive Vault reset runs.
-  validateBackupPayload(backup);
-  if (!hasPortableVaultItems(backup)) {
-    throw new ValidationError(
-      'Selected backup does not contain portable Vault data. Existing Vault data was preserved.',
-    );
-  }
-  if (isVaultExplicitlyLocked()) {
-    throw new ValidationError('Vault is locked. Unlock your Vault before restoring Vault data.');
-  }
-
-  inFlightRecoveryRestorePromise = (async () => {
-    await resetVaultExplicitly(db, { confirmed: true });
-    await restoreBackup(db, backup);
-  })().finally(() => {
-    inFlightRecoveryRestorePromise = null;
-  });
-
-  return inFlightRecoveryRestorePromise;
 }

@@ -1,4 +1,2 @@
-export * from './vaultCacheService';
-export * from './vaultErrors';
-export * from './vaultKeyService';
+export * from './passwordCipher';
 export * from './vaultService';

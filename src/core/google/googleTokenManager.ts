@@ -130,8 +130,20 @@ export class GoogleTokenManager {
   constructor(
     private readonly config: GoogleOAuthConfig,
     readonly service: GoogleService = 'drive',
+    private readonly expectedAccountId?: string,
   ) {
     this.metadata = SERVICE_METADATA[service];
+  }
+
+  private async assertExpectedAccount(): Promise<void> {
+    if (!this.expectedAccountId) return;
+    const raw = await SecureStore.getItemAsync('google_account_identity');
+    const identity = raw ? (JSON.parse(raw) as { id?: string } | null) : null;
+    if (!identity?.id || identity.id !== this.expectedAccountId) {
+      throw new GoogleReauthorizationRequiredError(
+        'Connected Google account changed. Re-enable Auto Backup for the new account.',
+      );
+    }
   }
 
   /**
@@ -190,6 +202,7 @@ export class GoogleTokenManager {
   }
 
   async getAccessToken(forceRefresh = false): Promise<string> {
+    await this.assertExpectedAccount();
     const [unifiedAccess, unifiedRefresh, unifiedExpiry, unifiedScopesValue, unifiedScopeVersion] =
       await Promise.all([
         SecureStore.getItemAsync(UNIFIED_KEYS.accessToken),
@@ -301,6 +314,7 @@ export class GoogleTokenManager {
         `${this.metadata.permissionDescription} permission is not granted. Reconnect Google Account to approve it.`,
       );
     }
+    await this.assertExpectedAccount();
     return result.accessToken;
   }
 

@@ -12,6 +12,12 @@ import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.modules.core.DeviceEventManagerModule
 import java.util.concurrent.Executors
 
+/**
+ * React Native bridge for the independent Google Drive Automatic Backup WorkManager
+ * scheduler and state-based native notifications.
+ *
+ * Completely independent of Gmail Sync.
+ */
 class KhisafeDriveBackupModule(
   private val reactContext: ReactApplicationContext,
 ) : ReactContextBaseJavaModule(reactContext) {
@@ -56,38 +62,6 @@ class KhisafeDriveBackupModule(
   }
 
   @ReactMethod
-  fun enqueueBackup(source: String?, promise: Promise) {
-    val resolvedSource = if (source == DriveBackupWorker.SOURCE_MANUAL) {
-      DriveBackupWorker.SOURCE_MANUAL
-    } else {
-      DriveBackupWorker.SOURCE_AUTOMATIC
-    }
-    executor.execute {
-      try {
-        val (workRequestId, state) = DriveBackupWorker.enqueueUniqueBackup(
-          reactContext.applicationContext,
-          resolvedSource,
-        )
-        val result = Arguments.createMap().apply {
-          putString("workRequestId", workRequestId)
-          putString("state", state?.name ?: WorkInfo.State.ENQUEUED.name)
-          putString("source", resolvedSource)
-        }
-        emitStateChanged(
-          reactContext.applicationContext,
-          workRequestId,
-          state?.name ?: WorkInfo.State.ENQUEUED.name,
-          resolvedSource,
-          DriveBackupWorker.TRIGGER_IMMEDIATE,
-        )
-        promise.resolve(result)
-      } catch (cause: Throwable) {
-        promise.reject("DRIVE_BACKUP_ENQUEUE_FAILED", cause.message, cause)
-      }
-    }
-  }
-
-  @ReactMethod
   fun scheduleNextBackup(triggerAtEpochMs: Double, promise: Promise) {
     executor.execute {
       try {
@@ -113,6 +87,13 @@ class KhisafeDriveBackupModule(
     executor.execute {
       try {
         DriveBackupWorker.cancelScheduledWork(reactContext.applicationContext)
+        emitStateChanged(
+          reactContext.applicationContext,
+          null,
+          "CANCELLED",
+          DriveBackupWorker.SOURCE_AUTOMATIC,
+          DriveBackupWorker.TRIGGER_SCHEDULED,
+        )
         promise.resolve(true)
       } catch (cause: Throwable) {
         promise.reject("DRIVE_BACKUP_CANCEL_SCHEDULE_FAILED", cause.message, cause)
@@ -125,37 +106,23 @@ class KhisafeDriveBackupModule(
     executor.execute {
       try {
         val workManager = WorkManager.getInstance(reactContext.applicationContext)
-        val immediateInfo = DriveBackupWorker.selectLiveWorkInfo(
-          workManager.getWorkInfosForUniqueWork(DriveBackupWorker.UNIQUE_WORK_NAME).get(),
-        )
         val scheduledInfo = DriveBackupWorker.selectLiveWorkInfo(
           workManager.getWorkInfosForUniqueWork(DriveBackupWorker.SCHEDULED_WORK_NAME).get(),
         )
-        val activeRunning = when {
-          immediateInfo?.state == WorkInfo.State.RUNNING -> immediateInfo
-          scheduledInfo?.state == WorkInfo.State.RUNNING -> scheduledInfo
-          else -> null
-        }
-        val activeInfo = activeRunning ?: immediateInfo
+        val isRunning = scheduledInfo?.state == WorkInfo.State.RUNNING
         val result = Arguments.createMap().apply {
-          putBoolean("running", activeRunning != null)
-          putBoolean("exists", activeInfo != null)
-          if (activeInfo != null) {
-            putString("workRequestId", activeInfo.id.toString())
-            putString("state", activeInfo.state.name)
-            putInt("runAttemptCount", activeInfo.runAttemptCount)
-            val source = DriveBackupWorker.extractSourceFromTags(activeInfo)
-            if (source != null) putString("source", source) else putNull("source")
+          putBoolean("running", isRunning)
+          putBoolean("exists", scheduledInfo != null)
+          if (scheduledInfo != null) {
+            putString("workRequestId", scheduledInfo.id.toString())
+            putString("state", scheduledInfo.state.name)
+            putInt("runAttemptCount", scheduledInfo.runAttemptCount)
+            putString("scheduledState", scheduledInfo.state.name)
+            putString("scheduledWorkRequestId", scheduledInfo.id.toString())
           } else {
             putNull("workRequestId")
             putNull("state")
             putInt("runAttemptCount", 0)
-            putNull("source")
-          }
-          if (scheduledInfo != null) {
-            putString("scheduledState", scheduledInfo.state.name)
-            putString("scheduledWorkRequestId", scheduledInfo.id.toString())
-          } else {
             putNull("scheduledState")
             putNull("scheduledWorkRequestId")
           }
@@ -168,31 +135,19 @@ class KhisafeDriveBackupModule(
   }
 
   @ReactMethod
-  fun cancelBackup(promise: Promise) {
-    executor.execute {
-      try {
-        WorkManager.getInstance(reactContext.applicationContext)
-          .cancelUniqueWork(DriveBackupWorker.UNIQUE_WORK_NAME)
-          .result
-          .get()
-        emitStateChanged(
-          reactContext.applicationContext,
-          null,
-          "CANCELLED",
-          null,
-          DriveBackupWorker.TRIGGER_IMMEDIATE,
-        )
-        promise.resolve(true)
-      } catch (cause: Throwable) {
-        promise.reject("DRIVE_BACKUP_CANCEL_FAILED", cause.message, cause)
-      }
-    }
-  }
-
-  @ReactMethod
   fun reportTaskResult(workRequestId: String, outcome: String, promise: Promise) {
     DriveBackupWorker.recordOutcome(workRequestId, outcome)
     promise.resolve(true)
+  }
+
+  @ReactMethod
+  fun showNotification(state: String, force: Boolean, promise: Promise) {
+    try {
+      DriveBackupNotifications.showState(reactContext.applicationContext, state, force)
+      promise.resolve(true)
+    } catch (cause: Throwable) {
+      promise.reject("DRIVE_BACKUP_NOTIFICATION_FAILED", cause.message, cause)
+    }
   }
 
   @ReactMethod

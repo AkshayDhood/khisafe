@@ -1,40 +1,4 @@
 export * from './types';
 export * from './validation/vaultValidation';
-export {
-  isVaultUnlocked,
-  generateVaultKeyMetadata,
-  unlockVaultCrypto,
-  lockVaultCrypto,
-  encryptVaultField,
-  decryptVaultField,
-  getVaultKeyStatus,
-  type VaultCipherDriver,
-  setVaultCipherDriver,
-  resetVaultCipherDriver,
-} from './crypto/vaultCipher';
 export * from './repositories';
-export {
-  VaultError,
-  classifyVaultError,
-  getVaultSessionState,
-  getVaultRecoveryInfo,
-  isVaultExplicitlyLocked,
-  isVaultRecoveryRequired,
-  isVaultResetInProgress,
-  isVaultSessionUnlocked,
-  resetVaultSessionState,
-  ensureVaultKeyInitialized,
-  generateSafeFreshVaultKeyMetadata,
-  ensureVaultUnlocked,
-  unlockVault,
-  lockVault,
-  resetVaultExplicitly,
-  clearDecryptedVaultCache,
-  getDecryptedVaultCache,
-  setDecryptedVaultCache,
-  deleteDecryptedVaultCache,
-  getDecryptedVaultCacheSize,
-  saveVaultItemWithFields,
-  getVaultItemWithDecryptedFields,
-  deleteVaultItemCompletely,
-} from './services';
+export * from './services';

@@ -1,15 +1,27 @@
 import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
 
 export type DriveBackupWorkStateName =
-  'ENQUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'BLOCKED' | 'CANCELLED';
+  | 'ENQUEUED'
+  | 'RUNNING'
+  | 'SUCCEEDED'
+  | 'FAILED'
+  | 'BLOCKED'
+  | 'CANCELLED';
 
-export type DriveBackupWorkOutcome = 'success' | 'retry' | 'failed' | 'cancelled';
+export type DriveBackupWorkOutcome =
+  | 'success'
+  | 'retry_1m'
+  | 'retry_2m'
+  | 'wait_network'
+  | 'busy'
+  | 'failed'
+  | 'cancelled';
 
-export type DriveBackupWorkEnqueueResult = {
-  workRequestId: string;
-  state: DriveBackupWorkStateName;
-  source: 'manual' | 'automatic';
-};
+export type DriveBackupNotificationState =
+  | 'running'
+  | 'completed'
+  | 'failed'
+  | 'account_disconnected';
 
 export type DriveBackupWorkScheduleResult = {
   workRequestId: string;
@@ -23,7 +35,6 @@ export type DriveBackupWorkStatus = {
   workRequestId: string | null;
   state: DriveBackupWorkStateName | null;
   runAttemptCount: number;
-  source: 'manual' | 'automatic' | null;
   scheduledState: DriveBackupWorkStateName | null;
   scheduledWorkRequestId: string | null;
 };
@@ -31,17 +42,16 @@ export type DriveBackupWorkStatus = {
 export type DriveBackupWorkStateEvent = {
   workRequestId: string | null;
   state: DriveBackupWorkStateName;
-  source: 'manual' | 'automatic' | null;
-  triggerKind: 'immediate' | 'scheduled' | null;
+  source: 'automatic' | null;
+  triggerKind: 'scheduled' | 'retry' | null;
 };
 
 type NativeDriveBackupModule = {
-  enqueueBackup(source: 'manual' | 'automatic'): Promise<DriveBackupWorkEnqueueResult>;
   scheduleNextBackup(triggerAtEpochMs: number): Promise<DriveBackupWorkScheduleResult>;
   cancelScheduledBackup(): Promise<boolean>;
   getBackupWorkStatus(): Promise<DriveBackupWorkStatus>;
-  cancelBackup(): Promise<boolean>;
   reportTaskResult(workRequestId: string, outcome: DriveBackupWorkOutcome): Promise<boolean>;
+  showNotification(state: DriveBackupNotificationState, force: boolean): Promise<boolean>;
 };
 
 const EVENT_STATE_CHANGED = 'KhisafeDriveBackupStateChanged';
@@ -49,20 +59,12 @@ const EVENT_STATE_CHANGED = 'KhisafeDriveBackupStateChanged';
 function getNativeModule(): NativeDriveBackupModule | null {
   if (Platform.OS !== 'android') return null;
   const mod = NativeModules?.KhisafeDriveBackupModule as NativeDriveBackupModule | undefined;
-  if (!mod || typeof mod.enqueueBackup !== 'function') return null;
+  if (!mod || typeof mod.scheduleNextBackup !== 'function') return null;
   return mod;
 }
 
 export function isDriveBackupWorkManagerAvailable(): boolean {
   return getNativeModule() !== null;
-}
-
-export async function enqueueDriveBackgroundBackup(
-  source: 'manual' | 'automatic',
-): Promise<DriveBackupWorkEnqueueResult | null> {
-  const mod = getNativeModule();
-  if (!mod) return null;
-  return mod.enqueueBackup(source);
 }
 
 export async function scheduleDriveBackgroundBackup(
@@ -85,12 +87,6 @@ export async function getDriveBackupWorkStatus(): Promise<DriveBackupWorkStatus 
   return mod.getBackupWorkStatus();
 }
 
-export async function cancelDriveBackgroundBackup(): Promise<boolean> {
-  const mod = getNativeModule();
-  if (!mod) return false;
-  return mod.cancelBackup();
-}
-
 export async function reportDriveBackupTaskResult(
   workRequestId: string,
   outcome: DriveBackupWorkOutcome,
@@ -98,6 +94,15 @@ export async function reportDriveBackupTaskResult(
   const mod = getNativeModule();
   if (!mod || !workRequestId) return;
   await mod.reportTaskResult(workRequestId, outcome);
+}
+
+export async function showDriveBackupNotification(
+  state: DriveBackupNotificationState,
+  force = false,
+): Promise<void> {
+  const mod = getNativeModule();
+  if (!mod || typeof mod.showNotification !== 'function') return;
+  await mod.showNotification(state, force).catch(() => false);
 }
 
 function isDriveBackupWorkStateName(value: unknown): value is DriveBackupWorkStateName {
@@ -116,9 +121,9 @@ function parseDriveBackupWorkStateEvent(raw: unknown): DriveBackupWorkStateEvent
   const record = raw as Record<string, unknown>;
   if (!isDriveBackupWorkStateName(record.state)) return null;
   const workRequestId = typeof record.workRequestId === 'string' ? record.workRequestId : null;
-  const source = record.source === 'manual' || record.source === 'automatic' ? record.source : null;
+  const source = record.source === 'automatic' ? 'automatic' : null;
   const triggerKind =
-    record.triggerKind === 'immediate' || record.triggerKind === 'scheduled'
+    record.triggerKind === 'scheduled' || record.triggerKind === 'retry'
       ? record.triggerKind
       : null;
   return { workRequestId, state: record.state, source, triggerKind };

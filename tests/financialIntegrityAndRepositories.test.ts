@@ -47,17 +47,11 @@ import {
   updateTransaction,
 } from '../src/core/database/repositories/transactions';
 import {
-  ensureVaultKeyInitialized,
-  getActiveVaultKeyMetadata,
   insertVaultCategory,
   listVaultCategories,
   listVaultItems,
-  resetVaultCipherDriver,
-  resetVaultSessionState,
   saveVaultItemWithFields,
-  setVaultCipherDriver,
   setVaultSetting,
-  unlockVault,
 } from '../src/core/vault';
 import { exportTransactionsCsv } from '../src/services/export/csv';
 import {
@@ -101,7 +95,7 @@ import type {
   LoanActivity,
   LoanRepayment,
 } from '../src/shared/types/domain';
-import { softwareResetVault, softwareVaultDriver } from './mocks/softwareVaultCipher';
+import { Platform } from 'react-native';
 
 describe('Financial integrity invariants & transaction repository', () => {
   let db: DbClient;
@@ -469,10 +463,6 @@ describe('Budgets, recurring transactions, settings, and Vault clear isolation',
     db = await createSqlJsClient();
     await migrate(db);
     await seedIfEmpty(db);
-    softwareResetVault();
-    resetVaultCipherDriver();
-    setVaultCipherDriver(softwareVaultDriver);
-    resetVaultSessionState('not_initialized');
 
     const accounts = await listAccounts(db);
     cashId = accounts.find((a) => a.type === 'cash')!.id;
@@ -620,7 +610,7 @@ describe('Budgets, recurring transactions, settings, and Vault clear isolation',
     expect((await getLastUsedAccountsByPaymentMethod(db)).upi).toBeNull();
   });
 
-  it('clearAllVaultData removes Vault user data while preserving finance data, app_settings, and key metadata', async () => {
+  it('clearAllVaultData removes Vault user data while preserving finance data and app_settings', async () => {
     await createTransaction(db, {
       type: 'expense',
       amountPaise: 12345,
@@ -630,16 +620,19 @@ describe('Budgets, recurring transactions, settings, and Vault clear isolation',
       localDate: '2026-12-01',
     });
     await setSetting(db, 'custom_pref', 'keep-me');
-    await ensureVaultKeyInitialized(db);
-    await unlockVault(db);
     const cat = await insertVaultCategory(db, 'Custom Secrets');
-    await saveVaultItemWithFields(
-      db,
-      { type: 'PASSWORD', title: 'Email Login', categoryId: cat.id },
-      { username: 'a@b.com', password: 'secret' },
-    );
+    const originalOs = Platform.OS;
+    Platform.OS = 'android';
+    try {
+      await saveVaultItemWithFields(
+        db,
+        { type: 'PASSWORD', title: 'Email Login', categoryId: cat.id },
+        { username: 'a@b.com', password: 'secret' },
+      );
+    } finally {
+      Platform.OS = originalOs;
+    }
     await setVaultSetting(db, 'vault_note', 'abc');
-    const keyBefore = await getActiveVaultKeyMetadata(db);
 
     await clearAllVaultData(db);
 
@@ -649,7 +642,6 @@ describe('Budgets, recurring transactions, settings, and Vault clear isolation',
       'custom_pref',
     ]);
     expect(pref?.value).toBe('keep-me');
-    expect((await getActiveVaultKeyMetadata(db))?.version).toBe(keyBefore?.version);
     // Default categories re-seeded, custom category gone
     expect((await listVaultCategories(db)).some((c) => c.name === 'Custom Secrets')).toBe(false);
   });

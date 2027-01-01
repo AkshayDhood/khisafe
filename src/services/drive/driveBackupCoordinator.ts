@@ -1,7 +1,8 @@
+import * as SecureStore from 'expo-secure-store';
 import type { DbClient } from '../../core/database/connection/adapter';
 import {
-  GoogleApiError,
   GoogleApiClient,
+  GoogleApiError,
   type GoogleApiErrorCategory,
 } from '../../core/google/googleApiClient';
 import type { GoogleOAuthConfig } from '../../core/google/googleOAuthConfig';
@@ -9,84 +10,43 @@ import {
   GoogleReauthorizationRequiredError,
   GoogleTokenManager,
 } from '../../core/google/googleTokenManager';
-import { createId } from '../../shared/utils/ids';
-import { BackupRequiresVaultUnlockError, createBackup } from '../backup/backup';
+import { createBackup } from '../backup/backup';
+import {
+  acquireBackupOperationLock,
+  BackupOperationBusyError,
+  BackupOperationLockLostError,
+} from '../backup/backupOperationLock';
 import { GoogleDriveService } from './googleDriveService';
 import {
-  DEFAULT_DRIVE_BACKUP_METADATA,
-  DRIVE_BACKUP_MAX_RETRIES,
+  DRIVE_BACKUP_MAX_ATTEMPTS,
   DRIVE_BACKUP_RETRY_DELAYS_MINUTES,
   getDriveBackupMetadata,
   saveDriveBackupMetadata,
   type DriveBackupErrorCategory,
   type DriveBackupMetadata,
 } from './driveBackupState';
-import { isBackupDue, monthlyBackupPeriod, nextMonthlyBackupDate } from './driveBackupSchedule';
+import { monthlyBackupPeriod, nextMonthlyBackupDate } from './driveBackupSchedule';
 import {
-  notifyDriveBackupFailedExhausted,
-  notifyDriveBackupStarted,
-  notifyDriveBackupStatus,
-  notifyDriveBackupSucceeded,
+  notifyAutoBackupAccountDisconnected,
+  notifyAutoBackupCompleted,
+  notifyAutoBackupFailed,
+  notifyAutoBackupRunning,
 } from './driveBackupNotifications';
-
-const BACKUP_LOCK_KEY = 'drive_backup_runtime_lock';
-const BACKUP_LOCK_TTL_MS = 60 * 60 * 1000;
-const BACKUP_LOCK_RENEWAL_INTERVAL_MS = Math.floor(BACKUP_LOCK_TTL_MS / 3);
-const BACKUP_LOCK_MALFORMED_OWNER = '__malformed_quarantine__';
-
-type PersistedBackupLock = { owner?: unknown; expiresAt?: unknown };
-
-type BackupLockState = 'active' | 'expired' | 'malformed';
-
-function getBackupLockState(lock: PersistedBackupLock, now: number): BackupLockState {
-  if (
-    typeof lock.owner !== 'string' ||
-    lock.owner.length === 0 ||
-    typeof lock.expiresAt !== 'number' ||
-    !Number.isSafeInteger(lock.expiresAt)
-  ) {
-    return 'malformed';
-  }
-  return lock.expiresAt > now ? 'active' : 'expired';
-}
-
-function parseBackupLock(value: string): PersistedBackupLock | null {
-  try {
-    const parsed: unknown = JSON.parse(value);
-    return parsed !== null && typeof parsed === 'object' ? (parsed as PersistedBackupLock) : null;
-  } catch {
-    return null;
-  }
-}
-
-async function didChangeRows(transactionDb: DbClient): Promise<boolean> {
-  const row = await transactionDb.get<{ count: number }>('SELECT changes() AS count');
-  return (row?.count ?? 0) > 0;
-}
-
-async function quarantineMalformedLock(
-  transactionDb: DbClient,
-  existingValue: string,
-  now: number,
-): Promise<boolean> {
-  const quarantine = JSON.stringify({
-    owner: BACKUP_LOCK_MALFORMED_OWNER,
-    expiresAt: now + BACKUP_LOCK_TTL_MS,
-  });
-  await transactionDb.run('UPDATE app_settings SET value = ? WHERE key = ? AND value = ?', [
-    quarantine,
-    BACKUP_LOCK_KEY,
-    existingValue,
-  ]);
-  return didChangeRows(transactionDb);
-}
 
 export type DriveBackupSource = 'manual' | 'automatic';
 export type DriveBackupProgress = (progress: number) => void;
 
+export type DriveBackupFailureDisposition =
+  | 'retry_1m'
+  | 'retry_2m'
+  | 'wait_network'
+  | 'auth_disabled'
+  | 'exhausted'
+  | 'failed';
+
 export class DriveBackupBusyError extends Error {
   constructor() {
-    super('A Google Drive backup is already running.');
+    super('Another backup or restore operation is already running.');
     this.name = 'DriveBackupBusyError';
   }
 }
@@ -95,56 +55,42 @@ export class DriveBackupOperationError extends Error {
   constructor(
     readonly category: DriveBackupErrorCategory,
     message: string,
-    readonly retryable: boolean,
+    readonly disposition: DriveBackupFailureDisposition,
   ) {
     super(message);
     this.name = 'DriveBackupOperationError';
   }
 }
 
-export async function recoverAbandonedDriveBackup(db: DbClient): Promise<DriveBackupMetadata> {
-  let recovered: DriveBackupMetadata = DEFAULT_DRIVE_BACKUP_METADATA;
-  await db.withExclusiveTransaction(async (transactionDb) => {
-    const lock = await transactionDb.get<{ value: string }>(
-      'SELECT value FROM app_settings WHERE key = ?',
-      [BACKUP_LOCK_KEY],
-    );
-    if (lock) {
-      const now = Date.now();
-      const parsed = parseBackupLock(lock.value);
-      const state = parsed ? getBackupLockState(parsed, now) : 'malformed';
-      if (state === 'malformed') {
-        await quarantineMalformedLock(transactionDb, lock.value, now);
-        recovered = await getDriveBackupMetadata();
-        return;
-      }
-      if (state === 'active') {
-        recovered = await getDriveBackupMetadata();
-        return;
-      }
-      await transactionDb.run('DELETE FROM app_settings WHERE key = ? AND value = ?', [
-        BACKUP_LOCK_KEY,
-        lock.value,
-      ]);
-      if (!(await didChangeRows(transactionDb))) {
-        recovered = await getDriveBackupMetadata();
-        return;
-      }
-    }
-
-    recovered = await getDriveBackupMetadata();
-    if (recovered.status !== 'running') return;
-    const canRetry = recovered.automaticBackupEnabled && Boolean(recovered.pendingPeriod);
-    recovered = {
-      ...recovered,
-      status: canRetry ? 'pending' : 'failed',
-      lastErrorCategory: canRetry ? 'network' : 'backup',
-    };
-    await saveDriveBackupMetadata(recovered);
-  });
-  return recovered;
+/**
+ * Disables automatic backup, clears the scheduled timestamp, and emits the
+ * single state-based notification explaining Google authorization is unavailable.
+ * Does NOT consume a retry attempt.
+ */
+export async function disableAutoBackupForAuthUnavailable(): Promise<DriveBackupMetadata> {
+  const current = await getDriveBackupMetadata();
+  const wasEnabled = current.automaticBackupEnabled;
+  const updated: DriveBackupMetadata = {
+    ...current,
+    automaticBackupEnabled: false,
+    nextScheduledAt: null,
+    retryNextAt: null,
+    cyclePeriod: null,
+    attemptCount: 0,
+    status: 'account_unavailable',
+    lastErrorCategory: 'authentication',
+  };
+  await saveDriveBackupMetadata(updated);
+  if (wasEnabled) {
+    await notifyAutoBackupAccountDisconnected();
+  }
+  return updated;
 }
 
+/**
+ * Executes either a manual or automatic Google Drive backup using the ONE shared
+ * `createBackup(db)` engine and the ONE shared `backup_operation_lock`.
+ */
 export async function executeDriveBackup(
   db: DbClient,
   config: GoogleOAuthConfig,
@@ -156,7 +102,7 @@ export async function executeDriveBackup(
     throw new DriveBackupOperationError(
       'authentication',
       'Connect a Google account before creating a Drive backup.',
-      false,
+      'auth_disabled',
     );
   }
 
@@ -164,123 +110,147 @@ export async function executeDriveBackup(
     return initialMetadata;
   }
 
-  const lockOwner = createId();
-  if (!(await acquireBackupLock(db, lockOwner))) throw new DriveBackupBusyError();
-
-  const uploadController = new AbortController();
-  let lockLost = false;
-  let renewalInProgress = false;
-  let renewalPromise = Promise.resolve();
-  const renewLease = async () => {
-    if (lockLost) return;
-    if (renewalInProgress) {
-      await renewalPromise;
-      return;
+  const lockKind = source === 'automatic' ? 'automatic_backup' : 'manual_backup';
+  let lock;
+  try {
+    lock = await acquireBackupOperationLock(db, lockKind);
+  } catch (cause) {
+    if (cause instanceof BackupOperationBusyError) {
+      throw new DriveBackupBusyError();
     }
-    renewalInProgress = true;
-    renewalPromise = renewBackupLock(db, lockOwner)
-      .then((renewed) => {
-        if (!renewed) throw new DriveBackupLockLostError();
-      })
-      .catch(() => {
-        lockLost = true;
-        uploadController.abort();
-      })
-      .finally(() => {
-        renewalInProgress = false;
-      });
-    await renewalPromise;
-  };
-  const renewalTimer = setInterval(() => {
-    void renewLease();
-  }, BACKUP_LOCK_RENEWAL_INTERVAL_MS);
-  const assertLockOwned = async () => {
-    await renewLease();
-    if (lockLost) throw new DriveBackupLockLostError();
-  };
+    throw cause;
+  }
 
   let metadata = initialMetadata;
-  let pendingPeriod: string | null = null;
+  const now = new Date();
+  const activePeriod = source === 'automatic' ? monthlyBackupPeriod(now) : null;
+  let currentAttempt = metadata.attemptCount;
 
   try {
     metadata = await getDriveBackupMetadata();
-    await assertLockOwned();
+    await lock.assertOwned();
+
     if (!metadata.account) {
       throw new DriveBackupOperationError(
         'authentication',
         'Connect a Google account before creating a Drive backup.',
-        false,
+        'auth_disabled',
       );
     }
-    if (source === 'automatic' && !metadata.automaticBackupEnabled) return metadata;
-
-    const now = new Date();
-    const backupIsDue = isBackupDue(metadata.nextScheduledAt, now);
-    pendingPeriod =
-      metadata.pendingPeriod ??
-      (backupIsDue && metadata.nextScheduledAt
-        ? monthlyBackupPeriod(new Date(metadata.nextScheduledAt))
-        : null);
-    const activePeriod =
-      pendingPeriod ?? (source === 'automatic' ? monthlyBackupPeriod(now) : null);
-
-    // Do not restart an exhausted automatic retry cycle for the same monthly period.
-    if (
-      source === 'automatic' &&
-      activePeriod !== null &&
-      metadata.retriesExhaustedPeriod === activePeriod
-    ) {
+    const accountId = metadata.account.id;
+    if (source === 'automatic' && !metadata.automaticBackupEnabled) {
       return metadata;
     }
 
-    const isFreshPeriod =
-      source === 'automatic' &&
-      activePeriod !== null &&
-      (metadata.pendingPeriod !== activePeriod ||
-        (metadata.retriesExhaustedPeriod !== null &&
-          metadata.retriesExhaustedPeriod !== activePeriod));
-    const currentRetryCount =
-      source === 'automatic' ? (isFreshPeriod ? 0 : metadata.retryCount) : metadata.retryCount;
+    if (source === 'automatic' && activePeriod !== null) {
+      if (metadata.exhaustedPeriod === activePeriod) {
+        return metadata;
+      }
+      const isFreshCycle = metadata.cyclePeriod !== activePeriod;
+      currentAttempt = isFreshCycle ? 0 : metadata.attemptCount;
+      if (currentAttempt >= DRIVE_BACKUP_MAX_ATTEMPTS) {
+        return metadata;
+      }
+    }
 
-    metadata = {
+    const runningMetadata: DriveBackupMetadata = {
       ...metadata,
       status: 'running',
       lastAttemptAt: now.toISOString(),
       lastBackupSource: source,
       lastErrorCategory: null,
-      pendingPeriod: activePeriod,
-      retryCount: currentRetryCount,
-      retryNextAt: source === 'automatic' ? metadata.retryNextAt : null,
-      retriesExhaustedPeriod: isFreshPeriod ? null : metadata.retriesExhaustedPeriod,
+      ...(source === 'automatic' && activePeriod !== null
+        ? {
+            cyclePeriod: activePeriod,
+            attemptCount: currentAttempt,
+            retryNextAt: null,
+          }
+        : {}),
     };
+    metadata = runningMetadata;
     await saveDriveBackupMetadata(metadata);
-    await assertLockOwned();
+    await lock.assertOwned();
 
-    if (source === 'automatic' && currentRetryCount === 0) {
-      await notifyDriveBackupStarted(db);
+    if (source === 'automatic') {
+      await notifyAutoBackupRunning();
     }
 
     const payload = await db.withTransaction((transactionDb) => createBackup(transactionDb));
-    await assertLockOwned();
+    await lock.assertOwned();
     const json = JSON.stringify(payload);
     if (typeof json !== 'string') {
-      throw new GoogleApiError('api', 'The generated backup could not be serialized.');
+      throw new Error('The generated backup could not be serialized.');
     }
     onProgress?.(0);
 
-    const tokenManager = new GoogleTokenManager(config);
+    // Verify the live connected Google account still matches the target Drive backup account
+    // immediately before uploading to prevent cross-account upload races.
+    const liveIdentityRaw = await SecureStore.getItemAsync('google_account_identity');
+    const liveIdentity = liveIdentityRaw
+      ? (JSON.parse(liveIdentityRaw) as { id?: string } | null)
+      : null;
+    if (!liveIdentity?.id || liveIdentity.id !== accountId) {
+      throw new GoogleReauthorizationRequiredError(
+        'Connected Google account changed. Re-enable Auto Backup for the new account.',
+      );
+    }
+
+    const tokenManager = new GoogleTokenManager(config, 'drive', accountId);
     const drive = new GoogleDriveService(new GoogleApiClient(tokenManager));
+
+    if (source === 'automatic') {
+      // Safe replacement: upload new -> verify -> promote & persist -> delete previous.
+      const upload = await drive.uploadAutomaticBackup(
+        json,
+        metadata.folderId,
+        (progress) => onProgress?.(progress),
+        lock.signal,
+      );
+      await lock.assertOwned();
+
+      const successTime = new Date();
+      const nextScheduled = nextMonthlyBackupDate(successTime).toISOString();
+      const promoted: DriveBackupMetadata = {
+        ...metadata,
+        folderId: upload.folderId,
+        autoFileId: upload.fileId,
+        lastFileSize: upload.fileSize,
+        lastSuccessfulAt: successTime.toISOString(),
+        lastAutoSuccessfulAt: successTime.toISOString(),
+        lastAttemptAt: successTime.toISOString(),
+        lastBackupSource: 'automatic',
+        nextScheduledAt: metadata.automaticBackupEnabled ? nextScheduled : null,
+        cyclePeriod: null,
+        attemptCount: 0,
+        retryNextAt: null,
+        exhaustedPeriod: null,
+        status: 'completed',
+        lastErrorCategory: null,
+      };
+      // Promote BEFORE deleting previous automatic backup.
+      await saveDriveBackupMetadata(promoted);
+      metadata = promoted;
+
+      // Best-effort cleanup of previous automatic backup file(s). Manual backups are untouched.
+      await drive
+        .cleanupPreviousAutomaticBackups(upload.folderId, upload.fileId, lock.signal)
+        .catch(() => undefined);
+
+      await notifyAutoBackupCompleted();
+      return promoted;
+    }
+
+    // Manual backup keeps its exact existing file & retention behavior.
     const upload = await drive.uploadBackup(
       json,
       metadata.folderId,
       metadata.fileId,
       (progress) => onProgress?.(progress),
-      uploadController.signal,
+      lock.signal,
     );
-    await assertLockOwned();
+    await lock.assertOwned();
+
     const successTime = new Date();
-    const shouldAdvanceSchedule =
-      metadata.automaticBackupEnabled && (backupIsDue || Boolean(metadata.pendingPeriod));
     const success: DriveBackupMetadata = {
       ...metadata,
       folderId: upload.folderId,
@@ -288,292 +258,148 @@ export async function executeDriveBackup(
       lastFileSize: upload.fileSize,
       lastSuccessfulAt: successTime.toISOString(),
       lastAttemptAt: successTime.toISOString(),
-      lastBackupSource: source,
-      nextScheduledAt: shouldAdvanceSchedule
-        ? nextMonthlyBackupDate(successTime, metadata.monthlyBackupDay).toISOString()
-        : metadata.nextScheduledAt,
-      pendingPeriod: null,
-      retryCount: 0,
-      retryNextAt: null,
-      retriesExhaustedPeriod: shouldAdvanceSchedule ? null : metadata.retriesExhaustedPeriod,
-      status: 'success',
+      lastBackupSource: 'manual',
+      status: metadata.automaticBackupEnabled ? metadata.status : 'completed',
       lastErrorCategory: null,
-      lastNotifiedEvent: null,
     };
-    await saveDriveBackupMetadata(success);
-
-    if (source === 'automatic') {
-      await notifyDriveBackupSucceeded(db);
+    if (success.status === 'running') {
+      success.status = 'completed';
     }
+    await saveDriveBackupMetadata(success);
     return success;
   } catch (cause) {
-    if (lockLost || cause instanceof DriveBackupLockLostError) {
+    if (cause instanceof BackupOperationLockLostError || lock.signal.aborted) {
       throw new DriveBackupOperationError(
         'state',
-        'The Google Drive backup lock was lost before the backup could finish.',
-        true,
+        'The backup lock was lost before the backup could finish.',
+        'wait_network',
       );
     }
-    try {
-      await assertLockOwned();
-    } catch {
+
+    const classified = classifyFailure(cause);
+
+    // 1. Authentication failure: disable Auto Backup, cancel schedule, DO NOT consume retries.
+    if (classified.category === 'authentication') {
+      if (source === 'automatic') {
+        await disableAutoBackupForAuthUnavailable();
+      } else {
+        await saveDriveBackupMetadata({
+          ...metadata,
+          status: 'account_unavailable',
+          lastErrorCategory: 'authentication',
+        });
+      }
+      throw new DriveBackupOperationError('authentication', classified.message, 'auth_disabled');
+    }
+
+    // 2. Network unavailability / interruption: NOT a backup failure; DO NOT consume retries.
+    if (classified.category === 'network' && source === 'automatic') {
+      await saveDriveBackupMetadata({
+        ...metadata,
+        status: 'scheduled',
+        lastErrorCategory: null,
+        cyclePeriod: activePeriod,
+        attemptCount: currentAttempt,
+        retryNextAt: null,
+      });
+      throw new DriveBackupOperationError('network', classified.message, 'wait_network');
+    }
+
+    // 3. Genuine automatic backup failure: consume 1 attempt (max 3 total per monthly cycle).
+    if (source === 'automatic' && activePeriod !== null) {
+      const attemptAt = new Date();
+      const consumedAttempts = currentAttempt + 1;
+
+      if (classified.eligibleForRetry && consumedAttempts < DRIVE_BACKUP_MAX_ATTEMPTS) {
+        const delayMinutes = DRIVE_BACKUP_RETRY_DELAYS_MINUTES[consumedAttempts - 1];
+        const retryAt = new Date(attemptAt.getTime() + delayMinutes * 60_000).toISOString();
+        await saveDriveBackupMetadata({
+          ...metadata,
+          status: 'scheduled',
+          lastAttemptAt: attemptAt.toISOString(),
+          lastBackupSource: 'automatic',
+          lastErrorCategory: classified.category,
+          cyclePeriod: activePeriod,
+          attemptCount: consumedAttempts,
+          retryNextAt: retryAt,
+        });
+        const disposition: DriveBackupFailureDisposition =
+          consumedAttempts === 1 ? 'retry_1m' : 'retry_2m';
+        throw new DriveBackupOperationError(classified.category, classified.message, disposition);
+      }
+
+      // 3rd attempt failed (or non-retryable failure): stop retrying for this cycle,
+      // notify user, and wait until the next first-of-month occurrence.
+      const nextMonth = nextMonthlyBackupDate(attemptAt).toISOString();
+      await saveDriveBackupMetadata({
+        ...metadata,
+        status: 'failed',
+        lastAttemptAt: attemptAt.toISOString(),
+        lastBackupSource: 'automatic',
+        lastErrorCategory: classified.category,
+        cyclePeriod: activePeriod,
+        attemptCount: Math.min(consumedAttempts, DRIVE_BACKUP_MAX_ATTEMPTS),
+        retryNextAt: null,
+        exhaustedPeriod: activePeriod,
+        nextScheduledAt: metadata.automaticBackupEnabled ? nextMonth : null,
+      });
+      if (consumedAttempts >= DRIVE_BACKUP_MAX_ATTEMPTS) {
+        await notifyAutoBackupFailed();
+      }
       throw new DriveBackupOperationError(
-        'state',
-        'The Google Drive backup lock was lost before the backup could finish.',
-        true,
+        classified.category,
+        classified.message,
+        consumedAttempts >= DRIVE_BACKUP_MAX_ATTEMPTS ? 'exhausted' : 'failed',
       );
     }
-    const failed = await recordBackupFailure(db, metadata, source, pendingPeriod, cause);
-    if (source === 'automatic' && failed.exhausted) {
-      await notifyBackupExhaustedOnce(db, failed.metadata, failed.cyclePeriod);
-    } else if (source === 'automatic' && !failed.retryScheduled) {
-      await notifyBackupFailureOnce(db, failed.metadata, failed.category);
-    }
-    throw new DriveBackupOperationError(
-      failed.category,
-      failed.message,
-      failed.retryable && !failed.exhausted,
-    );
+
+    // Manual backup failure does not affect automatic backup attempt accounting.
+    const nextStatus = metadata.automaticBackupEnabled ? 'scheduled' : 'failed';
+    await saveDriveBackupMetadata({
+      ...metadata,
+      status: nextStatus,
+      lastAttemptAt: new Date().toISOString(),
+      lastBackupSource: 'manual',
+      lastErrorCategory: classified.category,
+    });
+    throw new DriveBackupOperationError(classified.category, classified.message, 'failed');
   } finally {
-    clearInterval(renewalTimer);
-    await renewalPromise;
-    await releaseBackupLock(db, lockOwner);
+    await lock.release();
   }
 }
 
-class DriveBackupLockLostError extends Error {
-  constructor() {
-    super('The Google Drive backup lease is no longer owned by this runtime.');
-    this.name = 'DriveBackupLockLostError';
-  }
-}
-
-async function recordBackupFailure(
-  db: DbClient,
-  metadata: DriveBackupMetadata,
-  source: DriveBackupSource,
-  pendingPeriod: string | null,
-  cause: unknown,
-): Promise<{
+function classifyFailure(cause: unknown): {
   category: DriveBackupErrorCategory;
   message: string;
-  retryable: boolean;
-  retryScheduled: boolean;
-  exhausted: boolean;
-  cyclePeriod: string;
-  metadata: DriveBackupMetadata;
-}> {
-  const failure = classifyBackupFailure(cause);
-  const attemptAt = new Date();
-  const cyclePeriod = pendingPeriod ?? metadata.pendingPeriod ?? monthlyBackupPeriod(attemptAt);
-
-  let retryScheduled = false;
-  let exhausted = false;
-  let nextRetryCount = metadata.retryCount;
-  let nextRetryAt: string | null = null;
-  let nextExhaustedPeriod = metadata.retriesExhaustedPeriod;
-  let nextPendingPeriod =
-    source === 'automatic' || isBackupDue(metadata.nextScheduledAt, attemptAt)
-      ? cyclePeriod
-      : metadata.pendingPeriod;
-  let nextScheduledAt = metadata.nextScheduledAt;
-  let status: DriveBackupMetadata['status'];
-
-  if (failure.category === 'vault_locked') {
-    status = 'vault_unlock_required';
-  } else if (failure.category === 'authentication') {
-    status = 'reconnect_required';
-  } else if (source === 'automatic' && failure.retryable) {
-    if (metadata.retryCount < DRIVE_BACKUP_MAX_RETRIES) {
-      const delayMinutes = DRIVE_BACKUP_RETRY_DELAYS_MINUTES[metadata.retryCount];
-      nextRetryCount = metadata.retryCount + 1;
-      nextRetryAt = new Date(attemptAt.getTime() + delayMinutes * 60_000).toISOString();
-      status = 'pending';
-      retryScheduled = true;
-    } else {
-      status = 'failed';
-      exhausted = true;
-      nextRetryCount = DRIVE_BACKUP_MAX_RETRIES;
-      nextRetryAt = null;
-      nextExhaustedPeriod = cyclePeriod;
-      nextPendingPeriod = null;
-      nextScheduledAt = nextMonthlyBackupDate(attemptAt, metadata.monthlyBackupDay).toISOString();
-    }
-  } else {
-    status = 'failed';
-  }
-
-  const eventKey = `${pendingPeriod ?? 'manual'}:${failure.category}`;
-  const nextMetadata: DriveBackupMetadata = {
-    ...metadata,
-    status,
-    lastAttemptAt: attemptAt.toISOString(),
-    lastBackupSource: source,
-    lastErrorCategory: failure.category,
-    pendingPeriod: nextPendingPeriod,
-    nextScheduledAt,
-    retryCount: source === 'automatic' ? nextRetryCount : metadata.retryCount,
-    retryNextAt: source === 'automatic' ? nextRetryAt : metadata.retryNextAt,
-    retriesExhaustedPeriod: nextExhaustedPeriod,
-    lastNotifiedEvent:
-      metadata.lastNotifiedEvent === eventKey ? eventKey : metadata.lastNotifiedEvent,
-  };
-  await saveDriveBackupMetadata(nextMetadata);
-  return {
-    ...failure,
-    retryScheduled,
-    exhausted,
-    cyclePeriod,
-    metadata: nextMetadata,
-  };
-}
-
-async function notifyBackupExhaustedOnce(
-  db: DbClient,
-  metadata: DriveBackupMetadata,
-  cyclePeriod: string,
-): Promise<void> {
-  const eventKey = `${cyclePeriod}:exhausted`;
-  if (metadata.lastNotifiedEvent === eventKey) return;
-  await notifyDriveBackupFailedExhausted(db);
-  await saveDriveBackupMetadata({ ...metadata, lastNotifiedEvent: eventKey });
-}
-
-async function notifyBackupFailureOnce(
-  db: DbClient,
-  metadata: DriveBackupMetadata,
-  category: DriveBackupErrorCategory,
-): Promise<void> {
-  const eventKey = `${metadata.pendingPeriod ?? 'manual'}:${category}`;
-  if (metadata.lastNotifiedEvent === eventKey) return;
-
-  const message =
-    category === 'vault_locked'
-      ? 'Open Khisafe and unlock your Vault to finish the scheduled backup.'
-      : category === 'authentication'
-        ? 'Reconnect your Google account to continue automatic backups.'
-        : category === 'storage' || category === 'quota'
-          ? 'Google Drive needs more available storage before Khisafe can back up.'
-          : 'Open Khisafe Settings to review and retry the Google Drive backup.';
-  await notifyDriveBackupStatus(db, 'Khisafe backup needs attention', message);
-  await saveDriveBackupMetadata({ ...metadata, lastNotifiedEvent: eventKey });
-}
-
-function classifyBackupFailure(cause: unknown): {
-  category: DriveBackupErrorCategory;
-  message: string;
-  retryable: boolean;
+  eligibleForRetry: boolean;
 } {
-  if (cause instanceof BackupRequiresVaultUnlockError) {
-    return { category: 'vault_locked', message: cause.message, retryable: false };
-  }
   if (cause instanceof GoogleReauthorizationRequiredError) {
-    return { category: 'authentication', message: cause.message, retryable: false };
+    return { category: 'authentication', message: cause.message, eligibleForRetry: false };
   }
   if (cause instanceof GoogleApiError) {
-    return {
-      category: mapGoogleErrorCategory(cause.category),
-      message: cause.message,
-      retryable: cause.retryable,
-    };
+    const category = mapGoogleErrorCategory(cause.category);
+    const eligibleForRetry =
+      category !== 'authentication' &&
+      category !== 'permission' &&
+      category !== 'quota' &&
+      category !== 'storage' &&
+      category !== 'network';
+    return { category, message: cause.message, eligibleForRetry };
   }
   if (cause instanceof DriveBackupOperationError) {
-    return { category: cause.category, message: cause.message, retryable: cause.retryable };
+    return {
+      category: cause.category,
+      message: cause.message,
+      eligibleForRetry: cause.disposition === 'retry_1m' || cause.disposition === 'retry_2m',
+    };
   }
   return {
     category: 'backup',
     message: cause instanceof Error ? cause.message : 'Could not create or upload the backup.',
-    retryable: false,
+    eligibleForRetry: true,
   };
 }
 
 function mapGoogleErrorCategory(category: GoogleApiErrorCategory): DriveBackupErrorCategory {
   return category === 'not_found' ? 'api' : category;
-}
-
-async function acquireBackupLock(db: DbClient, owner: string): Promise<boolean> {
-  const now = Date.now();
-  let acquired = false;
-  await db.withExclusiveTransaction(async (transactionDb) => {
-    const lock = await transactionDb.get<{ value: string }>(
-      'SELECT value FROM app_settings WHERE key = ?',
-      [BACKUP_LOCK_KEY],
-    );
-    if (lock) {
-      const parsed = parseBackupLock(lock.value);
-      const state = parsed ? getBackupLockState(parsed, now) : 'malformed';
-      if (state === 'malformed') {
-        await quarantineMalformedLock(transactionDb, lock.value, now);
-        return;
-      }
-      if (state === 'active') return;
-      await transactionDb.run('UPDATE app_settings SET value = ? WHERE key = ? AND value = ?', [
-        JSON.stringify({ owner, expiresAt: now + BACKUP_LOCK_TTL_MS }),
-        BACKUP_LOCK_KEY,
-        lock.value,
-      ]);
-      acquired = await didChangeRows(transactionDb);
-      return;
-    }
-    await transactionDb.run(
-      `INSERT INTO app_settings (key, value) VALUES (?, ?)
-       ON CONFLICT(key) DO NOTHING`,
-      [BACKUP_LOCK_KEY, JSON.stringify({ owner, expiresAt: now + BACKUP_LOCK_TTL_MS })],
-    );
-    const inserted = await transactionDb.get<{ value: string }>(
-      'SELECT value FROM app_settings WHERE key = ?',
-      [BACKUP_LOCK_KEY],
-    );
-    if (inserted) {
-      const parsed = parseBackupLock(inserted.value);
-      acquired = parsed?.owner === owner;
-    }
-  });
-  return acquired;
-}
-
-async function renewBackupLock(db: DbClient, owner: string): Promise<boolean> {
-  let renewed = false;
-  await db.withExclusiveTransaction(async (transactionDb) => {
-    const lock = await transactionDb.get<{ value: string }>(
-      'SELECT value FROM app_settings WHERE key = ?',
-      [BACKUP_LOCK_KEY],
-    );
-    if (!lock) return;
-    const parsed = parseBackupLock(lock.value);
-    const now = Date.now();
-    if (!parsed || parsed.owner !== owner || getBackupLockState(parsed, now) !== 'active') {
-      return;
-    }
-    if (typeof parsed.expiresAt !== 'number') return;
-    const expiresAt = Math.max(now + BACKUP_LOCK_TTL_MS, parsed.expiresAt + 1);
-    if (!Number.isSafeInteger(expiresAt)) return;
-    await transactionDb.run('UPDATE app_settings SET value = ? WHERE key = ? AND value = ?', [
-      JSON.stringify({ owner, expiresAt }),
-      BACKUP_LOCK_KEY,
-      lock.value,
-    ]);
-    renewed = await didChangeRows(transactionDb);
-  });
-  return renewed;
-}
-
-async function releaseBackupLock(db: DbClient, owner: string): Promise<void> {
-  try {
-    await db.withExclusiveTransaction(async (transactionDb) => {
-      const lock = await transactionDb.get<{ value: string }>(
-        'SELECT value FROM app_settings WHERE key = ?',
-        [BACKUP_LOCK_KEY],
-      );
-      if (!lock) return;
-      const parsed = parseBackupLock(lock.value);
-      if (parsed?.owner !== owner) return;
-      await transactionDb.run('DELETE FROM app_settings WHERE key = ? AND value = ?', [
-        BACKUP_LOCK_KEY,
-        lock.value,
-      ]);
-    });
-  } catch {
-    // Ignore lock release failures.
-  }
 }

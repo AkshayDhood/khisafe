@@ -35,10 +35,6 @@ import {
   getVaultSetting,
   setVaultSetting,
 } from '../src/core/vault/repositories/vaultSettingsRepository';
-import {
-  insertVaultKeyMetadata,
-  getActiveVaultKeyMetadata,
-} from '../src/core/vault/repositories/vaultKeyMetadataRepository';
 import { validateBirthdayReminderDays } from '../src/core/vault/validation/vaultValidation';
 import {
   buildBirthdayReminderSchedules,
@@ -55,29 +51,19 @@ import VaultHomeScreen, {
 import { reminderStatus } from '../src/features/vault/services/reminders';
 import {
   saveVaultItemWithFields,
-  getVaultItemWithDecryptedFields,
+  getEncryptedVaultPassword,
+  getVaultItemWithFields,
 } from '../src/core/vault/services/vaultService';
 import {
-  ensureVaultKeyInitialized,
-  ensureVaultUnlocked,
-  lockVault,
-  unlockVault,
-  getVaultSessionState,
-  isVaultExplicitlyLocked,
-  resetVaultSessionState,
-} from '../src/core/vault/services/vaultKeyService';
+  decryptPassword,
+  isEncryptedPasswordEnvelope,
+} from '../src/core/vault/services/passwordCipher';
 import { AppBackHandler } from '../src/navigation/AppBackHandler';
-import {
-  isVaultUnlocked,
-  encryptVaultField,
-  decryptVaultField,
-} from '../src/core/vault/crypto/vaultCipher';
-import { softwareResetVault } from './mocks/softwareVaultCipher';
 import ReportsScreen from '../src/features/reports/screens/ReportsScreen';
 import { DARK, LIGHT, makeStyles } from '../src/shared/theme/makeStyles';
 import type { KhisafeSnapshot } from '../src/shared/types/appTypes';
 import { createHookHarness } from './setup/hookTestRunner';
-import { NativeModules } from 'react-native';
+import { NativeModules, Platform } from 'react-native';
 
 // Mocks for React Native and Expo modules
 const mockRouter = {
@@ -275,7 +261,6 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     jest.clearAllMocks();
     backHandlerListeners.length = 0;
     mockAppStateChangeListeners.length = 0;
-    resetVaultSessionState('auth_required');
     mockScheduledNotifications = [];
     mockNotificationPermissionStatus = 'granted';
     mockNotificationPermissionError = null;
@@ -1770,24 +1755,9 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     await upsertVaultItemData(db, {
       itemId: vaultItem.id,
       fieldKey: 'password',
-      encrypted: {
-        ciphertext: 'encrypted_cipher_payload',
-        iv: 'iv_1',
-        authTag: 'tag_1',
-        keyVersion: 1,
-        algorithm: 'AES-256-GCM',
-      },
+      value: 'v1:iv:tag:ct',
     });
     await setVaultSetting(db, 'birthday_notifications_enabled', 'true');
-    await insertVaultKeyMetadata(db, {
-      version: 1,
-      wrappedDek: 'wrapped_dek_1',
-      wrappingAlgorithm: 'AES-KW',
-      wrappingIv: 'iv_kw',
-      wrappingTag: 'tag_kw',
-      createdAt: '2026-11-24T00:00:00Z',
-      status: 'active',
-    });
 
     // Run Clear All Finance Transactions
     await clearAllFinanceData(db);
@@ -1804,13 +1774,10 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     expect(restoredVaultItem?.title).toBe('Bank Portal');
 
     const restoredData = await getVaultItemData(db, vaultItem.id, 'password');
-    expect(restoredData?.ciphertext).toBe('encrypted_cipher_payload');
+    expect(restoredData?.value).toBe('v1:iv:tag:ct');
 
     const restoredSetting = await getVaultSetting(db, 'birthday_notifications_enabled');
     expect(restoredSetting).toBe('true');
-
-    const restoredKeyMeta = await getActiveVaultKeyMetadata(db);
-    expect(restoredKeyMeta?.wrappedDek).toBe('wrapped_dek_1');
   });
 
   // 14. Backup and Restore including both databases
@@ -1827,10 +1794,6 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
       localDate: '2026-11-24',
       note: 'Salary',
     });
-
-    await ensureVaultKeyInitialized(db);
-    const sourceKeyMeta = await getActiveVaultKeyMetadata(db);
-    expect(sourceKeyMeta).not.toBeNull();
 
     const vaultCat = await insertVaultCategory(db, 'Confidential Credentials');
     const vaultItem = await saveVaultItemWithFields(
@@ -1866,8 +1829,6 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     );
 
     // 3. Simulate fresh device / reinstall and restore into fresh database
-    softwareResetVault();
-    resetVaultSessionState('auth_required');
     const newDb = await createSqlJsClient();
     await migrate(newDb);
     await restoreBackup(newDb, backupPayload);
@@ -1884,16 +1845,15 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     const restoredVaultItems = await listVaultItems(newDb);
     expect(restoredVaultItems.some((i) => i.title === 'Work Email')).toBe(true);
 
-    const restoredItem = await getVaultItemWithDecryptedFields(newDb, vaultItem.id);
-    expect(restoredItem?.fields.password).toBe('super_secret_password_123');
+    const restoredItem = await getVaultItemWithFields(newDb, vaultItem.id);
+    expect(restoredItem?.fields.password).toBeUndefined();
     expect(restoredItem?.fields.username).toBe('worker@example.com');
+    expect(await decryptPassword((await getEncryptedVaultPassword(newDb, vaultItem.id))!)).toBe(
+      'super_secret_password_123',
+    );
 
     const restoredSetting = await getVaultSetting(newDb, 'vault_auto_lock_minutes');
     expect(restoredSetting).toBe('5');
-
-    const restoredKeyMeta = await getActiveVaultKeyMetadata(newDb);
-    expect(restoredKeyMeta).not.toBeNull();
-    expect(restoredKeyMeta?.wrappedDek).not.toBe(sourceKeyMeta?.wrappedDek);
 
     // 4. Test empty-vault backup restore preserves existing vault tables
     const emptyVaultPayload: BackupPayload = {
@@ -1937,8 +1897,7 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     // Existing vault data and destination key must still be preserved
     const preservedVaultCats = await listVaultCategories(newDb);
     expect(preservedVaultCats.some((c) => c.name === 'Confidential Credentials')).toBe(true);
-    const preservedKeyMeta = await getActiveVaultKeyMetadata(newDb);
-    expect(preservedKeyMeta?.wrappedDek).toBe(restoredKeyMeta?.wrappedDek);
+    expect(await getVaultSetting(newDb, 'vault_auto_lock_minutes')).toBe('5');
   });
 
   // 15. Vault Add empty state, button placement, and centered modal options
@@ -2024,25 +1983,9 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     expect(onAddItem).toHaveBeenCalledWith('BIRTHDAY');
   });
 
-  // 16. Vault encryption, saving, and lock protection
-  it('16. initializes vault key, auto-unlocks, saves encrypted notes and passwords, and enforces lock protection', async () => {
-    // 1. Vault key initialization on first use
-    expect(await getActiveVaultKeyMetadata(db)).toBeNull();
-    const initialized = await ensureVaultKeyInitialized(db);
-    expect(initialized).toBeDefined();
-    expect(initialized.version).toBe(1);
-    expect(await isVaultUnlocked()).toBe(true);
-
-    const keyMeta = await getActiveVaultKeyMetadata(db);
-    expect(keyMeta).not.toBeNull();
-    expect(keyMeta?.version).toBe(1);
-    expect(keyMeta?.wrappedDek).toBeDefined();
-
-    // 2. Auto-unlock on subsequent operations
-    await ensureVaultUnlocked(db);
-    expect(await isVaultUnlocked()).toBe(true);
-
-    // 3. Saving a Secure Note works without errors
+  // 16. Simplified Vault saving and password-only encryption
+  it('16. saves ordinary notes and encrypts only PASSWORD/password fields', async () => {
+    // 1. Saving a Note stores ordinary value without errors
     const noteItem = await saveVaultItemWithFields(
       db,
       {
@@ -2060,21 +2003,14 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     const defaultCat = (await listVaultCategories(db)).find((c) => isDefaultVaultCategory(c.name));
     expect(noteItem.categoryId).toBe(defaultCat?.id);
 
-    // Verify ciphertext is stored in DB (not plaintext!)
+    // Verify ordinary value is stored in DB for NOTE items
     const storedNoteData = await getVaultItemData(db, noteItem.id, 'content');
-    expect(storedNoteData).not.toBeNull();
-    expect(storedNoteData?.ciphertext).toBeDefined();
-    expect(storedNoteData?.ciphertext).not.toContain('Patent pending cryptographic ideas');
-    expect(storedNoteData?.algorithm).toBe('AES-256-GCM');
-    expect(storedNoteData?.iv).toBeDefined();
-    expect(storedNoteData?.authTag).toBeDefined();
+    expect(storedNoteData?.value).toBe('Patent pending cryptographic ideas');
 
-    // Decrypt and verify
-    const decryptedNote = await getVaultItemWithDecryptedFields(db, noteItem.id);
-    expect(decryptedNote).not.toBeNull();
-    expect(decryptedNote?.fields.content).toBe('Patent pending cryptographic ideas');
+    const loadedNote = await getVaultItemWithFields(db, noteItem.id);
+    expect(loadedNote?.fields.content).toBe('Patent pending cryptographic ideas');
 
-    // 4. Saving a Password works without errors
+    // 4. Saving a Password encrypts only password field
     const passItem = await saveVaultItemWithFields(
       db,
       {
@@ -2092,18 +2028,18 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
     expect(passItem.id).toBeDefined();
     expect(passItem.type).toBe('PASSWORD');
 
-    // Verify all fields are encrypted in DB
     const storedPass = await getVaultItemData(db, passItem.id, 'password');
-    expect(storedPass?.ciphertext).not.toContain('UltraSecurePassword999!');
+    expect(isEncryptedPasswordEnvelope(storedPass!.value)).toBe(true);
+    expect(storedPass?.value).not.toContain('UltraSecurePassword999!');
     const storedUser = await getVaultItemData(db, passItem.id, 'username');
-    expect(storedUser?.ciphertext).not.toContain('admin_sys');
+    expect(storedUser?.value).toBe('admin_sys');
 
-    // Decrypt Password
-    const decryptedPass = await getVaultItemWithDecryptedFields(db, passItem.id);
-    expect(decryptedPass?.fields.username).toBe('admin_sys');
-    expect(decryptedPass?.fields.password).toBe('UltraSecurePassword999!');
-    expect(decryptedPass?.fields.url).toBe('https://cloud.internal.net');
-    expect(decryptedPass?.fields.notes).toBe('SSH key also available');
+    const loadedPass = await getVaultItemWithFields(db, passItem.id);
+    expect(loadedPass?.fields.username).toBe('admin_sys');
+    expect(loadedPass?.fields.password).toBeUndefined();
+    expect(loadedPass?.fields.url).toBe('https://cloud.internal.net');
+    expect(loadedPass?.fields.notes).toBe('SSH key also available');
+    expect(await decryptPassword(storedPass!.value)).toBe('UltraSecurePassword999!');
 
     // 5. Editing and updating existing records works
     await saveVaultItemWithFields(
@@ -2121,55 +2057,12 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
         notes: 'Password rotated on Nov 24',
       },
     );
-    const updatedPass = await getVaultItemWithDecryptedFields(db, passItem.id);
+    const updatedPass = await getVaultItemWithFields(db, passItem.id);
     expect(updatedPass?.item.title).toBe('Company Cloud Server (Updated)');
-    expect(updatedPass?.fields.password).toBe('NewRotatedPassword2026!');
     expect(updatedPass?.fields.notes).toBe('Password rotated on Nov 24');
-
-    // 6. Intentionally locking vault clears key and protects encrypted data
-    await lockVault();
-    expect(await isVaultUnlocked()).toBe(false);
-    expect(isVaultExplicitlyLocked()).toBe(true);
-    expect(getVaultSessionState()).toBe('explicitly_locked');
-
-    await expect(encryptVaultField('test-item', 'test-field', 'test')).rejects.toThrow(
-      'Vault is locked',
+    expect(await decryptPassword((await getEncryptedVaultPassword(db, passItem.id))!)).toBe(
+      'NewRotatedPassword2026!',
     );
-    await expect(
-      decryptVaultField('test-item', 'test-field', {
-        ciphertext: 'abc',
-        iv: 'iv',
-        authTag: 'tag',
-        keyVersion: 1,
-        algorithm: 'AES-256-GCM',
-      }),
-    ).rejects.toThrow('Vault is locked');
-
-    // Both saving and reading fail closed while explicitly locked
-    await expect(
-      saveVaultItemWithFields(
-        db,
-        { type: 'NOTE', title: 'Blocked Note', categoryId: null },
-        { content: 'Blocked' },
-      ),
-    ).rejects.toThrow('Vault is locked. Cannot encrypt or save sensitive item data.');
-    await expect(getVaultItemWithDecryptedFields(db, noteItem.id)).rejects.toThrow(
-      'Vault is locked. Cannot decrypt sensitive item data.',
-    );
-
-    // Arbitrary unlock or ensureVaultUnlocked without authentication CANNOT clear explicit lock
-    expect(await unlockVault(db)).toBe(false);
-    expect(await ensureVaultUnlocked(db)).toBe(false);
-    expect(isVaultExplicitlyLocked()).toBe(true);
-
-    // Legitimate authentication clears explicit lock and restores normal operation
-    const unlocked = await unlockVault(db, { fromAuthentication: true });
-    expect(unlocked).toBe(true);
-    expect(isVaultExplicitlyLocked()).toBe(false);
-    expect(getVaultSessionState()).toBe('unlocked');
-    expect(await isVaultUnlocked()).toBe(true);
-    const readAfterUnlock = await getVaultItemWithDecryptedFields(db, noteItem.id);
-    expect(readAfterUnlock?.fields.content).toBe('Patent pending cryptographic ideas');
   });
 
   // 17. Categories – Default Uncategorized and Custom Categories
@@ -2522,108 +2415,8 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
   });
 
   // 21. Explicit Vault Lock Enforcement
-  it('21. enforces that Vault save, read, and background sync fail closed under explicit lock, and only legitimate authentication unlocks', async () => {
-    // 1. Start unlocked and save a note
-    await unlockVault(db, { fromAuthentication: true });
-    expect(isVaultExplicitlyLocked()).toBe(false);
-    expect(getVaultSessionState()).toBe('unlocked');
-
-    const note = await saveVaultItemWithFields(
-      db,
-      { type: 'NOTE', title: 'Mission Briefing', categoryId: null },
-      { content: 'Coordinates: 45.12, 12.34' },
-    );
-
-    // Verify it can be read
-    const readUnlocked = await getVaultItemWithDecryptedFields(db, note.id);
-    expect(readUnlocked?.fields.content).toBe('Coordinates: 45.12, 12.34');
-
-    // 2. Explicitly lock the vault
-    await lockVault();
-    expect(isVaultExplicitlyLocked()).toBe(true);
-    expect(getVaultSessionState()).toBe('explicitly_locked');
-    expect(await isVaultUnlocked()).toBe(false);
-
-    // 3. Save operation fails closed immediately
-    await expect(
-      saveVaultItemWithFields(
-        db,
-        { type: 'NOTE', title: 'New Secret', categoryId: null },
-        { content: 'Classified' },
-      ),
-    ).rejects.toThrow('Vault is locked. Cannot encrypt or save sensitive item data.');
-
-    // 4. Read operation fails closed immediately
-    await expect(getVaultItemWithDecryptedFields(db, note.id)).rejects.toThrow(
-      'Vault is locked. Cannot decrypt sensitive item data.',
-    );
-
-    // 5. Automatic / background unlock attempts fail closed and CANNOT undo an explicit lock
-    const autoUnlockResult = await ensureVaultUnlocked(db);
-    expect(autoUnlockResult).toBe(false);
-    const regularUnlockResult = await unlockVault(db);
-    expect(regularUnlockResult).toBe(false);
-    expect(isVaultExplicitlyLocked()).toBe(true);
-    expect(getVaultSessionState()).toBe('explicitly_locked');
-
-    // 6. Only legitimate authentication (options.fromAuthentication = true) clears explicit lock
-    const authUnlockResult = await unlockVault(db, { fromAuthentication: true });
-    expect(authUnlockResult).toBe(true);
-    expect(isVaultExplicitlyLocked()).toBe(false);
-    expect(getVaultSessionState()).toBe('unlocked');
-    expect(await isVaultUnlocked()).toBe(true);
-
-    // 7. Operations now succeed again
-    const readAfterAuth = await getVaultItemWithDecryptedFields(db, note.id);
-    expect(readAfterAuth?.fields.content).toBe('Coordinates: 45.12, 12.34');
-  });
-
-  // 22. Concurrent Vault Key Initialization and Unlock Serialization
-  it('22. serializes concurrent ensureVaultKeyInitialized and unlockVault calls and safely handles transient initialization failure', async () => {
-    const freshDb = await createSqlJsClient();
-    await migrate(freshDb);
-
-    // 1. Concurrent calls to ensureVaultKeyInitialized share the in-flight promise
-    const [meta1, meta2, meta3] = await Promise.all([
-      ensureVaultKeyInitialized(freshDb),
-      ensureVaultKeyInitialized(freshDb),
-      ensureVaultKeyInitialized(freshDb),
-    ]);
-
-    expect(meta1.version).toBe(meta2.version);
-    expect(meta1.wrappedDek).toBe(meta2.wrappedDek);
-    expect(meta2.wrappedDek).toBe(meta3.wrappedDek);
-
-    // Verify only 1 key metadata row was inserted in SQLite
-    const activeMeta = await getActiveVaultKeyMetadata(freshDb);
-    expect(activeMeta).toBeDefined();
-    expect(activeMeta?.wrappedDek).toBe(meta1.wrappedDek);
-
-    // 2. Concurrent calls to unlockVault
-    const [unlocked1, unlocked2] = await Promise.all([
-      unlockVault(freshDb, { fromAuthentication: true }),
-      unlockVault(freshDb, { fromAuthentication: true }),
-    ]);
-    expect(unlocked1).toBe(true);
-    expect(unlocked2).toBe(true);
-    expect(await isVaultUnlocked()).toBe(true);
-
-    // 3. Transient failure in key init safely resets the in-flight handle so retry succeeds
-    const failingDb = await createSqlJsClient();
-    // Intentionally do NOT run migrate on failingDb, so insertVaultKeyMetadata throws table not found
-    await expect(ensureVaultKeyInitialized(failingDb)).rejects.toThrow();
-
-    // Now migrate failingDb and retry - the in-flight promise was cleaned up in finally block
-    await migrate(failingDb);
-    const recoveredMeta = await ensureVaultKeyInitialized(failingDb);
-    expect(recoveredMeta).toBeDefined();
-    expect(recoveredMeta.version).toBe(1);
-  });
-
-  // 23. Locked Vault Preserves Birthday Notifications
-  it('23. preserves previously scheduled birthday reminders when Vault is locked and syncs when unlocked', async () => {
-    // 1. Setup birthday while Vault is unlocked
-    await unlockVault(db, { fromAuthentication: true });
+  // 23. Preserves Birthday Notifications When birthdayReminders Is Unavailable
+  it('23. preserves previously scheduled birthday reminders when birthdayReminders is null and removes them when empty', async () => {
     const birthdayInput: BirthdayReminderInput = {
       birthdayId: 'b-preservation',
       name: 'Preserved Friend',
@@ -2633,7 +2426,6 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
       birthdayDayEnabled: true,
     };
 
-    // Initial sync with unlocked vault
     await syncNotifications(
       db,
       [],
@@ -2648,15 +2440,9 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
       true,
     );
 
-    // Verify scheduled
     const scheduledBeforeLock = birthdayNotificationsFor('b-preservation');
     expect(scheduledBeforeLock.length).toBeGreaterThanOrEqual(1);
 
-    // 2. Vault becomes locked (e.g. app backgrounded or locked by user)
-    await lockVault();
-    expect(isVaultExplicitlyLocked()).toBe(true);
-
-    // 3. Finance / background sync triggers while Vault is locked (birthdayReminders: null)
     const rdReminders = [
       {
         rdId: 'rd-sync-test',
@@ -2675,20 +2461,16 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
       '09:00',
       rdReminders,
       [],
-      null, // <--- Vault locked / unavailable
+      null,
       true,
     );
 
-    // CRITICAL: Previously scheduled birthday notifications MUST STILL BE IN mockScheduledNotifications!
-    const scheduledWhileLocked = birthdayNotificationsFor('b-preservation');
-    expect(scheduledWhileLocked.length).toBe(scheduledBeforeLock.length);
-    // Finance notification synced independently
+    const scheduledWhileUnavailable = birthdayNotificationsFor('b-preservation');
+    expect(scheduledWhileUnavailable.length).toBe(scheduledBeforeLock.length);
     expect(
       mockScheduledNotifications.some((n) => n.content.data?.reminderType === 'rd_instalment'),
     ).toBe(true);
 
-    // 4. Now unlock and sync with 0 birthdays (user deleted the birthday in the Vault)
-    await unlockVault(db, { fromAuthentication: true });
     await syncNotifications(
       db,
       [],
@@ -2699,13 +2481,11 @@ describe('Finance ↔ Vault Navigation and Context-Aware Settings', () => {
       '09:00',
       rdReminders,
       [],
-      [], // <--- Vault unlocked and 0 birthdays exist
+      [],
       true,
     );
 
-    // Birthday notifications should now be cleanly removed
-    const scheduledAfterDelete = birthdayNotificationsFor('b-preservation');
-    expect(scheduledAfterDelete).toHaveLength(0);
+    expect(birthdayNotificationsFor('b-preservation')).toHaveLength(0);
   });
 
   // 24. Rolling Two-Year Annual Birthday Schedules

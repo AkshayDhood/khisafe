@@ -7,12 +7,19 @@ import {
   parseAndValidateBackup,
   type BackupPayload,
 } from '../services/backup/backup';
+import {
+  acquireBackupOperationLock,
+  BackupOperationBusyError,
+} from '../services/backup/backupOperationLock';
 import { saveExport } from '../services/export/saveExport';
 
 export async function exportKhisafeBackup(currentDate: string): Promise<void> {
+  let lock;
   try {
     const db = await getDatabase();
+    lock = await acquireBackupOperationLock(db, 'manual_backup');
     const payload = await db.withTransaction((transactionDb) => createBackup(transactionDb));
+    await lock.assertOwned();
     const saved = await saveExport(
       `khisafe-${currentDate}.json`,
       JSON.stringify(payload, null, 2),
@@ -23,9 +30,11 @@ export async function exportKhisafeBackup(currentDate: string): Promise<void> {
     }
   } catch (cause) {
     Alert.alert(
-      'Backup failed',
+      cause instanceof BackupOperationBusyError ? 'Operation in progress' : 'Backup failed',
       cause instanceof Error ? cause.message : 'Could not create backup',
     );
+  } finally {
+    await lock?.release();
   }
 }
 
@@ -66,8 +75,6 @@ export function toUserReadableLocalRestoreError(cause: unknown): string {
     lower.includes('constraint failed') ||
     lower.includes('syntax error') ||
     lower.includes('cipher') ||
-    lower.includes('auth_tag') ||
-    lower.includes('wrapped_dek') ||
     lower.includes('keystore') ||
     raw.includes('\n    at ')
   ) {

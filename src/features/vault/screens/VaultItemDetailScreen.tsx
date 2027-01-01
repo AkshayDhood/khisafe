@@ -1,8 +1,10 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AppState, Pressable, ScrollView, Text, View } from 'react-native';
 import { showAppAlert } from '../../../shared/components/AppDialog';
 import Card from '../../../shared/components/Card/Card';
+import { getDatabase } from '../../../core/database/connection/expoClient';
+import { decryptPassword, getEncryptedVaultPassword } from '../../../core/vault';
 import type { Palette, makeStyles } from '../../../shared/theme/makeStyles';
 import type { makeInvestmentStyles } from '../../investments/utils/investmentStyles';
 import type { VaultItemWithDetails } from './VaultHomeScreen';
@@ -115,19 +117,32 @@ export default function VaultItemDetailScreen({
   onCompleteReminder,
   onRescheduleReminder,
 }: Props) {
-  // Passwords must remain masked by default and re-mask automatically on item change, backgrounding, or timeout
+  // Passwords are decrypted only on explicit Show and cleared immediately on hide, item change, unmount, backgrounding, or timeout.
   const [showPassword, setShowPassword] = useState(false);
+  const [revealedPassword, setRevealedPassword] = useState<string | null>(null);
+  const [loadingPassword, setLoadingPassword] = useState(false);
+  const revealRequestRef = useRef(0);
+
+  const hidePassword = () => {
+    revealRequestRef.current += 1;
+    setShowPassword(false);
+    setRevealedPassword(null);
+    setLoadingPassword(false);
+  };
 
   useEffect(() => {
-    setShowPassword(false);
+    hidePassword();
+    return () => {
+      revealRequestRef.current += 1;
+    };
   }, [item.id]);
 
   useEffect(() => {
     if (!showPassword) return;
-    const timer = setTimeout(() => setShowPassword(false), 30_000);
+    const timer = setTimeout(hidePassword, 30_000);
     const subscription = AppState?.addEventListener?.('change', (state) => {
       if (state !== 'active') {
-        setShowPassword(false);
+        hidePassword();
       }
     });
     return () => {
@@ -135,6 +150,43 @@ export default function VaultItemDetailScreen({
       subscription?.remove();
     };
   }, [showPassword]);
+
+  const togglePasswordVisibility = () => {
+    if (showPassword || loadingPassword) {
+      hidePassword();
+      return;
+    }
+    const requestId = ++revealRequestRef.current;
+    const targetItemId = item.id;
+    setLoadingPassword(true);
+    void (async () => {
+      try {
+        const db = await getDatabase();
+        const encrypted = await getEncryptedVaultPassword(db, targetItemId);
+        if (revealRequestRef.current !== requestId) return;
+        if (!encrypted) {
+          hidePassword();
+          showAppAlert('Password unavailable', 'No password is stored for this item.');
+          return;
+        }
+        const plaintext = await decryptPassword(encrypted);
+        if (revealRequestRef.current !== requestId) return;
+        setRevealedPassword(plaintext);
+        setShowPassword(true);
+      } catch {
+        if (revealRequestRef.current !== requestId) return;
+        hidePassword();
+        showAppAlert(
+          'Could not decrypt password',
+          'The stored password could not be verified or decrypted.',
+        );
+      } finally {
+        if (revealRequestRef.current === requestId) {
+          setLoadingPassword(false);
+        }
+      }
+    })();
+  };
 
   // System back button closes details and returns to Vault list
   useLocalBackHandler(true, 2, onBack);
@@ -345,7 +397,7 @@ export default function VaultItemDetailScreen({
                     !showPassword && { letterSpacing: 2.5 },
                   ]}
                 >
-                  {showPassword ? item.password || '—' : '••••••••••••'}
+                  {showPassword ? revealedPassword ?? '—' : loadingPassword ? 'Decrypting…' : '••••••••••••'}
                 </Text>
                 <Pressable
                   accessibilityRole="button"
@@ -358,7 +410,7 @@ export default function VaultItemDetailScreen({
                     alignItems: 'center',
                     justifyContent: 'center',
                   }}
-                  onPress={() => setShowPassword((prev) => !prev)}
+                  onPress={togglePasswordVisibility}
                   hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                 >
                   <MaterialCommunityIcons

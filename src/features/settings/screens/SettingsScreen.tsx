@@ -41,6 +41,7 @@ import {
   type GmailSyncSummary,
 } from '../../../services/gmail/gmailSyncState';
 import type { BackupPayload } from '../../../services/backup/backup';
+import type { BackupLockHandle } from '../../../services/backup/backupOperationLock';
 
 function formatGmailSyncAlert(result: {
   checkedMessages: number;
@@ -127,7 +128,7 @@ type Props = {
   importBackup: () => Promise<void>;
   restoringBackup?: boolean;
   restoringLocalBackup?: boolean;
-  restoreDriveBackup?: (backup: BackupPayload) => Promise<void>;
+  restoreDriveBackup?: (backup: BackupPayload, lock?: BackupLockHandle) => Promise<void>;
   exportFile: (filename: string, content: string, mimeType: string) => Promise<void>;
   openDatabase: () => Promise<DbClient>;
   currentDate: string;
@@ -146,7 +147,6 @@ type Props = {
   deleteVaultCategory?: (category: VaultCategory) => void;
   driveBackup?: GoogleDriveBackupController | null;
   gmail?: GoogleGmailController | null;
-  onRequestVaultUnlock?: (resumePendingBackup?: boolean) => Promise<boolean>;
 };
 
 export default function SettingsScreen({
@@ -191,7 +191,6 @@ export default function SettingsScreen({
   deleteVaultCategory,
   driveBackup,
   gmail,
-  onRequestVaultUnlock,
 }: Props) {
   const googleAuth = useGoogleAuth();
   const [activePage, setActivePage] = useState<SettingsPage | null>(null);
@@ -306,7 +305,6 @@ export default function SettingsScreen({
             backup={driveBackup}
             styles={styles}
             colors={colors}
-            onRequestVaultUnlock={onRequestVaultUnlock}
             onRestoreDriveBackup={restoreDriveBackup}
             restoringBackup={restoringBackup}
           />
@@ -316,6 +314,7 @@ export default function SettingsScreen({
           <SectionHeading title={isVault ? 'Backup & restore' : 'Backup & Data'} styles={styles} />
           <Button
             label="Create full backup"
+            disabled={restoringLocalBackup || restoringBackup || Boolean(driveBackup?.busy)}
             onPress={() => void exportBackup()}
             styles={styles}
             colors={colors}
@@ -323,7 +322,7 @@ export default function SettingsScreen({
           <Button
             label={restoringLocalBackup ? 'Restoring local backup…' : 'Restore from backup'}
             secondary
-            disabled={restoringLocalBackup || restoringBackup}
+            disabled={restoringLocalBackup || restoringBackup || Boolean(driveBackup?.busy)}
             styles={styles}
             colors={colors}
             onPress={() =>

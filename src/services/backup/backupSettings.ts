@@ -45,7 +45,7 @@ export function isExcludedSmsDeviceSetting(key: string): boolean {
 
 export function isGoogleIntegrationRuntimeSetting(key: string): boolean {
   return (
-    key === 'drive_backup_runtime_lock' ||
+    key === 'backup_operation_lock' ||
     key === 'gmail_sync_runtime_lock' ||
     key.startsWith('gmail_msg_retry_state:')
   );

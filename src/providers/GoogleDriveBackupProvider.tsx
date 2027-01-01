@@ -4,34 +4,36 @@ import { getDatabase } from '../core/database/connection/expoClient';
 import { GoogleApiClient } from '../core/google/googleApiClient';
 import { GOOGLE_DRIVE_SCOPE } from '../core/google/googlePermissions';
 import { GoogleTokenManager } from '../core/google/googleTokenManager';
+import { parseAndValidateBackup } from '../services/backup/backup';
 import {
-  executeDriveBackup,
+  acquireBackupOperationLock,
+  BackupOperationBusyError,
+  getActiveBackupOperation,
+  subscribeBackupOperationLock,
+  type BackupLockHandle,
+} from '../services/backup/backupOperationLock';
+import {
+  disableAutoBackupForAuthUnavailable,
   DriveBackupBusyError,
-  recoverAbandonedDriveBackup,
+  executeDriveBackup,
 } from '../services/drive/driveBackupCoordinator';
 import {
   cleanupStaleDriveBackupTempFiles,
   GoogleDriveService,
 } from '../services/drive/googleDriveService';
-import { parseAndValidateBackup } from '../services/backup/backup';
 import {
-  clearDriveBackupMetadata,
   DEFAULT_DRIVE_BACKUP_METADATA,
   getDriveBackupMetadata,
   saveDriveBackupMetadata,
   type DriveBackupMetadata,
 } from '../services/drive/driveBackupState';
+import { nextMonthlyBackupDate } from '../services/drive/driveBackupSchedule';
 import {
-  nextMonthlyBackupDate,
-  shouldResumePendingAutomaticBackup,
-} from '../services/drive/driveBackupSchedule';
-import { syncGoogleBackgroundScheduler } from '../services/drive/driveBackupScheduler';
+  cancelDriveAutoBackupSchedule,
+  syncDriveAutoBackupScheduler,
+} from '../services/drive/driveBackupScheduler';
 import {
-  cancelDriveBackgroundBackup,
-  cancelScheduledDriveBackgroundBackup,
-  enqueueDriveBackgroundBackup,
   getDriveBackupWorkStatus,
-  isDriveBackupWorkManagerAvailable,
   subscribeDriveBackupWorkState,
 } from '../services/drive/driveBackupWorkManager';
 import { useGoogleAuth } from './GoogleAuthContext';
@@ -67,8 +69,6 @@ export function GoogleDriveBackupProvider({
   const [progress, setProgress] = useState<number | null>(null);
   const [uiError, setUiError] = useState<string | null>(null);
 
-  const operationInProgress = useRef(false);
-  const pendingAutoAttempt = useRef<string | null>(null);
   const isMountedRef = useRef(true);
   const tempCleanupDoneRef = useRef(false);
 
@@ -79,6 +79,25 @@ export function GoogleDriveBackupProvider({
     };
   }, []);
 
+  // Reflect the global shared operation lock in React state immediately.
+  useEffect(() => {
+    const syncFromLock = (activeKind: ReturnType<typeof getActiveBackupOperation>) => {
+      if (!isMountedRef.current) return;
+      if (activeKind === null) {
+        setBusy(false);
+        setOperationType(null);
+      } else if (activeKind === 'restore') {
+        setBusy(true);
+        setOperationType('restore');
+      } else {
+        setBusy(true);
+        setOperationType('backup');
+      }
+    };
+    syncFromLock(getActiveBackupOperation());
+    return subscribeBackupOperationLock(syncFromLock);
+  }, []);
+
   const tokenManager = useMemo(
     () => (oauthConfig ? new GoogleTokenManager(oauthConfig) : null),
     [oauthConfig],
@@ -86,15 +105,28 @@ export function GoogleDriveBackupProvider({
 
   const refresh = useCallback(async () => {
     try {
-      let stored = await getDriveBackupMetadata();
+      const stored = await getDriveBackupMetadata();
       const workStatus = await getDriveBackupWorkStatus().catch(() => null);
-      if (stored.status === 'running' && !workStatus?.running && !operationInProgress.current) {
-        stored = await recoverAbandonedDriveBackup(await getDatabase());
-      }
       if (!isMountedRef.current) return;
-      setMetadata(stored);
+
+      // If metadata was stuck in 'running' and neither WorkManager nor local lock is active,
+      // reconcile display status back to its real persisted scheduling state.
+      if (
+        stored.status === 'running' &&
+        !workStatus?.running &&
+        getActiveBackupOperation() === null
+      ) {
+        const reconciled: DriveBackupMetadata = {
+          ...stored,
+          status: stored.automaticBackupEnabled ? 'scheduled' : stored.lastSuccessfulAt ? 'completed' : 'idle',
+        };
+        await saveDriveBackupMetadata(reconciled);
+        if (isMountedRef.current) setMetadata(reconciled);
+      } else {
+        setMetadata(stored);
+      }
       setUiError(null);
-      await syncGoogleBackgroundScheduler();
+      await syncDriveAutoBackupScheduler();
     } catch (cause) {
       if (isMountedRef.current) {
         setUiError(
@@ -106,112 +138,47 @@ export function GoogleDriveBackupProvider({
     }
   }, []);
 
-  const runAutomaticPendingBackup = useCallback(async () => {
-    if (!appUnlocked || !oauthConfig || operationInProgress.current) return;
-    let stored: DriveBackupMetadata;
-    try {
-      stored = await getDriveBackupMetadata();
-    } catch (cause) {
-      if (isMountedRef.current) {
-        setUiError(
-          cause instanceof Error ? cause.message : 'Could not load Google Drive settings.',
-        );
-      }
-      return;
-    }
-    if (!shouldResumePendingAutomaticBackup(stored, appUnlocked)) {
-      return;
-    }
-    if (stored.pendingPeriod && stored.retriesExhaustedPeriod === stored.pendingPeriod) {
-      return;
-    }
-    if (stored.retryNextAt) {
-      const nextRetryMs = Date.parse(stored.retryNextAt);
-      if (Number.isFinite(nextRetryMs) && Date.now() < nextRetryMs) {
-        return;
-      }
-    }
-    const attemptKey = `${stored.pendingPeriod}:${stored.status}:${stored.retryCount}`;
-    if (pendingAutoAttempt.current === attemptKey) return;
-    pendingAutoAttempt.current = attemptKey;
-
-    if (isDriveBackupWorkManagerAvailable()) {
-      const workStatus = await getDriveBackupWorkStatus().catch(() => null);
-      if (workStatus?.running) return;
-      try {
-        await enqueueDriveBackgroundBackup('automatic');
-        if (isMountedRef.current) setUiError(null);
-      } catch (cause) {
-        if (isMountedRef.current) {
-          setUiError(
-            cause instanceof Error ? cause.message : 'Automatic backup could not be scheduled.',
-          );
-        }
-      }
-      return;
-    }
-
-    operationInProgress.current = true;
-    setBusy(true);
-    setOperationType('backup');
-    try {
-      const db = await getDatabase();
-      const updated = await executeDriveBackup(db, oauthConfig, 'automatic');
-      if (isMountedRef.current) {
-        setMetadata(updated);
-        setUiError(null);
-      }
-      await syncGoogleBackgroundScheduler();
-    } catch (cause) {
-      if (isMountedRef.current) {
-        setMetadata(await getDriveBackupMetadata());
-        if (!(cause instanceof DriveBackupBusyError)) {
-          setUiError(cause instanceof Error ? cause.message : 'Automatic backup needs attention.');
-        }
-      }
-    } finally {
-      operationInProgress.current = false;
-      if (isMountedRef.current) {
-        setBusy(false);
-        setOperationType(null);
-      }
-    }
-  }, [appUnlocked, oauthConfig]);
-
-  const resumePendingAutomaticBackup = useCallback(async () => {
-    pendingAutoAttempt.current = null;
-    await runAutomaticPendingBackup();
-  }, [runAutomaticPendingBackup]);
-
   useEffect(() => {
     if (!appUnlocked || tempCleanupDoneRef.current) return;
     tempCleanupDoneRef.current = true;
     cleanupStaleDriveBackupTempFiles();
   }, [appUnlocked]);
 
-  // Independently react to shared Google auth events.
+  // Independently react to shared Google auth lifecycle events.
   useEffect(() => {
     if (!googleAuth) return;
+
     const unsubConnected = googleAuth.onConnected(async ({ account, grantedScopes }) => {
       const hasDriveScope = grantedScopes.includes(GOOGLE_DRIVE_SCOPE);
-      const previousDrive = await getDriveBackupMetadata();
-      const baseDriveMetadata: DriveBackupMetadata =
-        previousDrive.account?.id === account.id
-          ? {
-              ...previousDrive,
-              account,
-              status: hasDriveScope ? 'idle' : 'reconnect_required',
-              lastErrorCategory: hasDriveScope ? null : 'authentication',
-            }
-          : {
-              ...DEFAULT_DRIVE_BACKUP_METADATA,
-              account,
-              status: hasDriveScope ? 'idle' : 'reconnect_required',
-              lastErrorCategory: hasDriveScope ? null : 'authentication',
-            };
-      await saveDriveBackupMetadata(baseDriveMetadata);
+      const previous = await getDriveBackupMetadata();
+      const isSameAccount = previous.account?.id === account.id;
+
+      // Account switch policy: never silently transfer destination or auto-enable.
+      // Reconnect policy: never automatically re-enable Auto Backup after reconnecting.
+      const baseMetadata: DriveBackupMetadata = isSameAccount
+        ? {
+            ...previous,
+            account,
+            automaticBackupEnabled: false,
+            nextScheduledAt: null,
+            retryNextAt: null,
+            cyclePeriod: null,
+            attemptCount: 0,
+            status: hasDriveScope ? (previous.lastSuccessfulAt ? 'completed' : 'idle') : 'account_unavailable',
+            lastErrorCategory: hasDriveScope ? null : 'authentication',
+          }
+        : {
+            ...DEFAULT_DRIVE_BACKUP_METADATA,
+            account,
+            automaticBackupEnabled: false,
+            status: hasDriveScope ? 'idle' : 'account_unavailable',
+            lastErrorCategory: hasDriveScope ? null : 'authentication',
+          };
+
+      await cancelDriveAutoBackupSchedule();
+      await saveDriveBackupMetadata(baseMetadata);
       if (isMountedRef.current) {
-        setMetadata(baseDriveMetadata);
+        setMetadata(baseMetadata);
         setUiError(
           hasDriveScope
             ? null
@@ -219,21 +186,20 @@ export function GoogleDriveBackupProvider({
         );
       }
 
-      let updatedDrive = baseDriveMetadata;
       if (hasDriveScope && tokenManager) {
         try {
           const drive = new GoogleDriveService(new GoogleApiClient(tokenManager));
           const location = await drive.inspectBackupLocation(
-            baseDriveMetadata.folderId,
-            baseDriveMetadata.fileId,
+            baseMetadata.folderId,
+            baseMetadata.fileId,
           );
-          updatedDrive = {
-            ...baseDriveMetadata,
+          const updated: DriveBackupMetadata = {
+            ...baseMetadata,
             folderId: location.folderId,
             fileId: location.fileId,
           };
-          await saveDriveBackupMetadata(updatedDrive);
-          if (isMountedRef.current) setMetadata(updatedDrive);
+          await saveDriveBackupMetadata(updated);
+          if (isMountedRef.current) setMetadata(updated);
         } catch (driveCause) {
           if (isMountedRef.current) {
             setUiError(
@@ -244,56 +210,31 @@ export function GoogleDriveBackupProvider({
           }
         }
       }
-
-      await syncGoogleBackgroundScheduler().catch(() => undefined);
-
-      if (
-        hasDriveScope &&
-        updatedDrive.automaticBackupEnabled &&
-        updatedDrive.pendingPeriod &&
-        appUnlocked
-      ) {
-        pendingAutoAttempt.current = null;
-        void runAutomaticPendingBackup();
-      }
     });
 
     const unsubDisconnected = googleAuth.onDisconnected(async () => {
-      await cancelDriveBackgroundBackup().catch(() => false);
-      await cancelScheduledDriveBackgroundBackup().catch(() => false);
-      await clearDriveBackupMetadata();
+      await cancelDriveAutoBackupSchedule();
+      await disableAutoBackupForAuthUnavailable().catch(() => undefined);
+      await saveDriveBackupMetadata({ ...DEFAULT_DRIVE_BACKUP_METADATA });
       if (isMountedRef.current) {
         setMetadata({ ...DEFAULT_DRIVE_BACKUP_METADATA });
-        setBusy(false);
-        setOperationType(null);
-        setOperationStage(null);
         setProgress(null);
+        setOperationStage(null);
         setUiError(null);
       }
-      await syncGoogleBackgroundScheduler().catch(() => undefined);
     });
 
     const unsubInvalidGrant = googleAuth.onInvalidGrant(async () => {
+      await cancelDriveAutoBackupSchedule();
       try {
-        const drive = await getDriveBackupMetadata();
-        if (drive.account && drive.status !== 'reconnect_required') {
-          const updated: DriveBackupMetadata = {
-            ...drive,
-            status: 'reconnect_required',
-            lastErrorCategory: 'authentication',
-          };
-          await saveDriveBackupMetadata(updated);
-          if (isMountedRef.current) setMetadata(updated);
-        } else if (isMountedRef.current) {
-          setMetadata(drive);
-        }
-        await syncGoogleBackgroundScheduler().catch(() => undefined);
+        const updated = await disableAutoBackupForAuthUnavailable();
+        if (isMountedRef.current) setMetadata(updated);
       } catch {
-        // State will refresh on next foreground/refresh cycle.
+        // State will refresh on next foreground cycle.
       }
       if (isMountedRef.current) {
         setUiError(
-          'Google Account authorization is no longer valid. Reconnect Google Account to continue.',
+          'Google account authorization is unavailable. Auto Backup has been disabled.',
         );
       }
     });
@@ -303,7 +244,7 @@ export function GoogleDriveBackupProvider({
       unsubDisconnected();
       unsubInvalidGrant();
     };
-  }, [appUnlocked, googleAuth, runAutomaticPendingBackup, tokenManager]);
+  }, [googleAuth, tokenManager]);
 
   useEffect(() => {
     if (!appUnlocked) return;
@@ -314,7 +255,7 @@ export function GoogleDriveBackupProvider({
         setOperationType('backup');
         setMetadata((current) => ({ ...current, status: 'running' }));
       } else if (event.state !== 'ENQUEUED' && event.state !== 'BLOCKED') {
-        if (!operationInProgress.current) {
+        if (getActiveBackupOperation() === null) {
           setBusy(false);
           setOperationType(null);
         }
@@ -329,23 +270,14 @@ export function GoogleDriveBackupProvider({
   }, [appUnlocked, refresh]);
 
   useEffect(() => {
-    if (!appUnlocked) {
-      pendingAutoAttempt.current = null;
-      return;
-    }
-    void runAutomaticPendingBackup();
-  }, [appUnlocked, metadata.pendingPeriod, metadata.status, runAutomaticPendingBackup]);
-
-  // Independent Drive AppState listener.
-  useEffect(() => {
     if (!appUnlocked) return;
     const subscription = AppState.addEventListener('change', (state: AppStateStatus) => {
-      if (state !== 'active') return;
-      pendingAutoAttempt.current = null;
-      void refresh().then(() => runAutomaticPendingBackup());
+      if (state === 'active') {
+        void refresh();
+      }
     });
     return () => subscription.remove();
-  }, [appUnlocked, refresh, runAutomaticPendingBackup]);
+  }, [appUnlocked, refresh]);
 
   const runManualBackup = useCallback(async () => {
     if (!oauthConfig) {
@@ -353,26 +285,28 @@ export function GoogleDriveBackupProvider({
       setUiError(message);
       throw new Error(message);
     }
-    if (operationInProgress.current) throw new DriveBackupBusyError();
-    operationInProgress.current = true;
-    setBusy(true);
-    setOperationType('backup');
+    if (getActiveBackupOperation() !== null) {
+      throw new DriveBackupBusyError();
+    }
     setProgress(0);
     setUiError(null);
     try {
       const db = await getDatabase();
       const updated = await executeDriveBackup(db, oauthConfig, 'manual', setProgress);
-      setMetadata(updated);
-      await syncGoogleBackgroundScheduler();
+      if (isMountedRef.current) {
+        setMetadata(updated);
+      }
+      await syncDriveAutoBackupScheduler();
     } catch (cause) {
-      setMetadata(await getDriveBackupMetadata());
-      setUiError(cause instanceof Error ? cause.message : 'Google Drive backup failed.');
+      if (isMountedRef.current) {
+        setMetadata(await getDriveBackupMetadata());
+        setUiError(cause instanceof Error ? cause.message : 'Google Drive backup failed.');
+      }
       throw cause;
     } finally {
-      operationInProgress.current = false;
-      setBusy(false);
-      setOperationType(null);
-      setProgress(null);
+      if (isMountedRef.current) {
+        setProgress(null);
+      }
     }
   }, [configurationError, oauthConfig]);
 
@@ -410,18 +344,30 @@ export function GoogleDriveBackupProvider({
         setUiError(message);
         throw new Error(message);
       }
-      if (operationInProgress.current) throw new DriveBackupBusyError();
+      if (getActiveBackupOperation() !== null) {
+        throw new DriveBackupBusyError();
+      }
       const stored = await getDriveBackupMetadata();
       if (!stored.account) {
         throw new Error('Connect a Google account before downloading a Drive backup.');
       }
 
-      operationInProgress.current = true;
+      let lock: BackupLockHandle | undefined;
+      try {
+        lock = await acquireBackupOperationLock(await getDatabase(), 'restore');
+      } catch (cause) {
+        if (cause instanceof BackupOperationBusyError) {
+          throw new DriveBackupBusyError();
+        }
+        throw cause;
+      }
+
       setBusy(true);
       setOperationType('restore');
       setOperationStage('downloading');
       setProgress(null);
       setUiError(null);
+      let handoffSucceeded = false;
       try {
         const service = new GoogleDriveService(
           new GoogleApiClient(new GoogleTokenManager(oauthConfig)),
@@ -430,17 +376,24 @@ export function GoogleDriveBackupProvider({
           setOperationStage(stage);
         });
         setOperationStage('preparing');
+        const backup = parseAndValidateBackup(downloaded.content);
+        handoffSucceeded = true;
         return {
-          backup: parseAndValidateBackup(downloaded.content),
+          backup,
           file: downloaded.backup,
+          lock,
         };
       } catch (cause) {
         setUiError(cause instanceof Error ? cause.message : 'Could not download the Drive backup.');
         throw cause;
       } finally {
-        operationInProgress.current = false;
-        setBusy(false);
-        setOperationType(null);
+        if (!handoffSucceeded) {
+          await lock.release();
+        }
+        if (getActiveBackupOperation() === null) {
+          setBusy(false);
+          setOperationType(null);
+        }
         setOperationStage(null);
       }
     },
@@ -455,22 +408,32 @@ export function GoogleDriveBackupProvider({
           configurationError ?? 'Connect a Google account before enabling automatic backups.',
         );
       }
+      // Missed schedule policy: never run a catch-up backup on re-enable.
+      // Always compute the next 1st-of-month 8:30 AM local time occurrence.
+      const nextScheduled = enabled ? nextMonthlyBackupDate(new Date()).toISOString() : null;
       const updated: DriveBackupMetadata = {
         ...stored,
         automaticBackupEnabled: enabled,
-        nextScheduledAt: enabled
-          ? (stored.nextScheduledAt ??
-            nextMonthlyBackupDate(new Date(), stored.monthlyBackupDay).toISOString())
-          : null,
-        pendingPeriod: enabled ? stored.pendingPeriod : null,
-        status: enabled ? stored.status : stored.status === 'running' ? 'running' : 'idle',
+        nextScheduledAt: nextScheduled,
+        cyclePeriod: enabled ? stored.cyclePeriod : null,
+        attemptCount: enabled ? stored.attemptCount : 0,
+        retryNextAt: null,
+        status: enabled
+          ? stored.status === 'running'
+            ? 'running'
+            : 'scheduled'
+          : stored.status === 'running'
+            ? 'running'
+            : stored.lastSuccessfulAt
+              ? 'completed'
+              : 'idle',
         lastErrorCategory: enabled ? stored.lastErrorCategory : null,
       };
       await saveDriveBackupMetadata(updated);
       setMetadata(updated);
       setUiError(null);
       try {
-        await syncGoogleBackgroundScheduler();
+        await syncDriveAutoBackupScheduler();
       } catch (cause) {
         const failed: DriveBackupMetadata = {
           ...updated,
@@ -501,7 +464,6 @@ export function GoogleDriveBackupProvider({
       runManualBackup,
       listBackups,
       downloadBackup,
-      resumePendingAutomaticBackup,
       setAutomaticBackupEnabled,
       refresh,
     }),
@@ -517,7 +479,6 @@ export function GoogleDriveBackupProvider({
       runManualBackup,
       listBackups,
       downloadBackup,
-      resumePendingAutomaticBackup,
       setAutomaticBackupEnabled,
       refresh,
     ],

@@ -1,17 +1,5 @@
 import type { DbClient } from '../../database/connection/adapter';
 import type { VaultItem, VaultItemInput } from '../types';
-import { decryptVaultField, encryptVaultField, isVaultUnlocked } from '../crypto/vaultCipher';
-import {
-  ensureVaultUnlocked,
-  isVaultExplicitlyLocked,
-  isVaultResetInProgress,
-} from './vaultKeyService';
-import {
-  deleteDecryptedVaultCache,
-  getDecryptedVaultCache,
-  getVaultCacheGeneration,
-  setDecryptedVaultCache,
-} from './vaultCacheService';
 import {
   getVaultItemById,
   hardDeleteVaultItem,
@@ -20,30 +8,41 @@ import {
 } from '../repositories/vaultItemsRepository';
 import {
   deleteAllVaultItemDataForItem,
+  getVaultItemData,
   listVaultItemDataForItem,
   upsertVaultItemData,
 } from '../repositories/vaultItemDataRepository';
+import { encryptPassword } from './passwordCipher';
 
+/**
+ * Simple SQLCipher-backed Vault CRUD service.
+ *
+ * Non-password Vault fields are stored as ordinary values inside SQLCipher.
+ * For `PASSWORD` items, the `password` field is encrypted with the static
+ * cross-installation AES-256-GCM helper before database persistence and is
+ * never decrypted during list/refresh/backup/restore operations.
+ */
 export async function saveVaultItemWithFields(
   db: DbClient,
   itemInput: VaultItemInput,
   fields: Record<string, string>,
 ): Promise<VaultItem> {
-  const cacheGeneration = getVaultCacheGeneration();
-  if (isVaultResetInProgress()) {
-    throw new Error('Vault reset is in progress.');
-  }
-  const explicitlyLocked = isVaultExplicitlyLocked();
-  if (explicitlyLocked) {
-    throw new Error('Vault is locked. Cannot encrypt or save sensitive item data.');
-  }
+  const isUpdate = Boolean(itemInput.id);
+  const fieldsToPersist: Record<string, string> = {};
 
-  let unlocked = await isVaultUnlocked();
-  if (!unlocked) {
-    unlocked = await ensureVaultUnlocked(db);
-  }
-  if (!unlocked) {
-    throw new Error('Vault is locked. Cannot encrypt or save sensitive item data.');
+  for (const [fieldKey, value] of Object.entries(fields)) {
+    if (itemInput.type === 'PASSWORD' && fieldKey === 'password') {
+      // On edit, an empty or omitted password preserves the existing ciphertext.
+      if (isUpdate && value.length === 0) {
+        continue;
+      }
+      if (value.length === 0) {
+        throw new Error('Password is required.');
+      }
+      fieldsToPersist[fieldKey] = await encryptPassword(value);
+    } else {
+      fieldsToPersist[fieldKey] = value;
+    }
   }
 
   return db.withExclusiveTransaction(async (txDb) => {
@@ -51,81 +50,47 @@ export async function saveVaultItemWithFields(
       ? await updateVaultItem(txDb, itemInput.id, itemInput)
       : await insertVaultItem(txDb, itemInput);
 
-    for (const [fieldKey, plaintext] of Object.entries(fields)) {
-      const encrypted = await encryptVaultField(item.id, fieldKey, plaintext);
+    for (const [fieldKey, value] of Object.entries(fieldsToPersist)) {
       await upsertVaultItemData(txDb, {
         itemId: item.id,
         fieldKey,
-        encrypted,
+        value,
       });
-    }
-
-    // Update ephemeral cache
-    if (cacheGeneration === getVaultCacheGeneration()) {
-      setDecryptedVaultCache(item.id, fields);
     }
 
     return item;
   });
 }
 
-export async function getVaultItemWithDecryptedFields(
+export async function getVaultItemWithFields(
   db: DbClient,
   id: string,
 ): Promise<{ item: VaultItem; fields: Record<string, string> } | null> {
-  const cacheGeneration = getVaultCacheGeneration();
-  const explicitlyLocked = isVaultExplicitlyLocked();
-  if (explicitlyLocked) {
-    throw new Error('Vault is locked. Cannot decrypt sensitive item data.');
-  }
-
-  let unlocked = await isVaultUnlocked();
-  if (!unlocked) {
-    unlocked = await ensureVaultUnlocked(db);
-  }
-  if (!unlocked) {
-    throw new Error('Vault is locked. Cannot decrypt sensitive item data.');
-  }
-
   const item = await getVaultItemById(db, id);
   if (!item) return null;
 
-  // Ephemeral cache hit avoids unnecessary decryption operations
-  const cached = getDecryptedVaultCache(id);
-  if (cached) {
-    if (cacheGeneration !== getVaultCacheGeneration()) {
-      throw new Error('Vault was locked while loading sensitive item data.');
-    }
-    return { item, fields: cached };
-  }
-
   const dataRows = await listVaultItemDataForItem(db, id);
   const fields: Record<string, string> = {};
-
   for (const row of dataRows) {
-    const plaintext = await decryptVaultField(id, row.fieldKey, {
-      ciphertext: row.ciphertext,
-      iv: row.iv,
-      authTag: row.authTag,
-      keyVersion: row.keyVersion,
-      algorithm: row.algorithm,
-    });
-    fields[row.fieldKey] = plaintext;
+    // Never expose encrypted password ciphertext in general item reads.
+    if (item.type === 'PASSWORD' && row.fieldKey === 'password') {
+      continue;
+    }
+    fields[row.fieldKey] = row.value;
   }
-
-  if (cacheGeneration !== getVaultCacheGeneration()) {
-    throw new Error('Vault was locked while loading sensitive item data.');
-  }
-  setDecryptedVaultCache(id, fields);
 
   return { item, fields };
 }
 
+export async function getEncryptedVaultPassword(
+  db: DbClient,
+  itemId: string,
+): Promise<string | null> {
+  const row = await getVaultItemData(db, itemId, 'password');
+  return row?.value ?? null;
+}
+
 export async function deleteVaultItemCompletely(db: DbClient, id: string): Promise<void> {
-  if (isVaultResetInProgress()) {
-    throw new Error('Vault reset is in progress.');
-  }
-  deleteDecryptedVaultCache(id);
   await db.withExclusiveTransaction(async (txDb) => {
     await deleteAllVaultItemDataForItem(txDb, id);
     await hardDeleteVaultItem(txDb, id);

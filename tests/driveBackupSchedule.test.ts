@@ -1,51 +1,60 @@
 import { describe, expect, it } from '@jest/globals';
 import {
+  AUTO_BACKUP_DAY_OF_MONTH,
+  AUTO_BACKUP_HOUR,
+  AUTO_BACKUP_MINUTE,
   isBackupDue,
   monthlyBackupPeriod,
   nextMonthlyBackupDate,
-  MONTHLY_BACKUP_WORK_INTERVAL_MINUTES,
-  shouldResumePendingAutomaticBackup,
 } from '../src/services/drive/driveBackupSchedule';
-import { DEFAULT_DRIVE_BACKUP_METADATA } from '../src/services/drive/driveBackupState';
 
-describe('Google Drive monthly backup schedule', () => {
-  it('uses the first day of the next month in UTC after the configured monthly run', () => {
-    expect(nextMonthlyBackupDate(new Date('2026-03-01T02:59:59.000Z')).toISOString()).toBe(
-      '2026-03-01T03:00:00.000Z',
-    );
-    expect(nextMonthlyBackupDate(new Date('2026-03-01T03:00:00.000Z')).toISOString()).toBe(
-      '2026-04-01T03:00:00.000Z',
-    );
-    expect(monthlyBackupPeriod(new Date('2026-03-01T03:00:00.000Z'))).toBe('2026-03');
+describe('Google Drive monthly backup schedule (local timezone)', () => {
+  it('uses the 1st of the month at 8:30 AM local time', () => {
+    expect(AUTO_BACKUP_DAY_OF_MONTH).toBe(1);
+    expect(AUTO_BACKUP_HOUR).toBe(8);
+    expect(AUTO_BACKUP_MINUTE).toBe(30);
+
+    const before = new Date(2026, 2, 1, 8, 29, 59, 0);
+    const sameMonth = nextMonthlyBackupDate(before);
+    expect(sameMonth.getFullYear()).toBe(2026);
+    expect(sameMonth.getMonth()).toBe(2);
+    expect(sameMonth.getDate()).toBe(1);
+    expect(sameMonth.getHours()).toBe(8);
+    expect(sameMonth.getMinutes()).toBe(30);
+
+    const atSchedule = new Date(2026, 2, 1, 8, 30, 0, 0);
+    const nextMonth = nextMonthlyBackupDate(atSchedule);
+    expect(nextMonth.getFullYear()).toBe(2026);
+    expect(nextMonth.getMonth()).toBe(3);
+    expect(nextMonth.getDate()).toBe(1);
+    expect(nextMonth.getHours()).toBe(8);
+    expect(nextMonth.getMinutes()).toBe(30);
   });
 
-  it('marks a scheduled run due and rejects missing or invalid schedule dates', () => {
-    const now = new Date('2026-04-01T03:00:00.000Z');
-    expect(isBackupDue('2026-04-01T03:00:00.000Z', now)).toBe(true);
-    expect(isBackupDue('2026-04-01T03:00:01.000Z', now)).toBe(false);
-    expect(isBackupDue('2025-01-01T03:00:00.000Z', now)).toBe(true);
+  it('handles year rollover and February/leap years', () => {
+    const dec = new Date(2027, 11, 15, 10, 0, 0, 0);
+    const jan = nextMonthlyBackupDate(dec);
+    expect(jan.getFullYear()).toBe(2028);
+    expect(jan.getMonth()).toBe(0);
+    expect(jan.getDate()).toBe(1);
+
+    const leapFeb = new Date(2028, 1, 29, 12, 0, 0, 0);
+    const mar = nextMonthlyBackupDate(leapFeb);
+    expect(mar.getFullYear()).toBe(2028);
+    expect(mar.getMonth()).toBe(2);
+    expect(mar.getDate()).toBe(1);
+  });
+
+  it('formats monthlyBackupPeriod in local YYYY-MM', () => {
+    expect(monthlyBackupPeriod(new Date(2026, 0, 1, 8, 30, 0, 0))).toBe('2026-01');
+    expect(monthlyBackupPeriod(new Date(2026, 11, 31, 23, 59, 0, 0))).toBe('2026-12');
+  });
+
+  it('evaluates isBackupDue safely for valid, null, and invalid dates', () => {
+    const now = new Date('2026-04-01T08:30:00.000Z');
+    expect(isBackupDue('2026-04-01T08:30:00.000Z', now)).toBe(true);
+    expect(isBackupDue('2026-04-01T08:30:01.000Z', now)).toBe(false);
     expect(isBackupDue(null, now)).toBe(false);
     expect(isBackupDue('not-a-date', now)).toBe(false);
-    expect(MONTHLY_BACKUP_WORK_INTERVAL_MINUTES).toBe(43_200);
-  });
-
-  it('rejects monthly days that cannot safely exist in every month', () => {
-    expect(() => nextMonthlyBackupDate(new Date('2026-01-01T00:00:00.000Z'), 29)).toThrow(
-      'Monthly backup day must be between 1 and 28.',
-    );
-  });
-
-  it('keeps Vault-locked scheduled backups pending until unlock, then allows a retry', () => {
-    const pending = {
-      ...DEFAULT_DRIVE_BACKUP_METADATA,
-      account: { id: 'google-user', email: 'user@example.com' },
-      automaticBackupEnabled: true,
-      pendingPeriod: '2026-04',
-      status: 'vault_unlock_required' as const,
-    };
-
-    expect(shouldResumePendingAutomaticBackup(pending, false)).toBe(false);
-    expect(shouldResumePendingAutomaticBackup(pending, true)).toBe(true);
-    expect(shouldResumePendingAutomaticBackup({ ...pending, status: 'success' }, true)).toBe(false);
   });
 });

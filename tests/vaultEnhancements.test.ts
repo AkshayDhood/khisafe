@@ -1,5 +1,5 @@
 /* eslint-disable import/first */
-import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { afterAll, beforeEach, describe, expect, it, jest } from '@jest/globals';
 
 const mockRouter = {
   push: jest.fn(),
@@ -52,16 +52,15 @@ import type { DbClient } from '../src/core/database/connection/adapter';
 import { migrate } from '../src/core/database/initialization/migrate';
 import {
   saveVaultItemWithFields,
-  getVaultItemWithDecryptedFields,
+  getEncryptedVaultPassword,
+  getVaultItemWithFields,
   deleteVaultItemCompletely,
 } from '../src/core/vault/services/vaultService';
 import {
-  ensureVaultKeyInitialized,
-  lockVault,
-  unlockVault,
-  resetVaultSessionState,
-  isVaultExplicitlyLocked,
-} from '../src/core/vault/services/vaultKeyService';
+  decryptPassword,
+  isEncryptedPasswordEnvelope,
+} from '../src/core/vault/services/passwordCipher';
+import { Platform } from 'react-native';
 import { listVaultItems } from '../src/core/vault/repositories/vaultItemsRepository';
 import { listVaultItemDataForItem } from '../src/core/vault/repositories/vaultItemDataRepository';
 import {
@@ -82,13 +81,17 @@ describe('Vault Enhancements: Detail Pages, Password Fields & Birthday Calendar'
   const styles = makeStyles(LIGHT);
   const featureStyles = makeInvestmentStyles(LIGHT);
 
+  const originalOs = Platform.OS;
+
   beforeEach(async () => {
+    Platform.OS = 'android';
     jest.clearAllMocks();
-    resetVaultSessionState('auth_required');
     db = await createSqlJsClient();
     await migrate(db);
-    await ensureVaultKeyInitialized(db);
-    await unlockVault(db, { fromAuthentication: true });
+  });
+
+  afterAll(() => {
+    Platform.OS = originalOs;
   });
 
   // 1. Opening each Vault item detail page
@@ -111,7 +114,6 @@ describe('Vault Enhancements: Detail Pages, Password Fields & Birthday Calendar'
       createdAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:00.000Z',
       username: 'user@example.com',
-      password: 'MyUltraSecurePassword123!',
       url: 'https://mail.example.com',
       notes: 'Contains 2FA backup codes',
     };
@@ -170,18 +172,16 @@ describe('Vault Enhancements: Detail Pages, Password Fields & Birthday Calendar'
     expect(bdayDetail.current).toBeDefined();
   });
 
-  // 2. Displaying decrypted item details correctly
-  it('2. displays decrypted item details for all vault item types', async () => {
-    // Save note
+  // 2. Displaying item details correctly (password omitted from general read, decrypted explicitly)
+  it('2. reads item details for all vault item types and encrypts only password field', async () => {
     const note = await saveVaultItemWithFields(
       db,
       { type: 'NOTE', title: 'Confidential Strategy' },
       { content: 'Confidential strategy details 2026' },
     );
-    const noteDecrypted = await getVaultItemWithDecryptedFields(db, note.id);
-    expect(noteDecrypted?.fields.content).toBe('Confidential strategy details 2026');
+    const noteRead = await getVaultItemWithFields(db, note.id);
+    expect(noteRead?.fields.content).toBe('Confidential strategy details 2026');
 
-    // Save password
     const pwd = await saveVaultItemWithFields(
       db,
       { type: 'PASSWORD', title: 'GitHub Enterprise' },
@@ -192,13 +192,16 @@ describe('Vault Enhancements: Detail Pages, Password Fields & Birthday Calendar'
         notes: 'Personal access token with repo scope',
       },
     );
-    const pwdDecrypted = await getVaultItemWithDecryptedFields(db, pwd.id);
-    expect(pwdDecrypted?.fields.username).toBe('dev@github.com');
-    expect(pwdDecrypted?.fields.password).toBe('ghp_secret_access_token_xyz');
-    expect(pwdDecrypted?.fields.url).toBe('https://github.com');
-    expect(pwdDecrypted?.fields.notes).toBe('Personal access token with repo scope');
+    const pwdRead = await getVaultItemWithFields(db, pwd.id);
+    expect(pwdRead?.fields.username).toBe('dev@github.com');
+    expect(pwdRead?.fields.password).toBeUndefined();
+    expect(pwdRead?.fields.url).toBe('https://github.com');
+    expect(pwdRead?.fields.notes).toBe('Personal access token with repo scope');
 
-    // Save birthday
+    const encrypted = await getEncryptedVaultPassword(db, pwd.id);
+    expect(isEncryptedPasswordEnvelope(encrypted!)).toBe(true);
+    expect(await decryptPassword(encrypted!)).toBe('ghp_secret_access_token_xyz');
+
     const bday = await saveVaultItemWithFields(
       db,
       { type: 'BIRTHDAY', title: 'Sister' },
@@ -208,10 +211,10 @@ describe('Vault Enhancements: Detail Pages, Password Fields & Birthday Calendar'
         reminder_days_before: '1',
       },
     );
-    const bdayDecrypted = await getVaultItemWithDecryptedFields(db, bday.id);
-    expect(bdayDecrypted?.fields.birth_date).toBe('1998-04-12');
-    expect(bdayDecrypted?.fields.reminder_enabled).toBe('1');
-    expect(bdayDecrypted?.fields.reminder_days_before).toBe('1');
+    const bdayRead = await getVaultItemWithFields(db, bday.id);
+    expect(bdayRead?.fields.birth_date).toBe('1998-04-12');
+    expect(bdayRead?.fields.reminder_enabled).toBe('1');
+    expect(bdayRead?.fields.reminder_days_before).toBe('1');
   });
 
   // 3. Editing an existing item without creating duplicates
@@ -225,7 +228,6 @@ describe('Vault Enhancements: Detail Pages, Password Fields & Birthday Calendar'
     const itemsBefore = await listVaultItems(db);
     expect(itemsBefore.length).toBe(1);
 
-    // Save edit with same id
     const updated = await saveVaultItemWithFields(
       db,
       { id: original.id, type: 'NOTE', title: 'Edited Title' },
@@ -236,39 +238,34 @@ describe('Vault Enhancements: Detail Pages, Password Fields & Birthday Calendar'
     expect(updated.title).toBe('Edited Title');
 
     const itemsAfter = await listVaultItems(db);
-    expect(itemsAfter.length).toBe(1); // No duplicate created!
+    expect(itemsAfter.length).toBe(1);
 
-    const readBack = await getVaultItemWithDecryptedFields(db, original.id);
+    const readBack = await getVaultItemWithFields(db, original.id);
     expect(readBack?.item.title).toBe('Edited Title');
     expect(readBack?.fields.content).toBe('Updated confidential content');
   });
 
-  // 4. Deleting an item and its associated sensitive data
-  it('4. deletes an item and completely removes all associated encrypted sensitive data', async () => {
+  // 4. Deleting an item and its associated data
+  it('4. deletes an item and completely removes all associated data', async () => {
     const item = await saveVaultItemWithFields(
       db,
       { type: 'PASSWORD', title: 'Account to Delete' },
       { username: 'temp', password: 'temp_secret', url: 'https://temp.com', notes: 'temp' },
     );
 
-    // Confirm encrypted data exists
     const dataRowsBefore = await listVaultItemDataForItem(db, item.id);
     expect(dataRowsBefore.length).toBe(4);
 
-    // Delete completely
     await deleteVaultItemCompletely(db, item.id);
 
-    // Verify vault_items table has no trace of item
     const itemsAfter = await listVaultItems(db);
     expect(itemsAfter.find((i) => i.id === item.id)).toBeUndefined();
 
-    // Verify vault_item_data has no sensitive encrypted rows
     const dataRowsAfter = await listVaultItemDataForItem(db, item.id);
     expect(dataRowsAfter.length).toBe(0);
 
-    // Reading deleted item returns null
-    const decrypted = await getVaultItemWithDecryptedFields(db, item.id);
-    expect(decrypted).toBeNull();
+    const loaded = await getVaultItemWithFields(db, item.id);
+    expect(loaded).toBeNull();
   });
 
   // 5. Password saving with URL and Notes both empty
@@ -285,11 +282,14 @@ describe('Vault Enhancements: Detail Pages, Password Fields & Birthday Calendar'
     );
 
     expect(item.id).toBeDefined();
-    const decrypted = await getVaultItemWithDecryptedFields(db, item.id);
-    expect(decrypted?.fields.username).toBe('HomeRouter');
-    expect(decrypted?.fields.password).toBe('WPA2Password!');
-    expect(decrypted?.fields.url).toBe('');
-    expect(decrypted?.fields.notes).toBe('');
+    const loaded = await getVaultItemWithFields(db, item.id);
+    expect(loaded?.fields.username).toBe('HomeRouter');
+    expect(loaded?.fields.password).toBeUndefined();
+    expect(loaded?.fields.url).toBe('');
+    expect(loaded?.fields.notes).toBe('');
+    expect(await decryptPassword((await getEncryptedVaultPassword(db, item.id))!)).toBe(
+      'WPA2Password!',
+    );
   });
 
   // 6. Password saving with only URL
@@ -305,9 +305,9 @@ describe('Vault Enhancements: Detail Pages, Password Fields & Birthday Calendar'
       },
     );
 
-    const decrypted = await getVaultItemWithDecryptedFields(db, item.id);
-    expect(decrypted?.fields.url).toBe('https://portal.bank.example.com');
-    expect(decrypted?.fields.notes).toBe('');
+    const loaded = await getVaultItemWithFields(db, item.id);
+    expect(loaded?.fields.url).toBe('https://portal.bank.example.com');
+    expect(loaded?.fields.notes).toBe('');
   });
 
   // 7. Password saving with only Notes
@@ -323,9 +323,9 @@ describe('Vault Enhancements: Detail Pages, Password Fields & Birthday Calendar'
       },
     );
 
-    const decrypted = await getVaultItemWithDecryptedFields(db, item.id);
-    expect(decrypted?.fields.url).toBe('');
-    expect(decrypted?.fields.notes).toBe('Host: 192.168.1.50, Port: 2222');
+    const loaded = await getVaultItemWithFields(db, item.id);
+    expect(loaded?.fields.url).toBe('');
+    expect(loaded?.fields.notes).toBe('Host: 192.168.1.50, Port: 2222');
   });
 
   // 8. Birthday reminder enabled
@@ -445,39 +445,23 @@ describe('Vault Enhancements: Detail Pages, Password Fields & Birthday Calendar'
     expect(formatDisplayDate('1956-02-29')).toBe('29 Feb 1956');
   });
 
-  // 15. Existing Vault locking and encryption behavior remains intact
-  it('15. preserves existing Vault locking and encryption guarantees', async () => {
-    // Explicitly lock vault
-    await lockVault();
-    expect(isVaultExplicitlyLocked()).toBe(true);
-
-    // Saving while explicitly locked fails closed
-    await expect(
-      saveVaultItemWithFields(
-        db,
-        { type: 'NOTE', title: 'Unauthorized Locked Note' },
-        { content: 'Should not save' },
-      ),
-    ).rejects.toThrow('Vault is locked. Cannot encrypt or save sensitive item data.');
-
-    // Reading while explicitly locked fails closed
-    await expect(getVaultItemWithDecryptedFields(db, 'any-id')).rejects.toThrow(
-      'Vault is locked. Cannot decrypt sensitive item data.',
-    );
-
-    // Authenticated unlock restores operations
-    await unlockVault(db, { fromAuthentication: true });
-    expect(isVaultExplicitlyLocked()).toBe(false);
-
-    const saved = await saveVaultItemWithFields(
+  // 15. Password-only encryption preserves existing password ciphertext on metadata edit
+  it('15. preserves existing password ciphertext on metadata edits without decrypting', async () => {
+    const created = await saveVaultItemWithFields(
       db,
-      { type: 'NOTE', title: 'Authenticated Note' },
-      { content: 'Unlocked content' },
+      { type: 'PASSWORD', title: 'Service' },
+      { username: 'u1', password: 'secret-value' },
     );
-    expect(saved.id).toBeDefined();
+    const cipherBefore = await getEncryptedVaultPassword(db, created.id);
+    expect(isEncryptedPasswordEnvelope(cipherBefore!)).toBe(true);
 
-    const read = await getVaultItemWithDecryptedFields(db, saved.id);
-    expect(read?.fields.content).toBe('Unlocked content');
+    await saveVaultItemWithFields(
+      db,
+      { id: created.id, type: 'PASSWORD', title: 'Service Renamed' },
+      { username: 'u2' },
+    );
+    expect(await getEncryptedVaultPassword(db, created.id)).toBe(cipherBefore);
+    expect((await getVaultItemWithFields(db, created.id))?.fields.username).toBe('u2');
   });
 
   // 16. Regression: Birthday detail page with pre-formatted '23 Nov 2026' does not crash
@@ -585,8 +569,6 @@ describe('Vault Enhancements: Detail Pages, Password Fields & Birthday Calendar'
 
   // 19. Regression: Storing and updating birthday normalizes display dates into canonical ISO
   it('19. normalizes "23 Nov 2026" and "18 Sep 2000" into canonical ISO "YYYY-MM-DD" when saving', async () => {
-    await unlockVault(db, { fromAuthentication: true });
-
     // User inputs display format "23 Nov 2026"
     const inputDisplay = '23 Nov 2026';
     const canonical = parseDateInput(inputDisplay);
@@ -602,11 +584,11 @@ describe('Vault Enhancements: Detail Pages, Password Fields & Birthday Calendar'
       },
     );
 
-    const decrypted = await getVaultItemWithDecryptedFields(db, item.id);
-    expect(decrypted?.fields.birth_date).toBe('2026-11-23');
+    const loaded = await getVaultItemWithFields(db, item.id);
+    expect(loaded?.fields.birth_date).toBe('2026-11-23');
 
     // Format display for detail screen
-    expect(formatDisplayDate(decrypted!.fields.birth_date)).toBe('23 Nov 2026');
+    expect(formatDisplayDate(loaded!.fields.birth_date)).toBe('23 Nov 2026');
   });
 
   it('20. displays birthday reminder status using global reminder setting and time across all 4 combinations', () => {

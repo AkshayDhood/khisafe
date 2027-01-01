@@ -15,9 +15,7 @@ import {
   updateVaultCategory,
   deleteVaultCategory,
   saveVaultItemWithFields,
-  getVaultItemWithDecryptedFields,
-  ensureVaultKeyInitialized,
-  ensureVaultUnlocked,
+  getVaultItemWithFields,
 } from '../src/core/vault';
 import {
   insertVaultItem,
@@ -74,8 +72,6 @@ describe('Khisafe Vault – Category Deletion and Default Uncategorized Category
     db = await createSqlJsClient();
     await migrate(db);
     await seedIfEmpty(db);
-    await ensureVaultKeyInitialized(db);
-    await ensureVaultUnlocked(db);
   });
 
   // 1. Default Uncategorized category exists and is seeded
@@ -169,12 +165,11 @@ describe('Khisafe Vault – Category Deletion and Default Uncategorized Category
     expect(item2After?.categoryId).toBe(defaultCat.id);
   });
 
-  // 6. Encrypted item data in vault_item_data remains intact and unmodified
-  it('6. preserves all encrypted data in vault_item_data intact without modification or decryption', async () => {
+  // 6. Stored item data in vault_item_data remains intact and unmodified
+  it('6. preserves all stored data in vault_item_data intact without modification', async () => {
     const defaultCat = (await listVaultCategories(db)).find((c) => isDefaultVaultCategory(c.name))!;
     const secretsCat = await insertVaultCategory(db, 'Secret Vault');
 
-    // Create item with encrypted fields
     const note = await saveVaultItemWithFields(
       db,
       {
@@ -185,30 +180,19 @@ describe('Khisafe Vault – Category Deletion and Default Uncategorized Category
       { content: 'Super secret launch blueprint for 2027' },
     );
 
-    // Capture raw encrypted payload before deletion
     const rawDataBefore = await getVaultItemData(db, note.id, 'content');
-    expect(rawDataBefore).not.toBeNull();
-    expect(rawDataBefore?.ciphertext).toBeDefined();
-    expect(rawDataBefore?.iv).toBeDefined();
-    expect(rawDataBefore?.authTag).toBeDefined();
+    expect(rawDataBefore?.value).toBe('Super secret launch blueprint for 2027');
 
-    // Delete category
     await deleteVaultCategory(db, secretsCat.id);
 
-    // Capture raw encrypted payload after deletion
     const rawDataAfter = await getVaultItemData(db, note.id, 'content');
-    expect(rawDataAfter).not.toBeNull();
-    expect(rawDataAfter?.ciphertext).toBe(rawDataBefore?.ciphertext);
-    expect(rawDataAfter?.iv).toBe(rawDataBefore?.iv);
-    expect(rawDataAfter?.authTag).toBe(rawDataBefore?.authTag);
+    expect(rawDataAfter?.value).toBe(rawDataBefore?.value);
 
-    // Category changed to Uncategorized
     const itemAfter = await getVaultItemById(db, note.id);
     expect(itemAfter?.categoryId).toBe(defaultCat.id);
 
-    // Decryption still succeeds and returns original secret
-    const decrypted = await getVaultItemWithDecryptedFields(db, note.id);
-    expect(decrypted?.fields.content).toBe('Super secret launch blueprint for 2027');
+    const loaded = await getVaultItemWithFields(db, note.id);
+    expect(loaded?.fields.content).toBe('Super secret launch blueprint for 2027');
   });
 
   // 7. Other categories and their items are unaffected
@@ -364,8 +348,8 @@ describe('Khisafe Vault – Category Deletion and Default Uncategorized Category
       expect(item).not.toBeNull();
       expect(item?.categoryId).toBe(defaultCat.id);
 
-      const decrypted = await getVaultItemWithDecryptedFields(db, id);
-      expect(decrypted?.fields.content).toMatch(/Personal secret content \d/);
+      const loaded = await getVaultItemWithFields(db, id);
+      expect(loaded?.fields.content).toMatch(/Personal secret content \d/);
     }
   });
 
