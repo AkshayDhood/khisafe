@@ -3,7 +3,6 @@ import * as TaskManager from 'expo-task-manager';
 import * as SecureStore from 'expo-secure-store';
 import { getDatabase } from '../../core/database/connection/expoClient';
 import { getGoogleOAuthConfig } from '../../core/google/googleOAuthConfig';
-import { GoogleApiError } from '../../core/google/googleApiClient';
 import { onUnifiedInvalidGrant } from '../../core/google/googleTokenManager';
 import {
   DriveBackupBusyError,
@@ -17,17 +16,6 @@ import {
   MONTHLY_BACKUP_WORK_INTERVAL_MINUTES,
 } from './driveBackupSchedule';
 import { getDriveBackupMetadata, saveDriveBackupMetadata } from './driveBackupState';
-import {
-  isGmailSyncDue,
-  reconcileGmailSyncState,
-  synchronizeGmailTransactions,
-} from '../gmail/gmailSyncCoordinator';
-import { enqueueGmailBackgroundSync, isGmailWorkManagerAvailable } from '../gmail/gmailWorkManager';
-import {
-  getGmailSyncIntervalHours,
-  getGmailSyncState,
-  saveGmailSyncState,
-} from '../gmail/gmailSyncState';
 
 import {
   cancelScheduledDriveBackgroundBackup,
@@ -40,32 +28,19 @@ export const DRIVE_BACKUP_TASK_NAME = 'khisafe-google-drive-monthly-backup';
 const SCHEDULED_INTERVAL_KEY = 'google_background_task_interval';
 const DRIVE_SCHEDULED_TRIGGER_KEY = 'google_drive_scheduled_trigger_ms';
 
-async function markGoogleServicesReconnectRequired(): Promise<void> {
-  const [drive, gmail] = await Promise.all([getDriveBackupMetadata(), getGmailSyncState()]);
-  const updates: Promise<void>[] = [];
+async function markDriveReconnectRequired(): Promise<void> {
+  const drive = await getDriveBackupMetadata();
   if (drive.account && drive.status !== 'reconnect_required') {
-    updates.push(
-      saveDriveBackupMetadata({
-        ...drive,
-        status: 'reconnect_required',
-        lastErrorCategory: 'authentication',
-      }),
-    );
+    await saveDriveBackupMetadata({
+      ...drive,
+      status: 'reconnect_required',
+      lastErrorCategory: 'authentication',
+    });
   }
-  if (gmail.account && gmail.status !== 'reconnect_required') {
-    updates.push(
-      saveGmailSyncState({
-        ...gmail,
-        status: 'reconnect_required',
-        lastErrorCategory: 'authentication',
-      }),
-    );
-  }
-  if (updates.length > 0) await Promise.all(updates);
   await syncGoogleBackgroundScheduler();
 }
 
-onUnifiedInvalidGrant(markGoogleServicesReconnectRequired);
+onUnifiedInvalidGrant(markDriveReconnectRequired);
 
 TaskManager.defineTask(DRIVE_BACKUP_TASK_NAME, async () => {
   let shouldRetry = false;
@@ -77,40 +52,9 @@ TaskManager.defineTask(DRIVE_BACKUP_TASK_NAME, async () => {
   }
 
   let db: Awaited<ReturnType<typeof getDatabase>> | null = null;
-  try {
-    db = await getDatabase();
-    const [gmailState, intervalHours] = await Promise.all([
-      reconcileGmailSyncState(db),
-      getGmailSyncIntervalHours(),
-    ]);
-    if (config && isGmailSyncDue({ ...gmailState, syncIntervalHours: intervalHours })) {
-      if (isGmailWorkManagerAvailable()) {
-        await enqueueGmailBackgroundSync('automatic');
-      } else {
-        await synchronizeGmailTransactions(db, config, 'automatic', {
-          managedByWorkManager: true,
-        });
-      }
-    } else if (gmailState.account && !config && gmailState.status !== 'reconnect_required') {
-      await saveGmailSyncState({
-        ...gmailState,
-        status: 'failed',
-        lastErrorCategory: 'configuration',
-      });
-    }
-  } catch (cause) {
-    if (cause instanceof GoogleApiError && cause.retryable) shouldRetry = true;
-    // Ignore Gmail background task failures.
-    try {
-      await syncGoogleBackgroundScheduler();
-    } catch {
-      // Ignore scheduler update failures.
-    }
-  }
 
-  // When the dedicated native Drive WorkManager worker is available on Android,
-  // Drive backup executes in its own independent unique work chain so Gmail sync
-  // and Drive backup never block, cancel, or duplicate each other.
+  // Gmail has its own dedicated native WorkManager scheduler (GmailSyncWorker).
+  // This task handles Google Drive backup only.
   if (isDriveBackupWorkManagerAvailable()) {
     return shouldRetry
       ? BackgroundTask.BackgroundTaskResult.Failed
@@ -209,12 +153,8 @@ export function syncGoogleBackgroundScheduler(): Promise<void> {
 }
 
 async function syncGoogleBackgroundSchedulerNow(): Promise<void> {
-  const [drive, gmail] = await Promise.all([getDriveBackupMetadata(), getGmailSyncState()]);
+  const drive = await getDriveBackupMetadata();
   const driveEnabled = drive.automaticBackupEnabled && Boolean(drive.account);
-  const gmailEnabled =
-    Boolean(gmail.account) &&
-    gmail.status !== 'reconnect_required' &&
-    gmail.detectionEnabled !== false;
 
   // Keep Google Drive backup scheduled in its own independent WorkManager job
   // on Android when the native module is available.
@@ -240,7 +180,9 @@ async function syncGoogleBackgroundSchedulerNow(): Promise<void> {
     }
   }
 
-  const shouldSchedule = gmailEnabled || (!useNativeDriveScheduler && driveEnabled);
+  // Gmail is no longer scheduled via Expo BackgroundTask. This path preserves
+  // Drive backup scheduling only.
+  const shouldSchedule = !useNativeDriveScheduler && driveEnabled;
   const isRegistered = await TaskManager.isTaskRegisteredAsync(DRIVE_BACKUP_TASK_NAME);
 
   if (!shouldSchedule) {
@@ -249,9 +191,7 @@ async function syncGoogleBackgroundSchedulerNow(): Promise<void> {
     return;
   }
 
-  const gmailIntervalHours = gmailEnabled ? await getGmailSyncIntervalHours() : null;
-  const desiredInterval =
-    gmailIntervalHours !== null ? gmailIntervalHours * 60 : MONTHLY_BACKUP_WORK_INTERVAL_MINUTES;
+  const desiredInterval = MONTHLY_BACKUP_WORK_INTERVAL_MINUTES;
   const registeredInterval = await SecureStore.getItemAsync(SCHEDULED_INTERVAL_KEY);
   if (!isRegistered || registeredInterval !== String(desiredInterval)) {
     const status = await BackgroundTask.getStatusAsync();

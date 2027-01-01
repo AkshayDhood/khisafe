@@ -54,6 +54,10 @@ export function setNotificationHandler() {
   return undefined;
 }
 
+export async function dismissNotificationAsync() {
+  return undefined;
+}
+
 export async function dismissAllNotificationsAsync() {
   return undefined;
 }

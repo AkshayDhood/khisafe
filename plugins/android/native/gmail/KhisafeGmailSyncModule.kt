@@ -25,6 +25,7 @@ class KhisafeGmailSyncModule(
       workRequestId: String?,
       state: String,
       mode: String?,
+      cycleId: String? = null,
     ) {
       val app = context.applicationContext as? ReactApplication ?: return
       val rc = app.reactHost?.currentReactContext ?: return
@@ -34,6 +35,7 @@ class KhisafeGmailSyncModule(
           if (workRequestId != null) putString("workRequestId", workRequestId) else putNull("workRequestId")
           putString("state", state)
           if (mode != null) putString("mode", mode) else putNull("mode")
+          if (cycleId != null) putString("cycleId", cycleId) else putNull("cycleId")
         }
         rc
           .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
@@ -85,26 +87,131 @@ class KhisafeGmailSyncModule(
   }
 
   @ReactMethod
+  fun scheduleGmailSync(intervalHours: Double, triggerAtEpochMs: Double, promise: Promise) {
+    executor.execute {
+      try {
+        val clampedHours = GmailSyncWorker.clampIntervalHours(intervalHours.toInt())
+        val targetMs = triggerAtEpochMs.toLong()
+        val (workRequestId, state) = GmailSyncWorker.scheduleSyncAt(
+          reactContext.applicationContext,
+          clampedHours,
+          targetMs,
+        )
+        val result = Arguments.createMap().apply {
+          if (workRequestId != null) putString("workRequestId", workRequestId) else putNull("workRequestId")
+          putString("state", state?.name ?: WorkInfo.State.ENQUEUED.name)
+          putInt("intervalHours", clampedHours)
+          putDouble("triggerAtEpochMs", targetMs.toDouble())
+        }
+        promise.resolve(result)
+      } catch (cause: Throwable) {
+        promise.reject("GMAIL_SYNC_SCHEDULE_FAILED", cause.message, cause)
+      }
+    }
+  }
+
+  @ReactMethod
+  fun rescheduleGmailSync(triggerAtEpochMs: Double, promise: Promise) {
+    executor.execute {
+      try {
+        val targetMs = triggerAtEpochMs.toLong()
+        val (workRequestId, state) = GmailSyncWorker.rescheduleSyncAt(
+          reactContext.applicationContext,
+          targetMs,
+        )
+        val result = Arguments.createMap().apply {
+          if (workRequestId != null) putString("workRequestId", workRequestId) else putNull("workRequestId")
+          putString("state", state?.name ?: WorkInfo.State.ENQUEUED.name)
+          putDouble("triggerAtEpochMs", targetMs.toDouble())
+        }
+        promise.resolve(result)
+      } catch (cause: Throwable) {
+        promise.reject("GMAIL_SYNC_RESCHEDULE_FAILED", cause.message, cause)
+      }
+    }
+  }
+
+  @ReactMethod
+  fun cancelGmailSyncSchedule(promise: Promise) {
+    executor.execute {
+      try {
+        GmailSyncWorker.cancelScheduledWork(reactContext.applicationContext)
+        promise.resolve(true)
+      } catch (cause: Throwable) {
+        promise.reject("GMAIL_SYNC_CANCEL_SCHEDULE_FAILED", cause.message, cause)
+      }
+    }
+  }
+
+  @ReactMethod
+  fun getGmailScheduleStatus(promise: Promise) {
+    executor.execute {
+      try {
+        val status = GmailSyncWorker.getScheduleStatus(reactContext.applicationContext)
+        val result = Arguments.createMap().apply {
+          putBoolean("enabled", status.enabled)
+          putInt("intervalHours", status.intervalHours)
+          putDouble("generation", status.generation.toDouble())
+          putDouble("lastCycleCompletedAtMs", status.lastCycleCompletedAtMs.toDouble())
+          if (status.lastCycleOutcome != null) putString("lastCycleOutcome", status.lastCycleOutcome) else putNull("lastCycleOutcome")
+          putDouble("nextScheduledAtMs", status.nextScheduledAtMs.toDouble())
+          if (status.activeCycleId != null) putString("activeCycleId", status.activeCycleId) else putNull("activeCycleId")
+          putBoolean("isRunning", status.isRunning)
+          if (status.scheduledWorkRequestId != null) putString("scheduledWorkRequestId", status.scheduledWorkRequestId) else putNull("scheduledWorkRequestId")
+          if (status.scheduledState != null) putString("scheduledState", status.scheduledState) else putNull("scheduledState")
+          if (status.immediateWorkRequestId != null) putString("immediateWorkRequestId", status.immediateWorkRequestId) else putNull("immediateWorkRequestId")
+          if (status.immediateState != null) putString("immediateState", status.immediateState) else putNull("immediateState")
+        }
+        promise.resolve(result)
+      } catch (cause: Throwable) {
+        promise.reject("GMAIL_SCHEDULE_STATUS_FAILED", cause.message, cause)
+      }
+    }
+  }
+
+  @ReactMethod
   fun getSyncWorkStatus(promise: Promise) {
     executor.execute {
       try {
-        val workInfos = WorkManager.getInstance(reactContext.applicationContext)
-          .getWorkInfosForUniqueWork(GmailSyncWorker.UNIQUE_WORK_NAME)
-          .get()
-        val info = GmailSyncWorker.selectLiveWorkInfo(workInfos)
+        val status = GmailSyncWorker.getScheduleStatus(reactContext.applicationContext)
+        val wm = WorkManager.getInstance(reactContext.applicationContext)
+        val immediateInfo = GmailSyncWorker.selectLiveWorkInfo(
+          wm.getWorkInfosForUniqueWork(GmailSyncWorker.UNIQUE_WORK_NAME).get(),
+        )
+        val scheduledInfo = GmailSyncWorker.selectLiveWorkInfo(
+          wm.getWorkInfosForUniqueWork(GmailSyncWorker.SCHEDULED_WORK_NAME).get(),
+        )
+        val activeInfo = when {
+          immediateInfo?.state == WorkInfo.State.RUNNING -> immediateInfo
+          scheduledInfo?.state == WorkInfo.State.RUNNING -> scheduledInfo
+          immediateInfo?.state == WorkInfo.State.ENQUEUED -> immediateInfo
+          immediateInfo?.state == WorkInfo.State.BLOCKED -> immediateInfo
+          else -> immediateInfo
+        }
         val result = Arguments.createMap().apply {
-          putBoolean("exists", info != null)
-          if (info != null) {
-            putString("workRequestId", info.id.toString())
-            putString("state", info.state.name)
-            putInt("runAttemptCount", info.runAttemptCount)
-            val mode = GmailSyncWorker.extractModeFromTags(info)
+          putBoolean("exists", activeInfo != null)
+          putBoolean("isRunning", status.isRunning)
+          putDouble("lastCycleCompletedAtMs", status.lastCycleCompletedAtMs.toDouble())
+          putDouble("nextScheduledAtMs", status.nextScheduledAtMs.toDouble())
+          if (status.activeCycleId != null) putString("activeCycleId", status.activeCycleId) else putNull("activeCycleId")
+          if (activeInfo != null) {
+            putString("workRequestId", activeInfo.id.toString())
+            putString("state", activeInfo.state.name)
+            putInt("runAttemptCount", activeInfo.runAttemptCount)
+            val mode = GmailSyncWorker.extractModeFromTags(activeInfo)
             if (mode != null) putString("mode", mode) else putNull("mode")
           } else {
             putNull("workRequestId")
             putNull("state")
             putInt("runAttemptCount", 0)
             putNull("mode")
+          }
+          if (scheduledInfo != null) {
+            putString("scheduledState", scheduledInfo.state.name)
+            putString("scheduledWorkRequestId", scheduledInfo.id.toString())
+          } else {
+            putNull("scheduledState")
+            putNull("scheduledWorkRequestId")
           }
         }
         promise.resolve(result)
@@ -118,10 +225,7 @@ class KhisafeGmailSyncModule(
   fun cancelSync(promise: Promise) {
     executor.execute {
       try {
-        WorkManager.getInstance(reactContext.applicationContext)
-          .cancelUniqueWork(GmailSyncWorker.UNIQUE_WORK_NAME)
-          .result
-          .get()
+        GmailSyncWorker.cancelAllWork(reactContext.applicationContext)
         emitStateChanged(reactContext.applicationContext, null, "CANCELLED", null)
         promise.resolve(true)
       } catch (cause: Throwable) {
@@ -131,8 +235,19 @@ class KhisafeGmailSyncModule(
   }
 
   @ReactMethod
-  fun reportTaskResult(workRequestId: String, outcome: String, promise: Promise) {
-    GmailSyncWorker.recordOutcome(workRequestId, outcome)
+  fun reportTaskResult(
+    workRequestId: String,
+    outcome: String,
+    completedAtMs: Double,
+    disableSchedule: Boolean,
+    promise: Promise,
+  ) {
+    GmailSyncWorker.recordOutcome(
+      workRequestId = workRequestId,
+      outcome = outcome,
+      completedAtMs = completedAtMs.toLong(),
+      disableSchedule = disableSchedule,
+    )
     promise.resolve(true)
   }
 

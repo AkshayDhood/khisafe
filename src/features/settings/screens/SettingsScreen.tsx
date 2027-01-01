@@ -32,6 +32,7 @@ import { smsFailureMessage, smsStatusMessage } from '../../../shared/presentatio
 import { type Palette, makeStyles } from '../../../shared/theme/makeStyles';
 import GoogleAccountSettingsCard from './GoogleAccountSettingsCard';
 import GoogleDriveBackupSettingsCard from './GoogleDriveBackupSettingsCard';
+import { useGoogleAuth } from '../../../providers/GoogleAuthContext';
 import type { GoogleDriveBackupController } from '../../../providers/GoogleDriveBackupContext';
 import type { GoogleGmailController } from '../../../providers/GoogleGmailContext';
 import {
@@ -192,6 +193,7 @@ export default function SettingsScreen({
   gmail,
   onRequestVaultUnlock,
 }: Props) {
+  const googleAuth = useGoogleAuth();
   const [activePage, setActivePage] = useState<SettingsPage | null>(null);
 
   useEffect(() => {
@@ -284,14 +286,12 @@ export default function SettingsScreen({
       <>
         {renderSubpageHeader('Google Account')}
 
-        {driveBackup ? (
-          <GoogleAccountSettingsCard
-            driveBackup={driveBackup}
-            gmail={gmail}
-            styles={styles}
-            colors={colors}
-          />
-        ) : null}
+        <GoogleAccountSettingsCard
+          driveBackup={driveBackup}
+          gmail={gmail}
+          styles={styles}
+          colors={colors}
+        />
       </>
     );
   }
@@ -739,7 +739,7 @@ export default function SettingsScreen({
                     label: `${hours} hr`,
                   }))}
                   selected={String(gmail.syncIntervalHours)}
-                  disabled={gmail.connecting}
+                  disabled={Boolean(googleAuth?.connecting)}
                   onSelect={(value) => {
                     const hours = Number(value);
                     void gmail
@@ -825,72 +825,74 @@ export default function SettingsScreen({
               styles={styles}
               colors={colors}
             />
-            <Button
-              label={
-                gmail?.state.status === 'queued'
-                  ? 'Gmail Sync Queued…'
-                  : gmail?.syncing || gmail?.state.status === 'running'
-                    ? 'Syncing Gmail…'
-                    : 'Sync Gmail Now'
-              }
-              secondary
-              disabled={
-                !gmail ||
-                gmail.syncing ||
-                gmail.state.status === 'queued' ||
-                gmail.state.status === 'running' ||
-                gmail.connecting ||
-                !gmail.state.account ||
-                gmail.state.status === 'reconnect_required' ||
-                !gmail.detectionEnabled
-              }
-              onPress={() => {
-                if (!gmail) return;
-                if (!gmail.state.account) {
-                  showAppAlert('Google not connected', 'Connect Google Account to sync Gmail.');
-                  return;
-                }
-                if (gmail.state.status === 'reconnect_required') {
-                  showAppAlert(
-                    'Gmail permission required',
-                    'Reconnect Google Account with Gmail read-only access to sync.',
-                  );
-                  return;
-                }
-                if (!gmail.detectionEnabled) {
-                  showAppAlert(
-                    'Email detection is off',
-                    'Turn on Detect Email Transactions to sync Gmail.',
-                  );
-                  return;
-                }
-                void gmail
-                  .syncNow('manual')
-                  .then((result) => {
-                    if ('queued' in result) {
+            {(() => {
+              const isGmailRunning = Boolean(
+                gmail?.syncing ||
+                gmail?.state.status === 'queued' ||
+                gmail?.state.status === 'running',
+              );
+              return (
+                <Button
+                  label={isGmailRunning ? 'Sync running…' : 'Sync Gmail Now'}
+                  secondary
+                  loading={isGmailRunning}
+                  disabled={
+                    !gmail ||
+                    isGmailRunning ||
+                    googleAuth?.connecting ||
+                    !gmail.state.account ||
+                    gmail.state.status === 'reconnect_required' ||
+                    !gmail.detectionEnabled
+                  }
+                  onPress={() => {
+                    if (!gmail) return;
+                    if (!gmail.state.account) {
+                      showAppAlert('Google not connected', 'Connect Google Account to sync Gmail.');
+                      return;
+                    }
+                    if (gmail.state.status === 'reconnect_required') {
                       showAppAlert(
-                        result.state.status === 'running'
-                          ? 'Gmail sync already in progress'
-                          : 'Gmail sync scheduled',
-                        result.state.status === 'running'
-                          ? 'A Gmail sync is already running. The summary will appear when it completes.'
-                          : 'Gmail sync is running in the background. You will see the summary when it finishes.',
+                        'Gmail permission required',
+                        'Reconnect Google Account with Gmail read-only access to sync.',
                       );
                       return;
                     }
-                    const { title, summary } = formatGmailSyncAlert(result);
-                    showAppAlert(title, summary);
-                  })
-                  .catch((cause: unknown) => {
-                    showAppAlert(
-                      'Gmail sync failed',
-                      cause instanceof Error ? cause.message : 'Could not sync Gmail.',
-                    );
-                  });
-              }}
-              styles={styles}
-              colors={colors}
-            />
+                    if (!gmail.detectionEnabled) {
+                      showAppAlert(
+                        'Email detection is off',
+                        'Turn on Detect Email Transactions to sync Gmail.',
+                      );
+                      return;
+                    }
+                    void gmail
+                      .syncNow('manual')
+                      .then((result) => {
+                        if ('queued' in result) {
+                          showAppAlert(
+                            result.state.status === 'running'
+                              ? 'Gmail sync already in progress'
+                              : 'Gmail sync scheduled',
+                            result.state.status === 'running'
+                              ? 'A Gmail sync is already running. The summary will appear when it completes.'
+                              : 'Gmail sync is running in the background. You will see the summary when it finishes.',
+                          );
+                          return;
+                        }
+                        const { title, summary } = formatGmailSyncAlert(result);
+                        showAppAlert(title, summary);
+                      })
+                      .catch((cause: unknown) => {
+                        showAppAlert(
+                          'Gmail sync failed',
+                          cause instanceof Error ? cause.message : 'Could not sync Gmail.',
+                        );
+                      });
+                  }}
+                  styles={styles}
+                  colors={colors}
+                />
+              );
+            })()}
             {!gmail?.state.account ? (
               <Text style={styles.smallMuted}>
                 Connect Google Account in Settings → Google Account to enable Gmail sync.

@@ -37,9 +37,8 @@ export async function notifyDriveBackupStatus(
         title,
         body,
         data: { type: 'drive_backup_status' },
-        ...(Platform.OS === 'android' ? { channelId: CHANNEL_ID } : {}),
       },
-      trigger: null,
+      trigger: Platform.OS === 'android' ? { channelId: CHANNEL_ID } : null,
     });
     await SecureStore.setItemAsync(NOTIFICATION_ID_KEY, notificationId);
   } catch {

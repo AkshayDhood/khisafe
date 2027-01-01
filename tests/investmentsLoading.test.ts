@@ -297,45 +297,47 @@ describe('Investments Module Loading and Empty State Verification', () => {
     it('triggers only one loadInvestmentsDataFromDb call on FD create/edit + refreshIfStale', async () => {
       const loadSpy = jest.spyOn(financeLoaders, 'loadInvestmentsDataFromDb');
       const harness = createHookHarness(useInvestmentsData, true as boolean);
-      await harness.current.refresh();
-      harness.rerender();
+      try {
+        await harness.current.refresh();
+        harness.rerender();
 
-      loadSpy.mockClear();
-      const fd = await createFixedDeposit(db, {
-        bankName: 'ICICI Bank',
-        principalPaise: 2500000,
-        interestRate: 7.2,
-        startDate: '2026-01-01',
-        tenure: { years: 1, months: 0, days: 0 },
-        maturityDate: '2027-01-01',
-        payoutType: 'cumulative',
-        compoundingFrequency: 'quarterly',
-      });
-      await harness.current.refreshIfStale();
-      harness.rerender();
+        loadSpy.mockClear();
+        const fd = await createFixedDeposit(db, {
+          bankName: 'ICICI Bank',
+          principalPaise: 2500000,
+          interestRate: 7.2,
+          startDate: '2026-06-01',
+          tenure: { years: 1, months: 0, days: 0 },
+          maturityDate: '2027-06-01',
+          payoutType: 'cumulative',
+          compoundingFrequency: 'quarterly',
+        });
+        await harness.current.refreshIfStale();
+        harness.rerender();
 
-      expect(loadSpy).toHaveBeenCalledTimes(1);
-      expect(harness.current.data!.fixedDeposits).toHaveLength(1);
+        expect(loadSpy).toHaveBeenCalledTimes(1);
+        expect(harness.current.data!.fixedDeposits).toHaveLength(1);
 
-      loadSpy.mockClear();
-      await updateFixedDeposit(db, fd.id, {
-        bankName: 'ICICI Bank Updated',
-        principalPaise: 3000000,
-        interestRate: 7.4,
-        startDate: '2026-01-01',
-        tenure: { years: 1, months: 0, days: 0 },
-        maturityDate: '2027-01-01',
-        payoutType: 'cumulative',
-        compoundingFrequency: 'quarterly',
-      });
-      await harness.current.refreshIfStale();
-      harness.rerender();
+        loadSpy.mockClear();
+        await updateFixedDeposit(db, fd.id, {
+          bankName: 'ICICI Bank Updated',
+          principalPaise: 3000000,
+          interestRate: 7.4,
+          startDate: '2026-06-01',
+          tenure: { years: 1, months: 0, days: 0 },
+          maturityDate: '2027-06-01',
+          payoutType: 'cumulative',
+          compoundingFrequency: 'quarterly',
+        });
+        await harness.current.refreshIfStale();
+        harness.rerender();
 
-      expect(loadSpy).toHaveBeenCalledTimes(1);
-      expect(harness.current.data!.fixedDeposits[0].principalPaise).toBe(3000000);
-
-      loadSpy.mockRestore();
-      harness.unmount();
+        expect(loadSpy).toHaveBeenCalledTimes(1);
+        expect(harness.current.data!.fixedDeposits[0].principalPaise).toBe(3000000);
+      } finally {
+        loadSpy.mockRestore();
+        harness.unmount();
+      }
     });
 
     it('coalesces concurrent refreshes and runs a trailing refresh when notified mid-flight', async () => {

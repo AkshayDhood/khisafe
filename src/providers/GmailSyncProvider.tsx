@@ -1,0 +1,648 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { AppState, type AppStateStatus } from 'react-native';
+import { getDatabase } from '../core/database/connection/expoClient';
+import { GOOGLE_GMAIL_READONLY_SCOPE } from '../core/google/googlePermissions';
+import {
+  isGmailSyncDue,
+  reconcileGmailSyncState,
+  synchronizeGmailTransactions,
+  type GmailSyncMode,
+} from '../services/gmail/gmailSyncCoordinator';
+import {
+  clearGmailSyncState,
+  DEFAULT_GMAIL_SYNC_INTERVAL_HOURS,
+  DEFAULT_GMAIL_SYNC_STATE,
+  getEmailDetectionEnabled,
+  getGmailSyncIntervalHours,
+  getGmailSyncState,
+  isGmailSyncActiveStatus,
+  setEmailDetectionPreference,
+  setGmailSyncIntervalHours as persistGmailSyncIntervalHours,
+  updateGmailSyncState,
+  type GmailSyncState,
+  type GmailSyncSummary,
+} from '../services/gmail/gmailSyncState';
+import { dismissGmailSyncNotification } from '../services/gmail/gmailSyncNotifications';
+import {
+  cancelGmailBackgroundSync,
+  cancelGmailSyncSchedule,
+  enqueueGmailBackgroundSync,
+  getGmailScheduleStatus,
+  isGmailSchedulerAvailable,
+  isGmailWorkManagerAvailable,
+  scheduleGmailSync,
+  subscribeGmailWorkState,
+} from '../services/gmail/gmailWorkManager';
+import { createId } from '../shared/utils/ids';
+import { useGoogleAuth } from './GoogleAuthContext';
+import {
+  GoogleGmailContext,
+  type GmailSyncDispatchResult,
+  type GoogleGmailController,
+} from './GoogleGmailContext';
+
+/**
+ * Independent Gmail Sync feature provider.
+ *
+ * Consumes shared Google authentication strictly via [useGoogleAuth].
+ * Has zero dependency on Google Drive Backup.
+ */
+export function GmailSyncProvider({
+  appUnlocked,
+  children,
+}: {
+  appUnlocked: boolean;
+  children: ReactNode;
+}) {
+  const googleAuth = useGoogleAuth();
+  const oauthConfig = googleAuth?.oauthConfig ?? null;
+  const configurationError = googleAuth?.configurationError ?? null;
+
+  const [gmailState, setGmailState] = useState<GmailSyncState>(DEFAULT_GMAIL_SYNC_STATE);
+  const [gmailLoading, setGmailLoading] = useState(true);
+  const [gmailSyncing, setGmailSyncing] = useState(false);
+  const [emailDetectionEnabled, setEmailDetectionEnabledState] = useState(true);
+  const [gmailSyncIntervalHours, setGmailSyncIntervalHoursState] = useState<number>(
+    DEFAULT_GMAIL_SYNC_INTERVAL_HOURS,
+  );
+  const [gmailUiError, setGmailUiError] = useState<string | null>(null);
+
+  const gmailOperationCount = useRef(0);
+  const acknowledgedManualIdsRef = useRef<Set<string>>(new Set());
+  const [acknowledgedManualIds, setAcknowledgedManualIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  const refreshGmail = useCallback(async (): Promise<GmailSyncState | null> => {
+    try {
+      const db = await getDatabase().catch(() => undefined);
+      const [stored, prefEnabled, intervalHours, scheduleStatus] = await Promise.all([
+        reconcileGmailSyncState(db),
+        getEmailDetectionEnabled(),
+        getGmailSyncIntervalHours(),
+        getGmailScheduleStatus().catch(() => null),
+      ]);
+      if (!isMountedRef.current) return null;
+      setEmailDetectionEnabledState(prefEnabled);
+      setGmailSyncIntervalHoursState(intervalHours);
+
+      const nativeLastCycleIso =
+        scheduleStatus && scheduleStatus.lastCycleCompletedAtMs > 0
+          ? new Date(scheduleStatus.lastCycleCompletedAtMs).toISOString()
+          : null;
+      const nativeNextScheduledIso =
+        scheduleStatus && scheduleStatus.nextScheduledAtMs > 0
+          ? new Date(scheduleStatus.nextScheduledAtMs).toISOString()
+          : null;
+      const nativeIsNewer =
+        Boolean(nativeLastCycleIso) &&
+        (!stored.lastCycleCompletedAt ||
+          Date.parse(nativeLastCycleIso!) > Date.parse(stored.lastCycleCompletedAt));
+      const resolvedLastCycleAt = nativeIsNewer
+        ? nativeLastCycleIso
+        : (stored.lastCycleCompletedAt ?? null);
+      const resolvedNextScheduledAt =
+        nativeIsNewer || !stored.nextScheduledAt
+          ? (nativeNextScheduledIso ?? stored.nextScheduledAt ?? null)
+          : stored.nextScheduledAt;
+
+      let effectiveState: GmailSyncState = {
+        ...stored,
+        detectionEnabled: prefEnabled,
+        syncIntervalHours: intervalHours,
+        lastCycleCompletedAt: resolvedLastCycleAt,
+        nextScheduledAt: resolvedNextScheduledAt,
+        scheduleGeneration: scheduleStatus?.generation ?? stored.scheduleGeneration ?? 0,
+      };
+
+      // Persist newer native cycle timestamps back to SecureStore so JS never regresses
+      // to a stale timestamp after a native timeout or process death.
+      if (nativeIsNewer) {
+        effectiveState = await updateGmailSyncState((current) => {
+          const currentMs = current.lastCycleCompletedAt
+            ? Date.parse(current.lastCycleCompletedAt)
+            : NaN;
+          const nativeMs = nativeLastCycleIso ? Date.parse(nativeLastCycleIso) : NaN;
+          if (Number.isFinite(currentMs) && Number.isFinite(nativeMs) && currentMs >= nativeMs) {
+            return current;
+          }
+          return {
+            ...current,
+            lastCycleCompletedAt: nativeLastCycleIso,
+            ...(nativeNextScheduledIso ? { nextScheduledAt: nativeNextScheduledIso } : {}),
+            ...(scheduleStatus?.generation !== undefined
+              ? { scheduleGeneration: scheduleStatus.generation }
+              : {}),
+          };
+        });
+        effectiveState = {
+          ...effectiveState,
+          detectionEnabled: prefEnabled,
+          syncIntervalHours: intervalHours,
+        };
+      }
+
+      setGmailState(effectiveState);
+      setGmailSyncing(
+        gmailOperationCount.current > 0 ||
+          Boolean(scheduleStatus?.isRunning) ||
+          isGmailSyncActiveStatus(effectiveState.status),
+      );
+      if (effectiveState.status === 'completed' || effectiveState.status === 'idle') {
+        setGmailUiError(null);
+      }
+
+      // Ensure native Gmail schedule is armed independently when enabled.
+      if (isGmailSchedulerAvailable()) {
+        const shouldEnable =
+          Boolean(effectiveState.account) &&
+          effectiveState.status !== 'reconnect_required' &&
+          prefEnabled;
+        if (!shouldEnable) {
+          await cancelGmailSyncSchedule().catch(() => false);
+        } else if (scheduleStatus && !scheduleStatus.enabled && !scheduleStatus.isRunning) {
+          const nowMs = Date.now();
+          const anchorMs = resolvedLastCycleAt ? Date.parse(resolvedLastCycleAt) : NaN;
+          const intervalMs = intervalHours * 60 * 60_000;
+          const targetMs = Number.isFinite(anchorMs)
+            ? Math.max(nowMs + 5_000, anchorMs + intervalMs)
+            : nowMs + intervalMs;
+          await scheduleGmailSync(intervalHours, targetMs).catch(() => null);
+        }
+      }
+      return effectiveState;
+    } catch (cause) {
+      if (isMountedRef.current) {
+        setGmailUiError(cause instanceof Error ? cause.message : 'Could not load Gmail settings.');
+      }
+      return null;
+    } finally {
+      if (isMountedRef.current) setGmailLoading(false);
+    }
+  }, []);
+
+  const setEmailDetectionEnabled = useCallback(async (enabled: boolean) => {
+    await setEmailDetectionPreference(enabled);
+    setEmailDetectionEnabledState(enabled);
+    const intervalHours = await getGmailSyncIntervalHours();
+    if (!enabled) {
+      await cancelGmailSyncSchedule().catch(() => false);
+      await cancelGmailBackgroundSync().catch(() => false);
+    }
+    const updated = await updateGmailSyncState((current) => {
+      if (!current.account) {
+        return {
+          ...current,
+          detectionEnabled: enabled,
+          syncIntervalHours: intervalHours,
+        };
+      }
+      return {
+        ...current,
+        detectionEnabled: enabled,
+        syncIntervalHours: intervalHours,
+        ...(!enabled && isGmailSyncActiveStatus(current.status)
+          ? {
+              status: 'cancelled' as const,
+              activeSyncId: null,
+              currentCycleId: null,
+              workRequestId: null,
+              nextScheduledAt: null,
+            }
+          : {}),
+      };
+    });
+    if (enabled && updated.account && updated.status !== 'reconnect_required') {
+      const nowMs = Date.now();
+      const anchorMs = updated.lastCycleCompletedAt
+        ? Date.parse(updated.lastCycleCompletedAt)
+        : NaN;
+      const targetMs = Number.isFinite(anchorMs)
+        ? Math.max(nowMs + 5_000, anchorMs + intervalHours * 60 * 60_000)
+        : nowMs + intervalHours * 60 * 60_000;
+      await scheduleGmailSync(intervalHours, targetMs).catch(() => null);
+    }
+    setGmailState(updated);
+    setGmailSyncing(isGmailSyncActiveStatus(updated.status));
+    setGmailUiError(null);
+  }, []);
+
+  const setGmailSyncIntervalHours = useCallback(async (hours: number) => {
+    const normalized = await persistGmailSyncIntervalHours(hours);
+    setGmailSyncIntervalHoursState(normalized);
+    const prefEnabled = await getEmailDetectionEnabled();
+    const nowMs = Date.now();
+    const updated = await updateGmailSyncState((current) => {
+      const anchorMs = current.lastCycleCompletedAt
+        ? Date.parse(current.lastCycleCompletedAt)
+        : NaN;
+      const nextMs = Number.isFinite(anchorMs)
+        ? Math.max(nowMs + 5_000, anchorMs + normalized * 60 * 60_000)
+        : nowMs + normalized * 60 * 60_000;
+      return {
+        ...current,
+        detectionEnabled: prefEnabled,
+        syncIntervalHours: normalized,
+        ...(current.account && prefEnabled && current.status !== 'reconnect_required'
+          ? { nextScheduledAt: new Date(nextMs).toISOString() }
+          : {}),
+      };
+    });
+    if (updated.account && prefEnabled && updated.status !== 'reconnect_required') {
+      const anchorMs = updated.lastCycleCompletedAt
+        ? Date.parse(updated.lastCycleCompletedAt)
+        : NaN;
+      const targetMs = Number.isFinite(anchorMs)
+        ? Math.max(nowMs + 5_000, anchorMs + normalized * 60 * 60_000)
+        : nowMs + normalized * 60 * 60_000;
+      await scheduleGmailSync(normalized, targetMs).catch(() => null);
+    }
+    setGmailState(updated);
+    setGmailUiError(null);
+  }, []);
+
+  const runGmailSync = useCallback(
+    async (mode: GmailSyncMode = 'automatic'): Promise<GmailSyncDispatchResult> => {
+      if (!appUnlocked) {
+        throw new Error('Unlock Khisafe before synchronizing Gmail.');
+      }
+      if (!oauthConfig) {
+        const message = configurationError ?? 'Google OAuth is not configured for this build.';
+        if (isMountedRef.current) setGmailUiError(message);
+        throw new Error(message);
+      }
+
+      const db = await getDatabase();
+      const reconciled = await reconcileGmailSyncState(db);
+      if (!reconciled.account || !reconciled.connectionId) {
+        throw new Error('Connect Gmail before synchronizing transaction emails.');
+      }
+
+      if (isGmailWorkManagerAvailable()) {
+        if (isGmailSyncActiveStatus(reconciled.status)) {
+          if (isMountedRef.current) {
+            setGmailState(reconciled);
+            setGmailSyncing(true);
+            setGmailUiError(null);
+          }
+          return { queued: true, state: reconciled };
+        }
+
+        const queuedState = await updateGmailSyncState((current) => {
+          if (!current.account || isGmailSyncActiveStatus(current.status)) {
+            return current;
+          }
+          return {
+            ...current,
+            status: 'queued',
+            activeSyncId: null,
+            lastMode: mode,
+            lastErrorCategory: null,
+          };
+        });
+        if (isMountedRef.current) {
+          setGmailState(queuedState);
+          setGmailSyncing(true);
+          setGmailUiError(null);
+        }
+
+        try {
+          const enqueued = await enqueueGmailBackgroundSync(mode);
+          const nextStatus = enqueued?.state === 'RUNNING' ? 'running' : 'queued';
+          const enqueuedId = enqueued?.workRequestId ?? null;
+          const updated = await updateGmailSyncState((current) => {
+            if (!current.account) return current;
+            const alreadyCompleted =
+              Boolean(enqueuedId) &&
+              current.lastResult?.workRequestId === enqueuedId &&
+              !isGmailSyncActiveStatus(current.status);
+            const alreadyAcknowledged =
+              Boolean(enqueuedId) && current.lastShownManualResultId === enqueuedId;
+            return {
+              ...current,
+              ...(alreadyCompleted ? {} : { status: nextStatus, lastMode: mode }),
+              workRequestId: enqueuedId ?? current.workRequestId ?? null,
+              ...(mode === 'manual' && enqueuedId && !alreadyAcknowledged
+                ? { pendingManualWorkRequestId: enqueuedId }
+                : {}),
+            };
+          });
+          if (isMountedRef.current) {
+            setGmailState(updated);
+            setGmailSyncing(isGmailSyncActiveStatus(updated.status));
+          }
+          return { queued: true, state: updated };
+        } catch (cause) {
+          const failedState = await updateGmailSyncState((current) => {
+            if (!current.account || current.status === 'running') {
+              return current;
+            }
+            return {
+              ...current,
+              status: 'failed',
+              activeSyncId: null,
+              lastErrorCategory: 'state',
+            };
+          }).catch(() => ({
+            ...reconciled,
+            status: 'failed' as const,
+            activeSyncId: null,
+            lastErrorCategory: 'state' as const,
+          }));
+          if (isMountedRef.current) {
+            setGmailState(failedState);
+            setGmailSyncing(isGmailSyncActiveStatus(failedState.status));
+            setGmailUiError(
+              cause instanceof Error ? cause.message : 'Could not schedule Gmail sync.',
+            );
+          }
+          throw cause;
+        }
+      }
+
+      gmailOperationCount.current += 1;
+      if (isMountedRef.current) {
+        setGmailSyncing(true);
+        setGmailUiError(null);
+      }
+      try {
+        const result = await synchronizeGmailTransactions(db, oauthConfig, mode);
+        const latestState = await getGmailSyncState();
+        if (isMountedRef.current) setGmailState(latestState);
+        return result;
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : 'Gmail synchronization failed.';
+        try {
+          const latestState = await getGmailSyncState();
+          if (isMountedRef.current) setGmailState(latestState);
+        } catch {
+          // Ignore secondary state refresh failures.
+        }
+        if (isMountedRef.current) setGmailUiError(message);
+        throw cause;
+      } finally {
+        gmailOperationCount.current = Math.max(0, gmailOperationCount.current - 1);
+        if (isMountedRef.current) setGmailSyncing(gmailOperationCount.current > 0);
+      }
+    },
+    [appUnlocked, configurationError, oauthConfig],
+  );
+
+  // Independently react to shared Google auth events.
+  useEffect(() => {
+    if (!googleAuth) return;
+    const unsubConnected = googleAuth.onConnected(async ({ account, grantedScopes }) => {
+      const hasGmailScope = grantedScopes.includes(GOOGLE_GMAIL_READONLY_SCOPE);
+      const savedEmailDetection = await getEmailDetectionEnabled();
+      const intervalHours = await getGmailSyncIntervalHours();
+      const updatedGmail = await updateGmailSyncState((current) => ({
+        ...(current.account?.id === account.id ? current : DEFAULT_GMAIL_SYNC_STATE),
+        account,
+        connectionId:
+          current.account?.id === account.id && current.connectionId
+            ? current.connectionId
+            : createId(),
+        activeSyncId: null,
+        status: hasGmailScope ? 'idle' : 'reconnect_required',
+        lastErrorCategory: hasGmailScope ? null : 'authentication',
+        detectionEnabled: savedEmailDetection,
+        syncIntervalHours: intervalHours,
+      }));
+      if (isMountedRef.current) {
+        setGmailState(updatedGmail);
+        setGmailUiError(
+          hasGmailScope
+            ? null
+            : 'Gmail read-only permission was not granted. Reconnect Google to enable email detection.',
+        );
+      }
+      if (hasGmailScope && savedEmailDetection && appUnlocked) {
+        void runGmailSync().catch((cause: unknown) => {
+          if (isMountedRef.current) {
+            setGmailUiError(
+              cause instanceof Error ? cause.message : 'Gmail synchronization failed.',
+            );
+          }
+        });
+      }
+    });
+
+    const unsubDisconnected = googleAuth.onDisconnected(async () => {
+      await cancelGmailSyncSchedule().catch(() => false);
+      await cancelGmailBackgroundSync().catch(() => false);
+      let previousConnectionId: string | null = null;
+      try {
+        previousConnectionId = (await getGmailSyncState()).connectionId;
+      } catch {
+        previousConnectionId = gmailState.connectionId;
+      }
+      await clearGmailSyncState();
+      if (previousConnectionId) {
+        try {
+          const db = await getDatabase();
+          await db.run('DELETE FROM gmail_message_retry_state WHERE connection_id = ?', [
+            previousConnectionId,
+          ]);
+        } catch {
+          // Ignore disconnect runtime state cleanup failures.
+        }
+      }
+      if (isMountedRef.current) {
+        setGmailState({ ...DEFAULT_GMAIL_SYNC_STATE });
+        setGmailSyncing(false);
+        setGmailUiError(null);
+      }
+    });
+
+    const unsubInvalidGrant = googleAuth.onInvalidGrant(async () => {
+      const updated = await updateGmailSyncState((current) => {
+        if (!current.account || current.status === 'reconnect_required') return current;
+        return {
+          ...current,
+          status: 'reconnect_required',
+          lastErrorCategory: 'authentication',
+          nextScheduledAt: null,
+        };
+      }).catch(() => null);
+      await cancelGmailSyncSchedule().catch(() => false);
+      if (isMountedRef.current) {
+        if (updated) setGmailState(updated);
+        setGmailUiError(
+          'Google Account authorization is no longer valid. Reconnect Google Account to continue.',
+        );
+      }
+    });
+
+    return () => {
+      unsubConnected();
+      unsubDisconnected();
+      unsubInvalidGrant();
+    };
+  }, [appUnlocked, gmailState.connectionId, googleAuth, runGmailSync]);
+
+  useEffect(() => {
+    if (!appUnlocked) return;
+    return subscribeGmailWorkState((event) => {
+      if (!isMountedRef.current) return;
+      if (event.state === 'RUNNING') {
+        setGmailSyncing(true);
+        setGmailState((current) => ({
+          ...current,
+          status: 'running',
+          workRequestId: event.workRequestId ?? current.workRequestId ?? null,
+          lastMode: event.mode ?? current.lastMode ?? null,
+        }));
+      } else if (event.state === 'ENQUEUED' || event.state === 'BLOCKED') {
+        setGmailSyncing(true);
+        setGmailState((current) => ({
+          ...current,
+          status: 'queued',
+          workRequestId: event.workRequestId ?? current.workRequestId ?? null,
+          lastMode: event.mode ?? current.lastMode ?? null,
+        }));
+      } else {
+        void refreshGmail();
+      }
+    });
+  }, [appUnlocked, refreshGmail]);
+
+  // Initial overdue check on unlock.
+  useEffect(() => {
+    if (!appUnlocked) return;
+    void refreshGmail()
+      .then(async (reconciled) => {
+        if (!appUnlocked || !reconciled) return;
+        if (oauthConfig && isGmailSyncDue(reconciled)) {
+          await runGmailSync('automatic');
+        }
+      })
+      .catch((cause: unknown) => {
+        if (isMountedRef.current) {
+          setGmailUiError(cause instanceof Error ? cause.message : 'Gmail synchronization failed.');
+        }
+      });
+  }, [appUnlocked, oauthConfig, refreshGmail, runGmailSync]);
+
+  // Independent Gmail AppState listener.
+  useEffect(() => {
+    if (!appUnlocked) return;
+    const subscription = AppState.addEventListener('change', (state: AppStateStatus) => {
+      if (state !== 'active') return;
+      void refreshGmail()
+        .then(async (reconciled) => {
+          if (!appUnlocked || !reconciled) return;
+          if (oauthConfig && isGmailSyncDue(reconciled)) {
+            await runGmailSync('automatic');
+          }
+        })
+        .catch((cause: unknown) => {
+          if (isMountedRef.current) {
+            setGmailUiError(
+              cause instanceof Error ? cause.message : 'Gmail synchronization failed.',
+            );
+          }
+        });
+    });
+    return () => subscription.remove();
+  }, [appUnlocked, oauthConfig, refreshGmail, runGmailSync]);
+
+  const pendingManualResult = useMemo<GmailSyncSummary | null>(() => {
+    const queue = gmailState.pendingManualResults ?? [];
+    for (const item of queue) {
+      if (!item.workRequestId) continue;
+      if (acknowledgedManualIds.has(item.workRequestId)) continue;
+      if (gmailState.lastShownManualResultId === item.workRequestId) continue;
+      return item;
+    }
+    return null;
+  }, [acknowledgedManualIds, gmailState.lastShownManualResultId, gmailState.pendingManualResults]);
+
+  const acknowledgeManualResult = useCallback((resultId: string | null) => {
+    if (!resultId || acknowledgedManualIdsRef.current.has(resultId)) return;
+    acknowledgedManualIdsRef.current.add(resultId);
+    setAcknowledgedManualIds((prev) => {
+      if (prev.has(resultId)) return prev;
+      const next = new Set(prev);
+      next.add(resultId);
+      return next;
+    });
+    void dismissGmailSyncNotification();
+    void updateGmailSyncState((stored) => {
+      if (!stored.account) return stored;
+      const remaining = (stored.pendingManualResults ?? []).filter(
+        (item) => item.workRequestId !== resultId,
+      );
+      return {
+        ...stored,
+        pendingManualResults: remaining,
+        pendingManualWorkRequestId:
+          stored.pendingManualWorkRequestId === resultId ? null : stored.pendingManualWorkRequestId,
+        lastShownManualResultId: resultId,
+      };
+    })
+      .then((updated) => {
+        if (isMountedRef.current) setGmailState(updated);
+      })
+      .catch((cause) => {
+        acknowledgedManualIdsRef.current.delete(resultId);
+        if (isMountedRef.current) {
+          setAcknowledgedManualIds((prev) => {
+            if (!prev.has(resultId)) return prev;
+            const next = new Set(prev);
+            next.delete(resultId);
+            return next;
+          });
+          setGmailUiError(
+            cause instanceof Error
+              ? `Could not record sync summary acknowledgement: ${cause.message}`
+              : 'Could not record sync summary acknowledgement.',
+          );
+        }
+      });
+  }, []);
+
+  const refresh = useCallback(async () => {
+    await refreshGmail();
+  }, [refreshGmail]);
+
+  const controller = useMemo<GoogleGmailController>(
+    () => ({
+      state: gmailState,
+      loading: gmailLoading,
+      syncing: gmailSyncing,
+      detectionEnabled: emailDetectionEnabled,
+      syncIntervalHours: gmailSyncIntervalHours,
+      uiError: gmailUiError,
+      pendingManualResult,
+      acknowledgeManualResult,
+      setDetectionEnabled: setEmailDetectionEnabled,
+      setSyncIntervalHours: setGmailSyncIntervalHours,
+      syncNow: runGmailSync,
+      refresh,
+    }),
+    [
+      gmailState,
+      gmailLoading,
+      gmailSyncing,
+      emailDetectionEnabled,
+      gmailSyncIntervalHours,
+      gmailUiError,
+      pendingManualResult,
+      acknowledgeManualResult,
+      setEmailDetectionEnabled,
+      setGmailSyncIntervalHours,
+      runGmailSync,
+      refresh,
+    ],
+  );
+
+  return <GoogleGmailContext.Provider value={controller}>{children}</GoogleGmailContext.Provider>;
+}

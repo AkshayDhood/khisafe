@@ -1,12 +1,15 @@
-import * as SecureStore from 'expo-secure-store';
 import * as Notifications from 'expo-notifications';
 import { AndroidImportance, AndroidNotificationVisibility } from 'expo-notifications';
 import { Platform } from 'react-native';
 import type { DbClient } from '../../core/database/connection/adapter';
 
 const CHANNEL_ID = 'gmail-sync-status';
-const NOTIFICATION_ID_KEY = 'google_gmail_failure_notification_id';
-const NOTIFICATION_ATTEMPT_KEY = 'google_gmail_failure_notification_key';
+/**
+ * Single stable notification identifier used across every Gmail sync stage
+ * (start, retries 2/3 & 3/3, and final outcome) so notifications replace in
+ * place and never accumulate.
+ */
+export const GMAIL_SYNC_NOTIFICATION_ID = 'khisafe-gmail-sync-status';
 
 async function canPostGmailNotification(db: DbClient): Promise<boolean> {
   const setting = await db.get<{ value: string }>(
@@ -29,95 +32,87 @@ async function ensureGmailNotificationChannel(): Promise<void> {
 
 async function replaceGmailNotification(
   content: Notifications.NotificationContentInput,
-): Promise<string> {
-  const previousId = await SecureStore.getItemAsync(NOTIFICATION_ID_KEY);
-  if (previousId) {
-    try {
-      await Notifications.dismissNotificationAsync(previousId);
-    } catch {
-      // Ignore dismissal failures for already-cleared notifications.
-    }
-  }
-  const notificationId = await Notifications.scheduleNotificationAsync({
+): Promise<void> {
+  await Notifications.scheduleNotificationAsync({
+    identifier: GMAIL_SYNC_NOTIFICATION_ID,
     content: {
       ...content,
       data: { type: 'gmail_sync_status' },
-      ...(Platform.OS === 'android' ? { channelId: CHANNEL_ID } : {}),
     },
-    trigger: null,
+    trigger: Platform.OS === 'android' ? { channelId: CHANNEL_ID } : null,
   });
-  await SecureStore.setItemAsync(NOTIFICATION_ID_KEY, notificationId);
-  return notificationId;
 }
 
 export async function dismissGmailSyncNotification(): Promise<void> {
   try {
-    const previousId = await SecureStore.getItemAsync(NOTIFICATION_ID_KEY);
-    if (!previousId) return;
-    try {
-      await Notifications.dismissNotificationAsync(previousId);
-    } catch {
-      // Ignore dismissal failures for already-cleared notifications.
-    }
-    await SecureStore.deleteItemAsync(NOTIFICATION_ID_KEY);
+    await Notifications.dismissNotificationAsync(GMAIL_SYNC_NOTIFICATION_ID);
   } catch {
-    // Ignore notification dismiss failures.
+    // Ignore dismissal failures when notification is already cleared.
   }
 }
 
-export async function notifyGmailSyncStarted(db: DbClient): Promise<void> {
+export async function notifyGmailSyncStarted(
+  db: DbClient,
+  attempt: number = 1,
+  maxAttempts: number = 3,
+): Promise<void> {
   try {
     if (!(await canPostGmailNotification(db))) return;
     await ensureGmailNotificationChannel();
+    const isRetry = attempt > 1;
     await replaceGmailNotification({
-      title: 'Khisafe – Gmail Sync',
-      body: 'Syncing your bank transaction emails...',
+      title: isRetry
+        ? `Gmail sync running (retry ${attempt}/${maxAttempts})`
+        : 'Gmail sync running',
+      body: isRetry
+        ? `Retrying Gmail bank-transaction sync (attempt ${attempt} of ${maxAttempts})…`
+        : 'Checking bank transaction emails…',
       sticky: true,
       autoDismiss: false,
     });
   } catch {
-    // Ignore started notification failures.
+    // Ignore notification update failures.
   }
 }
 
 export async function notifyGmailSyncCompleted(
   db: DbClient,
-  attemptKey: string,
+  _attemptKey: string,
   insertedCount: number,
   options?: {
+    checkedMessages?: number;
     duplicateCount?: number;
     attentionCount?: number;
+    failedParseCount?: number;
+    partial?: boolean;
   },
 ): Promise<void> {
   try {
     if (!(await canPostGmailNotification(db))) return;
-    const previousAttemptKey = await SecureStore.getItemAsync(NOTIFICATION_ATTEMPT_KEY);
-    if (previousAttemptKey === attemptKey) return;
     await ensureGmailNotificationChannel();
-    const duplicateCount = options?.duplicateCount ?? 0;
-    const attentionCount = options?.attentionCount ?? 0;
+    const isPartial = Boolean(options?.partial);
+    const checkedMessages = options?.checkedMessages ?? 0;
+    const failedParseCount = options?.failedParseCount ?? options?.attentionCount ?? 0;
     const parts: string[] = [];
+
+    if (checkedMessages > 0) {
+      parts.push(`${checkedMessages} checked`);
+    }
     if (insertedCount > 0) {
-      parts.push(
-        `${insertedCount} new transaction${insertedCount === 1 ? '' : 's'} found. Review in Pending Transactions.`,
-      );
+      parts.push(`${insertedCount} detected`);
     } else {
-      parts.push('No new transactions found.');
+      parts.push('0 new transactions');
     }
-    if (duplicateCount > 0) {
-      parts.push(`${duplicateCount} duplicate${duplicateCount === 1 ? '' : 's'} skipped.`);
+    if (failedParseCount > 0) {
+      parts.push(`${failedParseCount} failed to parse`);
     }
-    if (attentionCount > 0) {
-      parts.push(`${attentionCount} email${attentionCount === 1 ? '' : 's'} need attention.`);
-    }
+
     await replaceGmailNotification({
-      title:
-        attentionCount > 0 ? 'Gmail Sync Completed (Attention Needed)' : 'Gmail Sync Completed',
-      body: parts.join(' '),
+      title: isPartial ? 'Gmail sync partially successful' : 'Gmail sync successful',
+      body: parts.join(' · '),
       sticky: false,
-      autoDismiss: true,
+      autoDismiss: false,
     });
-    await SecureStore.setItemAsync(NOTIFICATION_ATTEMPT_KEY, attemptKey);
   } catch {
     // Ignore completed notification failures.
   }
@@ -125,43 +120,57 @@ export async function notifyGmailSyncCompleted(
 
 export async function notifyGmailSyncFailure(
   db: DbClient,
-  attemptKey: string,
+  _attemptKey: string,
   options?: {
     partial?: boolean;
+    checkedMessages?: number;
+    insertedCount?: number;
     failedMessages?: number;
+    reason?: string | null;
     networkRetriesExhausted?: boolean;
   },
 ): Promise<void> {
   try {
     if (!(await canPostGmailNotification(db))) return;
-    const previousAttemptKey = await SecureStore.getItemAsync(NOTIFICATION_ATTEMPT_KEY);
-    if (previousAttemptKey === attemptKey) return;
-
     await ensureGmailNotificationChannel();
 
     const isPartial = Boolean(options?.partial);
-    const failedCount = options?.failedMessages;
-    let title: string;
-    let body: string;
+    const parts: string[] = [];
+
     if (isPartial) {
-      title = 'Gmail Sync Partially Failed';
-      body = `Some bank emails${typeof failedCount === 'number' && failedCount > 0 ? ` (${failedCount})` : ''} could not be fetched. Khisafe will retry them on the next sync.`;
-    } else if (options?.networkRetriesExhausted) {
-      title = 'Gmail Sync Unsuccessful';
-      body = 'Unable to connect. Khisafe will try again during the next scheduled sync.';
-    } else {
-      title = 'Gmail Sync Unsuccessful';
-      body =
-        'Gmail sync could not be completed. Khisafe will try again during the next scheduled sync.';
+      if (typeof options?.checkedMessages === 'number' && options.checkedMessages > 0) {
+        parts.push(`${options.checkedMessages} checked`);
+      }
+      if (typeof options?.insertedCount === 'number' && options.insertedCount > 0) {
+        parts.push(`${options.insertedCount} detected`);
+      }
+      if (typeof options?.failedMessages === 'number' && options.failedMessages > 0) {
+        parts.push(`${options.failedMessages} failed to parse`);
+      }
+      if (parts.length === 0) {
+        parts.push('Some bank emails could not be processed.');
+      }
+      await replaceGmailNotification({
+        title: 'Gmail sync partially successful',
+        body: parts.join(' · '),
+        sticky: false,
+        autoDismiss: false,
+      });
+      return;
     }
 
+    const trimmedReason = options?.reason?.trim();
+    const reasonText = trimmedReason
+      ? `Reason: ${/[.!?]$/.test(trimmedReason) ? trimmedReason : `${trimmedReason}.`}`
+      : options?.networkRetriesExhausted
+        ? 'Reason: network unavailable after 3 attempts.'
+        : 'Reason: sync failed after 3 attempts.';
     await replaceGmailNotification({
-      title,
-      body,
+      title: 'Gmail sync failed',
+      body: `${reasonText} Will try again on the next scheduled cycle.`,
       sticky: false,
-      autoDismiss: true,
+      autoDismiss: false,
     });
-    await SecureStore.setItemAsync(NOTIFICATION_ATTEMPT_KEY, attemptKey);
   } catch {
     // Ignore failure notification failures.
   }

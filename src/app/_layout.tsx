@@ -9,7 +9,9 @@ import { AppBackHandler } from '../navigation/AppBackHandler';
 import { useApplicationNotifications } from '../initialization/useApplicationNotifications';
 import { ThemeProvider, useTheme } from '../shared/theme/ThemeProvider';
 import { AppDialogProvider } from '../shared/components/AppDialog';
+import { GoogleAuthProvider } from '../providers/GoogleAuthProvider';
 import { GoogleDriveBackupProvider } from '../providers/GoogleDriveBackupProvider';
+import { GmailSyncProvider } from '../providers/GmailSyncProvider';
 import {
   BiometricProvider,
   FinanceDataProvider,
@@ -57,11 +59,15 @@ function RootRuntime() {
   useApplicationNotifications(!biometric.locked && snapshotComplete, setError);
 
   return (
-    <GoogleDriveBackupProvider appUnlocked={snapshotComplete && !biometric.locked}>
-      <FinanceDataProvider locked={biometric.locked}>
-        <RootNavigator />
-      </FinanceDataProvider>
-    </GoogleDriveBackupProvider>
+    <GoogleAuthProvider>
+      <GoogleDriveBackupProvider appUnlocked={snapshotComplete && !biometric.locked}>
+        <GmailSyncProvider appUnlocked={snapshotComplete && !biometric.locked}>
+          <FinanceDataProvider locked={biometric.locked}>
+            <RootNavigator />
+          </FinanceDataProvider>
+        </GmailSyncProvider>
+      </GoogleDriveBackupProvider>
+    </GoogleAuthProvider>
   );
 }
 

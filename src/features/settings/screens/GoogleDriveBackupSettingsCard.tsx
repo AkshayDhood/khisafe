@@ -1,5 +1,6 @@
 import { ActivityIndicator, Switch, Text, View } from 'react-native';
 import { useRef, useState } from 'react';
+import { useGoogleAuth } from '../../../providers/GoogleAuthContext';
 import type {
   DriveRestoreStage,
   GoogleDriveBackupController,
@@ -47,17 +48,11 @@ export default function GoogleDriveBackupSettingsCard({
   restoringBackup?: boolean;
 }) {
   const { showDialog, showAlert } = useAppDialog();
-  const {
-    state,
-    configured,
-    configurationError,
-    connecting,
-    busy,
-    operationType,
-    operationStage,
-    progress,
-    uiError,
-  } = backup;
+  const googleAuth = useGoogleAuth();
+  const configured = Boolean(googleAuth?.configured);
+  const configurationError = googleAuth?.configurationError ?? null;
+  const connecting = Boolean(googleAuth?.connecting);
+  const { state, busy, operationType, operationStage, progress, uiError } = backup;
   const connected = Boolean(state.account);
   const [availableBackups, setAvailableBackups] = useState<DriveBackupFile[]>([]);
   const [showAvailableBackups, setShowAvailableBackups] = useState(false);

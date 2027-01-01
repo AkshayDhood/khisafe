@@ -1,5 +1,6 @@
 import { Text, View } from 'react-native';
 import { showAppAlert } from '../../../shared/components/AppDialog';
+import { useGoogleAuth } from '../../../providers/GoogleAuthContext';
 import type { GoogleDriveBackupController } from '../../../providers/GoogleDriveBackupContext';
 import type { GoogleGmailController } from '../../../providers/GoogleGmailContext';
 import Button from '../../../shared/components/Button/Button';
@@ -13,25 +14,27 @@ export default function GoogleAccountSettingsCard({
   styles,
   colors,
 }: {
-  driveBackup: GoogleDriveBackupController;
+  driveBackup?: GoogleDriveBackupController | null;
   gmail?: GoogleGmailController | null;
   styles: ReturnType<typeof makeStyles>;
   colors: Palette;
 }) {
-  const driveAccount = driveBackup.state.account;
-  const gmailAccount = gmail?.state.account ?? null;
-  const connectedAccount = driveAccount ?? gmailAccount;
+  const googleAuth = useGoogleAuth();
+  const connectedAccount = googleAuth?.account ?? null;
   const connected = Boolean(connectedAccount);
-  const driveNeedsReconnect = !driveAccount || driveBackup.state.status === 'reconnect_required';
+  const authNeedsReconnect = googleAuth?.authStatus === 'reconnect_required';
+  const driveNeedsReconnect =
+    Boolean(driveBackup) &&
+    (!driveBackup?.state.account || driveBackup?.state.status === 'reconnect_required');
   const gmailNeedsReconnect =
-    Boolean(gmail) && (!gmailAccount || gmail?.state.status === 'reconnect_required');
-  const needsReconnect = connected && (driveNeedsReconnect || gmailNeedsReconnect);
-  const loading = driveBackup.loading || Boolean(gmail?.loading);
-  const connecting = driveBackup.connecting || Boolean(gmail?.connecting);
-  const busy = driveBackup.busy || Boolean(gmail?.syncing);
-  const configured = driveBackup.configured;
-  const configurationError = driveBackup.configurationError ?? gmail?.configurationError ?? null;
-  const errorMessage = driveBackup.uiError ?? gmail?.uiError ?? null;
+    Boolean(gmail) && (!gmail?.state.account || gmail?.state.status === 'reconnect_required');
+  const needsReconnect =
+    connected && (authNeedsReconnect || driveNeedsReconnect || gmailNeedsReconnect);
+  const loading = Boolean(driveBackup?.loading) || Boolean(gmail?.loading);
+  const connecting = Boolean(googleAuth?.connecting);
+  const configured = Boolean(googleAuth?.configured);
+  const configurationError = googleAuth?.configurationError ?? null;
+  const errorMessage = googleAuth?.uiError ?? driveBackup?.uiError ?? gmail?.uiError ?? null;
 
   return (
     <Card styles={styles}>
@@ -46,8 +49,8 @@ export default function GoogleAccountSettingsCard({
           </Text>
           <Button
             label={connecting ? 'Connecting Google…' : 'Connect Google'}
-            onPress={() => void driveBackup.connect()}
-            disabled={!configured || loading || connecting || busy}
+            onPress={() => googleAuth?.connect()}
+            disabled={!googleAuth || !configured || loading || connecting}
             styles={styles}
             colors={colors}
           />
@@ -65,14 +68,14 @@ export default function GoogleAccountSettingsCard({
               ? 'Unavailable'
               : !gmail.detectionEnabled
                 ? 'Off (disabled)'
-                : !gmailAccount
+                : !gmail.state.account
                   ? 'Reconnect required'
                   : gmail.state.status === 'reconnect_required'
                     ? 'Permission required'
                     : gmail.state.status === 'queued'
                       ? 'Queued…'
                       : gmail.syncing || gmail.state.status === 'running'
-                        ? 'Syncing in background…'
+                        ? 'Sync running…'
                         : gmail.state.status === 'cancelled'
                           ? 'Cancelled'
                           : gmail.state.status === 'failed'
@@ -83,13 +86,19 @@ export default function GoogleAccountSettingsCard({
           </Text>
           <Text style={styles.smallMuted}>
             • Google Drive backup & restore:{' '}
-            {driveNeedsReconnect ? 'Permission needed' : driveBackup.busy ? 'Busy…' : 'Active'}
+            {!driveBackup
+              ? 'Unavailable'
+              : driveNeedsReconnect
+                ? 'Permission needed'
+                : driveBackup.busy
+                  ? 'Busy…'
+                  : 'Active'}
           </Text>
           {needsReconnect ? (
             <Button
               label={connecting ? 'Connecting Google…' : 'Reconnect Google'}
-              onPress={() => void driveBackup.connect()}
-              disabled={!configured || loading || connecting || busy}
+              onPress={() => googleAuth?.connect()}
+              disabled={!googleAuth || !configured || loading || connecting}
               styles={styles}
               colors={colors}
             />
@@ -97,7 +106,7 @@ export default function GoogleAccountSettingsCard({
           <Button
             label="Disconnect Google Account"
             secondary
-            disabled={loading || connecting || busy}
+            disabled={!googleAuth || loading || connecting}
             onPress={() =>
               showAppAlert(
                 'Disconnect Google Account?',
@@ -107,8 +116,9 @@ export default function GoogleAccountSettingsCard({
                   {
                     text: 'Disconnect',
                     style: 'destructive',
-                    onPress: () =>
-                      void driveBackup
+                    onPress: () => {
+                      if (!googleAuth) return;
+                      void googleAuth
                         .disconnect()
                         .catch((cause: unknown) =>
                           showAppAlert(
@@ -117,7 +127,8 @@ export default function GoogleAccountSettingsCard({
                               ? cause.message
                               : 'Google token revocation needs attention.',
                           ),
-                        ),
+                        );
+                    },
                   },
                 ],
               )

@@ -8,10 +8,11 @@ import { GoogleApiClient, GoogleApiError } from '../src/core/google/googleApiCli
 import type { GoogleOAuthConfig } from '../src/core/google/googleOAuthConfig';
 import {
   GMAIL_CHECKPOINT_OVERLAP_MS,
+  GMAIL_CYCLE_RETRY_DELAYS_MS,
   GMAIL_INITIAL_LOOKBACK_MS,
+  GMAIL_MAX_CYCLE_ATTEMPTS,
   GMAIL_MAX_LOOKBACK_MS,
   GMAIL_MESSAGE_MAX_RETRY_ATTEMPTS,
-  GMAIL_NETWORK_RETRY_DELAYS_MINUTES,
   synchronizeGmailTransactions,
 } from '../src/services/gmail/gmailSyncCoordinator';
 import {
@@ -327,23 +328,23 @@ describe('Gmail sync coordinator reliability', () => {
       ]),
     );
 
-    // Attempt 1: valid message inserted, unparseable queued for retry, checkpoint held.
+    // Attempt 1: valid message inserted, unparseable durably queued for retry, checkpoint safely advances.
     const r1 = await synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic');
     expect(r1.insertedTransactions).toBe(1);
     expect(r1.retryPendingMessages).toBe(1);
     expect(r1.attentionMessages).toBe(0);
     expect(r1.partial).toBe(true);
-    expect((await getGmailSyncState()).checkpointAt).toBe(initialCheckpoint);
+    expect((await getGmailSyncState()).checkpointAt).toBe(new Date(now).toISOString());
 
-    // Attempt 2: valid message deduplicated, unparseable still pending retry, checkpoint held.
+    // Attempt 2: valid message deduplicated, unparseable still pending retry, checkpoint stays advanced.
     const r2 = await synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic');
     expect(r2.insertedTransactions).toBe(0);
     expect(r2.duplicateTransactions).toBe(1);
     expect(r2.retryPendingMessages).toBe(1);
     expect(r2.partial).toBe(true);
-    expect((await getGmailSyncState()).checkpointAt).toBe(initialCheckpoint);
+    expect((await getGmailSyncState()).checkpointAt).toBe(new Date(now).toISOString());
 
-    // Attempt 3 (reaches GMAIL_MESSAGE_MAX_RETRY_ATTEMPTS): moves to 'attention', sync completes, checkpoint advances.
+    // Attempt 3 (reaches GMAIL_MESSAGE_MAX_RETRY_ATTEMPTS): moves to 'attention', sync completes, checkpoint stays advanced.
     expect(GMAIL_MESSAGE_MAX_RETRY_ATTEMPTS).toBe(3);
     const r3 = await synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic');
     expect(r3.retryPendingMessages).toBe(0);
@@ -398,23 +399,36 @@ describe('Gmail sync coordinator reliability', () => {
     expect((await getGmailSyncState()).checkpointAt).toBe(new Date(now).toISOString());
   });
 
-  it('keeps checkpoint on transient server error so the message is retried', async () => {
-    const initialCheckpoint = new Date(now - 3 * dayMs).toISOString();
-    const flaky: FakeMessage = {
-      id: 'flaky-500',
-      internalDate: now - 1 * dayMs,
-      from: 'HDFC Alerts <alerts@hdfcbank.net>',
-      subject: 'Transaction alert',
-      body: buildBankTxBody('321.00', 'Flaky Store', 'REFFLAKY1'),
-      fullStatus: 500,
-    };
-    createFakeGmailHarness([[flaky]], new Map([[flaky.id, flaky]]));
+  it('durably records transient server error across 3 cycle attempts and defers message for next cycle', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(now);
+    try {
+      const flaky: FakeMessage = {
+        id: 'flaky-500',
+        internalDate: now - 1 * dayMs,
+        from: 'HDFC Alerts <alerts@hdfcbank.net>',
+        subject: 'Transaction alert',
+        body: buildBankTxBody('321.00', 'Flaky Store', 'REFFLAKY1'),
+        fullStatus: 500,
+      };
+      createFakeGmailHarness([[flaky]], new Map([[flaky.id, flaky]]));
 
-    const result = await synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic');
-    expect(result.failedMessages).toBe(1);
-    expect(result.retryPendingMessages).toBe(1);
-    expect(result.partial).toBe(true);
-    expect((await getGmailSyncState()).checkpointAt).toBe(initialCheckpoint);
+      const promise = synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic');
+      // 3 total attempts: attempt 1 -> 10s -> attempt 2 -> 20s -> attempt 3
+      await jest.advanceTimersByTimeAsync(10_000);
+      await jest.advanceTimersByTimeAsync(20_000);
+      const result = await promise;
+      expect(result.failedMessages).toBe(1);
+      expect(result.deferredMessages).toBe(1);
+      expect(result.partial).toBe(true);
+      const retryRows = await readRetryRows(db, 'conn-1');
+      expect(retryRows).toHaveLength(1);
+      expect(retryRows[0]?.status).toBe('deferred');
+      // Safely accounted for in gmail_message_retry_state after 10s + 20s delays, so checkpoint advances to attempt 3 start.
+      expect((await getGmailSyncState()).checkpointAt).toBe(new Date(now + 30_000).toISOString());
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('coalesces simultaneous same-mode sync triggers onto one operation', async () => {
@@ -901,8 +915,9 @@ describe('Gmail sync coordinator reliability', () => {
     expect(await readRetryRows(db, 'conn-1')).toEqual([]);
   });
 
-  it('preserves the 1/2/3-minute whole-sync network retry constants', () => {
-    expect(GMAIL_NETWORK_RETRY_DELAYS_MINUTES).toEqual([1, 2, 3]);
+  it('enforces exactly 3 total cycle attempts with 10s/20s retry delays', () => {
+    expect(GMAIL_MAX_CYCLE_ATTEMPTS).toBe(3);
+    expect(GMAIL_CYCLE_RETRY_DELAYS_MS).toEqual([10_000, 20_000]);
   });
 
   it('fails safely when loading retry state fails without overwriting it or advancing checkpoint', async () => {
@@ -1196,6 +1211,207 @@ describe('Gmail sync coordinator reliability', () => {
       expect(result.insertedTransactions).toBe(2);
       expect(result.duplicateTransactions).toBe(0);
       expect(await listPendingTransactions(db)).toHaveLength(2);
+    });
+  });
+
+  describe('cycle retry controller, checkpoint safety, and 7-day cutoff', () => {
+    it('retries transient cycle errors exactly 3 total times with 10s and 20s delays and keeps checkpoint unchanged on final failure', async () => {
+      jest.useFakeTimers();
+      jest.setSystemTime(now);
+      try {
+        const initialCheckpoint = new Date(now - 3 * dayMs).toISOString();
+        const initialSuccess = new Date(now - 3 * dayMs).toISOString();
+        await saveGmailSyncState({
+          ...DEFAULT_GMAIL_SYNC_STATE,
+          account: { id: 'g-1', email: 'user@example.com' },
+          connectionId: 'conn-1',
+          checkpointAt: initialCheckpoint,
+          lastSuccessfulAt: initialSuccess,
+          status: 'idle',
+        });
+
+        let attempts = 0;
+        jest.spyOn(GoogleApiClient.prototype, 'requestJson').mockImplementation(async () => {
+          attempts += 1;
+          throw new GoogleApiError('network', 'Network down', undefined, true);
+        });
+
+        const promise = synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic');
+        // Attach rejection handler immediately to avoid unhandled rejection warning with fake timers.
+        const caught = promise.then(
+          () => null,
+          (error: unknown) => error,
+        );
+
+        await jest.advanceTimersByTimeAsync(0);
+        expect(attempts).toBe(1);
+
+        await jest.advanceTimersByTimeAsync(9_999);
+        expect(attempts).toBe(1);
+        await jest.advanceTimersByTimeAsync(1);
+        expect(attempts).toBe(2);
+
+        await jest.advanceTimersByTimeAsync(19_999);
+        expect(attempts).toBe(2);
+        await jest.advanceTimersByTimeAsync(1);
+        expect(attempts).toBe(3);
+
+        // No 4th attempt even after advancing further.
+        await jest.advanceTimersByTimeAsync(60_000);
+        expect(attempts).toBe(3);
+
+        const err = await caught;
+        expect(err).toBeInstanceOf(GoogleApiError);
+
+        const after = await getGmailSyncState();
+        expect(after.checkpointAt).toBe(initialCheckpoint);
+        expect(after.lastSuccessfulAt).toBe(initialSuccess);
+        expect(after.lastCycleCompletedAt).toBeTruthy();
+        expect(after.lastCycleOutcome).toBe('failed');
+        expect(after.nextScheduledAt).toBeTruthy();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('stops retrying when attempt 2 succeeds and advances both cycle clock and checkpoint', async () => {
+      jest.useFakeTimers();
+      jest.setSystemTime(now);
+      try {
+        const initialCheckpoint = new Date(now - 3 * dayMs).toISOString();
+        await saveGmailSyncState({
+          ...DEFAULT_GMAIL_SYNC_STATE,
+          account: { id: 'g-1', email: 'user@example.com' },
+          connectionId: 'conn-1',
+          checkpointAt: initialCheckpoint,
+          lastSuccessfulAt: initialCheckpoint,
+          status: 'idle',
+        });
+
+        let listCalls = 0;
+        jest.spyOn(GoogleApiClient.prototype, 'requestJson').mockImplementation(async () => {
+          listCalls += 1;
+          if (listCalls === 1) {
+            throw new GoogleApiError('network', 'Temporary outage', undefined, true);
+          }
+          return { messages: [] };
+        });
+
+        const promise = synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic');
+        await jest.advanceTimersByTimeAsync(0);
+        expect(listCalls).toBe(1);
+
+        await jest.advanceTimersByTimeAsync(10_000);
+        const result = await promise;
+        expect(listCalls).toBe(2);
+        expect(result.partial).toBe(false);
+
+        const after = await getGmailSyncState();
+        expect(after.checkpointAt).not.toBe(initialCheckpoint);
+        expect(after.lastCycleCompletedAt).toBeTruthy();
+        expect(after.lastCycleOutcome).toBe('completed');
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('aborts immediately with zero retries on GoogleReauthorizationRequiredError', async () => {
+      const { GoogleReauthorizationRequiredError } =
+        await import('../src/core/google/googleTokenManager');
+      const initialCheckpoint = new Date(now - 3 * dayMs).toISOString();
+      await saveGmailSyncState({
+        ...DEFAULT_GMAIL_SYNC_STATE,
+        account: { id: 'g-1', email: 'user@example.com' },
+        connectionId: 'conn-1',
+        checkpointAt: initialCheckpoint,
+        lastSuccessfulAt: initialCheckpoint,
+        status: 'idle',
+      });
+
+      let calls = 0;
+      jest.spyOn(GoogleApiClient.prototype, 'requestJson').mockImplementation(async () => {
+        calls += 1;
+        throw new GoogleReauthorizationRequiredError('Token revoked');
+      });
+
+      await expect(synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic')).rejects.toThrow(
+        GoogleReauthorizationRequiredError,
+      );
+      expect(calls).toBe(1);
+      const after = await getGmailSyncState();
+      expect(after.status).toBe('reconnect_required');
+      expect(after.checkpointAt).toBe(initialCheckpoint);
+    });
+
+    it('advances checkpoint when a malformed email is durably saved in gmail_message_retry_state', async () => {
+      const initialCheckpoint = new Date(now - 3 * dayMs).toISOString();
+      await saveGmailSyncState({
+        ...DEFAULT_GMAIL_SYNC_STATE,
+        account: { id: 'g-1', email: 'user@example.com' },
+        connectionId: 'conn-1',
+        checkpointAt: initialCheckpoint,
+        lastSuccessfulAt: initialCheckpoint,
+        status: 'idle',
+      });
+
+      const malformed: FakeMessage = {
+        id: 'malformed-durable-1',
+        internalDate: now - hourMs,
+        from: 'HDFC Alerts <alerts@hdfcbank.net>',
+        subject: 'Transaction alert',
+        body: 'Thank you for banking with us. Details are formatted differently this time.',
+      };
+      createFakeGmailHarness([[malformed]], new Map([[malformed.id, malformed]]));
+
+      const result = await synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic');
+      expect(result.retryPendingMessages).toBe(1);
+      expect(await readRetryRows(db, 'conn-1')).toHaveLength(1);
+
+      const after = await getGmailSyncState();
+      expect(after.checkpointAt).not.toBe(initialCheckpoint);
+      expect(after.lastCycleCompletedAt).toBeTruthy();
+    });
+
+    it('does not advance checkpoint when pending transaction insertion fails', async () => {
+      const initialCheckpoint = new Date(now - 3 * dayMs).toISOString();
+      await saveGmailSyncState({
+        ...DEFAULT_GMAIL_SYNC_STATE,
+        account: { id: 'g-1', email: 'user@example.com' },
+        connectionId: 'conn-1',
+        checkpointAt: initialCheckpoint,
+        lastSuccessfulAt: initialCheckpoint,
+        status: 'idle',
+      });
+
+      const validMsg: FakeMessage = {
+        id: 'insert-fail-1',
+        internalDate: now - hourMs,
+        from: 'HDFC Bank InstaAlerts <alerts@hdfcbank.bank.in>',
+        subject: 'View: Account update for your HDFC Bank A/c',
+        body: 'Rs.100.00 has been debited from account **1234 to VPA test@upi on 31-12-26. Your UPI transaction reference number is 999999999999.',
+      };
+      createFakeGmailHarness([[validMsg]], new Map([[validMsg.id, validMsg]]));
+
+      const originalWithTx = db.withExclusiveTransaction.bind(db);
+      jest.spyOn(db, 'withExclusiveTransaction').mockImplementation(async (callback) =>
+        originalWithTx(async (txDb) => {
+          const originalTxRun = txDb.run.bind(txDb);
+          jest.spyOn(txDb, 'run').mockImplementation(async (sql, params) => {
+            if (sql.includes('INSERT INTO pending_transactions')) {
+              throw new Error('Pending insert failed');
+            }
+            return originalTxRun(sql, params);
+          });
+          return callback(txDb);
+        }),
+      );
+
+      await expect(synchronizeGmailTransactions(db, TEST_CONFIG, 'automatic')).rejects.toThrow(
+        'Pending insert failed',
+      );
+      const after = await getGmailSyncState();
+      expect(after.checkpointAt).toBe(initialCheckpoint);
+      expect(after.lastSuccessfulAt).toBe(initialCheckpoint);
     });
   });
 });

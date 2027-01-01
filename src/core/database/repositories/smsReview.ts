@@ -367,12 +367,9 @@ export async function createPendingTransaction(
   const dedupeKey = normalizedReferenceHmac ? `ref:${normalizedReferenceHmac}` : null;
 
   let result: CreatePendingTransactionResult = { outcome: 'inserted', id: input.id };
-  let duplicateLookupFound = false;
   let mergedExistingPending = false;
-  let failingOperation = 'find_strong_duplicate';
   await withSqliteBusyRetry(() =>
     db.withExclusiveTransaction(async (transactionDb) => {
-      failingOperation = 'find_strong_duplicate';
       const exact = await findStrongDuplicate(
         transactionDb,
         null,
@@ -382,7 +379,6 @@ export async function createPendingTransaction(
         input.id,
       );
       if (exact) {
-        duplicateLookupFound = true;
         if (exact.table === 'pending' && exact.status === 'pending') {
           mergedExistingPending = await enrichPendingTransaction(transactionDb, exact.id, {
             source: input.source,
@@ -406,7 +402,6 @@ export async function createPendingTransaction(
         return;
       }
 
-      failingOperation = 'find_cross_source_pending';
       const crossSourcePending = await findCrossSourcePendingMatch(transactionDb, {
         type: input.type,
         amountPaise: input.amountPaise,
@@ -419,7 +414,6 @@ export async function createPendingTransaction(
         referenceHmac: normalizedReferenceHmac,
       });
       if (crossSourcePending) {
-        duplicateLookupFound = true;
         if (crossSourcePending.status === 'pending') {
           mergedExistingPending = await enrichPendingTransaction(
             transactionDb,
@@ -447,7 +441,6 @@ export async function createPendingTransaction(
         return;
       }
 
-      failingOperation = 'find_cross_source_ledger';
       const crossSourceLedger = await findCrossSourceLedgerMatch(transactionDb, {
         type: input.type,
         amountPaise: input.amountPaise,
@@ -460,14 +453,11 @@ export async function createPendingTransaction(
         referenceHmac: normalizedReferenceHmac,
       });
       if (crossSourceLedger) {
-        duplicateLookupFound = true;
         result = { outcome: 'duplicate', id: crossSourceLedger.id };
         return;
       }
 
-      failingOperation = 'find_fallback_duplicate';
       const possibleDuplicate = await findFallbackDuplicate(transactionDb, input);
-      failingOperation = 'insert_pending_transaction';
       try {
         await transactionDb.run(
           `INSERT INTO pending_transactions (

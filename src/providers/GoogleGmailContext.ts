@@ -5,19 +5,14 @@ import type { GmailSyncState, GmailSyncSummary } from '../services/gmail/gmailSy
 export type GmailSyncDispatchResult = GmailSyncResult | { queued: true; state: GmailSyncState };
 
 export type GoogleGmailController = {
-  configured: boolean;
-  configurationError: string | null;
   state: GmailSyncState;
   loading: boolean;
-  connecting: boolean;
   syncing: boolean;
   detectionEnabled: boolean;
   syncIntervalHours: number;
   uiError: string | null;
   pendingManualResult: GmailSyncSummary | null;
   acknowledgeManualResult: (resultId: string | null) => void;
-  connect: () => Promise<void>;
-  disconnect: () => Promise<void>;
   setDetectionEnabled: (enabled: boolean) => Promise<void>;
   setSyncIntervalHours: (hours: number) => Promise<void>;
   syncNow: (mode?: GmailSyncMode) => Promise<GmailSyncDispatchResult>;

@@ -95,13 +95,10 @@ describe('Google Drive backup notifications (driveBackupNotifications)', () => {
   });
 
   it('swallows notification errors without throwing', async () => {
-    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
     jest
       .mocked(Notifications.scheduleNotificationAsync)
       .mockRejectedValueOnce(new Error('Notification service down'));
 
     await expect(notifyDriveBackupStatus(mockDb('1'), 'Title', 'Body')).resolves.toBeUndefined();
-    expect(warnSpy).toHaveBeenCalledWith('[drive-backup] status_notification_failed');
-    warnSpy.mockRestore();
   });
 });

@@ -6,19 +6,14 @@ import type { BackupPayload } from '../services/backup/backup';
 export type DriveRestoreStage = 'downloading' | 'verifying' | 'preparing' | 'restoring';
 
 export type GoogleDriveBackupController = {
-  configured: boolean;
-  configurationError: string | null;
   state: DriveBackupMetadata;
   loading: boolean;
-  connecting: boolean;
   busy: boolean;
   operationType: 'backup' | 'restore' | null;
   operationStage: DriveRestoreStage | null;
   listingBackups: boolean;
   progress: number | null;
   uiError: string | null;
-  connect: () => Promise<void>;
-  disconnect: () => Promise<void>;
   runManualBackup: () => Promise<void>;
   listBackups: () => Promise<DriveBackupFile[]>;
   downloadBackup: (fileId: string) => Promise<{ backup: BackupPayload; file: DriveBackupFile }>;

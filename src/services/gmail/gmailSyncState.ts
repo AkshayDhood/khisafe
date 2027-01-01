@@ -46,15 +46,27 @@ export type GmailSyncSummary = {
   completedAt: string;
 };
 
+export type GmailSyncCycleOutcome = 'completed' | 'partial' | 'failed' | 'cancelled';
+
 export type GmailSyncState = {
   account: GmailAccount | null;
   connectionId: string | null;
   activeSyncId: string | null;
   workRequestId?: string | null;
   lastMode?: 'manual' | 'automatic' | null;
+  /** Mail-fetch checkpoint timestamp (never used to schedule the next cycle). */
   checkpointAt: string | null;
+  /** Latest successful/partial mail-fetch completion timestamp (checkpoint family). */
   lastSuccessfulAt: string | null;
   lastAttemptAt: string | null;
+  /** Cycle-completion anchor timestamp: advances after success, partial, AND final failure. */
+  lastCycleCompletedAt?: string | null;
+  lastCycleOutcome?: GmailSyncCycleOutcome | null;
+  /** Computed next automatic cycle trigger time (`lastCycleCompletedAt + intervalHours`). */
+  nextScheduledAt?: string | null;
+  currentCycleId?: string | null;
+  currentAttempt?: number;
+  scheduleGeneration?: number;
   status: GmailSyncStatus;
   lastErrorCategory: GmailSyncErrorCategory | null;
   detectionEnabled?: boolean;
@@ -171,6 +183,12 @@ export const DEFAULT_GMAIL_SYNC_STATE: GmailSyncState = {
   checkpointAt: null,
   lastSuccessfulAt: null,
   lastAttemptAt: null,
+  lastCycleCompletedAt: null,
+  lastCycleOutcome: null,
+  nextScheduledAt: null,
+  currentCycleId: null,
+  currentAttempt: 0,
+  scheduleGeneration: 0,
   status: 'idle',
   lastErrorCategory: null,
   lastResult: null,
@@ -206,6 +224,18 @@ export async function getGmailSyncState(): Promise<GmailSyncState> {
     const checkpointAt = nullableTimestamp(value.checkpointAt);
     const lastSuccessfulAt = nullableTimestamp(value.lastSuccessfulAt);
     const lastAttemptAt = nullableTimestamp(value.lastAttemptAt);
+    const lastCycleCompletedAt = nullableTimestamp(value.lastCycleCompletedAt);
+    const nextScheduledAt = nullableTimestamp(value.nextScheduledAt);
+    const lastCycleOutcome =
+      value.lastCycleOutcome === 'completed' ||
+      value.lastCycleOutcome === 'partial' ||
+      value.lastCycleOutcome === 'failed' ||
+      value.lastCycleOutcome === 'cancelled'
+        ? value.lastCycleOutcome
+        : null;
+    const currentCycleId = nonEmptyString(value.currentCycleId);
+    const currentAttempt = nonNegativeInt(value.currentAttempt);
+    const scheduleGeneration = nonNegativeInt(value.scheduleGeneration);
     const state: GmailSyncState = {
       ...DEFAULT_GMAIL_SYNC_STATE,
       ...value,
@@ -218,6 +248,12 @@ export async function getGmailSyncState(): Promise<GmailSyncState> {
       checkpointAt,
       lastSuccessfulAt,
       lastAttemptAt,
+      lastCycleCompletedAt,
+      lastCycleOutcome,
+      nextScheduledAt,
+      currentCycleId,
+      currentAttempt,
+      scheduleGeneration,
       lastErrorCategory: isErrorCategory(value.lastErrorCategory) ? value.lastErrorCategory : null,
       syncIntervalHours: normalizeGmailSyncIntervalHours(value.syncIntervalHours),
       lastResult: normalizeSyncSummary(value.lastResult),

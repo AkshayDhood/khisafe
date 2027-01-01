@@ -46,6 +46,15 @@ export const BackHandler = {
   addEventListener: () => ({ remove: () => undefined }),
 };
 
+export const AppRegistry = {
+  registerHeadlessTask: (_taskKey: string, _taskProvider: () => unknown) => undefined,
+};
+
+export const AppState = {
+  currentState: 'active',
+  addEventListener: () => ({ remove: () => undefined }),
+};
+
 export default {
   NativeModules,
   Platform,
@@ -53,4 +62,6 @@ export default {
   Animated,
   PanResponder,
   BackHandler,
+  AppRegistry,
+  AppState,
 };

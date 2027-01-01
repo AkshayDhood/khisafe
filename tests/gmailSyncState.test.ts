@@ -61,6 +61,12 @@ describe('Gmail sync state (gmailSyncState)', () => {
       lastSuccessfulAt: '2026-12-01T10:00:00.000Z',
       lastAttemptAt: '2026-12-01T10:00:00.000Z',
       checkpointAt: '2026-12-01T09:59:00.000Z',
+      lastCycleCompletedAt: '2026-12-01T10:00:00.000Z',
+      lastCycleOutcome: 'completed' as const,
+      nextScheduledAt: '2026-12-01T16:00:00.000Z',
+      currentCycleId: null,
+      currentAttempt: 1,
+      scheduleGeneration: 2,
       lastErrorCategory: null,
       syncIntervalHours: 4,
     };
@@ -112,6 +118,18 @@ describe('Gmail sync state (gmailSyncState)', () => {
     await SecureStore.setItemAsync(
       'google_gmail_sync_state',
       JSON.stringify({ status: 'idle', lastSuccessfulAt: 'not-a-date' }),
+    );
+    await expect(getGmailSyncState()).rejects.toThrow(GmailSyncStateError);
+
+    await SecureStore.setItemAsync(
+      'google_gmail_sync_state',
+      JSON.stringify({ status: 'idle', lastCycleCompletedAt: 'not-a-date' }),
+    );
+    await expect(getGmailSyncState()).rejects.toThrow(GmailSyncStateError);
+
+    await SecureStore.setItemAsync(
+      'google_gmail_sync_state',
+      JSON.stringify({ status: 'idle', nextScheduledAt: 'not-a-date' }),
     );
     await expect(getGmailSyncState()).rejects.toThrow(GmailSyncStateError);
   });

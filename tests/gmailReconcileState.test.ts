@@ -296,4 +296,57 @@ describe('reconcileGmailSyncState race and SUCCEEDED recovery', () => {
       expect((await reconcileGmailSyncState()).lastAttemptAt).toBeNull();
     });
   });
+
+  describe('cycle-anchored isGmailSyncDue (lastCycleCompletedAt)', () => {
+    const baseState = {
+      ...DEFAULT_GMAIL_SYNC_STATE,
+      account: { id: 'acct-1', email: 'user@example.com' },
+      connectionId: 'conn-1',
+      status: 'completed' as const,
+      syncIntervalHours: 6,
+    };
+
+    it('evaluates interval strictly from lastCycleCompletedAt, not checkpointAt/lastSuccessfulAt', () => {
+      const completedAt = Date.parse('2026-12-31T10:00:00.000Z');
+      const state = {
+        ...baseState,
+        // Old checkpoint / lastSuccessfulAt from 12 hours ago (e.g. after earlier failed cycle)
+        checkpointAt: '2026-12-30T22:00:00.000Z',
+        lastSuccessfulAt: '2026-12-30T22:00:00.000Z',
+        lastCycleCompletedAt: new Date(completedAt).toISOString(),
+      };
+
+      // 1 ms before 6h elapsed -> not due
+      expect(isGmailSyncDue(state, completedAt + 6 * 60 * 60_000 - 1)).toBe(false);
+      // Exactly 6h elapsed -> due
+      expect(isGmailSyncDue(state, completedAt + 6 * 60 * 60_000)).toBe(true);
+    });
+
+    it('does not retry a failed cycle on app open before the next interval elapses', () => {
+      const failedAt = Date.parse('2026-12-31T10:00:00.000Z');
+      const state = {
+        ...baseState,
+        status: 'failed' as const,
+        lastCycleCompletedAt: new Date(failedAt).toISOString(),
+        lastCycleOutcome: 'failed' as const,
+        lastSuccessfulAt: '2026-12-30T00:00:00.000Z',
+      };
+
+      expect(isGmailSyncDue(state, failedAt + 3 * 60 * 60_000)).toBe(false);
+      expect(isGmailSyncDue(state, failedAt + 6 * 60 * 60_000)).toBe(true);
+    });
+
+    it('returns false when detection is disabled, reconnect is required, or sync is active', () => {
+      const dueTime = Date.parse('2026-12-31T20:00:00.000Z');
+      const overdue = {
+        ...baseState,
+        lastCycleCompletedAt: '2026-12-31T08:00:00.000Z',
+      };
+
+      expect(isGmailSyncDue({ ...overdue, detectionEnabled: false }, dueTime)).toBe(false);
+      expect(isGmailSyncDue({ ...overdue, status: 'reconnect_required' }, dueTime)).toBe(false);
+      expect(isGmailSyncDue({ ...overdue, status: 'running' }, dueTime)).toBe(false);
+      expect(isGmailSyncDue({ ...overdue, status: 'queued' }, dueTime)).toBe(false);
+    });
+  });
 });
