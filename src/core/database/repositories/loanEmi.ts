@@ -453,7 +453,8 @@ export function buildLoanEmiReminders(input: {
         kind: 'on_day',
         reminderDays: 0,
       });
-    } else if (schedule.onDayNotification && schedule.nextDueDate > input.today) {
+    }
+    if (schedule.onDayNotification && schedule.nextDueDate > input.today) {
       reminders.push({
         ...base,
         notificationDate: schedule.nextDueDate,

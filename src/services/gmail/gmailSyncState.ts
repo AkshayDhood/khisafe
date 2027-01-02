@@ -205,6 +205,33 @@ export function normalizeGmailSyncIntervalHours(value: unknown): GmailSyncInterv
   return DEFAULT_GMAIL_SYNC_INTERVAL_HOURS;
 }
 
+export const GMAIL_MIN_OVERDUE_DELAY_MS = 5_000;
+
+/**
+ * Computes the next automatic cycle trigger timestamp from a persisted cycle anchor.
+ * If a clock rollback left [anchorMs] ahead of [nowMs], clamps the effective anchor to
+ * [nowMs] so scheduling recovers to `now + interval` instead of postponing indefinitely
+ * or triggering an immediate retry loop.
+ */
+export function computeNextGmailCycleAtMs(
+  anchorMs: number | null,
+  intervalHours: number,
+  nowMs: number = Date.now(),
+): { nextTriggerMs: number; effectiveAnchorMs: number | null; anchorWasFuture: boolean } {
+  const intervalMs = normalizeGmailSyncIntervalHours(intervalHours) * 60 * 60_000;
+  if (anchorMs === null || !Number.isFinite(anchorMs)) {
+    return { nextTriggerMs: nowMs + intervalMs, effectiveAnchorMs: null, anchorWasFuture: false };
+  }
+  if (anchorMs > nowMs) {
+    return { nextTriggerMs: nowMs + intervalMs, effectiveAnchorMs: nowMs, anchorWasFuture: true };
+  }
+  return {
+    nextTriggerMs: Math.max(nowMs + GMAIL_MIN_OVERDUE_DELAY_MS, anchorMs + intervalMs),
+    effectiveAnchorMs: anchorMs,
+    anchorWasFuture: false,
+  };
+}
+
 export async function getGmailSyncIntervalHours(): Promise<GmailSyncIntervalHours> {
   try {
     const raw = await SecureStore.getItemAsync(SYNC_INTERVAL_PREF_KEY);

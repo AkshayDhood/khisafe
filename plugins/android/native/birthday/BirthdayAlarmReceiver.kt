@@ -41,11 +41,13 @@ class BirthdayAlarmReceiver : BroadcastReceiver() {
           BirthdayAlarmScheduler.scheduleNext(context, record)
           return
         }
+        var nextRecord = record
         if (hasNotificationPermission(context)) {
           showNotification(context, record)
           BirthdayAlarmStore.markFired(context, record.id, today)
+          nextRecord = record.copy(lastFiredDate = today)
         }
-        BirthdayAlarmScheduler.scheduleNext(context, record)
+        BirthdayAlarmScheduler.scheduleNext(context, nextRecord)
       }
       Intent.ACTION_BOOT_COMPLETED,
       Intent.ACTION_MY_PACKAGE_REPLACED,
@@ -245,6 +247,10 @@ object BirthdayAlarmScheduler {
     val now = Calendar.getInstance(timeZone).apply { timeInMillis = afterMillis }
     for (year in now.get(Calendar.YEAR)..(now.get(Calendar.YEAR) + 2)) {
       val birthday = occurrenceForYear(record, year, timeZone)
+      if (record.lastFiredDate != null &&
+              todayLocalDate(birthday.timeInMillis, timeZone) == record.lastFiredDate) {
+        continue
+      }
       if (birthday.timeInMillis > afterMillis) return birthday.timeInMillis
     }
     return null

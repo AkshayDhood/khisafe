@@ -27,6 +27,7 @@ const REQUIRED_PERMISSIONS = [
     "android.permission.RECEIVE_SMS",
     "android.permission.POST_NOTIFICATIONS",
     "android.permission.RECEIVE_BOOT_COMPLETED",
+    "android.permission.SCHEDULE_EXACT_ALARM",
 ];
 
 const KNOWN_PACKAGES = [

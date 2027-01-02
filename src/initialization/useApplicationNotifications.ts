@@ -120,9 +120,7 @@ export function useApplicationNotifications(
             return null;
           }
         };
-        const emiGeneration = await safeRead('due loan EMI entries', () =>
-          generateDueLoanEmiEntries(db),
-        );
+        await safeRead('due loan EMI entries', () => generateDueLoanEmiEntries(db));
         const today = toLocalDateString();
         const [
           accounts,
@@ -173,7 +171,7 @@ export function useApplicationNotifications(
           failedFinanceTypes.add('loan_due');
           failedFinanceTypes.add('loan_emi');
         }
-        if (emiGeneration === null || emiSchedules === null || emiEntries === null) {
+        if (emiSchedules === null || emiEntries === null) {
           failedFinanceTypes.add('loan_emi');
         }
         if (accounts === null) {

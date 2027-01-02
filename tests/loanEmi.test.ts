@@ -192,7 +192,15 @@ describe('independent loan EMI schedules', () => {
     expect(reminders).toEqual([
       expect.objectContaining({
         kind: 'on_day',
+        dueDate: '2026-01-31',
         notificationDate: '2026-01-31',
+        reminderDays: 0,
+      }),
+      expect.objectContaining({
+        kind: 'on_day',
+        dueDate: '2026-02-28',
+        notificationDate: '2026-02-28',
+        reminderDays: 0,
       }),
     ]);
 

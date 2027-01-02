@@ -117,6 +117,9 @@ class GmailSyncWorker(
 
     fun clampIntervalHours(hours: Int): Int = hours.coerceIn(MIN_INTERVAL_HOURS, MAX_INTERVAL_HOURS)
 
+    private fun normalizeCycleAnchorMs(anchorMs: Long, nowMs: Long): Long =
+      if (anchorMs > nowMs) nowMs else anchorMs
+
     fun recordOutcome(
       workRequestId: String,
       outcome: String,
@@ -278,7 +281,8 @@ class GmailSyncWorker(
         val sp = prefs(context)
         val nextGeneration = sp.getLong(KEY_SCHEDULE_GENERATION, 0L) + 1L
         val nowMs = System.currentTimeMillis()
-        val targetMs = triggerAtEpochMs.coerceAtLeast(nowMs + MIN_OVERDUE_DELAY_MS)
+        val maxTargetMs = nowMs + clampedHours * HOUR_MS
+        val targetMs = triggerAtEpochMs.coerceIn(nowMs + MIN_OVERDUE_DELAY_MS, maxTargetMs)
 
         val immediate = selectLiveWorkInfo(
           workManager.getWorkInfosForUniqueWork(UNIQUE_WORK_NAME).get(),
@@ -293,11 +297,14 @@ class GmailSyncWorker(
 
         if (isAnyRunning) {
           // Do not interrupt the running cycle; apply the new interval when it completes.
-          sp.edit()
+          val editor = sp.edit()
             .putBoolean(KEY_ENABLED, true)
             .putInt(KEY_INTERVAL_HOURS, clampedHours)
             .putBoolean(KEY_PENDING_RESCHEDULE, true)
-            .commit()
+          if (sp.getString(KEY_LAST_CYCLE_OUTCOME, null) == OUTCOME_AUTH_REQUIRED) {
+            editor.remove(KEY_LAST_CYCLE_OUTCOME)
+          }
+          editor.commit()
           val live = if (immediate?.state == WorkInfo.State.RUNNING) immediate else scheduled
           return live?.id?.toString() to live?.state
         }
@@ -318,13 +325,20 @@ class GmailSyncWorker(
           request,
         ).result.get()
 
-        sp.edit()
+        val existingLastCycleMs = sp.getLong(KEY_LAST_CYCLE_COMPLETED_AT_MS, 0L)
+        val editor = sp.edit()
           .putBoolean(KEY_ENABLED, true)
           .putInt(KEY_INTERVAL_HOURS, clampedHours)
           .putLong(KEY_SCHEDULE_GENERATION, nextGeneration)
           .putLong(KEY_NEXT_SCHEDULED_AT_MS, targetMs)
           .putBoolean(KEY_PENDING_RESCHEDULE, false)
-          .commit()
+        if (existingLastCycleMs > nowMs) {
+          editor.putLong(KEY_LAST_CYCLE_COMPLETED_AT_MS, nowMs)
+        }
+        if (sp.getString(KEY_LAST_CYCLE_OUTCOME, null) == OUTCOME_AUTH_REQUIRED) {
+          editor.remove(KEY_LAST_CYCLE_OUTCOME)
+        }
+        editor.commit()
 
         val updated = selectLiveWorkInfo(
           workManager.getWorkInfosForUniqueWork(SCHEDULED_WORK_NAME).get(),
@@ -449,8 +463,10 @@ class GmailSyncWorker(
         }
 
         val intervalHours = clampIntervalHours(sp.getInt(KEY_INTERVAL_HOURS, DEFAULT_INTERVAL_HOURS))
-        val nextScheduledAtMs = completedAtMs + intervalHours * HOUR_MS
-        val delayMs = (nextScheduledAtMs - System.currentTimeMillis()).coerceAtLeast(MIN_OVERDUE_DELAY_MS)
+        val nowMs = System.currentTimeMillis()
+        val effectiveCompletedAtMs = normalizeCycleAnchorMs(completedAtMs, nowMs)
+        val nextScheduledAtMs = effectiveCompletedAtMs + intervalHours * HOUR_MS
+        val delayMs = (nextScheduledAtMs - nowMs).coerceAtLeast(MIN_OVERDUE_DELAY_MS)
         val nextGeneration = currentGeneration + 1L
         val nextCycleId = UUID.randomUUID().toString()
         val request = buildRequest(
@@ -475,7 +491,7 @@ class GmailSyncWorker(
 
         sp.edit()
           .putLong(KEY_SCHEDULE_GENERATION, nextGeneration)
-          .putLong(KEY_LAST_CYCLE_COMPLETED_AT_MS, completedAtMs)
+          .putLong(KEY_LAST_CYCLE_COMPLETED_AT_MS, effectiveCompletedAtMs)
           .putString(KEY_LAST_CYCLE_OUTCOME, outcome)
           .putLong(KEY_NEXT_SCHEDULED_AT_MS, nextScheduledAtMs)
           .putBoolean(KEY_PENDING_RESCHEDULE, false)

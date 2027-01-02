@@ -561,7 +561,12 @@ export function isGmailSyncDue(state: GmailSyncState, now = Date.now()): boolean
   const cycleAnchorIso = state.lastCycleCompletedAt ?? null;
   if (cycleAnchorIso) {
     const anchorMs = Date.parse(cycleAnchorIso);
-    if (Number.isFinite(anchorMs) && anchorMs <= now) {
+    if (Number.isFinite(anchorMs)) {
+      if (anchorMs > now) {
+        // Clock rolled back past the persisted cycle anchor: do not trigger an immediate
+        // retry loop; let recovery re-anchor scheduling to now + intervalHours.
+        return false;
+      }
       return now - anchorMs >= intervalMs;
     }
   }

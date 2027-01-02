@@ -10,6 +10,7 @@ import {
 } from '../services/gmail/gmailSyncCoordinator';
 import {
   clearGmailSyncState,
+  computeNextGmailCycleAtMs,
   DEFAULT_GMAIL_SYNC_INTERVAL_HOURS,
   DEFAULT_GMAIL_SYNC_STATE,
   getAccountGmailCheckpoint,
@@ -192,6 +193,24 @@ export function GmailSyncProvider({
         };
       }
 
+      const nativeAuthRequired = scheduleStatus?.lastCycleOutcome === 'auth_required';
+      if (nativeAuthRequired && effectiveState.status !== 'reconnect_required') {
+        effectiveState = await updateGmailSyncState((current) => {
+          if (!current.account || current.status === 'reconnect_required') return current;
+          return {
+            ...current,
+            status: 'reconnect_required',
+            lastErrorCategory: 'authentication',
+            nextScheduledAt: null,
+          };
+        });
+        effectiveState = {
+          ...effectiveState,
+          detectionEnabled: prefEnabled,
+          syncIntervalHours: intervalHours,
+        };
+      }
+
       setGmailState(effectiveState);
       setGmailSyncing(
         gmailOperationCount.current > 0 ||
@@ -206,32 +225,52 @@ export function GmailSyncProvider({
       if (isGmailSchedulerAvailable()) {
         const shouldEnable =
           Boolean(effectiveState.account) &&
+          !nativeAuthRequired &&
           effectiveState.status !== 'reconnect_required' &&
           prefEnabled;
         const hasLiveScheduledWork =
           scheduleStatus?.scheduledState === 'ENQUEUED' ||
           scheduleStatus?.scheduledState === 'RUNNING' ||
           scheduleStatus?.scheduledState === 'BLOCKED';
+        const nowMs = Date.now();
+        const intervalMs = intervalHours * 60 * 60_000;
+        const rawAnchorMs = resolvedLastCycleAt ? Date.parse(resolvedLastCycleAt) : NaN;
+        const hasFutureAnchor = Number.isFinite(rawAnchorMs) && rawAnchorMs > nowMs;
+        const hasFutureSkewedSchedule = Boolean(
+          scheduleStatus && scheduleStatus.nextScheduledAtMs > nowMs + intervalMs,
+        );
         if (!shouldEnable) {
           await cancelGmailSyncSchedule().catch(() => false);
         } else if (
           scheduleStatus &&
-          (!scheduleStatus.enabled || !hasLiveScheduledWork) &&
+          (!scheduleStatus.enabled ||
+            !hasLiveScheduledWork ||
+            hasFutureAnchor ||
+            hasFutureSkewedSchedule) &&
           !scheduleStatus.isRunning
         ) {
-          const nowMs = Date.now();
-          const anchorMs = resolvedLastCycleAt ? Date.parse(resolvedLastCycleAt) : NaN;
-          const intervalMs = intervalHours * 60 * 60_000;
-          const targetMs = Number.isFinite(anchorMs)
-            ? Math.max(nowMs + 5_000, anchorMs + intervalMs)
-            : nowMs + intervalMs;
-          const scheduled = await scheduleGmailSync(intervalHours, targetMs).catch(() => null);
+          const { nextTriggerMs, effectiveAnchorMs } = computeNextGmailCycleAtMs(
+            Number.isFinite(rawAnchorMs) ? rawAnchorMs : null,
+            intervalHours,
+            nowMs,
+          );
+          const scheduled = await scheduleGmailSync(intervalHours, nextTriggerMs).catch(() => null);
           const triggerMs =
-            scheduled && scheduled.triggerAtEpochMs > 0 ? scheduled.triggerAtEpochMs : targetMs;
+            scheduled && scheduled.triggerAtEpochMs > 0
+              ? scheduled.triggerAtEpochMs
+              : nextTriggerMs;
           const restoredNextScheduledIso = new Date(triggerMs).toISOString();
+          const clampedLastCycleIso =
+            hasFutureAnchor && effectiveAnchorMs !== null
+              ? new Date(effectiveAnchorMs).toISOString()
+              : null;
           effectiveState = await updateGmailSyncState((current) => {
             if (!current.account || current.status === 'reconnect_required') return current;
-            return { ...current, nextScheduledAt: restoredNextScheduledIso };
+            return {
+              ...current,
+              nextScheduledAt: restoredNextScheduledIso,
+              ...(clampedLastCycleIso ? { lastCycleCompletedAt: clampedLastCycleIso } : {}),
+            };
           });
           effectiveState = {
             ...effectiveState,
@@ -294,10 +333,11 @@ export function GmailSyncProvider({
       const anchorMs = updated.lastCycleCompletedAt
         ? Date.parse(updated.lastCycleCompletedAt)
         : NaN;
-      const intervalMs = intervalHours * 60 * 60_000;
-      const targetMs = Number.isFinite(anchorMs)
-        ? Math.max(nowMs + 5_000, anchorMs + intervalMs)
-        : nowMs + intervalMs;
+      const { nextTriggerMs: targetMs } = computeNextGmailCycleAtMs(
+        Number.isFinite(anchorMs) ? anchorMs : null,
+        intervalHours,
+        nowMs,
+      );
       const scheduled = await scheduleGmailSync(intervalHours, targetMs).catch(() => null);
       const triggerMs =
         scheduled && scheduled.triggerAtEpochMs > 0 ? scheduled.triggerAtEpochMs : targetMs;
@@ -324,10 +364,11 @@ export function GmailSyncProvider({
       const anchorMs = current.lastCycleCompletedAt
         ? Date.parse(current.lastCycleCompletedAt)
         : NaN;
-      const intervalMs = normalized * 60 * 60_000;
-      const nextMs = Number.isFinite(anchorMs)
-        ? Math.max(nowMs + 5_000, anchorMs + intervalMs)
-        : nowMs + intervalMs;
+      const { nextTriggerMs: nextMs } = computeNextGmailCycleAtMs(
+        Number.isFinite(anchorMs) ? anchorMs : null,
+        normalized,
+        nowMs,
+      );
       return {
         ...current,
         detectionEnabled: prefEnabled,
@@ -341,10 +382,11 @@ export function GmailSyncProvider({
       const anchorMs = updated.lastCycleCompletedAt
         ? Date.parse(updated.lastCycleCompletedAt)
         : NaN;
-      const intervalMs = normalized * 60 * 60_000;
-      const targetMs = Number.isFinite(anchorMs)
-        ? Math.max(nowMs + 5_000, anchorMs + intervalMs)
-        : nowMs + intervalMs;
+      const { nextTriggerMs: targetMs } = computeNextGmailCycleAtMs(
+        Number.isFinite(anchorMs) ? anchorMs : null,
+        normalized,
+        nowMs,
+      );
       await scheduleGmailSync(normalized, targetMs).catch(() => null);
     }
     setGmailState(updated);
@@ -532,10 +574,11 @@ export function GmailSyncProvider({
             const anchorMs = updatedGmail.lastCycleCompletedAt
               ? Date.parse(updatedGmail.lastCycleCompletedAt)
               : NaN;
-            const intervalMs = intervalHours * 60 * 60_000;
-            const targetMs = Number.isFinite(anchorMs)
-              ? Math.max(nowMs + 5_000, anchorMs + intervalMs)
-              : nowMs + intervalMs;
+            const { nextTriggerMs: targetMs } = computeNextGmailCycleAtMs(
+              Number.isFinite(anchorMs) ? anchorMs : null,
+              intervalHours,
+              nowMs,
+            );
             const scheduled = await scheduleGmailSync(intervalHours, targetMs).catch(() => null);
             const triggerMs =
               scheduled && scheduled.triggerAtEpochMs > 0 ? scheduled.triggerAtEpochMs : targetMs;

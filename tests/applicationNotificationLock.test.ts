@@ -564,4 +564,339 @@ describe('notification lock lifecycle', () => {
       harness.unmount();
     }
   });
+
+  it('keeps reconciling persisted EMI reminders when generateDueLoanEmiEntries rejects', async () => {
+    const db = await createSqlJsClient();
+    await migrate(db);
+    await seedIfEmpty(db);
+    await setNotificationsEnabled(db, true);
+    const accountId = (await listAccounts(db)).find((account) => account.type === 'cash')!.id;
+    await createLoan(db, {
+      direction: 'borrowed',
+      personName: 'Persisted EMI',
+      principalPaise: 500_000,
+      localDate: '2026-12-02',
+      dueDate: null,
+      accountId,
+      notes: null,
+      emi: {
+        amountPaise: 100_000,
+        frequency: 'monthly',
+        startDate: '2027-01-02',
+        onDayNotification: true,
+        advanceNotification: true,
+        advanceDays: 1,
+      },
+    });
+    jest.spyOn(dateUtils, 'toLocalDateString').mockReturnValue('2027-01-02');
+    jest.spyOn(expoClient, 'getDatabase').mockResolvedValue(db);
+    const mockedVault = jest.requireMock<typeof import('../src/core/vault')>('../src/core/vault');
+    jest.spyOn(mockedVault, 'listVaultItems').mockResolvedValue([]);
+    jest
+      .spyOn(loanEmi, 'generateDueLoanEmiEntries')
+      .mockRejectedValueOnce(new Error('EMI generation failed'));
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const originalSync = notificationService.syncNotifications;
+    const finished = deferred<void>();
+    const syncSpy = jest
+      .spyOn(notificationService, 'syncNotifications')
+      .mockImplementation((...args) => {
+        const result = originalSync(...args);
+        void result.then(() => finished.resolve());
+        return result;
+      });
+    const onError = jest.fn();
+    const harness = createHookHarness(() => useApplicationNotifications(true, onError), undefined);
+    try {
+      await finished.promise;
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('Failed to load due loan EMI entries: EMI generation failed'),
+      );
+      expect(onError).toHaveBeenCalledWith(
+        'Could not load due loan EMI entries: EMI generation failed',
+      );
+      expect(syncSpy).toHaveBeenCalledTimes(1);
+      const passedEmiReminders = syncSpy.mock.calls[0]?.[11] ?? [];
+      const passedFailedTypes = syncSpy.mock.calls[0]?.[15];
+      expect(passedFailedTypes?.has('loan_emi')).toBe(false);
+      expect(passedEmiReminders).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            kind: 'on_day',
+            notificationDate: '2027-01-02',
+          }),
+          expect.objectContaining({
+            kind: 'advance',
+            notificationDate: '2027-02-01',
+          }),
+        ]),
+      );
+      expect(syncSpy.mock.calls[0]?.[5]).toBe(true);
+      expect(syncSpy.mock.calls[0]?.[6]).toBe('09:00');
+      expect(Notifications.getPermissionsAsync).toHaveBeenCalled();
+      expect(Notifications.getAllScheduledNotificationsAsync).toHaveBeenCalled();
+      expect(Notifications.scheduleNotificationAsync).toHaveBeenCalledWith(
+        expect.objectContaining({
+          content: expect.objectContaining({
+            data: expect.objectContaining({
+              reminderType: 'loan_emi',
+              planKey: 'loan_emi:advance:2027-02-01',
+            }),
+          }),
+        }),
+      );
+    } finally {
+      harness.unmount();
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('does not reschedule delivered same-day finance catch-ups when notification time moves later', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date(2027, 0, 2, 10, 0, 0));
+    const db = await createSqlJsClient();
+    await migrate(db);
+    await seedIfEmpty(db);
+    const scheduled: Notifications.NotificationRequest[] = [];
+    const scheduleCalls: Notifications.NotificationRequestInput[] = [];
+    const originalList = jest
+      .mocked(Notifications.getAllScheduledNotificationsAsync)
+      .getMockImplementation();
+    const originalSchedule = jest
+      .mocked(Notifications.scheduleNotificationAsync)
+      .getMockImplementation();
+    const originalCancel = jest
+      .mocked(Notifications.cancelScheduledNotificationAsync)
+      .getMockImplementation();
+    jest
+      .mocked(Notifications.getAllScheduledNotificationsAsync)
+      .mockImplementation(async () => scheduled);
+    jest.mocked(Notifications.cancelScheduledNotificationAsync).mockImplementation(async (id) => {
+      const idx = scheduled.findIndex((item) => item.identifier === id);
+      if (idx >= 0) scheduled.splice(idx, 1);
+    });
+    jest.mocked(Notifications.scheduleNotificationAsync).mockImplementation(async (request) => {
+      scheduleCalls.push(request);
+      const identifier = `scheduled-${scheduleCalls.length}`;
+      scheduled.push({
+        identifier,
+        content: {
+          title: request.content.title ?? null,
+          subtitle: request.content.subtitle ?? null,
+          body: request.content.body ?? null,
+          categoryIdentifier: null,
+          sound: null,
+          threadIdentifier: null,
+          data: request.content.data ?? {},
+        },
+        trigger: null,
+      });
+      return identifier;
+    });
+
+    const todayLoan = {
+      id: 'loan-today',
+      direction: 'borrowed' as const,
+      personName: 'Today Loan',
+      principalPaise: 100_000,
+      localDate: '2026-12-01',
+      dueDate: '2027-01-02',
+      accountId: 'acc-1',
+      notes: null,
+      isSettled: false,
+      createdAt: '',
+      updatedAt: '',
+    };
+    const futureLoan = {
+      ...todayLoan,
+      id: 'loan-future',
+      personName: 'Future Loan',
+      dueDate: '2027-02-02',
+    };
+    const rdReminders = [
+      { rdId: 'rd-today', bankName: 'RD Today', date: '2027-01-02' },
+      { rdId: 'rd-future', bankName: 'RD Future', date: '2027-02-02' },
+    ];
+    const ccReminders = [
+      {
+        accountId: 'card-1',
+        accountName: 'Test Card',
+        kind: 'on_day' as const,
+        statementClosingDate: '2026-12-15',
+        dueDate: '2027-01-02',
+        notificationDate: '2027-01-02',
+        reminderDays: 0,
+      },
+      {
+        accountId: 'card-1',
+        accountName: 'Test Card',
+        kind: 'advance' as const,
+        statementClosingDate: '2027-01-15',
+        dueDate: '2027-02-02',
+        notificationDate: '2027-01-30',
+        reminderDays: 3,
+      },
+    ];
+
+    try {
+      await notificationService.syncNotifications(
+        db,
+        [todayLoan, futureLoan],
+        [],
+        [],
+        new Map(),
+        true,
+        '09:00',
+        rdReminders,
+        [],
+        null,
+        true,
+        [],
+        null,
+        () => true,
+        ccReminders,
+      );
+
+      const catchUpRows = await db.all<{ key: string }>(
+        "SELECT key FROM app_operational_state WHERE key LIKE 'notif_catchup:2027-01-02:%'",
+      );
+      expect(catchUpRows.map((row) => row.key)).toEqual(
+        expect.arrayContaining([
+          'notif_catchup:2027-01-02:loan_due:2027-01-02',
+          'notif_catchup:2027-01-02:rd_instalment:2027-01-02',
+          'notif_catchup:2027-01-02:credit_card_bill_due:card-1:on_day:2027-01-02',
+        ]),
+      );
+
+      scheduleCalls.length = 0;
+      await notificationService.syncNotifications(
+        db,
+        [todayLoan, futureLoan],
+        [],
+        [],
+        new Map(),
+        true,
+        '11:00',
+        rdReminders,
+        [],
+        null,
+        true,
+        [],
+        null,
+        () => true,
+        ccReminders,
+      );
+
+      const rescheduledKeys = scheduleCalls.map((call) => call.content.data?.planKey);
+      expect(rescheduledKeys).not.toContain('loan_due:2027-01-02');
+      expect(rescheduledKeys).not.toContain('rd_instalment:2027-01-02');
+      expect(rescheduledKeys).not.toContain('credit_card_bill_due:card-1:on_day:2027-01-02');
+      expect(rescheduledKeys).toEqual(
+        expect.arrayContaining([
+          'loan_due:2027-02-02',
+          'rd_instalment:2027-02-02',
+          'credit_card_bill_advance:card-1:advance:2027-02-02',
+        ]),
+      );
+    } finally {
+      if (originalList) {
+        jest
+          .mocked(Notifications.getAllScheduledNotificationsAsync)
+          .mockImplementation(originalList);
+      }
+      if (originalSchedule) {
+        jest.mocked(Notifications.scheduleNotificationAsync).mockImplementation(originalSchedule);
+      }
+      if (originalCancel) {
+        jest
+          .mocked(Notifications.cancelScheduledNotificationAsync)
+          .mockImplementation(originalCancel);
+      }
+      jest.useRealTimers();
+    }
+  });
+
+  it('persists catch-up state only after a failed attempt succeeds on retry', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date(2027, 0, 2, 10, 0, 0));
+    const db = await createSqlJsClient();
+    await migrate(db);
+    await seedIfEmpty(db);
+    const originalSchedule = jest
+      .mocked(Notifications.scheduleNotificationAsync)
+      .getMockImplementation();
+    const todayLoan = {
+      id: 'loan-retry',
+      direction: 'borrowed' as const,
+      personName: 'Retry Loan',
+      principalPaise: 100_000,
+      localDate: '2026-12-01',
+      dueDate: '2027-01-02',
+      accountId: 'acc-1',
+      notes: null,
+      isSettled: false,
+      createdAt: '',
+      updatedAt: '',
+    };
+
+    try {
+      jest
+        .mocked(Notifications.scheduleNotificationAsync)
+        .mockRejectedValueOnce(new Error('temporary failure'));
+
+      await expect(
+        notificationService.syncNotifications(db, [todayLoan], [], [], new Map(), true, '09:00'),
+      ).rejects.toThrow();
+
+      expect(
+        await db.all("SELECT key FROM app_operational_state WHERE key LIKE 'notif_catchup:%'"),
+      ).toHaveLength(0);
+      const retryRow = await db.get<{ value: string }>(
+        "SELECT value FROM app_operational_state WHERE key = 'notif_retry:finance:loan_due:2027-01-02'",
+      );
+      expect(retryRow).toBeDefined();
+      expect(JSON.parse(retryRow!.value).attempts).toBe(1);
+
+      jest.setSystemTime(new Date(2027, 0, 2, 10, 1, 0));
+      jest.mocked(Notifications.scheduleNotificationAsync).mockResolvedValue('scheduled-retry');
+
+      await notificationService.syncNotifications(
+        db,
+        [todayLoan],
+        [],
+        [],
+        new Map(),
+        true,
+        '09:00',
+      );
+
+      expect(
+        await db.get(
+          "SELECT key FROM app_operational_state WHERE key = 'notif_catchup:2027-01-02:loan_due:2027-01-02'",
+        ),
+      ).toBeDefined();
+      expect(
+        await db.get(
+          "SELECT key FROM app_operational_state WHERE key = 'notif_retry:finance:loan_due:2027-01-02'",
+        ),
+      ).toBeUndefined();
+
+      jest.mocked(Notifications.scheduleNotificationAsync).mockClear();
+      await notificationService.syncNotifications(
+        db,
+        [todayLoan],
+        [],
+        [],
+        new Map(),
+        true,
+        '11:00',
+      );
+      expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
+    } finally {
+      if (originalSchedule) {
+        jest.mocked(Notifications.scheduleNotificationAsync).mockImplementation(originalSchedule);
+      }
+      jest.useRealTimers();
+    }
+  });
 });

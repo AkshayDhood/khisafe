@@ -145,6 +145,13 @@ function tokenRefreshError(cause: unknown, service: GoogleService): GoogleApiErr
       true,
     );
   }
+  if (oauthErrorCode === 'invalid_client' || oauthErrorCode === 'unauthorized_client') {
+    return new GoogleApiError(
+      'api',
+      `Google ${service === 'drive' ? 'Drive' : 'Gmail'} OAuth client configuration is invalid (${oauthErrorCode}). Check the app OAuth configuration.`,
+      400,
+    );
+  }
   if (oauthErrorCode) {
     return new GoogleApiError(
       'api',

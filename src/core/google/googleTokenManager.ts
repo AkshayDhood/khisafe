@@ -5,7 +5,6 @@ import type { GoogleOAuthConfig } from './googleOAuthConfig';
 import {
   GOOGLE_DRIVE_SCOPE,
   GOOGLE_GMAIL_READONLY_SCOPE,
-  googleUnifiedScopes,
 } from './googlePermissions';
 
 export type GoogleService = 'drive' | 'gmail';
@@ -175,28 +174,49 @@ export class GoogleTokenManager {
       );
     }
 
-    const refreshToKeep =
-      tokens.refreshToken ?? (preserveRefreshToken ? existingUnifiedRefresh : null);
+    const incomingRefresh =
+      typeof tokens.refreshToken === 'string' && tokens.refreshToken.trim()
+        ? tokens.refreshToken.trim()
+        : null;
+    const preservedExistingRefresh =
+      preserveRefreshToken &&
+      typeof existingUnifiedRefresh === 'string' &&
+      existingUnifiedRefresh.trim()
+        ? existingUnifiedRefresh.trim()
+        : null;
+    const refreshToKeep = incomingRefresh ?? preservedExistingRefresh;
 
-    // 1. Invalidate commit marker before writing so partial writes are never usable.
-    await SecureStore.deleteItemAsync(UNIFIED_KEYS.scopeVersion);
+    if (!refreshToKeep) {
+      throw new GoogleReauthorizationRequiredError(
+        'Google did not grant offline access (no refresh token was returned). Reconnect Google Account and approve offline access so background sync can continue.',
+      );
+    }
 
-    // 2. Write token payload fields.
+    // Invalidate any older in-flight refresh before the first SecureStore write so it
+    // cannot interleave and overwrite these newer sign-in credentials.
+    unifiedCredentialGeneration += 1;
+
+    if (!preserveRefreshToken) {
+      // For a brand-new account connection, invalidate commit marker first so the
+      // new account's payload is never observed under a prior account's marker.
+      await SecureStore.deleteItemAsync(UNIFIED_KEYS.scopeVersion);
+    }
+
+    // Write refresh token (only when present/new) before access token metadata, keeping
+    // the committed scopeVersion intact on same-account updates so an interrupted write
+    // never strands a valid refresh token.
+    if (incomingRefresh) {
+      await SecureStore.setItemAsync(UNIFIED_KEYS.refreshToken, incomingRefresh);
+    }
     await SecureStore.setItemAsync(UNIFIED_KEYS.accessToken, tokens.accessToken);
     await SecureStore.setItemAsync(
       UNIFIED_KEYS.accessTokenExpiry,
       tokens.expiresIn ? String(Date.now() + tokens.expiresIn * 1000) : '',
     );
-    if (refreshToKeep) {
-      await SecureStore.setItemAsync(UNIFIED_KEYS.refreshToken, refreshToKeep);
-    } else {
-      await SecureStore.deleteItemAsync(UNIFIED_KEYS.refreshToken);
-    }
     await SecureStore.setItemAsync(UNIFIED_KEYS.grantedScopes, effectiveScopes.join(' '));
 
-    // 3. Commit marker last — unified credentials are only considered valid once this succeeds.
+    // Commit marker last — unified credentials are only considered valid once this succeeds.
     await SecureStore.setItemAsync(UNIFIED_KEYS.scopeVersion, UNIFIED_KEYS.currentScopeVersion);
-    unifiedCredentialGeneration += 1;
 
     return effectiveScopes;
   }
@@ -241,32 +261,40 @@ export class GoogleTokenManager {
       result = await inFlightUnifiedRefresh.promise;
     } else {
       const generationAtStart = unifiedCredentialGeneration;
-      const scopesToRequest = knownScopes.length > 0 ? [...knownScopes] : googleUnifiedScopes();
       const promise = (async (): Promise<UnifiedRefreshResult> => {
         try {
+          // Omit `scopes` on refresh so Google preserves the originally granted scopes
+          // without risking a spurious `invalid_scope` rejection.
           const refreshed = await AuthSession.refreshAsync(
             {
               clientId: this.config.androidClientId,
               refreshToken,
-              scopes: scopesToRequest,
             },
             Google.discovery,
           );
           const granted = parseScopes(refreshed.scope);
           const nextScopes = granted.length > 0 ? granted : [...knownScopes];
+          const replacementRefresh =
+            typeof refreshed.refreshToken === 'string' && refreshed.refreshToken.trim()
+              ? refreshed.refreshToken.trim()
+              : null;
 
           // Only commit if no newer sign-in/clear happened while refreshing.
+          // Never delete scopeVersion before updating refreshed credentials: keeping
+          // the committed marker intact ensures a process kill mid-write cannot strand
+          // a valid refresh token.
           if (unifiedCredentialGeneration === generationAtStart) {
-            await SecureStore.deleteItemAsync(UNIFIED_KEYS.scopeVersion);
+            if (replacementRefresh) {
+              await SecureStore.setItemAsync(UNIFIED_KEYS.refreshToken, replacementRefresh);
+            }
             await SecureStore.setItemAsync(UNIFIED_KEYS.accessToken, refreshed.accessToken);
             await SecureStore.setItemAsync(
               UNIFIED_KEYS.accessTokenExpiry,
               refreshed.expiresIn ? String(Date.now() + refreshed.expiresIn * 1000) : '',
             );
-            if (refreshed.refreshToken) {
-              await SecureStore.setItemAsync(UNIFIED_KEYS.refreshToken, refreshed.refreshToken);
+            if (granted.length > 0) {
+              await SecureStore.setItemAsync(UNIFIED_KEYS.grantedScopes, nextScopes.join(' '));
             }
-            await SecureStore.setItemAsync(UNIFIED_KEYS.grantedScopes, nextScopes.join(' '));
             await SecureStore.setItemAsync(
               UNIFIED_KEYS.scopeVersion,
               UNIFIED_KEYS.currentScopeVersion,
@@ -290,9 +318,9 @@ export class GoogleTokenManager {
               'Google Account authorization is no longer valid. Reconnect Google Account to continue.',
             );
           }
-          if (errorCode === 'invalid_scope' || errorCode === 'unauthorized_client') {
+          if (errorCode === 'invalid_scope') {
             throw new GoogleReauthorizationRequiredError(
-              'Google Account authorization needs attention. Check the OAuth configuration and reconnect.',
+              'Google Account permissions changed. Reconnect Google Account to approve the required permissions.',
             );
           }
           throw cause;

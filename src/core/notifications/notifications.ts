@@ -663,9 +663,12 @@ async function reconcileVaultReminderNotifications(
             planKey: plan.key,
             planSignature: signature,
           },
+        },
+        trigger: {
+          type: Notifications.SchedulableTriggerInputTypes.DATE,
+          date: triggerDate,
           ...(Platform.OS === 'android' ? { channelId: VAULT_REMINDER_CHANNEL_ID } : {}),
         },
-        trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: triggerDate },
       });
       await clearOperationFailure(db, retryRecords, opKey);
       if (isCatchUp) {
@@ -954,7 +957,7 @@ async function syncNotificationsNow(
     const key = notificationKey(plan.type, plan.key);
     if (scheduledByPlan.has(key)) continue;
     const isCatchUp = Boolean(plan.isCatchUp);
-    if (isCatchUp && deliveredCatchUpKeys.has(catchUpKey(today, key))) continue;
+    if (deliveredCatchUpKeys.has(catchUpKey(today, key))) continue;
     const content = financeNotificationContent(plan, loans, recurring);
     const signature = financePlanSignature(plan, loans, recurring, time);
     const opKey = `finance:${key}`;
@@ -986,6 +989,10 @@ async function syncNotificationsNow(
               : {}),
             time,
           },
+        },
+        trigger: {
+          type: Notifications.SchedulableTriggerInputTypes.DATE,
+          date: triggerDate,
           ...(Platform.OS === 'android'
             ? {
                 channelId:
@@ -994,10 +1001,6 @@ async function syncNotificationsNow(
                     : CHANNEL_ID,
               }
             : {}),
-        },
-        trigger: {
-          type: Notifications.SchedulableTriggerInputTypes.DATE,
-          date: triggerDate,
         },
       });
       await clearOperationFailure(db, retryRecords, opKey);
@@ -1092,7 +1095,7 @@ async function syncNotificationsNow(
       if (!canSyncVault()) break;
       if (scheduledBirthdayByKey.has(plan.key)) continue;
       const isCatchUp = Boolean(plan.isCatchUp);
-      if (isCatchUp && deliveredCatchUpKeys.has(catchUpKey(today, `birthday:${plan.key}`))) {
+      if (deliveredCatchUpKeys.has(catchUpKey(today, `birthday:${plan.key}`))) {
         continue;
       }
       const triggerDate = isCatchUp ? new Date(Date.now() + CATCH_UP_DELAY_MS) : plan.triggerDate;
@@ -1127,11 +1130,11 @@ async function syncNotificationsNow(
               reminderWindowKey: plan.key,
               time,
             },
-            ...(Platform.OS === 'android' ? { channelId: BIRTHDAY_CHANNEL_ID } : {}),
           },
           trigger: {
             type: Notifications.SchedulableTriggerInputTypes.DATE,
             date: triggerDate,
+            ...(Platform.OS === 'android' ? { channelId: BIRTHDAY_CHANNEL_ID } : {}),
           },
         });
         await clearOperationFailure(db, retryRecords, opKey);

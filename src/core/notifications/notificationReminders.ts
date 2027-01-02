@@ -573,7 +573,13 @@ export function buildReminderWindowSchedules(input: {
     );
   }
 
-  for (const reminder of buildLoanEmiSchedules(input)) {
+  for (const reminder of buildLoanEmiSchedules({
+    reminders: input.emiReminders,
+    time: input.time,
+    today: input.today,
+    now: input.now,
+    includeSameDayCatchUp: input.includeSameDayCatchUp,
+  })) {
     addToWindow(
       windows,
       reminder.date,

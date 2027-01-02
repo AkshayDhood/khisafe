@@ -376,6 +376,7 @@ function GoogleAuthFlow({
       scopes: googleUnifiedScopes(),
       ...(sessionLoginHint ? { loginHint: sessionLoginHint } : {}),
       extraParams: {
+        access_type: 'offline',
         prompt: sessionLoginHint ? 'consent' : 'select_account consent',
         include_granted_scopes: 'true',
       },
